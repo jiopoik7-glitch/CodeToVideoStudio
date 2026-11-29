@@ -38,8 +38,8 @@ class MediaCodecSurfaceEncoder(
 
     init {
         val caps = codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-        val multiplier = when (quality) { "low" -> 0.65; "high" -> 1.5; "ultra" -> 2.1; else -> 1.0 }
-        val wanted = (width.toLong() * height * fps * 0.08 * multiplier).roundToInt()
+        val multiplier = when (quality) { "low" -> 0.75; "high" -> 1.85; "ultra" -> 2.65; else -> 1.15 }
+        val wanted = (width.toLong() * height * fps * 0.085 * multiplier).roundToInt()
         val bitRate = wanted.coerceIn(caps.bitrateRange.lower, caps.bitrateRange.upper)
         val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
             setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)

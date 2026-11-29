@@ -1,7 +1,10 @@
 package app.codetovideo.studio
 
 import app.codetovideo.studio.ai.MasterPromptV21
+import app.codetovideo.studio.ai.MasterPromptV30
 import app.codetovideo.studio.core.AudioCue
+import app.codetovideo.studio.core.ProjectMetadataParser
+import app.codetovideo.studio.core.PropType
 import app.codetovideo.studio.core.RenderSettings
 import app.codetovideo.studio.core.SrtSubtitleParser
 import app.codetovideo.studio.core.StudioAudioConfig
@@ -10,12 +13,15 @@ import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.core.StudioSubtitleConfig
 import app.codetovideo.studio.core.StudioTemplates
 import app.codetovideo.studio.core.StudioTemplatesV21
+import app.codetovideo.studio.core.StudioTemplatesV30
 import app.codetovideo.studio.core.SubtitleCue
 import app.codetovideo.studio.render.ProceduralAudioEngine
 import app.codetovideo.studio.render.SfxCatalog
 import app.codetovideo.studio.render.WebCanvasRuntime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -70,7 +76,7 @@ class CinemaEngineV21Test {
     }
 
     @Test
-    fun proceduralWaveform_computesNormalizedBars() {
+    fun proceduralWaveform_computesNormalizedBarsUpTo180Seconds() {
         val cfg = StudioAudioConfig(
             ambience = "cinematic_drone",
             ambienceVolume = 0.2f,
@@ -83,13 +89,37 @@ class CinemaEngineV21Test {
         assertEquals(48, bars.size)
         assertTrue(bars.all { it in 0f..1f })
         assertTrue("Expected waveform peaks above 0.5", bars.maxOrNull()!! > 0.5f)
+
+        val longBars = ProceduralAudioEngine.computeTimelineWaveform(durationSeconds = 180, config = cfg, bars = 64)
+        assertEquals(64, longBars.size)
+        assertTrue(longBars.all { it in 0f..1f })
     }
 
     @Test
-    fun studioProject_effectiveOverridesAndRenderDimensionsWork() {
+    fun studioProject_effectiveOverridesAndTrueFullHdRenderDimensionsWork() {
         val settings = RenderSettings(longEdge = 1080, aspect = "9:16", fps = 60, durationSeconds = 5, motionBlurSamples = 4, showSafeZone = true)
-        assertEquals(608 to 1080, settings.dimensions())
+        assertEquals(1080 to 1920, settings.dimensions())
         assertEquals(300, settings.totalFrames())
+
+        // Verify all v3.0 Standard Short-Edge Resolution Tiers
+        assertEquals(480 to 854, RenderSettings(longEdge = 480, aspect = "9:16").dimensions())
+        assertEquals(854 to 480, RenderSettings(longEdge = 480, aspect = "16:9").dimensions())
+        assertEquals(480 to 480, RenderSettings(longEdge = 480, aspect = "1:1").dimensions())
+        assertEquals(720 to 1280, RenderSettings(longEdge = 720, aspect = "9:16").dimensions())
+        assertEquals(1280 to 720, RenderSettings(longEdge = 720, aspect = "16:9").dimensions())
+        assertEquals(720 to 720, RenderSettings(longEdge = 720, aspect = "1:1").dimensions())
+        assertEquals(1080 to 1920, RenderSettings(longEdge = 1080, aspect = "9:16").dimensions())
+        assertEquals(1920 to 1080, RenderSettings(longEdge = 1080, aspect = "16:9").dimensions())
+        assertEquals(1080 to 1080, RenderSettings(longEdge = 1080, aspect = "1:1").dimensions())
+        assertEquals(1080 to 1350, RenderSettings(longEdge = 1080, aspect = "4:5").dimensions())
+        assertEquals(1440 to 2560, RenderSettings(longEdge = 1440, aspect = "9:16").dimensions())
+        assertEquals(2560 to 1440, RenderSettings(longEdge = 1440, aspect = "16:9").dimensions())
+        assertEquals(2160 to 3840, RenderSettings(longEdge = 2160, aspect = "9:16").dimensions())
+        assertEquals(3840 to 2160, RenderSettings(longEdge = 2160, aspect = "16:9").dimensions())
+
+        // Verify 180s duration support (3 minutes @ 60fps = 10800 frames)
+        val longSettings = RenderSettings(longEdge = 1080, aspect = "9:16", fps = 60, durationSeconds = 180)
+        assertEquals(10800, longSettings.totalFrames())
 
         val baseMeta = StudioMetadata(
             title = "Test",
@@ -122,6 +152,75 @@ class CinemaEngineV21Test {
     }
 
     @Test
+    fun flexibleDurationParser_supportsSecondsAndMmSsAndClampsTo180() {
+        assertEquals(524_288, ProjectMetadataParser.MAX_SOURCE_CHARS)
+        assertEquals(180, ProjectMetadataParser.MAX_DURATION_SECONDS)
+
+        assertEquals(45, ProjectMetadataParser.parseFlexibleDurationSeconds("45"))
+        assertEquals(90, ProjectMetadataParser.parseFlexibleDurationSeconds("90s"))
+        assertEquals(105, ProjectMetadataParser.parseFlexibleDurationSeconds("01:45"))
+        assertEquals(150, ProjectMetadataParser.parseFlexibleDurationSeconds("2:30"))
+        assertEquals(180, ProjectMetadataParser.parseFlexibleDurationSeconds("03:00"))
+        assertEquals(180, ProjectMetadataParser.parseFlexibleDurationSeconds("05:00"))
+        assertEquals(180, ProjectMetadataParser.parseFlexibleDurationSeconds("999"))
+        assertEquals(1, ProjectMetadataParser.parseFlexibleDurationSeconds("1"))
+        assertNull(ProjectMetadataParser.parseFlexibleDurationSeconds("0"))
+        assertNull(ProjectMetadataParser.parseFlexibleDurationSeconds(""))
+        assertEquals("01:45", ProjectMetadataParser.formatDurationMmSs(105))
+        assertEquals("03:00", ProjectMetadataParser.formatDurationMmSs(180))
+    }
+
+    @Test
+    fun universalMetadataParser_parsesObjectMapPropsScenesAndAutoInfersFromCode() {
+        // 1. Object map format for props + leading comments before studio-meta + scenes
+        val scriptWithMapProps = """
+            // Leading comment before studio-meta
+            /*<studio-meta>
+            {
+              "schemaVersion": 30,
+              "title": "Remotion Test",
+              "defaultDurationSeconds": 120,
+              "colorGrade": "kodak_2383",
+              "scenes": [
+                { "id": "intro", "label": "1. Hook", "start": 0, "end": 30 },
+                { "id": "core", "label": "2. Inti", "start": 30, "end": 120 }
+              ],
+              "props": {
+                "headline": { "type": "text", "label": "Judul", "default": "Halo v3.0" },
+                "accentColor": "#38BDF8",
+                "cameraZoom": { "type": "number", "min": 0.5, "max": 2.0, "default": 1.1 },
+                "enableBloom": true
+              }
+            }
+            </studio-meta>*/
+            const h = P.headline;
+        """.trimIndent()
+        val meta1 = ProjectMetadataParser.parse(scriptWithMapProps)
+        assertNotNull(meta1)
+        assertEquals(120, meta1.defaultDurationSeconds)
+        assertEquals("kodak_2383", meta1.colorGrade)
+        assertEquals(2, meta1.scenes.size)
+        assertEquals("1. Hook", meta1.scenes[0].label)
+        assertEquals(4, meta1.props.size)
+        assertEquals(PropType.TEXT, meta1.props.first { it.key == "headline" }.type)
+        assertEquals(PropType.COLOR, meta1.props.first { it.key == "accentColor" }.type)
+        assertEquals(PropType.RANGE, meta1.props.first { it.key == "cameraZoom" }.type)
+        assertEquals(PropType.BOOLEAN, meta1.props.first { it.key == "enableBloom" }.type)
+
+        // 2. Auto-inference of P.<key> when props array is omitted
+        val scriptWithoutMetaProps = """
+            const title = P.heroText || "Default Hero";
+            const col = P.primaryColor || "#FF6B8B";
+            const speed = P.animSpeed || 1.25;
+        """.trimIndent()
+        val meta2 = ProjectMetadataParser.parse(scriptWithoutMetaProps)
+        assertNotNull(meta2)
+        assertEquals(3, meta2.props.size)
+        assertEquals(PropType.COLOR, meta2.props.first { it.key == "primaryColor" }.type)
+        assertEquals(PropType.RANGE, meta2.props.first { it.key == "animSpeed" }.type)
+    }
+
+    @Test
     fun smartErrorDebugger_producesIndonesianExplanationAndSnippet() {
         val source = """
             line1();
@@ -141,7 +240,17 @@ class CinemaEngineV21Test {
     }
 
     @Test
-    fun showcaseTemplatesV21AndV11_andMasterPromptContainRequiredBlocks() {
+    fun showcaseTemplatesV30_V21_V11_andMasterPromptV30ContainRequiredBlocks() {
+        assertEquals(5, StudioTemplatesV30.ALL.size)
+        StudioTemplatesV30.ALL.forEach { (title, code) ->
+            assertTrue("Template $title missing studio-meta", code.contains("/*<studio-meta>"))
+            val parsed = ProjectMetadataParser.parse(code)
+            assertNotNull("Template $title failed to parse metadata", parsed)
+            assertTrue("Template $title has 0 props", parsed.props.size >= 4)
+            assertTrue("Template $title has 0 scenes", parsed.scenes.isNotEmpty())
+            assertTrue("Template $title duration invalid", parsed.defaultDurationSeconds in 5..180)
+        }
+
         val v21Templates = listOf(
             StudioTemplatesV21.EXPLAINER_2D_PRODUCT,
             StudioTemplatesV21.CUTAWAY_2D_SWARM,
@@ -157,10 +266,24 @@ class CinemaEngineV21Test {
         assertTrue(StudioTemplates.PIXAR_GARDEN_3D.contains("/*<studio-meta>"))
         assertTrue(StudioTemplates.LIQUID_GLASS_SHADER.contains("/*<studio-meta>"))
 
-        val prompt = MasterPromptV21.buildCopyablePrompt()
-        listOf("studio3D", "cam3D", "fx.glass", "fx.shader", "rig2D", "world2D", "fx.swarm", "ui.captions", "assets.drawImage", "Plus Jakarta Sans").forEach { token ->
-            assertTrue("Master prompt missing $token", prompt.contains(token))
+        val prompt = MasterPromptV30.buildCopyablePrompt()
+        listOf(
+            "rm.spring",
+            "rm.interpolateColors",
+            "rm.transitionSeries",
+            "studio3D.mat",
+            "fx.grade",
+            "studio3D",
+            "cam3D",
+            "fx.glass",
+            "rig2D",
+            "world2D",
+            "fx.swarm",
+            "ui.captions"
+        ).forEach { token ->
+            assertTrue("Master prompt v3.0 missing $token", prompt.contains(token))
         }
+        assertEquals(prompt, MasterPromptV21.buildCopyablePrompt())
     }
 
     @Test

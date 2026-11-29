@@ -336,8 +336,9 @@ fun AiCreatorScreen(
     var storyPrompt by remember { mutableStateOf("") }
     var revisionPrompt by remember { mutableStateOf("") }
     var selectedAspect by remember { mutableStateOf(project.renderSettings.aspect) }
-    var selectedDuration by remember { mutableIntStateOf(if (project.renderSettings.durationSeconds in listOf(5, 15, 30, 60)) project.renderSettings.durationSeconds else 30) }
-    var selectedStyle by remember { mutableStateOf("Cinematic Storytelling") }
+    var selectedDuration by remember { mutableIntStateOf(project.renderSettings.durationSeconds.coerceIn(1, 180)) }
+    var manualDurationInput by remember(selectedDuration) { mutableStateOf(selectedDuration.toString()) }
+    var selectedStyle by remember { mutableStateOf("Remotion Kinetic Motion Graphics") }
     var isBusy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
@@ -376,9 +377,9 @@ fun AiCreatorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Video Studio", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                    Text("AI Video Studio v3.0", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
                     Text(
-                        "Cukup jelaskan ceritanya — tanpa perlu nulis kode.",
+                        "Cukup jelaskan ceritanya (hingga 3 menit / 180 detik) — tanpa perlu nulis kode.",
                         fontSize = 12.sp,
                         color = c.textSecondary
                     )
@@ -410,7 +411,7 @@ fun AiCreatorScreen(
             ) {
                 if (storyPrompt.isEmpty()) {
                     Text(
-                        "Contoh: Buat video 30 detik tentang kebun dapur 1 meter persegi. Mulai dari pot kosong, denah 3 zona, proses tumbuh hari 1-21, sampai panen sayur masuk ke dapur...",
+                        "Contoh: Buat video 90 detik multi-adegan tentang kebun pintar 3D PBR. Mulai dari benih di tanah gelap, proses tumbuh dengan cahaya volumetrik, statistik efisiensi air, sampai panen...",
                         fontSize = 13.sp,
                         lineHeight = 19.sp,
                         color = c.textMuted
@@ -441,11 +442,14 @@ fun AiCreatorScreen(
                 LiquidChip("📄 Impor .txt/.md", false, c) {
                     importScript.launch(arrayOf("text/plain", "text/markdown", "text/*"))
                 }
-                LiquidChip("🌱 Cerita Berkebun", false, c) {
-                    storyPrompt = "Buat video storytelling hangat 30 detik tentang sebuah kehidupan yang dimulai dari satu benih kecil di tanah gelap, disiram air pagi, tumbuh menjadi tunas dan kebun rumah yang hijau, lalu diakhiri panen tomat dan teks LET'S GROW A BETTER LIFE."
+                LiquidChip("🎬 3D Pixar Diorama", false, c) {
+                    storyPrompt = "Buat video 3D Pixar Diorama PBR 30 detik dengan pencahayaan golden_hour & volumetric beam, karakter 3D yang melambai di samping rumah kayu & tanaman hijau, lalu kamera orbit sinematik."
                 }
-                LiquidChip("📐 Edukasi Blueprint", false, c) {
-                    storyPrompt = "Buat video bergaya Swiss Archival Blueprint 15 detik menjelaskan 3 langkah merawat tanaman hias di kamar: cahaya tidak langsung, media tanam poros, dan jadwal siram terukur."
+                LiquidChip("🌱 Cerita Botani 3D", false, c) {
+                    storyPrompt = "Buat video storytelling 45 detik tentang sebuah kehidupan yang dimulai dari benih di tanah gelap, disiram air pagi, tumbuh menjadi tanaman 3D rimbun dengan partikel fireflies dan color grading botanical_rich."
+                }
+                LiquidChip("⚡ Remotion Kinetic", false, c) {
+                    storyPrompt = "Buat video motion graphics Remotion 15 detik menjelaskan 3 keunggulan energi masa depan dengan tipografi kinetik word_stagger, kurva SVG evolvePath, dan warna OKLab."
                 }
                 if (storyPrompt.isNotEmpty()) {
                     LiquidChip("✕ Bersihkan", false, c) { storyPrompt = "" }
@@ -453,7 +457,7 @@ fun AiCreatorScreen(
             }
 
             Spacer(Modifier.height(14.dp))
-            Text("RASIO & DURASI", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.8.sp)
+            Text("RASIO ASPEK", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.8.sp)
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -462,24 +466,81 @@ fun AiCreatorScreen(
                 listOf("9:16", "16:9", "1:1", "4:5").forEach { a ->
                     LiquidChip(a, selectedAspect == a, c) { selectedAspect = a }
                 }
-                listOf(5, 15, 30, 60).forEach { d ->
-                    LiquidChip("${d}s", selectedDuration == d, c) { selectedDuration = d }
-                }
             }
 
             Spacer(Modifier.height(12.dp))
-            Text("GAYA VISUAL", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.8.sp)
+            Text(
+                "DURASI VIDEO (${selectedDuration}s • ${app.codetovideo.studio.core.ProjectMetadataParser.formatDurationMmSs(selectedDuration)} / Maks 180s)",
+                fontSize = 10.5.sp,
+                fontWeight = FontWeight.Bold,
+                color = c.textMuted,
+                letterSpacing = 0.8.sp
+            )
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf(5, 10, 15, 30, 45, 60, 90, 120, 150, 180).forEach { d ->
+                    LiquidChip("${d}s", selectedDuration == d, c) {
+                        selectedDuration = d
+                        manualDurationInput = d.toString()
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(c.wellBg)
+                        .border(1.dp, c.borderBot.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                ) {
+                    if (manualDurationInput.isEmpty()) {
+                        Text("Ketik detik (1-180) atau mm:ss (mis. 01:45)", fontSize = 12.sp, color = c.textMuted)
+                    }
+                    BasicTextField(
+                        value = manualDurationInput,
+                        onValueChange = { raw ->
+                            manualDurationInput = raw
+                            app.codetovideo.studio.core.ProjectMetadataParser.parseFlexibleDurationSeconds(raw)?.let { parsed ->
+                                selectedDuration = parsed
+                            }
+                        },
+                        singleLine = true,
+                        textStyle = TextStyle(color = c.textPrimary, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace),
+                        cursorBrush = SolidColor(c.accent),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Text(
+                    text = "Maks 03:00",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = c.textSecondary
+                )
+            }
+
+            Spacer(Modifier.height(12.dp))
+            Text("GAYA VISUAL v3.0", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.8.sp)
             Spacer(Modifier.height(6.dp))
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf(
+                    "Remotion Kinetic Motion Graphics",
+                    "3D Pixar/Diorama PBR",
+                    "Botanical/Nature 3D Story",
+                    "Liquid Glass & Color Grading",
                     "Cinematic Storytelling",
-                    "Swiss Archival Blueprint",
-                    "iOS 26 Liquid Glass",
-                    "Minimalist Kinetic",
-                    "3D Botanical Dark"
+                    "Swiss Archival Blueprint"
                 ).forEach { style ->
                     LiquidChip(style, selectedStyle == style, c) { selectedStyle = style }
                 }

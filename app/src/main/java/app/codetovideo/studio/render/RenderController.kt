@@ -1,7 +1,9 @@
 package app.codetovideo.studio.render
 
+import android.app.Activity
 import android.content.ContentValues
 import android.content.Context
+import android.content.ContextWrapper
 import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
@@ -9,7 +11,9 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.provider.MediaStore
+import android.view.WindowManager
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.StudioProject
 import java.nio.ByteBuffer
@@ -31,6 +35,28 @@ class RenderController(private val context: Context, private val runtime: WebCan
         runtime.cancelPending()
     }
 
+    private fun findActivity(ctx: Context): Activity? {
+        var current: Context? = ctx
+        while (current is ContextWrapper) {
+            if (current is Activity) return current
+            current = current.baseContext
+        }
+        return null
+    }
+
+    private fun setKeepScreenOn(enabled: Boolean) {
+        main.post {
+            runCatching {
+                val act = findActivity(context) ?: return@post
+                if (enabled) {
+                    act.window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                } else {
+                    act.window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+                }
+            }
+        }
+    }
+
     fun render(
         project: StudioProject,
         onProgress: (Int, Int) -> Unit,
@@ -40,10 +66,18 @@ class RenderController(private val context: Context, private val runtime: WebCan
         if (running) return
         cancelled.set(false)
         running = true
+        setKeepScreenOn(true)
         executor.execute {
             var uri: Uri? = null
             var encoder: MediaCodecSurfaceEncoder? = null
             var fileDescriptor: android.os.ParcelFileDescriptor? = null
+            val wakeLock: PowerManager.WakeLock? = runCatching {
+                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CodeToVideoStudio:RenderWakeLock")?.apply {
+                    setReferenceCounted(false)
+                    acquire(20 * 60 * 1000L) // Max 20 minutes safety cap for 180s renders
+                }
+            }.getOrNull()
             try {
                 check(Build.VERSION.SDK_INT >= 29) { "Ekspor langsung ke Galeri memerlukan Android 10+." }
                 check(runtime.exportSupported) { "Export frame belum tersedia pada Android System WebView ini." }
@@ -97,10 +131,10 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 encoder = activeEncoder
 
                 val total = settings.totalFrames()
-                val previewStep = if (settings.fps >= 60) 3 else 2
+                val previewStep = if (settings.fps >= 60) 4 else 2
                 for (frame in 0 until total) {
                     check(!cancelled.get()) { "Render dibatalkan." }
-                    val rgba = runtime.requestExportFrame(project, frame, false).get(30, TimeUnit.SECONDS)
+                    val rgba = runtime.requestExportFrame(project, frame, false).get(35, TimeUnit.SECONDS)
                     check(rgba.size == width * height * 4) { "Ukuran payload frame $frame tidak valid." }
                     activeEncoder.writeFrame(frame, rgba)
                     if (frame == 0 || frame == total - 1 || frame % previewStep == 0) {
@@ -126,6 +160,10 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
                 main.post { onComplete(Result.failure(error)) }
             } finally {
+                runCatching {
+                    if (wakeLock?.isHeld == true) wakeLock.release()
+                }
+                setKeepScreenOn(false)
                 running = false
             }
         }

@@ -163,6 +163,44 @@ object ProceduralAudioEngine {
         return masterToPcm16(dry, rev, null, totalFrames, 1f, true)
     }
 
+    fun getAudioDurationSeconds(context: Context, uriString: String): Int? {
+        if (uriString.isBlank()) return null
+        val uri = runCatching { Uri.parse(uriString) }.getOrNull() ?: return null
+        val retrieverMs = runCatching {
+            val mmr = android.media.MediaMetadataRetriever()
+            try {
+                mmr.setDataSource(context, uri)
+                mmr.extractMetadata(android.media.MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()
+            } finally {
+                runCatching { mmr.release() }
+            }
+        }.getOrNull()
+        if (retrieverMs != null && retrieverMs > 0L) {
+            return kotlin.math.ceil(retrieverMs / 1000.0).toInt().coerceIn(1, 180)
+        }
+        return runCatching {
+            context.contentResolver.openFileDescriptor(uri, "r")?.use { pfd ->
+                val extractor = MediaExtractor()
+                try {
+                    extractor.setDataSource(pfd.fileDescriptor)
+                    for (i in 0 until extractor.trackCount) {
+                        val f = extractor.getTrackFormat(i)
+                        val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                        if (mime.startsWith("audio/") && f.containsKey(MediaFormat.KEY_DURATION)) {
+                            val durUs = f.getLong(MediaFormat.KEY_DURATION)
+                            if (durUs > 0L) {
+                                return@use kotlin.math.ceil(durUs / 1_000_000.0).toInt().coerceIn(1, 180)
+                            }
+                        }
+                    }
+                    null
+                } finally {
+                    runCatching { extractor.release() }
+                }
+            }
+        }.getOrNull()
+    }
+
     fun synthesizeAndEncode(
         context: Context,
         durationSeconds: Int,
@@ -174,10 +212,9 @@ object ProceduralAudioEngine {
         voiceoverGain: Float = 1.0f,
         autoDucking: Boolean = true
     ): EncodedAudioTrack {
-        val dur = durationSeconds.coerceIn(1, 60)
+        val dur = durationSeconds.coerceIn(1, 180)
         val totalFrames = dur * SAMPLE_RATE
         val ambDry = FloatArray(totalFrames * CHANNELS)
-        val sfxDry = FloatArray(totalFrames * CHANNELS)
         val revSend = FloatArray(totalFrames * CHANNELS)
         val rng = FastRng(seed * 31 + 17)
         val wavCache = HashMap<String, WavSample?>()
@@ -191,15 +228,16 @@ object ProceduralAudioEngine {
             renderAmbience(ambDry, revSend, totalFrames, dur.toDouble(), config.ambience, effAmbVol, rng)
         }
 
-        val impactMask = FloatArray(totalFrames)
-        if (sfxMasterGain > 0.005f) {
-            config.cues.forEachIndexed { idx, cue ->
-                val timeSec = if (cue.atProgress != null) cue.atProgress * dur.toDouble() else cue.atSeconds
-                val startFrame = (timeSec * SAMPLE_RATE).toInt()
-                if (startFrame in 0 until totalFrames) {
-                    val pan = ((idx % 3) - 1) * 0.12f
-                    val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
-                    if (SfxCatalog.isImpactSfx(cue.sfx)) {
+        // Pre-compute impact ducking envelope and apply Dual-Trigger Auto-Ducking in-place on ambDry
+        // before mixing SFX directly into ambDry (avoids allocating a separate 63 MB sfxDry array on 180s videos)
+        if (autoDucking && config.ambience != "none" && effAmbVol > 0.005f) {
+            val impactMask = FloatArray(totalFrames)
+            if (sfxMasterGain > 0.005f) {
+                config.cues.forEach { cue ->
+                    val timeSec = if (cue.atProgress != null) cue.atProgress * dur.toDouble() else cue.atSeconds
+                    val startFrame = (timeSec * SAMPLE_RATE).toInt()
+                    if (startFrame in 0 until totalFrames && SfxCatalog.isImpactSfx(cue.sfx)) {
+                        val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
                         val duckLen = (0.75 * SAMPLE_RATE).toInt()
                         for (k in 0 until duckLen) {
                             val idxF = startFrame + k
@@ -209,33 +247,42 @@ object ProceduralAudioEngine {
                             impactMask[idxF] = max(impactMask[idxF], env.coerceIn(0f, 1f) * gain.coerceAtMost(1f))
                         }
                     }
-                    val customOrAsset = loadExternalSfx(context, cue.sfx, wavCache)
-                    if (customOrAsset != null) {
-                        mixWavSample(sfxDry, revSend, totalFrames, startFrame, customOrAsset, gain, cue.pitch, pan, 0.14f)
-                    } else {
-                        val cueRng = FastRng(seed * 131 + idx * 977 + cue.sfx.hashCode())
-                        renderAcousticSfx(sfxDry, revSend, totalFrames, startFrame, cue.sfx, gain, cue.pitch, pan, cueRng)
-                    }
+                }
+            }
+            var duckEnv = 0f
+            for (i in 0 until totalFrames) {
+                val base = i * CHANNELS
+                val voTrig = if (voiceoverMix != null) {
+                    (abs(voiceoverMix[base]) + abs(voiceoverMix[base + 1])) * 0.5f * voiceoverGain
+                } else 0f
+                val impTrig = impactMask[i] * 0.35f
+                val trig = max(voTrig, impTrig)
+                if (voiceoverMix != null || impTrig > 0.001f || duckEnv > 0.001f) {
+                    val coeff = if (trig > duckEnv) 0.008f else 0.00022f
+                    duckEnv += coeff * (trig - duckEnv)
+                    val duckMult = 1f - (duckEnv * 4.2f).coerceIn(0f, 0.74f)
+                    ambDry[base] *= duckMult
+                    ambDry[base + 1] *= duckMult
                 }
             }
         }
 
-        // Combine Ambience with Dual-Trigger Smart Auto-Ducking (Voiceover + Cinema Impact)
-        var duckEnv = 0f
-        for (i in 0 until totalFrames) {
-            val base = i * CHANNELS
-            val voTrig = if (voiceoverMix != null && autoDucking) {
-                (abs(voiceoverMix[base]) + abs(voiceoverMix[base + 1])) * 0.5f * voiceoverGain
-            } else 0f
-            val impTrig = if (autoDucking) impactMask[i] * 0.35f else 0f
-            val trig = max(voTrig, impTrig)
-            val duckMult = if (autoDucking && (voiceoverMix != null || impTrig > 0.001f || duckEnv > 0.001f)) {
-                val coeff = if (trig > duckEnv) 0.008f else 0.00022f
-                duckEnv += coeff * (trig - duckEnv)
-                1f - (duckEnv * 4.2f).coerceIn(0f, 0.74f)
-            } else 1f
-            ambDry[base] = ambDry[base] * duckMult + sfxDry[base]
-            ambDry[base + 1] = ambDry[base + 1] * duckMult + sfxDry[base + 1]
+        if (sfxMasterGain > 0.005f) {
+            config.cues.forEachIndexed { idx, cue ->
+                val timeSec = if (cue.atProgress != null) cue.atProgress * dur.toDouble() else cue.atSeconds
+                val startFrame = (timeSec * SAMPLE_RATE).toInt()
+                if (startFrame in 0 until totalFrames) {
+                    val pan = ((idx % 3) - 1) * 0.12f
+                    val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
+                    val customOrAsset = loadExternalSfx(context, cue.sfx, wavCache)
+                    if (customOrAsset != null) {
+                        mixWavSample(ambDry, revSend, totalFrames, startFrame, customOrAsset, gain, cue.pitch, pan, 0.14f)
+                    } else {
+                        val cueRng = FastRng(seed * 131 + idx * 977 + cue.sfx.hashCode())
+                        renderAcousticSfx(ambDry, revSend, totalFrames, startFrame, cue.sfx, gain, cue.pitch, pan, cueRng)
+                    }
+                }
+            }
         }
 
         val pcm = masterToPcm16(ambDry, revSend, voiceoverMix, totalFrames, voiceoverGain, true)
@@ -244,7 +291,7 @@ object ProceduralAudioEngine {
 
     /** Generates a lightweight visual waveform energy profile (0f..1f) for the Render Timeline UI. */
     fun computeTimelineWaveform(durationSeconds: Int, config: StudioAudioConfig, bars: Int = 56): List<Float> {
-        val dur = durationSeconds.coerceIn(1, 60).toDouble()
+        val dur = durationSeconds.coerceIn(1, 180).toDouble()
         val hasBed = config.ambience != "none" && config.ambienceVolume > 0.01f
         val out = FloatArray(bars)
         for (i in 0 until bars) {

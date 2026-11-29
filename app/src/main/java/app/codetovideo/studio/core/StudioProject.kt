@@ -4,8 +4,21 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
 
+val COLOR_GRADE_PRESETS = listOf(
+    "none",
+    "cinema_teal_orange",
+    "kodak_2383",
+    "fuji_warm_film",
+    "pixar_vibrant",
+    "kinfolk_editorial",
+    "apple_clean",
+    "moonlight_blue",
+    "botanical_rich",
+    "noir_gold"
+)
+
 data class RenderSettings(
-    val longEdge: Int = 1080,
+    val longEdge: Int = 1080, // v3.0 Standard Short-Edge Tier: 480p, 720p, 1080p, 1440p, 2160p
     val aspect: String = "9:16",
     val fps: Int = 30,
     val durationSeconds: Int = 5,
@@ -18,27 +31,63 @@ data class RenderSettings(
     val voiceoverVolume: Float = 1.0f,
     val autoDucking: Boolean = true,
     val motionBlurSamples: Int = 1, // 1 = Off, 2 = 2x, 4 = 4x
-    val showSafeZone: Boolean = false
+    val showSafeZone: Boolean = false,
+    val colorGradePreset: String = "none"
 ) {
+    /**
+     * v3.0 True Standard Video Resolution Tiers (Short-Edge Standard):
+     * - 480p SD   -> 9:16 = 480x854   | 16:9 = 854x480   | 1:1 = 480x480   | 4:5 = 480x600
+     * - 720p HD   -> 9:16 = 720x1280  | 16:9 = 1280x720  | 1:1 = 720x720   | 4:5 = 720x900
+     * - 1080p FHD -> 9:16 = 1080x1920 | 16:9 = 1920x1080 | 1:1 = 1080x1080 | 4:5 = 1080x1350
+     * - 1440p 2K  -> 9:16 = 1440x2560 | 16:9 = 2560x1440 | 1:1 = 1440x1440 | 4:5 = 1440x1800
+     * - 2160p 4K  -> 9:16 = 2160x3840 | 16:9 = 3840x2160 | 1:1 = 2160x2160 | 4:5 = 2160x2700
+     * All dimensions are strictly even integers for 100% H.264 hardware encoder compatibility.
+     */
     fun dimensions(): Pair<Int, Int> {
-        val long = longEdge.coerceIn(480, 2160)
+        val shortEdge = longEdge.coerceIn(480, 2160)
         fun even(value: Double): Int = (kotlin.math.round(value / 2.0) * 2.0).toInt().coerceAtLeast(2)
+        val s = even(shortEdge.toDouble())
+        val long16x9 = when (s) {
+            480 -> 854
+            720 -> 1280
+            1080 -> 1920
+            1440 -> 2560
+            2160 -> 3840
+            else -> even(s * 16.0 / 9.0)
+        }
+        val long4x5 = when (s) {
+            480 -> 600
+            720 -> 900
+            1080 -> 1350
+            1440 -> 1800
+            2160 -> 2700
+            else -> even(s * 5.0 / 4.0)
+        }
         return when (aspect) {
-            "1:1" -> long to long
-            "16:9" -> long to even(long * 9.0 / 16.0)
-            "4:5" -> even(long * 4.0 / 5.0) to long
-            else -> even(long * 9.0 / 16.0) to long
+            "1:1" -> s to s
+            "16:9" -> long16x9 to s
+            "4:5" -> s to long4x5
+            else -> s to long16x9 // "9:16"
         }
     }
 
-    fun totalFrames(): Int = (durationSeconds.coerceIn(1, 60) * fps.coerceIn(24, 60))
+    fun resolutionTierLabel(): String = when (longEdge) {
+        480 -> "480p SD"
+        720 -> "720p HD"
+        1080 -> "1080p Full HD"
+        1440 -> "1440p 2K"
+        2160 -> "2160p 4K"
+        else -> "${longEdge}p"
+    }
+
+    fun totalFrames(): Int = (durationSeconds.coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS) * fps.coerceIn(24, 60))
 }
 
 data class StudioProject(
     val projectId: String = UUID.randomUUID().toString(),
-    val name: String = "Cinema Engine Pro v2.1",
+    val name: String = "Remotion & 3D Cinema Ultra v3.0",
     val sourceBody: String = DEFAULT_SOURCE,
-    val seed: Int = 26,
+    val seed: Int = 30,
     val propsValues: Map<String, String> = emptyMap(),
     val renderSettings: RenderSettings = RenderSettings(),
     val audioCueOverrides: List<AudioCue>? = null,
@@ -60,8 +109,16 @@ data class StudioProject(
         }
     }
 
+    fun effectiveColorGrade(meta: StudioMetadata?): String {
+        if (renderSettings.colorGradePreset != "none" && renderSettings.colorGradePreset in COLOR_GRADE_PRESETS) {
+            return renderSettings.colorGradePreset
+        }
+        val metaGrade = meta?.colorGrade ?: "none"
+        return if (metaGrade in COLOR_GRADE_PRESETS) metaGrade else "none"
+    }
+
     fun toJson(): JSONObject = JSONObject().apply {
-        put("schemaVersion", 21)
+        put("schemaVersion", 30)
         put("projectId", projectId)
         put("name", name)
         put("sourceBody", sourceBody)
@@ -82,6 +139,7 @@ data class StudioProject(
             put("autoDucking", renderSettings.autoDucking)
             put("motionBlurSamples", renderSettings.motionBlurSamples)
             put("showSafeZone", renderSettings.showSafeZone)
+            put("colorGradePreset", renderSettings.colorGradePreset)
         })
         if (audioCueOverrides != null) {
             put("audioCueOverrides", JSONArray().apply {
@@ -102,6 +160,8 @@ data class StudioProject(
     }
 
     companion object {
+        val COLOR_GRADE_PRESETS = app.codetovideo.studio.core.COLOR_GRADE_PRESETS
+
         fun fromJson(json: JSONObject): StudioProject {
             val settings = json.optJSONObject("renderSettings") ?: JSONObject()
             val props = mutableMapOf<String, String>()
@@ -128,17 +188,18 @@ data class StudioProject(
             }
             val subCfg = StudioSubtitleConfig.fromJson(json.optJSONObject("subtitleConfig"))
             val mb = settings.optInt("motionBlurSamples", 1).let { if (it in setOf(1, 2, 4)) it else 1 }
+            val grade = settings.optString("colorGradePreset", "none").let { if (it in COLOR_GRADE_PRESETS) it else "none" }
             return StudioProject(
                 projectId = json.optString("projectId").ifBlank { UUID.randomUUID().toString() },
                 name = json.optString("name", "Imported Motion").take(80),
                 sourceBody = json.optString("sourceBody", DEFAULT_SOURCE).take(ProjectMetadataParser.MAX_SOURCE_CHARS),
-                seed = json.optInt("seed", 26),
+                seed = json.optInt("seed", 30),
                 propsValues = props,
                 renderSettings = RenderSettings(
                     longEdge = settings.optInt("longEdge", 1080).coerceIn(480, 2160),
                     aspect = settings.optString("aspect", "9:16").let { if (it in setOf("1:1", "16:9", "9:16", "4:5")) it else "9:16" },
                     fps = settings.optInt("fps", 30).let { if (it in setOf(24, 30, 60)) it else 30 },
-                    durationSeconds = settings.optInt("durationSeconds", 5).coerceIn(1, 60),
+                    durationSeconds = settings.optInt("durationSeconds", 5).coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS),
                     quality = settings.optString("quality", "high").let { if (it in setOf("low", "medium", "high", "ultra")) it else "high" },
                     includeAudio = settings.optBoolean("includeAudio", true),
                     sfxVolume = settings.optDouble("sfxVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
@@ -148,7 +209,8 @@ data class StudioProject(
                     voiceoverVolume = settings.optDouble("voiceoverVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
                     autoDucking = settings.optBoolean("autoDucking", true),
                     motionBlurSamples = mb,
-                    showSafeZone = settings.optBoolean("showSafeZone", false)
+                    showSafeZone = settings.optBoolean("showSafeZone", false),
+                    colorGradePreset = grade
                 ),
                 audioCueOverrides = cueOverrides,
                 subtitleConfig = subCfg,
@@ -161,103 +223,106 @@ data class StudioProject(
 
 const val DEFAULT_SOURCE = """/*<studio-meta>
 {
-  "schemaVersion": 21,
-  "title": "Cinema Engine Pro v2.1",
-  "defaultDurationSeconds": 6,
-  "seed": 26,
+  "schemaVersion": 30,
+  "title": "Remotion & 3D Cinema Ultra v3.0",
+  "defaultDurationSeconds": 8,
+  "seed": 30,
+  "colorGrade": "apple_clean",
+  "scenes": [
+    {"id": "s1", "label": "Scene 1: 3D PBR Reveal", "start": 0.0, "end": 4.2},
+    {"id": "s2", "label": "Scene 2: Remotion Kinetic", "start": 4.2, "end": 8.0}
+  ],
   "props": [
-    {"key":"eyebrow","label":"Tag Atas","type":"text","default":"CINEMA ENGINE PRO V2.1"},
-    {"key":"title","label":"Judul Utama","type":"text","default":"Liquid Glass"},
-    {"key":"highlight","label":"Kata Aksen","type":"text","default":"Refraction."},
-    {"key":"accent","label":"Warna Aksen","type":"color","default":"#7AC8FF"}
+    {"key":"eyebrow","label":"Tag Atas","type":"text","default":"REMOTION · STUDIO3D V3.0"},
+    {"key":"title","label":"Judul Utama","type":"text","default":"Cinema Ultra"},
+    {"key":"highlight","label":"Kata Aksen","type":"text","default":"PBR & OKLab."},
+    {"key":"accent","label":"Warna Aksen","type":"color","default":"#7AC8FF"},
+    {"key":"glowBoost","label":"Intensitas Cahaya","type":"range","default":1.15,"min":0.4,"max":2.0,"step":0.05},
+    {"key":"showGlassCard","label":"Tampilkan Kartu Kaca","type":"boolean","default":true}
   ],
   "audio": {
     "ambience": "ios_glass_chimes",
     "ambienceVolume": 0.16,
     "cues": [
       {"p": 0.02, "sfx": "silk_swoosh", "gain": 0.56, "pitch": 1.0},
-      {"p": 0.16, "sfx": "glass_clink", "gain": 0.52, "pitch": 1.04},
-      {"p": 0.36, "sfx": "crystal_tap", "gain": 0.54, "pitch": 1.0},
-      {"p": 0.58, "sfx": "cinema_boom", "gain": 0.62, "pitch": 1.0},
-      {"p": 0.82, "sfx": "sparkle_chime", "gain": 0.56, "pitch": 1.0}
+      {"p": 0.18, "sfx": "glass_clink", "gain": 0.52, "pitch": 1.04},
+      {"p": 0.48, "sfx": "cinema_boom", "gain": 0.64, "pitch": 1.0},
+      {"p": 0.78, "sfx": "sparkle_chime", "gain": 0.58, "pitch": 1.0}
     ]
   }
 }
 </studio-meta>*/
 
 const accent = String(P.accent || "#7AC8FF");
+const boost = Number(P.glowBoost || 1.15);
 const pad = Math.min(W, H) * 0.068;
 const innerW = W - pad * 2;
-const cState = fx.cameraRig(p, [
-  { p: 0.0, x: 0, y: -18 * S, zoom: 1.08, rot: -0.006 },
-  { p: 0.5, x: 0, y: 0, zoom: 1.0, rot: 0.0 },
-  { p: 1.0, x: 8 * S, y: 12 * S, zoom: 1.03, rot: 0.005 }
-], 3.5 * S);
 
-ui.drawMeshBg(ctx, W, H, "#070B12", [
-  { x: 0.82, y: 0.16, r: 0.78, col: accent, a: 0.34 },
-  { x: 0.18, y: 0.82, r: 0.76, col: "#A78BFA", a: 0.26 },
-  { x: 0.50, y: 0.48, r: 0.62, col: "#34D399", a: 0.14 }
-], t);
+const sc = studio3D.createScene({
+  fov: 40,
+  lightingPreset: "apple_keynote",
+  exposure: 1.12 * boost,
+  shadows: true
+});
+sc.addTerrain({ size: 28, material: "marble", color: "#141C2B", grid: true, gridColor: "#25354D", gridCenter: accent });
+sc.addRoundedBox([0, 1.35, 0], [2.4, 2.4, 2.4], { material: "gold", color: "#F6D365", radius: 0.32, rot: [t * 0.45, t * 0.75, 0] });
+sc.addLathe([[0,0],[0.9,0.1],[0.65,1.2],[1.05,2.2],[0.8,2.6]], { pos: [-2.8, 0, -1.2], material: "clay", color: accent });
+sc.addTubePath([[-3.2, 0.4, 1.8], [-1.0, 2.5, 1.4], [1.4, 0.8, 1.9], [3.2, 2.1, 0.8]], { radius: 0.14, material: "chrome", color: "#E2E8F0", progress: rm.spring({ frame, fps, config: rm.SPRINGS.smooth }) });
+sc.addVolumetricBeam({ pos: [0, 7.5, -2], target: [0, 0, 0], color: accent, radiusTop: 0.8, radiusBottom: 4.8, height: 8.5, opacity: 0.18 * boost });
+sc.addParticleField3D({ count: 48, type: "dust", color: "#CFE8FF", spread: 12 });
+sc.cam3D.orbit(p, [0, 1.3, 0], [11.5, 9.2], [4.2, 3.2], -0.45, 0.65, { shake: 0.06 });
+sc.renderTo(ctx);
 
+// Remotion kinetic typography & OKLab perceptual color interpolation
+const dynamicCol = rm.interpolateColors(p, [0, 0.5, 1], [accent, "#F6D365", "#A78BFA"]);
+const pillIn = rm.spring({ frame, fps, config: rm.SPRINGS.snappy });
 ctx.save();
-cam.apply(ctx, cState, 0.35);
-ui.drawGrid(ctx, W, H, 120 * S, "rgba(255,255,255,0.036)");
-fx.particles.bokeh(ctx, 18, accent, 0.20);
+ctx.globalAlpha = ui.clamp(pillIn, 0, 1);
+ctx.translate(0, (1 - pillIn) * 18 * S);
+ui.drawPill(ctx, pad, H * 0.11, String(P.eyebrow || "REMOTION · STUDIO3D V3.0"), "rgba(255,255,255,0.14)", "#F5F7FA", Math.max(12, Math.round(20 * S)));
 ctx.restore();
 
-ctx.save();
-cam.apply(ctx, cState, 1.0);
-
-const pillP = fx.stagger(frame, 0, 4);
-ctx.save();
-ctx.globalAlpha = ui.clamp(pillP, 0, 1);
-ctx.translate(0, (1 - pillP) * 18 * S);
-ui.drawPill(ctx, pad, H * 0.13, String(P.eyebrow || "CINEMA ENGINE PRO V2.1"), "rgba(255,255,255,0.12)", "#F5F7FA", Math.max(12, Math.round(20 * S)));
-ctx.restore();
-
-// Kinetic Typography using Bundled Offline Fonts (Plus Jakarta Sans + Playfair Display Italic)
-const fSize = Math.round(86 * S);
-ctx.save();
-ctx.textAlign = "left";
-ctx.textBaseline = "top";
-const titleIn = ease.apple(ui.seg(p, 0.04, 0.30));
-ctx.globalAlpha = titleIn;
-ctx.font = "800 " + fSize + "px 'Plus Jakarta Sans', sans-serif";
-ctx.fillStyle = "#FFFFFF";
-ctx.fillText(String(P.title || "Liquid Glass"), pad, H * 0.20 + (1 - titleIn) * 24 * S, innerW);
-
-const hiIn = ease.apple(ui.seg(p, 0.12, 0.42));
-ctx.globalAlpha = hiIn;
-ctx.font = "italic 700 " + Math.round(fSize * 1.06) + "px 'Playfair Display', serif";
-ctx.fillStyle = accent;
-ctx.fillText(String(P.highlight || "Refraction."), pad, H * 0.20 + fSize * 1.12 + (1 - hiIn) * 26 * S, innerW);
-ctx.restore();
-
-// Real WebGL2 Optical Liquid Glass Refraction Lens gliding across the scene!
-const lensX = pad + innerW * (0.5 + Math.sin(p * Math.PI * 2 - 0.8) * 0.22);
-const lensY = H * 0.56 + Math.cos(p * Math.PI * 2) * 32 * S;
-fx.glass.refract(ctx, lensX - innerW * 0.46, lensY - 130 * S, innerW * 0.92, 260 * S, 42 * S, {
-  ior: 1.48,
-  chroma: 0.014,
-  blur: 1.2,
-  rimGlow: 0.85,
-  tint: "rgba(220,238,255,0.12)",
-  sweep: (p * 1.4) % 1
+rm.drawKineticText(ctx, String(P.title || "Cinema Ultra"), pad, H * 0.17, innerW, {
+  size: 86 * S,
+  mode: "word_stagger",
+  frame,
+  fps,
+  color: "#FFFFFF",
+  font: "'Plus Jakarta Sans', sans-serif"
+});
+rm.drawKineticText(ctx, String(P.highlight || "PBR & OKLab."), pad, H * 0.26, innerW, {
+  size: 88 * S,
+  mode: "char_wave",
+  frame,
+  fps,
+  color: dynamicCol,
+  italic: true,
+  font: "'Playfair Display', serif"
 });
 
-ctx.save();
-ctx.textAlign = "center";
-ctx.textBaseline = "middle";
-ctx.fillStyle = "#FFFFFF";
-ctx.font = "700 " + Math.round(34 * S) + "px 'Plus Jakarta Sans', sans-serif";
-ctx.fillText("WebGL2 Optical Engine · 100% Offline", lensX, lensY - 22 * S, innerW * 0.82);
-ctx.fillStyle = "rgba(224,238,255,0.82)";
-ctx.font = "500 " + Math.round(22 * S) + "px 'JetBrains Mono', monospace";
-ctx.fillText("THREE.JS · GLSL · RIG2D · 108 SFX", lensX, lensY + 34 * S, innerW * 0.82);
-ctx.restore();
+if (P.showGlassCard !== false) {
+  const lensX = pad + innerW * (0.5 + rm.noise2D("cardX", t * 0.35, 0) * 0.08);
+  const lensY = H * 0.72 + rm.noise2D("cardY", 0, t * 0.35) * 18 * S;
+  fx.glass.refract(ctx, lensX - innerW * 0.46, lensY - 110 * S, innerW * 0.92, 220 * S, 38 * S, {
+    ior: 1.48,
+    chroma: 0.014,
+    blur: 1.1,
+    rimGlow: 0.88,
+    tint: "rgba(220,238,255,0.12)",
+    sweep: (p * 1.4) % 1
+  });
+  ctx.save();
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "700 " + Math.round(32 * S) + "px 'Plus Jakarta Sans', sans-serif";
+  ctx.fillText("True 1080×1920 · 180s Render · PBR 3D", lensX, lensY - 20 * S, innerW * 0.84);
+  ctx.fillStyle = "rgba(224,238,255,0.84)";
+  ctx.font = "500 " + Math.round(21 * S) + "px 'JetBrains Mono', monospace";
+  ctx.fillText("RM.SPRING · STUDIO3D.MAT · FX.GRADE", lensX, lensY + 30 * S, innerW * 0.84);
+  ctx.restore();
+}
 
-ctx.restore();
-fx.shader.postFx(ctx, { bloom: 0.22, vignette: 0.30, grain: 0.025, ripple: 0 });
-ui.drawProgressBar(ctx, pad, H - pad - 8 * S, innerW, 8 * S, p, "#FFFFFF", "rgba(255,255,255,0.14)");
+fx.grade(ctx, "apple_clean", { halation: 0.18, grain: 0.02, vignette: 0.24 });
+ui.drawProgressBar(ctx, pad, H - pad - 8 * S, innerW, 8 * S, p, dynamicCol, "rgba(255,255,255,0.14)");
 """

@@ -783,7 +783,7 @@ function compileUserBody(sourceBody) {
   const fn = new Function(
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "ui", "fx", "d3", "g3d",
-    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum",
+    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "rm", "Easing",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -830,6 +830,8 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const fx = Object.freeze(Object.assign({}, baseFx, {
     glass: optical.glass,
     shader: optical.shader,
+    grade: optical.grade,
+    gradePresets: optical.presets,
     swarm: swarmApi,
     captions(c, cues, tSec, opts) { return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts); }
   }));
@@ -839,6 +841,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const rig2D = makeRig2DApi(W, H, S, t, clampedFrame, fps, ui);
   const world2D = makeWorld2DApi(W, H, S, t, rand);
   const assets = makeAssetsApi(S, ui);
+  const rm = makeRemotionApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui);
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -848,9 +851,15 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     return seededRandom(message.seed | 0, detIdx);
   };
   try {
-    body(targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand, spring, interpolate, bezier, cam, ui, fx, d3, g3d, studio3D, rig2D, world2D, assets, lerpNum, clampNum);
+    body(targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand, spring, interpolate, bezier, cam, ui, fx, d3, g3d, studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing);
   } finally {
     Math.random = origMathRandom;
+  }
+
+  // Apply project-level Cinema Color Grading if set in UI/metadata and not already applied in script
+  const gradePreset = message.colorGradePreset ? String(message.colorGradePreset).trim().toLowerCase() : "none";
+  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied()) {
+    optical.grade(targetCtx, gradePreset);
   }
 
   // Automatic UI Subtitle Overlay if enabled in project settings
@@ -868,14 +877,19 @@ function validateMessage(message) {
   const W = message.W | 0, H = message.H | 0;
   const frame = message.frame | 0, fps = message.fps | 0;
   const D = Number(message.D), totalFrames = message.totalFrames | 0;
-  if (W < 2 || H < 2 || W > 3840 || H > 3840 || W * H * 4 > 35_000_000) throw new Error("Output dimensions exceed the runtime safety limit.");
-  if (![24, 30, 60].includes(fps) || totalFrames < 1 || totalFrames > 3600 || frame < 0 || frame >= totalFrames) throw new Error("Invalid frame settings.");
-  if (typeof message.sourceBody !== "string" || message.sourceBody.length > 262144) throw new Error("Source body must be 256 KiB or smaller.");
+  if (W < 2 || H < 2 || W > 3840 || H > 3840 || W * H * 4 > 40_000_000) throw new Error("Output dimensions exceed the runtime safety limit.");
+  if (![24, 30, 60].includes(fps) || totalFrames < 1 || totalFrames > 10800 || frame < 0 || frame >= totalFrames) throw new Error("Invalid frame settings (max 180s / 10800 frames).");
+  if (typeof message.sourceBody !== "string" || message.sourceBody.length > 524288) throw new Error("Source body must be 512 KiB or smaller.");
   return { W, H, frame, fps, D, totalFrames };
 }
 
 function scriptUses3d(sourceBody) {
-  return typeof sourceBody === "string" && (sourceBody.indexOf("g3d.") !== -1 || sourceBody.indexOf("studio3D.") !== -1 || sourceBody.indexOf("fx.glass.") !== -1);
+  return typeof sourceBody === "string" && (
+    sourceBody.indexOf("g3d.") !== -1 ||
+    sourceBody.indexOf("studio3D.") !== -1 ||
+    sourceBody.indexOf("fx.glass.") !== -1 ||
+    sourceBody.indexOf("fx.grade") !== -1
+  );
 }
 
 const StudioEngine = {

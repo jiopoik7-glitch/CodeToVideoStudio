@@ -15,6 +15,13 @@ data class StudioProp(
     val step: Float = 0.1f
 )
 
+data class StudioSceneMarker(
+    val id: String,
+    val label: String,
+    val startSeconds: Double,
+    val endSeconds: Double
+)
+
 data class AudioCue(
     val atSeconds: Double = 0.0,
     val atProgress: Double? = null,
@@ -95,7 +102,9 @@ data class StudioMetadata(
     val seed: Int,
     val props: List<StudioProp>,
     val audio: StudioAudioConfig = StudioAudioConfig(),
-    val subtitles: StudioSubtitleConfig = StudioSubtitleConfig()
+    val subtitles: StudioSubtitleConfig = StudioSubtitleConfig(),
+    val scenes: List<StudioSceneMarker> = emptyList(),
+    val colorGrade: String = "none"
 )
 
 object SrtSubtitleParser {
@@ -164,45 +173,294 @@ object SrtSubtitleParser {
 object ProjectMetadataParser {
     private const val OPEN = "/*<studio-meta>"
     private const val CLOSE = "</studio-meta>*/"
-    const val MAX_SOURCE_CHARS = 262_144
+    const val MAX_SOURCE_CHARS = 524_288 // 512 KiB for 3-minute multi-scene scripts
+    const val MAX_DURATION_SECONDS = 180
 
-    fun parse(source: String): StudioMetadata {
-        require(source.length <= MAX_SOURCE_CHARS) { "Source code melebihi batas 256 KiB." }
+    private val META_BLOCK_REGEX = Regex(
+        """/\*\s*<studio-meta>\s*(?:\*/)?\s*([\s\S]*?)\s*(?:/\*)?\s*</studio-meta>\s*\*/""",
+        RegexOption.IGNORE_CASE
+    )
+    private val HEX_COLOR_REGEX = Regex("""^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$""")
+    private val CODE_PROP_FALLBACK_REGEX = Regex(
+        """\bP\.([A-Za-z][A-Za-z0-9_]{0,31})(?:\s*(?:\|\||\?\?)\s*("([^"]*)"|'([^']*)'|(true|false)|(-?\d+(?:\.\d+)?)))?"""
+    )
+    private val SERIES_SCENE_REGEX = Regex(
+        """\{\s*(?:name|title|label|id)\s*:\s*["']([^"']+)["'][^}]*?\bdurationInFrames\s*:\s*(\d+(?:\.\d+)?)\s*(?:\*\s*fps)?|\bdurationInSeconds\s*:\s*(\d+(?:\.\d+)?)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private fun extractMetaBlockJsonText(source: String): Pair<IntRange, String>? {
+        val m = META_BLOCK_REGEX.find(source)
+        if (m != null) {
+            var inner = m.groupValues[1].trim()
+            // Strip leading/trailing comment wrappers if someone wrote /*<studio-meta>*/ /* { ... } */ /*</studio-meta>*/
+            if (inner.startsWith("/*") && inner.endsWith("*/")) {
+                inner = inner.removePrefix("/*").removeSuffix("*/").trim()
+            }
+            val firstBrace = inner.indexOf('{')
+            val lastBrace = inner.lastIndexOf('}')
+            if (firstBrace >= 0 && lastBrace > firstBrace) {
+                return m.range to inner.substring(firstBrace, lastBrace + 1)
+            }
+        }
         val start = source.indexOf(OPEN)
         val end = source.indexOf(CLOSE)
-        if (start < 0 || end <= start) return StudioMetadata("Untitled Motion", 5, 17, emptyList())
-        val jsonText = source.substring(start + OPEN.length, end).trim()
-        val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 1)
-        require(version in 1..21) { "Schema metadata tidak didukung (versi $version)." }
+        if (start >= 0 && end > start) {
+            var raw = source.substring(start + OPEN.length, end).trim()
+            if (raw.startsWith("*/")) raw = raw.removePrefix("*/").trim()
+            if (raw.endsWith("/*")) raw = raw.removeSuffix("/*").trim()
+            val firstBrace = raw.indexOf('{')
+            val lastBrace = raw.lastIndexOf('}')
+            val jsonPart = if (firstBrace >= 0 && lastBrace > firstBrace) raw.substring(firstBrace, lastBrace + 1) else raw
+            return (start until (end + CLOSE.length)) to jsonPart
+        }
+        return null
+    }
 
-        val propsArray = json.optJSONArray("props")
-        require(propsArray == null || propsArray.length() <= 48) { "Maksimal 48 Props." }
+    private fun humanizeKey(key: String): String {
+        return key
+            .replace(Regex("([a-z])([A-Z])"), "$1 $2")
+            .replace('_', ' ')
+            .trim()
+            .replaceFirstChar { if (it.isLowerCase()) it.titlecase() else it.toString() }
+            .take(60)
+    }
+
+    private fun inferPropFromValue(key: String, label: String, rawVal: Any?, minOpt: Double?, maxOpt: Double?, stepOpt: Double?, explicitType: String?): StudioProp {
+        val strVal = rawVal?.toString()?.trim() ?: ""
+        val typeNorm = explicitType?.trim()?.lowercase() ?: ""
+        val type = when {
+            typeNorm in setOf("color", "hex", "colour") -> PropType.COLOR
+            typeNorm in setOf("boolean", "bool", "switch", "toggle") -> PropType.BOOLEAN
+            typeNorm in setOf("range", "number", "float", "int", "slider", "num") -> PropType.RANGE
+            typeNorm in setOf("text", "string", "str") -> {
+                if (HEX_COLOR_REGEX.matches(strVal)) PropType.COLOR else PropType.TEXT
+            }
+            rawVal is Boolean || strVal.equals("true", true) || strVal.equals("false", true) -> PropType.BOOLEAN
+            HEX_COLOR_REGEX.matches(strVal) -> PropType.COLOR
+            rawVal is Number || strVal.toFloatOrNull() != null -> PropType.RANGE
+            else -> PropType.TEXT
+        }
+
+        return when (type) {
+            PropType.RANGE -> {
+                val initial = strVal.toFloatOrNull() ?: (minOpt?.toFloat() ?: 0f)
+                val autoMin = when {
+                    minOpt != null && minOpt.isFinite() -> minOpt.toFloat()
+                    initial < 0f -> initial * 2f
+                    initial <= 1f -> 0f
+                    else -> 0f
+                }
+                val autoMax = when {
+                    maxOpt != null && maxOpt.isFinite() -> maxOpt.toFloat()
+                    initial <= 0f -> 1f
+                    initial <= 1f -> 1f
+                    initial <= 10f -> 10f
+                    else -> initial * 2.5f
+                }
+                val safeMin = minOf(autoMin, autoMax, initial)
+                val safeMax = maxOf(autoMax, safeMin + 0.01f, initial)
+                val span = (safeMax - safeMin).coerceAtLeast(0.01f)
+                val safeStep = (stepOpt?.toFloat() ?: (span / 100f)).coerceAtLeast(0.001f)
+                val clampedInitial = initial.coerceIn(safeMin, safeMax)
+                val defaultFormatted = if (strVal.toFloatOrNull() != null) strVal else clampedInitial.toString()
+                StudioProp(key, label.ifBlank { humanizeKey(key) }.take(60), PropType.RANGE, defaultFormatted, safeMin, safeMax, safeStep)
+            }
+            PropType.BOOLEAN -> {
+                val b = strVal.equals("true", true) || strVal == "1"
+                StudioProp(key, label.ifBlank { humanizeKey(key) }.take(60), PropType.BOOLEAN, b.toString())
+            }
+            PropType.COLOR -> {
+                val cleanHex = if (HEX_COLOR_REGEX.matches(strVal)) strVal.uppercase() else "#7AC8FF"
+                StudioProp(key, label.ifBlank { humanizeKey(key) }.take(60), PropType.COLOR, cleanHex)
+            }
+            PropType.TEXT -> {
+                StudioProp(key, label.ifBlank { humanizeKey(key) }.take(60), PropType.TEXT, strVal)
+            }
+        }
+    }
+
+    private fun inferPropsFromCodeBody(source: String, existingKeys: MutableSet<String>): List<StudioProp> {
+        val out = mutableListOf<StudioProp>()
+        for (m in CODE_PROP_FALLBACK_REGEX.findAll(source)) {
+            if (existingKeys.size >= 48) break
+            val key = m.groupValues[1]
+            if (!existingKeys.add(key)) continue
+            val strDouble = m.groupValues[3]
+            val strSingle = m.groupValues[4]
+            val boolLit = m.groupValues[5]
+            val numLit = m.groupValues[6]
+            val rawDefault: Any = when {
+                boolLit.isNotEmpty() -> boolLit.equals("true", true)
+                numLit.isNotEmpty() -> numLit.toDoubleOrNull() ?: 1.0
+                strDouble.isNotEmpty() -> strDouble
+                strSingle.isNotEmpty() -> strSingle
+                key.contains("color", true) || key.contains("accent", true) || key.contains("tint", true) || key.contains("bg", true) -> "#7AC8FF"
+                else -> humanizeKey(key)
+            }
+            out += inferPropFromValue(key, humanizeKey(key), rawDefault, null, null, null, null)
+        }
+        return out
+    }
+
+    private fun parseScenes(json: JSONObject, source: String, durationSeconds: Int): List<StudioSceneMarker> {
+        val dur = durationSeconds.coerceIn(1, MAX_DURATION_SECONDS).toDouble()
+        val out = mutableListOf<StudioSceneMarker>()
+        val scenesArr = json.optJSONArray("scenes")
+        if (scenesArr != null && scenesArr.length() > 0) {
+            var cursorSec = 0.0
+            for (i in 0 until minOf(scenesArr.length(), 36)) {
+                val item = scenesArr.optJSONObject(i) ?: continue
+                val label = item.optString("label")
+                    .ifBlank { item.optString("title") }
+                    .ifBlank { item.optString("name") }
+                    .ifBlank { "Scene ${i + 1}" }
+                    .take(48)
+                val startSec = when {
+                    item.has("start") -> item.optDouble("start", cursorSec)
+                    item.has("from") -> item.optDouble("from", cursorSec)
+                    item.has("startProgress") -> item.optDouble("startProgress", 0.0) * dur
+                    item.has("p") -> item.optDouble("p", 0.0) * dur
+                    else -> cursorSec
+                }.coerceIn(0.0, dur)
+                val endSec = when {
+                    item.has("end") -> item.optDouble("end", startSec + 5.0)
+                    item.has("to") -> item.optDouble("to", startSec + 5.0)
+                    item.has("duration") -> startSec + item.optDouble("duration", 5.0)
+                    item.has("durationSeconds") -> startSec + item.optDouble("durationSeconds", 5.0)
+                    item.has("endProgress") -> item.optDouble("endProgress", 1.0) * dur
+                    else -> (startSec + (dur / scenesArr.length().coerceAtLeast(1))).coerceAtMost(dur)
+                }.coerceIn(startSec + 0.1, dur)
+                cursorSec = endSec
+                out += StudioSceneMarker(
+                    id = item.optString("id", "scene_${i + 1}"),
+                    label = label,
+                    startSeconds = startSec,
+                    endSeconds = endSec
+                )
+            }
+        }
+        if (out.isNotEmpty()) return out
+
+        // Auto-detect scenes from rm.series / rm.transitionSeries / fx.scene in JS source code
+        val fxSceneRegex = Regex("""fx\.scene\s*\(\s*p\s*,\s*(\d+(?:\.\d+)?)\s*,\s*(\d+(?:\.\d+)?)\s*\)""")
+        val fxMatches = fxSceneRegex.findAll(source).toList()
+        if (fxMatches.size >= 2) {
+            fxMatches.take(24).forEachIndexed { idx, match ->
+                val p0 = match.groupValues[1].toDoubleOrNull()?.coerceIn(0.0, 1.0) ?: 0.0
+                val p1 = match.groupValues[2].toDoubleOrNull()?.coerceIn(p0, 1.0) ?: 1.0
+                out += StudioSceneMarker(
+                    id = "scene_${idx + 1}",
+                    label = "Scene ${idx + 1}",
+                    startSeconds = p0 * dur,
+                    endSeconds = (p1 * dur).coerceAtLeast(p0 * dur + 0.2)
+                )
+            }
+            return out
+        }
+
+        val seriesItemRegex = Regex(
+            """\{\s*(?:label|title|name)\s*:\s*["']([^"']+)["']\s*,\s*(?:durationInSeconds|duration|sec)\s*:\s*(\d+(?:\.\d+)?)""",
+            RegexOption.IGNORE_CASE
+        )
+        val seriesMatches = seriesItemRegex.findAll(source).toList()
+        if (seriesMatches.isNotEmpty()) {
+            var cursor = 0.0
+            seriesMatches.take(24).forEachIndexed { idx, m ->
+                val lbl = m.groupValues[1].take(40)
+                val dSec = m.groupValues[2].toDoubleOrNull()?.coerceAtLeast(0.5) ?: 5.0
+                val st = cursor.coerceAtMost(dur - 0.1)
+                val en = (st + dSec).coerceAtMost(dur)
+                cursor = en
+                out += StudioSceneMarker("scene_${idx + 1}", lbl, st, en)
+            }
+        }
+        return out
+    }
+
+    fun parse(source: String): StudioMetadata {
+        require(source.length <= MAX_SOURCE_CHARS) { "Source code melebihi batas 512 KiB." }
+        val extracted = extractMetaBlockJsonText(source)
+        if (extracted == null) {
+            val inferred = inferPropsFromCodeBody(source, mutableSetOf())
+            return StudioMetadata("Untitled Motion", 5, 17, inferred)
+        }
+        val jsonText = extracted.second
+        return try {
+            parseWithOrgJson(jsonText, source)
+        } catch (e: IllegalArgumentException) {
+            throw e
+        } catch (_: Throwable) {
+            parseFallbackWithoutOrgJson(jsonText, source)
+        }
+    }
+
+    private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
+        val json = JSONObject(jsonText)
+        val version = json.optInt("schemaVersion", 30)
+        require(version in 1..30) { "Schema metadata tidak didukung (versi $version)." }
+
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
-        for (i in 0 until (propsArray?.length() ?: 0)) {
-            val item = propsArray!!.getJSONObject(i)
-            val key = item.getString("key")
-            require(key.matches(Regex("[A-Za-z][A-Za-z0-9_]{0,31}"))) { "Key Prop '$key' tidak valid." }
-            require(keys.add(key)) { "Key Prop '$key' duplikat." }
-            val type = when (item.getString("type")) {
-                "text" -> PropType.TEXT
-                "color" -> PropType.COLOR
-                "range" -> PropType.RANGE
-                "boolean" -> PropType.BOOLEAN
-                else -> throw IllegalArgumentException("Tipe Prop '$key' tidak didukung.")
+
+        val propsNode = json.opt("props")
+        when (propsNode) {
+            is JSONArray -> {
+                require(propsNode.length() <= 48) { "Maksimal 48 Props." }
+                for (i in 0 until propsNode.length()) {
+                    val item = propsNode.optJSONObject(i) ?: continue
+                    val rawKey = item.optString("key", item.optString("name", "")).trim()
+                    if (rawKey.isEmpty()) continue
+                    val key = rawKey.replace(Regex("[^A-Za-z0-9_]"), "_").let {
+                        if (it.first().isDigit()) "p_$it" else it
+                    }.take(32)
+                    if (!keys.add(key)) continue
+                    val label = item.optString("label", item.optString("title", key)).take(60)
+                    val explicitType = if (item.has("type")) item.optString("type") else null
+                    val rawDefault = when {
+                        item.has("default") -> item.opt("default")
+                        item.has("value") -> item.opt("value")
+                        item.has("defaultValue") -> item.opt("defaultValue")
+                        else -> ""
+                    }
+                    val minOpt = if (item.has("min")) item.optDouble("min") else null
+                    val maxOpt = if (item.has("max")) item.optDouble("max") else null
+                    val stepOpt = if (item.has("step")) item.optDouble("step") else null
+                    props += inferPropFromValue(key, label, rawDefault, minOpt, maxOpt, stepOpt, explicitType)
+                }
             }
-            val min = item.optDouble("min", 0.0).toFloat()
-            val max = item.optDouble("max", 1.0).toFloat()
-            val step = item.optDouble("step", 0.1).toFloat().coerceAtLeast(0.001f)
-            require(min.isFinite() && max.isFinite() && step.isFinite() && max >= min) { "Batas range '$key' tidak valid." }
-            if (type == PropType.RANGE) require(max > min) { "Range '$key' harus memiliki max lebih besar dari min." }
-            val default = item.opt("default")?.toString() ?: ""
-            if (type == PropType.RANGE) {
-                val initial = default.toFloatOrNull() ?: throw IllegalArgumentException("Default range '$key' harus berupa angka.")
-                require(initial.isFinite() && initial in min..max) { "Default range '$key' berada di luar batas." }
+            is JSONObject -> {
+                val iter = propsNode.keys()
+                while (iter.hasNext() && props.size < 48) {
+                    val rawKey = iter.next().trim()
+                    if (rawKey.isEmpty()) continue
+                    val key = rawKey.replace(Regex("[^A-Za-z0-9_]"), "_").let {
+                        if (it.first().isDigit()) "p_$it" else it
+                    }.take(32)
+                    if (!keys.add(key)) continue
+                    val nodeVal = propsNode.opt(rawKey)
+                    if (nodeVal is JSONObject) {
+                        val label = nodeVal.optString("label", humanizeKey(key)).take(60)
+                        val explicitType = if (nodeVal.has("type")) nodeVal.optString("type") else null
+                        val rawDefault = when {
+                            nodeVal.has("default") -> nodeVal.opt("default")
+                            nodeVal.has("value") -> nodeVal.opt("value")
+                            else -> ""
+                        }
+                        val minOpt = if (nodeVal.has("min")) nodeVal.optDouble("min") else null
+                        val maxOpt = if (nodeVal.has("max")) nodeVal.optDouble("max") else null
+                        val stepOpt = if (nodeVal.has("step")) nodeVal.optDouble("step") else null
+                        props += inferPropFromValue(key, label, rawDefault, minOpt, maxOpt, stepOpt, explicitType)
+                    } else {
+                        props += inferPropFromValue(key, humanizeKey(key), nodeVal, null, null, null, null)
+                    }
+                }
             }
-            props += StudioProp(key, item.optString("label", key).take(60), type, default, min, max, step)
+        }
+
+        // Also infer any additional P.<key> references used in the script body
+        if (props.size < 48) {
+            props += inferPropsFromCodeBody(source, keys)
         }
 
         val audioObj = json.optJSONObject("audio")
@@ -210,10 +468,10 @@ object ProjectMetadataParser {
             val ambience = audioObj.optString("ambience", "none").trim().lowercase()
             val ambVol = audioObj.optDouble("ambienceVolume", 0.22).toFloat().coerceIn(0f, 1f)
             val cuesArr = audioObj.optJSONArray("cues")
-            require(cuesArr == null || cuesArr.length() <= 128) { "Maksimal 128 Audio SFX cues." }
+            require(cuesArr == null || cuesArr.length() <= 256) { "Maksimal 256 Audio SFX cues." }
             val cues = mutableListOf<AudioCue>()
             for (i in 0 until (cuesArr?.length() ?: 0)) {
-                val c = cuesArr!!.getJSONObject(i)
+                val c = cuesArr!!.optJSONObject(i) ?: continue
                 val sfx = c.optString("sfx", "pop").trim().lowercase()
                 val atSec = c.optDouble("at", 0.0).coerceAtLeast(0.0)
                 val atProg = if (c.has("p")) c.optDouble("p", 0.0).coerceIn(0.0, 1.0) else null
@@ -227,15 +485,220 @@ object ProjectMetadataParser {
         }
 
         val subtitles = StudioSubtitleConfig.fromJson(json.optJSONObject("subtitles"))
+        val durSec = json.optInt("defaultDurationSeconds", json.optInt("durationSeconds", 5)).coerceIn(1, MAX_DURATION_SECONDS)
+        val scenes = parseScenes(json, source, durSec)
+        val colorGrade = json.optString("colorGrade", json.optString("grade", "none")).trim().lowercase().ifBlank { "none" }
 
         return StudioMetadata(
             title = json.optString("title", "Untitled Motion").take(80),
-            defaultDurationSeconds = json.optInt("defaultDurationSeconds", 5).coerceIn(1, 60),
+            defaultDurationSeconds = durSec,
             seed = json.optInt("seed", 17),
             props = props,
             audio = audioConfig,
-            subtitles = subtitles
+            subtitles = subtitles,
+            scenes = scenes,
+            colorGrade = colorGrade
         )
+    }
+
+    private fun extractBalancedSegment(text: String, openIdx: Int, openChar: Char, closeChar: Char): String? {
+        if (openIdx < 0 || openIdx >= text.length || text[openIdx] != openChar) return null
+        var depth = 0
+        var inQuotes = false
+        var escape = false
+        for (i in openIdx until text.length) {
+            val ch = text[i]
+            if (escape) {
+                escape = false
+                continue
+            }
+            if (ch == '\\' && inQuotes) {
+                escape = true
+                continue
+            }
+            if (ch == '"') {
+                inQuotes = !inQuotes
+                continue
+            }
+            if (!inQuotes) {
+                if (ch == openChar) depth++
+                else if (ch == closeChar) {
+                    depth--
+                    if (depth == 0) return text.substring(openIdx + 1, i)
+                }
+            }
+        }
+        return null
+    }
+
+    private fun parseFallbackWithoutOrgJson(jsonText: String, source: String): StudioMetadata {
+        fun strField(objText: String, name: String, default: String = ""): String {
+            val m = Regex(""""$name"\s*:\s*"([^"]*)"""").find(objText)
+            return m?.groupValues?.get(1) ?: default
+        }
+        fun numField(objText: String, name: String): Double? {
+            val m = Regex(""""$name"\s*:\s*(-?\d+(?:\.\d+)?)""").find(objText)
+            return m?.groupValues?.get(1)?.toDoubleOrNull()
+        }
+        fun rawField(objText: String, name: String): Any? {
+            val mStr = Regex(""""$name"\s*:\s*"([^"]*)"""").find(objText)
+            if (mStr != null) return mStr.groupValues[1]
+            val mBool = Regex(""""$name"\s*:\s*(true|false)""", RegexOption.IGNORE_CASE).find(objText)
+            if (mBool != null) return mBool.groupValues[1].equals("true", true)
+            val mNum = Regex(""""$name"\s*:\s*(-?\d+(?:\.\d+)?)""").find(objText)
+            if (mNum != null) return mNum.groupValues[1].toDoubleOrNull() ?: mNum.groupValues[1]
+            return null
+        }
+
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 30
+        require(version in 1..30) { "Schema metadata tidak didukung (versi $version)." }
+
+        val title = strField(jsonText, "title", "Untitled Motion").take(80)
+        val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
+            .toInt()
+            .coerceIn(1, MAX_DURATION_SECONDS)
+        val seed = (numField(jsonText, "seed") ?: 17.0).toInt()
+        val colorGrade = strField(jsonText, "colorGrade", strField(jsonText, "grade", "none")).trim().lowercase().ifBlank { "none" }
+
+        val props = mutableListOf<StudioProp>()
+        val keys = mutableSetOf<String>()
+
+        val propsTagMatch = Regex(""""props"\s*:\s*([\[\{])""").find(jsonText)
+        if (propsTagMatch != null) {
+            val openChar = propsTagMatch.groupValues[1].first()
+            val closeChar = if (openChar == '[') ']' else '}'
+            val openIdx = propsTagMatch.range.last
+            val propsBody = extractBalancedSegment(jsonText, openIdx, openChar, closeChar) ?: ""
+            if (openChar == '[') {
+                // Array of objects: [{"key": "...", ...}, ...]
+                var idx = 0
+                while (idx < propsBody.length && props.size < 48) {
+                    val braceIdx = propsBody.indexOf('{', idx)
+                    if (braceIdx < 0) break
+                    val itemText = extractBalancedSegment(propsBody, braceIdx, '{', '}') ?: break
+                    idx = braceIdx + itemText.length + 2
+                    val rawKey = strField(itemText, "key", strField(itemText, "name", "")).trim()
+                    if (rawKey.isEmpty()) continue
+                    val key = rawKey.replace(Regex("[^A-Za-z0-9_]"), "_").let {
+                        if (it.first().isDigit()) "p_$it" else it
+                    }.take(32)
+                    if (!keys.add(key)) continue
+                    val label = strField(itemText, "label", strField(itemText, "title", key)).take(60)
+                    val explicitType = strField(itemText, "type", "").ifBlank { null }
+                    val rawDefault = rawField(itemText, "default") ?: rawField(itemText, "value") ?: rawField(itemText, "defaultValue") ?: ""
+                    val minOpt = numField(itemText, "min")
+                    val maxOpt = numField(itemText, "max")
+                    val stepOpt = numField(itemText, "step")
+                    props += inferPropFromValue(key, label, rawDefault, minOpt, maxOpt, stepOpt, explicitType)
+                }
+            } else {
+                // Object map: { "headline": { ... }, "accentColor": "#38BDF8", "enableBloom": true }
+                val entryRegex = Regex(""""([A-Za-z0-9_]+)"\s*:\s*""")
+                var searchFrom = 0
+                while (searchFrom < propsBody.length && props.size < 48) {
+                    val m = entryRegex.find(propsBody, searchFrom) ?: break
+                    val rawKey = m.groupValues[1].trim()
+                    val valStart = m.range.last + 1
+                    var cursor = valStart
+                    while (cursor < propsBody.length && propsBody[cursor].isWhitespace()) cursor++
+                    if (cursor >= propsBody.length) break
+                    val key = rawKey.replace(Regex("[^A-Za-z0-9_]"), "_").let {
+                        if (it.first().isDigit()) "p_$it" else it
+                    }.take(32)
+                    if (propsBody[cursor] == '{') {
+                        val objBody = extractBalancedSegment(propsBody, cursor, '{', '}') ?: break
+                        searchFrom = cursor + objBody.length + 2
+                        if (keys.add(key)) {
+                            val label = strField(objBody, "label", humanizeKey(key)).take(60)
+                            val explicitType = strField(objBody, "type", "").ifBlank { null }
+                            val rawDefault = rawField(objBody, "default") ?: rawField(objBody, "value") ?: ""
+                            val minOpt = numField(objBody, "min")
+                            val maxOpt = numField(objBody, "max")
+                            val stepOpt = numField(objBody, "step")
+                            props += inferPropFromValue(key, label, rawDefault, minOpt, maxOpt, stepOpt, explicitType)
+                        }
+                    } else {
+                        val primMatch = Regex("""^("([^"]*)"|(true|false)|(-?\d+(?:\.\d+)?))""", RegexOption.IGNORE_CASE)
+                            .find(propsBody.substring(cursor))
+                        if (primMatch != null) {
+                            searchFrom = cursor + primMatch.value.length
+                            if (keys.add(key)) {
+                                val rawVal: Any = when {
+                                    primMatch.groupValues[3].isNotEmpty() -> primMatch.groupValues[3].equals("true", true)
+                                    primMatch.groupValues[4].isNotEmpty() -> primMatch.groupValues[4].toDoubleOrNull() ?: 0.0
+                                    else -> primMatch.groupValues[2]
+                                }
+                                props += inferPropFromValue(key, humanizeKey(key), rawVal, null, null, null, null)
+                            }
+                        } else {
+                            searchFrom = cursor + 1
+                        }
+                    }
+                }
+            }
+        }
+
+        if (props.size < 48) {
+            props += inferPropsFromCodeBody(source, keys)
+        }
+
+        val scenes = mutableListOf<StudioSceneMarker>()
+        val scenesTagMatch = Regex(""""scenes"\s*:\s*\[""").find(jsonText)
+        if (scenesTagMatch != null) {
+            val openIdx = scenesTagMatch.range.last
+            val scenesBody = extractBalancedSegment(jsonText, openIdx, '[', ']') ?: ""
+            var idx = 0
+            var cursorSec = 0.0
+            val dur = durSec.toDouble()
+            while (idx < scenesBody.length && scenes.size < 36) {
+                val braceIdx = scenesBody.indexOf('{', idx)
+                if (braceIdx < 0) break
+                val itemText = extractBalancedSegment(scenesBody, braceIdx, '{', '}') ?: break
+                idx = braceIdx + itemText.length + 2
+                val id = strField(itemText, "id", "scene_${scenes.size + 1}")
+                val label = strField(itemText, "label", strField(itemText, "title", strField(itemText, "name", "Scene ${scenes.size + 1}"))).take(48)
+                val startSec = (numField(itemText, "start") ?: numField(itemText, "from") ?: cursorSec).coerceIn(0.0, dur)
+                val endSec = (numField(itemText, "end") ?: numField(itemText, "to") ?: (startSec + 5.0)).coerceIn(startSec + 0.1, dur)
+                cursorSec = endSec
+                scenes += StudioSceneMarker(id, label, startSec, endSec)
+            }
+        }
+
+        return StudioMetadata(
+            title = title,
+            defaultDurationSeconds = durSec,
+            seed = seed,
+            props = props,
+            scenes = scenes,
+            colorGrade = colorGrade
+        )
+    }
+
+    /**
+     * Parses manual duration input supporting seconds ("45", "120", "90s") and mm:ss ("01:45", "2:30", "3:00").
+     * Clamps result into 1..180 seconds. Returns null if input is unparseable.
+     */
+    fun parseFlexibleDurationSeconds(rawInput: String): Int? {
+        val text = rawInput.trim().lowercase().removeSuffix("detik").removeSuffix("sec").removeSuffix("s").trim()
+        if (text.isEmpty()) return null
+        if (":" in text) {
+            val parts = text.split(":")
+            if (parts.size == 2) {
+                val mins = parts[0].trim().toIntOrNull() ?: return null
+                val secs = parts[1].trim().toIntOrNull() ?: return null
+                if (mins < 0 || secs < 0) return null
+                return (mins * 60 + secs).coerceIn(1, MAX_DURATION_SECONDS)
+            }
+            return null
+        }
+        val numeric = text.toDoubleOrNull() ?: return null
+        if (!numeric.isFinite() || numeric <= 0.0) return null
+        return kotlin.math.round(numeric).toInt().coerceIn(1, MAX_DURATION_SECONDS)
+    }
+
+    fun formatDurationMmSs(seconds: Int): String {
+        val s = seconds.coerceIn(1, MAX_DURATION_SECONDS)
+        return "%02d:%02d".format(java.util.Locale.US, s / 60, s % 60)
     }
 
     /**
@@ -247,22 +710,20 @@ object ProjectMetadataParser {
         cues: List<AudioCue>? = null,
         subtitles: StudioSubtitleConfig? = null
     ): String {
-        val start = source.indexOf(OPEN)
-        val end = source.indexOf(CLOSE)
-        val json = if (start >= 0 && end > start) {
-            runCatching { JSONObject(source.substring(start + OPEN.length, end).trim()) }
-                .getOrElse { JSONObject() }
+        val extracted = extractMetaBlockJsonText(source)
+        val json = if (extracted != null) {
+            runCatching { JSONObject(extracted.second) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 21)
-                put("title", "Cinema Engine Pro v2.1")
+                put("schemaVersion", 30)
+                put("title", "Cinema Engine Ultra v3.0")
                 put("defaultDurationSeconds", 8)
-                put("seed", 21)
+                put("seed", 30)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 21)
+            json.put("schemaVersion", 30)
         }
         if (cues != null) {
             val audioObj = json.optJSONObject("audio") ?: JSONObject().apply {
@@ -291,8 +752,9 @@ object ProjectMetadataParser {
             json.put("subtitles", subtitles.toJson())
         }
         val block = "$OPEN\n${json.toString(2)}\n$CLOSE"
-        return if (start >= 0 && end > start) {
-            source.substring(0, start) + block + source.substring(end + CLOSE.length)
+        return if (extracted != null) {
+            val r = extracted.first
+            source.substring(0, r.first) + block + source.substring(r.last + 1)
         } else {
             "$block\n\n$source"
         }

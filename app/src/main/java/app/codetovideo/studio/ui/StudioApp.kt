@@ -51,6 +51,7 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -71,6 +72,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -105,19 +107,23 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.codetovideo.studio.MainActivity
 import app.codetovideo.studio.ai.MasterPromptV21
+import app.codetovideo.studio.ai.MasterPromptV30
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.PropType
 import app.codetovideo.studio.core.StudioMetadata
 import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.core.StudioSubtitleConfig
 import app.codetovideo.studio.core.StudioTemplatesV21
+import app.codetovideo.studio.core.StudioTemplatesV30
 import app.codetovideo.studio.render.AudioAuditionPlayer
+import app.codetovideo.studio.render.ProceduralAudioEngine
 import app.codetovideo.studio.render.RuntimeErrorInfo
 import app.codetovideo.studio.render.WebCanvasRuntime
 import app.codetovideo.studio.storage.GalleryRepository
 import app.codetovideo.studio.storage.GalleryVideo
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -988,15 +994,15 @@ fun StudioApp(activity: MainActivity) {
                                 )
                                 .border(1.dp, pal.iosBlue.copy(alpha = 0.5f), RoundedCornerShape(50))
                                 .clickable {
-                                    clipboard.setText(AnnotatedString(MasterPromptV21.buildCopyablePrompt()))
-                                    Toast.makeText(activity, "Master Prompt v2.1 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
+                                    clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
+                                    Toast.makeText(activity, "Master Prompt v3.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
                                 }
                                 .padding(horizontal = 12.dp, vertical = 7.dp)
                                 .testTag("copy_master_prompt_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                "✨ Salin Master Prompt v2.1 untuk Gemini",
+                                "✨ Salin Master Prompt v3.0 untuk Gemini",
                                 color = pal.textPrimary,
                                 fontSize = 11.sp,
                                 fontWeight = FontWeight.Bold,
@@ -1131,6 +1137,13 @@ fun StudioApp(activity: MainActivity) {
                                     }
                                     activity.startActivity(Intent.createChooser(intent, "Bagikan video"))
                                 },
+                                onRename = { video, newName ->
+                                    runCatching {
+                                        GalleryRepository(activity).rename(video.uri, newName)
+                                        refreshGallery++
+                                        Toast.makeText(activity, "Nama video diubah", Toast.LENGTH_SHORT).show()
+                                    }.onFailure { Toast.makeText(activity, it.message ?: "Gagal mengubah nama", Toast.LENGTH_LONG).show() }
+                                },
                                 onDelete = { video ->
                                     runCatching { GalleryRepository(activity).delete(video.uri); refreshGallery++ }
                                         .onFailure { Toast.makeText(activity, it.message ?: "Hapus gagal", Toast.LENGTH_LONG).show() }
@@ -1142,7 +1155,7 @@ fun StudioApp(activity: MainActivity) {
                                 keyRefresh = refreshProjects,
                                 currentProjectId = project.projectId,
                                 onOpen = { opened -> project = opened; selectedTab = StudioTab.EDITOR },
-                                onNew = { project = repository.save(StudioProject(name = "Cinema Engine v2.1")); selectedTab = StudioTab.EDITOR },
+                                onNew = { project = repository.save(StudioProject(name = "Remotion & 3D Cinema v3.0")); selectedTab = StudioTab.EDITOR },
                                 onDuplicate = { item -> repository.duplicate(item); refreshProjects++ },
                                 onRename = { item, name ->
                                     val updated = repository.save(item.copy(name = name.take(80)))
@@ -1157,7 +1170,7 @@ fun StudioApp(activity: MainActivity) {
                                 onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                 onExportCurrent = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
                             )
-                            StudioTab.DOCS -> DocsScreen(activity = activity, pal = pal, onSave = { saveDocs.launch("render-video-code-skill-v2.1.md") })
+                            StudioTab.DOCS -> DocsScreen(activity = activity, pal = pal, onSave = { saveDocs.launch("render-video-code-skill-v3.0.md") })
                         }
                     }
                 }
@@ -1267,7 +1280,7 @@ private fun TopGlassHeader(
             ) {
                 Box(Modifier.size(6.dp).background(if (webReady) pal.iosGreen else Color(0xFFFFC966), CircleShape))
                 Spacer(Modifier.width(5.dp))
-                Text("v2.1.0", color = pal.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("v3.0.0", color = pal.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
             Text(status, color = pal.textMuted, fontSize = 8.5.sp)
         }
@@ -1324,14 +1337,14 @@ private fun EditorScreen(
     var showAudition by remember { mutableStateOf(false) }
 
     PageColumn {
-        SectionHeader("Editor Pro v2.1", "Cinema Engine Pro · Three.js WebGL2 · Liquid Glass · rig2D · 123 SFX Offline.", pal)
+        SectionHeader("Editor Pro v3.0", "Remotion Core (rm) · Studio3D PBR · Color Grading LUT · Durasi hingga 180s.", pal)
         GlassPanel(pal) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("SOURCE.JS", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
-                    Text("${project.sourceBody.length} / 262.144 karakter", color = pal.textMuted, fontSize = 10.sp)
+                    Text("${project.sourceBody.length} / 524.288 karakter (512 KB)", color = pal.textMuted, fontSize = 10.sp)
                 }
-                GlassMiniPill("Templates v2.1", pal) { showTemplates = true }
+                GlassMiniPill("Templates v3.0", pal) { showTemplates = true }
                 GlassMiniPill("Reset", pal) {
                     onProjectChange(
                         project.copy(
@@ -1348,8 +1361,18 @@ private fun EditorScreen(
                 GlassMiniPill("Tempel", pal) {
                     val clip = clipboard.getText()?.text.orEmpty()
                     if (clip.isNotBlank()) {
-                        onProjectChange(project.copy(sourceBody = clip.take(ProjectMetadataParser.MAX_SOURCE_CHARS), audioCueOverrides = null))
-                        Toast.makeText(activity, "Kode ditempel (${clip.length} karakter)", Toast.LENGTH_SHORT).show()
+                        val trimmed = clip.take(ProjectMetadataParser.MAX_SOURCE_CHARS)
+                        val meta = runCatching { ProjectMetadataParser.parse(trimmed) }.getOrNull()
+                        val nextDur = meta?.defaultDurationSeconds ?: project.renderSettings.durationSeconds
+                        val nextGrade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: project.renderSettings.colorGradePreset
+                        onProjectChange(
+                            project.copy(
+                                sourceBody = trimmed,
+                                audioCueOverrides = null,
+                                renderSettings = project.renderSettings.copy(durationSeconds = nextDur, colorGradePreset = nextGrade)
+                            )
+                        )
+                        Toast.makeText(activity, "Kode ditempel (${trimmed.length} karakter)", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(activity, "Clipboard kosong", Toast.LENGTH_SHORT).show()
                     }
@@ -1416,7 +1439,7 @@ private fun EditorScreen(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).background(pal.iosGreen, CircleShape))
                         Spacer(Modifier.width(8.dp))
-                        Text("STUDIO SOUND ENGINE v2.0 READY", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
+                        Text("STUDIO SOUND ENGINE v3.0 READY", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
                         Spacer(Modifier.weight(1f))
                         GlassMiniPill("▶ 123 SFX", pal) { showAudition = true }
                     }
@@ -1436,14 +1459,82 @@ private fun EditorScreen(
         AlertDialog(
             onDismissRequest = { showTemplates = false },
             containerColor = pal.dialogBg,
-            title = { Text("Template Showcase v2.1 & v1.1", color = pal.textPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Template Showcase v3.0, v2.1 & v1.1", color = pal.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text("SHOWCASE v3.0 — REMOTION & 3D CINEMA ULTRA", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                    GlassSecondaryButton("1. Remotion Kinetic Motion Graphics · rm.spring + OKLab (10s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "Remotion Kinetic Motion Graphics",
+                                sourceBody = StudioTemplatesV30.REMOTION_KINETIC_MGA,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 10, colorGradePreset = "apple_clean")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+                    GlassSecondaryButton("2. 3D Pixar/Diorama PBR + Volumetric Light (12s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "3D Pixar/Diorama PBR",
+                                sourceBody = StudioTemplatesV30.PIXAR_DIORAMA_PBR_3D,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "pixar_vibrant")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+                    GlassSecondaryButton("3. Botanical/Nature 3D Story · Simplex Wind + Moss PBR (12s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "Botanical/Nature 3D Story",
+                                sourceBody = StudioTemplatesV30.BOTANICAL_NATURE_3D,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "botanical_rich")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+                    GlassSecondaryButton("4. Liquid Glass & Color Grading Showcase · IOR + LUT (10s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "Liquid Glass & Color Grading",
+                                sourceBody = StudioTemplatesV30.LIQUID_GLASS_COLOR_GRADE,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 10, colorGradePreset = "cinema_teal_orange")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+                    GlassSecondaryButton("5. Long-Form 90s Multi-Scene Explainer · 6 Adegan + Jump Bar (90s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "Long-Form 90s Multi-Scene Explainer",
+                                sourceBody = StudioTemplatesV30.LONG_FORM_90S_EXPLAINER,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 90, colorGradePreset = "kodak_2383")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+
+                    Spacer(Modifier.height(6.dp))
                     Text("SHOWCASE v2.1 — CINEMA ENGINE PRO", color = pal.iosBlue, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
-                    GlassSecondaryButton("1. 2D Explainer & Produk · rig2D + Magnifier + Karaoke (8s)", pal, onClick = {
+                    GlassSecondaryButton("2D Explainer & Produk · rig2D + Magnifier + Karaoke (8s)", pal, onClick = {
                         onProjectChange(
                             project.copy(
                                 name = "2D Explainer & Produk Pro",
@@ -1456,7 +1547,7 @@ private fun EditorScreen(
                         )
                         showTemplates = false
                     }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("2. 2D Cutaway & Swarm · world2D + Ant Colony (10s)", pal, onClick = {
+                    GlassSecondaryButton("2D Cutaway & Swarm · world2D + Ant Colony (10s)", pal, onClick = {
                         onProjectChange(
                             project.copy(
                                 name = "2D Cutaway & Ant Swarm",
@@ -1469,7 +1560,7 @@ private fun EditorScreen(
                         )
                         showTemplates = false
                     }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3. 3D Diorama Arsitektur · Three.js Villa + Pool (10s)", pal, onClick = {
+                    GlassSecondaryButton("3D Diorama Arsitektur · Three.js Villa + Pool (10s)", pal, onClick = {
                         onProjectChange(
                             project.copy(
                                 name = "3D Diorama Arsitektur",
@@ -1482,7 +1573,7 @@ private fun EditorScreen(
                         )
                         showTemplates = false
                     }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("4. Liquid Glass Refraction · WebGL2 Shader + Editorial (6s)", pal, onClick = {
+                    GlassSecondaryButton("Liquid Glass Refraction · WebGL2 Shader + Editorial (6s)", pal, onClick = {
                         onProjectChange(
                             project.copy(
                                 name = "Liquid Glass Refraction",
@@ -1525,6 +1616,21 @@ private fun EditorScreen(
     }
 }
 
+private fun parseComposeHexColor(hex: String, fallback: Color = Color(0xFF38BDF8)): Color {
+    val clean = hex.trim().removePrefix("#")
+    return runCatching {
+        when (clean.length) {
+            6 -> Color(("FF$clean").toLong(16))
+            8 -> Color(clean.toLong(16))
+            3 -> {
+                val r = clean[0]; val g = clean[1]; val b = clean[2]
+                Color(("FF$r$r$g$g$b$b").toLong(16))
+            }
+            else -> fallback
+        }
+    }.getOrDefault(fallback)
+}
+
 @Composable
 private fun PropsPanel(
     metadata: StudioMetadata,
@@ -1532,19 +1638,24 @@ private fun PropsPanel(
     pal: GlassPalette,
     onChange: (Map<String, String>) -> Unit
 ) {
+    val colorSwatches = remember {
+        listOf("#38BDF8", "#FF3B5C", "#F59E0B", "#38A169", "#818CF8", "#F4845F", "#FFD166", "#22D3EE", "#F8FAFC", "#0F172A")
+    }
     GlassPanel(pal) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("PROPS", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
-            Text("${metadata.props.size} controls", color = pal.textMuted, fontSize = 10.sp)
+            Text("${metadata.props.size} controls", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
         }
-        if (metadata.props.isEmpty()) Text("Tambahkan blok studio-meta di awal source untuk membuat kontrol Props.", color = pal.textSecondary, fontSize = 12.sp)
+        if (metadata.props.isEmpty()) {
+            Text("Tambahkan blok studio-meta atau gunakan variabel P.<nama> di skrip untuk membuat kontrol Props otomatis.", color = pal.textSecondary, fontSize = 12.sp)
+        }
         metadata.props.forEach { prop ->
             val value = values[prop.key] ?: prop.defaultValue
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(prop.label, color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("${prop.label} (P.${prop.key})", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
                 when (prop.type) {
-                    PropType.TEXT, PropType.COLOR -> OutlinedTextField(
+                    PropType.TEXT -> OutlinedTextField(
                         value = value,
                         onValueChange = { next -> onChange(values + (prop.key to next.take(256))) },
                         modifier = Modifier.fillMaxWidth(),
@@ -1559,23 +1670,92 @@ private fun PropsPanel(
                             unfocusedContainerColor = pal.wellBg
                         ),
                         textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                        label = { Text(if (prop.type == PropType.COLOR) "Warna HEX" else "Teks", fontSize = 10.sp, color = pal.textSecondary) }
+                        label = { Text("Teks", fontSize = 10.sp, color = pal.textSecondary) }
                     )
+                    PropType.COLOR -> {
+                        val previewCol = parseComposeHexColor(value)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(previewCol)
+                                    .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                            )
+                            OutlinedTextField(
+                                value = value,
+                                onValueChange = { next -> onChange(values + (prop.key to next.take(32))) },
+                                modifier = Modifier.weight(1f),
+                                singleLine = true,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = OutlinedTextFieldDefaults.colors(
+                                    focusedBorderColor = pal.iosBlue,
+                                    unfocusedBorderColor = pal.borderMid,
+                                    focusedTextColor = pal.textPrimary,
+                                    unfocusedTextColor = pal.textPrimary,
+                                    focusedContainerColor = pal.wellBg,
+                                    unfocusedContainerColor = pal.wellBg
+                                ),
+                                textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                                label = { Text("Warna HEX", fontSize = 10.sp, color = pal.textSecondary) }
+                            )
+                        }
+                        Row(
+                            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)
+                        ) {
+                            colorSwatches.forEach { swHex ->
+                                val swCol = parseComposeHexColor(swHex)
+                                val isSel = value.equals(swHex, ignoreCase = true)
+                                Box(
+                                    modifier = Modifier
+                                        .size(26.dp)
+                                        .clip(CircleShape)
+                                        .background(swCol)
+                                        .border(
+                                            width = if (isSel) 2.5.dp else 1.dp,
+                                            color = if (isSel) pal.iosBlue else Color.White.copy(alpha = 0.45f),
+                                            shape = CircleShape
+                                        )
+                                        .clickable { onChange(values + (prop.key to swHex)) }
+                                )
+                            }
+                        }
+                    }
                     PropType.RANGE -> {
                         val number = value.toFloatOrNull()?.coerceIn(prop.min, prop.max) ?: prop.min
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                             LiquidGlassSlider(
                                 value = number,
-                                onValueChange = { next -> onChange(values + (prop.key to next.toString())) },
+                                onValueChange = { next ->
+                                    val formatted = if (prop.step >= 1f) next.roundToInt().toString() else "%.2f".format(java.util.Locale.US, next)
+                                    onChange(values + (prop.key to formatted))
+                                },
                                 valueRange = prop.min..prop.max,
                                 pal = pal,
                                 modifier = Modifier.weight(1f)
                             )
-                            Text("%.2f".format(number), color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, modifier = Modifier.width(42.dp))
+                            Box(
+                                modifier = Modifier
+                                    .width(64.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(pal.wellBg)
+                                    .border(1.dp, pal.borderMid, RoundedCornerShape(10.dp))
+                                    .padding(horizontal = 8.dp, vertical = 6.dp)
+                            ) {
+                                BasicTextField(
+                                    value = value,
+                                    onValueChange = { raw -> onChange(values + (prop.key to raw.take(12))) },
+                                    singleLine = true,
+                                    textStyle = TextStyle(color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
+                                    cursorBrush = SolidColor(pal.iosBlue),
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                            }
                         }
                     }
                     PropType.BOOLEAN -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (value.equals("true", true)) "Aktif" else "Nonaktif", color = pal.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                        Text(if (value.equals("true", true)) "Aktif (true)" else "Nonaktif (false)", color = pal.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
                         LiquidGlassSwitch(checked = value.equals("true", true), pal = pal) { onChange(values + (prop.key to it.toString())) }
                     }
                 }
@@ -1668,9 +1848,13 @@ private fun RenderScreen(
     val speedFps = if (isRendering && renderDone > 1 && elapsedSec > 0.2) (renderDone / elapsedSec) else 0.0
     val etaSec = if (speedFps > 0.1 && renderTotal > renderDone) ((renderTotal - renderDone) / speedFps).roundToInt() else 0
     val currentPlayheadSec = previewFrame.toDouble() / project.renderSettings.fps.coerceAtLeast(1).toDouble()
+    val coroutineScope = rememberCoroutineScope()
+    var manualDurationText by remember(project.renderSettings.durationSeconds) {
+        mutableStateOf(project.renderSettings.durationSeconds.toString())
+    }
 
     PageColumn(scrollState = renderScroll) {
-        SectionHeader("Render Studio v2.1", "Live WebGL2 + 2D Preview · Sub-Frame Motion Blur · 123 SFX & Subtitle", pal)
+        SectionHeader("Render Studio v3.0", "Live WebGL2 + Remotion Engine · PBR 3D · Cinema Color Grade · 123 SFX", pal)
 
         GlassPanel(pal) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1812,6 +1996,44 @@ private fun RenderScreen(
                 valueRange = 0f..(totalF - 1).coerceAtLeast(1).toFloat(),
                 pal = pal
             )
+
+            // SCENE JUMP BAR v3.0 (Multi-Scene Preview Scrubber)
+            val scenesList = parsedMeta?.scenes.orEmpty()
+            if (scenesList.isNotEmpty()) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("SCENE:", color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
+                    scenesList.forEach { scene ->
+                        val isActiveScene = currentPlayheadSec >= scene.startSeconds && currentPlayheadSec < scene.endSeconds
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (isActiveScene) pal.iosBlue else pal.wellBg)
+                                .border(1.dp, if (isActiveScene) Color.White.copy(alpha = 0.6f) else pal.borderMid, RoundedCornerShape(50))
+                                .clickable(enabled = !isRendering) {
+                                    isPlayingPreview = false
+                                    val targetFrame = (scene.startSeconds * project.renderSettings.fps).roundToInt()
+                                        .coerceIn(0, (totalF - 1).coerceAtLeast(0))
+                                    previewFrame = targetFrame
+                                }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = "${scene.label} (${scene.startSeconds.roundToInt()}s)",
+                                color = if (isActiveScene) Color.White else pal.textPrimary,
+                                fontSize = 9.5.sp,
+                                fontWeight = if (isActiveScene) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+            }
+
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 GlassPrimaryButton(
                     text = if (isPlayingPreview) "⏸ Jeda" else "▶ Putar",
@@ -1850,7 +2072,7 @@ private fun RenderScreen(
         GlassPanel(pal) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("STUDIO SOUND ENGINE v2.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                    Text("STUDIO SOUND ENGINE v3.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
                     Text(
                         if (hasAudioInCode) "$cueCount SFX cues · bed: $ambienceName" else "108 SFX + 15 Ambience + Voiceover",
                         color = if (hasAudioInCode) pal.iosGreen else pal.textMuted, fontSize = 10.sp
@@ -1992,8 +2214,8 @@ private fun RenderScreen(
         }
 
         GlassPanel(pal) {
-            Text("OUTPUT SETTINGS", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
-            GlassSegmentBar("Resolusi sisi panjang", listOf("480", "720", "1080", "1440", "2160"), project.renderSettings.longEdge.toString(), pal) {
+            Text("OUTPUT SETTINGS v3.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+            GlassSegmentBar("Standar Resolusi (Sisi Pendek)", listOf("480", "720", "1080", "1440", "2160"), project.renderSettings.longEdge.toString(), pal) {
                 onProjectChange(project.copy(renderSettings = project.renderSettings.copy(longEdge = it.toInt())))
             }
             GlassSegmentBar("Aspect ratio", listOf("9:16", "16:9", "1:1", "4:5"), project.renderSettings.aspect, pal) {
@@ -2015,16 +2237,159 @@ private fun RenderScreen(
                 }
                 onProjectChange(project.copy(renderSettings = project.renderSettings.copy(motionBlurSamples = samples)))
             }
-            GlassSegmentBar("Quality", listOf("low", "medium", "high", "ultra"), project.renderSettings.quality, pal) {
+            GlassSegmentBar("Quality (H.264 Bitrate)", listOf("low", "medium", "high", "ultra"), project.renderSettings.quality, pal) {
                 onProjectChange(project.copy(renderSettings = project.renderSettings.copy(quality = it)))
             }
-            GlassSegmentBar("Durasi video", listOf("3s", "5s", "10s", "15s", "30s", "60s"), "${project.renderSettings.durationSeconds}s", pal) {
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = it.removeSuffix("s").toInt())))
+
+            // CINEMA COLOR GRADING PRESET SELECTOR (fx.grade)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("Cinema Color Grading & Film Finish (fx.grade)", color = pal.textSecondary, fontSize = 11.sp)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioProject.COLOR_GRADE_PRESETS.forEach { preset ->
+                        val isSel = project.renderSettings.colorGradePreset == preset
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (isSel) pal.iosBlue else pal.wellBg)
+                                .border(1.dp, if (isSel) Color.White.copy(alpha = 0.6f) else pal.borderMid, RoundedCornerShape(50))
+                                .clickable {
+                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = preset)))
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = preset,
+                                color = if (isSel) Color.White else pal.textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
             }
+
+            // CUSTOM DURATION PICKER v3.0 (1s - 180s / 03:00 + Presets + Manual Input + Quick Sync)
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Durasi Video (1s – 180s / 3 Menit)",
+                        color = pal.textSecondary,
+                        fontSize = 11.sp
+                    )
+                    Spacer(Modifier.weight(1f))
+                    Text(
+                        "${project.renderSettings.durationSeconds}s (${ProjectMetadataParser.formatDurationMmSs(project.renderSettings.durationSeconds)})",
+                        color = pal.iosBlue,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+
+                val durationPresets = listOf(5, 10, 15, 30, 45, 60, 90, 120, 150, 180)
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    durationPresets.forEach { sec ->
+                        val isSel = project.renderSettings.durationSeconds == sec
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (isSel) pal.iosBlue else pal.wellBg)
+                                .border(1.dp, if (isSel) Color.White.copy(alpha = 0.6f) else pal.borderMid, RoundedCornerShape(50))
+                                .clickable {
+                                    manualDurationText = sec.toString()
+                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = sec)))
+                                }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = "${sec}s",
+                                color = if (isSel) Color.White else pal.textPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
+                            )
+                        }
+                    }
+                }
+
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .weight(1.1f)
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(pal.wellBg)
+                            .border(1.dp, pal.borderMid, RoundedCornerShape(12.dp))
+                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    ) {
+                        BasicTextField(
+                            value = manualDurationText,
+                            onValueChange = { raw ->
+                                manualDurationText = raw.take(8)
+                                val parsed = ProjectMetadataParser.parseFlexibleDurationSeconds(manualDurationText)
+                                if (parsed != null) {
+                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = parsed)))
+                                }
+                            },
+                            singleLine = true,
+                            textStyle = TextStyle(color = pal.textPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace),
+                            cursorBrush = SolidColor(pal.iosBlue),
+                            modifier = Modifier.fillMaxWidth(),
+                            decorationBox = { inner ->
+                                Box {
+                                    if (manualDurationText.isEmpty()) {
+                                        Text("Detik / mm:ss (mis. 01:45)", color = pal.textMuted, fontSize = 10.5.sp)
+                                    }
+                                    inner()
+                                }
+                            }
+                        )
+                    }
+
+                    GlassMiniPill("Ikuti Skrip", pal) {
+                        val scriptSec = (parsedMeta?.defaultDurationSeconds ?: 10).coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS)
+                        manualDurationText = scriptSec.toString()
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = scriptSec)))
+                        Toast.makeText(activity, "Durasi disamakan dengan skrip: ${scriptSec}s", Toast.LENGTH_SHORT).show()
+                    }
+
+                    GlassMiniPill("Ikuti Audio VO/BGM", pal) {
+                        if (!hasVoiceover) {
+                            Toast.makeText(activity, "Pilih file Voiceover / BGM terlebih dahulu di panel Audio Mixer.", Toast.LENGTH_SHORT).show()
+                        } else {
+                            coroutineScope.launch {
+                                val audioSec = withContext(Dispatchers.IO) {
+                                    ProceduralAudioEngine.getAudioDurationSeconds(activity, project.renderSettings.voiceoverUri)
+                                }
+                                if (audioSec != null) {
+                                    manualDurationText = audioSec.toString()
+                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = audioSec)))
+                                    Toast.makeText(activity, "Durasi disamakan dengan Audio VO/BGM: ${audioSec}s", Toast.LENGTH_SHORT).show()
+                                } else {
+                                    Toast.makeText(activity, "Gagal membaca durasi file audio.", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
             val (w, h) = project.renderSettings.dimensions()
             val codecLabel = if (project.renderSettings.includeAudio && hasAudioInCode) "H.264 + AAC / MP4" else "H.264 / MP4"
             val blurTag = if (project.renderSettings.motionBlurSamples > 1) " · Blur ${project.renderSettings.motionBlurSamples}x" else ""
-            Text("Output: ${w}×${h} px · ${project.renderSettings.totalFrames()} frames$blurTag · $codecLabel", color = pal.textMuted, fontSize = 10.sp)
+            val gradeTag = if (project.renderSettings.colorGradePreset != "none") " · Grade ${project.renderSettings.colorGradePreset}" else ""
+            Text("Output: ${w}×${h} px · ${project.renderSettings.totalFrames()} frames$blurTag$gradeTag · $codecLabel", color = pal.textMuted, fontSize = 10.sp)
         }
 
         GlassPanel(pal) {
@@ -2037,10 +2402,10 @@ private fun RenderScreen(
                     trackColor = pal.wellBg
                 )
                 Text(renderMessage, color = pal.textSecondary, fontSize = 11.sp)
-                GlassSecondaryButton("Cancel Render", pal, onClick = onCancel, modifier = Modifier.fillMaxWidth())
+                GlassSecondaryButton("Batal Render", pal, onClick = onCancel, modifier = Modifier.fillMaxWidth())
             } else {
                 GlassPrimaryButton(
-                    "Render MP4",
+                    "Render MP4 (${project.renderSettings.dimensions().first}×${project.renderSettings.dimensions().second})",
                     pal,
                     onClick = onRender,
                     enabled = ready && exportSupported,
@@ -2060,11 +2425,14 @@ private fun GalleryScreen(
     pal: GlassPalette,
     keyRefresh: Int,
     onShare: (GalleryVideo) -> Unit,
+    onRename: (GalleryVideo, String) -> Unit,
     onDelete: (GalleryVideo) -> Unit
 ) {
     var videos by remember { mutableStateOf<List<GalleryVideo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var selectedVideo by remember { mutableStateOf<GalleryVideo?>(null) }
+    var renameTarget by remember { mutableStateOf<GalleryVideo?>(null) }
+    var renameValue by remember { mutableStateOf("") }
 
     LaunchedEffect(keyRefresh) {
         loading = true
@@ -2073,7 +2441,7 @@ private fun GalleryScreen(
     }
 
     PageColumn {
-        SectionHeader("Galeri", "Hasil render MP4 di Movies/CodeToVideoStudio", pal)
+        SectionHeader("Galeri Pro v3.0", "Hasil render MP4 di Movies/CodeToVideoStudio", pal)
         if (loading) {
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = pal.iosBlue, strokeWidth = 2.dp)
@@ -2085,30 +2453,97 @@ private fun GalleryScreen(
             }
         }
         videos.forEach { video ->
+            var thumbnail by remember(video.uri) { mutableStateOf<Bitmap?>(null) }
+            LaunchedEffect(video.uri) {
+                thumbnail = withContext(Dispatchers.IO) {
+                    GalleryRepository(activity).loadThumbnail(video.uri, video.durationMs)
+                }
+            }
             GlassPanel(pal) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(56.dp)
                             .clip(RoundedCornerShape(14.dp))
                             .background(pal.wellBg)
-                            .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp)),
+                            .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp))
+                            .clickable { selectedVideo = video },
                         contentAlignment = Alignment.Center
-                    ) { Text("▶", color = pal.textPrimary, fontSize = 16.sp) }
+                    ) {
+                        val bmp = thumbnail
+                        if (bmp != null) {
+                            Image(
+                                bitmap = bmp.asImageBitmap(),
+                                contentDescription = video.name,
+                                contentScale = ContentScale.Crop,
+                                modifier = Modifier.fillMaxSize()
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(22.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0x99000000)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text("▶", color = Color.White, fontSize = 10.sp)
+                            }
+                        } else {
+                            Text("▶", color = pal.textPrimary, fontSize = 16.sp)
+                        }
+                    }
                     Spacer(Modifier.width(12.dp))
                     Column(Modifier.weight(1f)) {
-                        Text(video.name, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text("${video.durationLabel()} · ${GalleryRepository(activity).sizeLabel(video.sizeBytes)}", color = pal.textSecondary, fontSize = 10.sp)
+                        Text(video.name, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(
+                            "${video.resolutionLabel()} · ${video.durationLabel()} · ${GalleryRepository(activity).sizeLabel(video.sizeBytes)}",
+                            color = pal.iosBlue,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.SemiBold
+                        )
                         Text(video.dateLabel(), color = pal.textMuted, fontSize = 9.sp)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                     GlassPrimaryButton("Putar", pal, onClick = { selectedVideo = video }, modifier = Modifier.weight(1f))
                     GlassSecondaryButton("Bagikan", pal, onClick = { onShare(video) }, modifier = Modifier.weight(1f))
+                    GlassMiniPill("Rename", pal) {
+                        renameTarget = video
+                        renameValue = video.name.removeSuffix(".mp4")
+                    }
                     GlassMiniPill("Hapus", pal) { onDelete(video) }
                 }
             }
         }
+    }
+
+    renameTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            containerColor = pal.dialogBg,
+            title = { Text("Ubah Nama Video MP4", color = pal.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { renameValue = it.take(80) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(14.dp),
+                    label = { Text("Nama file (.mp4)") }
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameValue.isNotBlank()) onRename(target, renameValue.trim())
+                    renameTarget = null
+                }) {
+                    Text("Simpan", color = pal.iosBlue)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) {
+                    Text("Batal", color = pal.textSecondary)
+                }
+            }
+        )
     }
 
     selectedVideo?.let { video ->
@@ -2166,7 +2601,7 @@ private fun ProjectsScreen(
                     Column(Modifier.weight(1f)) {
                         Text(item.name, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
                         Text(
-                            if (item.projectId == currentProjectId) "PROYEK AKTIF" else "${item.renderSettings.aspect} · ${item.renderSettings.fps} FPS",
+                            if (item.projectId == currentProjectId) "PROYEK AKTIF" else "${item.renderSettings.aspect} · ${item.renderSettings.fps} FPS · ${item.renderSettings.durationSeconds}s",
                             color = if (item.projectId == currentProjectId) pal.iosGreen else pal.textMuted,
                             fontSize = 10.sp
                         )
@@ -2203,20 +2638,20 @@ private fun DocsScreen(activity: MainActivity, pal: GlassPalette, onSave: () -> 
     val content = remember { activity.assets.open("docs/skill.md").bufferedReader().use { it.readText() } }
     val clipboard = LocalClipboardManager.current
     PageColumn {
-        SectionHeader("Docs v2.1", "Cinema Engine Pro · Three.js WebGL2, Liquid Glass, rig2D, world2D, 123 SFX & Subtitle.", pal)
+        SectionHeader("Docs v3.0", "Remotion & 3D Cinema Ultra · rm API, studio3D PBR, fx.grade, 180s Duration & 123 SFX.", pal)
         GlassPrimaryButton(
-            text = "✨ Salin Master Prompt v2.1 untuk Gemini",
+            text = "✨ Salin Master Prompt v3.0 untuk Gemini",
             pal = pal,
             onClick = {
-                clipboard.setText(AnnotatedString(MasterPromptV21.buildCopyablePrompt()))
-                Toast.makeText(activity, "Master Prompt v2.1 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
+                clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
+                Toast.makeText(activity, "Master Prompt v3.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
             },
             modifier = Modifier.fillMaxWidth().testTag("docs_copy_master_prompt_button")
         )
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassSecondaryButton("Salin Docs Lengkap", pal, onClick = {
                 clipboard.setText(AnnotatedString(content))
-                Toast.makeText(activity, "Docs v2.1 disalin", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "Docs v3.0 disalin", Toast.LENGTH_SHORT).show()
             }, modifier = Modifier.weight(1f))
             GlassSecondaryButton("Unduh .md", pal, onClick = onSave, modifier = Modifier.weight(1f))
         }

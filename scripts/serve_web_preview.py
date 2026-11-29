@@ -1,0 +1,465 @@
+#!/usr/bin/env python3
+"""
+Render Video Code / CodeToVideoStudio v3.0.0 — Port 3000 Interactive Web Preview & APK Server.
+Serves the real v3.0 WebGL2 + Remotion + Three.js engine from app/src/main/assets/
+along with an interactive Liquid Glass Studio UI and direct APK download.
+"""
+import http.server
+import json
+import os
+import re
+import socketserver
+from urllib.parse import urlparse
+
+ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+ASSETS_DIR = os.path.join(ROOT_DIR, "app", "src", "main", "assets")
+APK_PATH = os.path.join(ROOT_DIR, ".build-outputs", "app-debug.apk")
+TEMPLATES_KT = os.path.join(ROOT_DIR, "app", "src", "main", "java", "app", "codetovideo", "studio", "core", "StudioTemplatesV30.kt")
+
+
+def load_showcase_templates():
+    templates = []
+    if os.path.exists(TEMPLATES_KT):
+        content = open(TEMPLATES_KT, "r", encoding="utf-8").read()
+        pattern = re.compile(r'const val ([A-Z0-9_]+)\s*=\s*"""([\s\S]*?)"""')
+        titles = {
+            "REMOTION_KINETIC_MGA": "1. Remotion Kinetic MGA Showreel (12s)",
+            "PIXAR_DIORAMA_PBR_3D": "2. Pixar 3D PBR Character & Architecture (15s)",
+            "BOTANICAL_NATURE_3D": "3. Botanical & Organic Nature 3D (15s)",
+            "LIQUID_GLASS_COLOR_GRADE": "4. Liquid Glass & Cinema Color Grading (10s)",
+            "LONG_FORM_90S_EXPLAINER": "5. Long-Form 90s Multi-Scene Explainer (90s)",
+        }
+        for match in pattern.finditer(content):
+            key, code = match.group(1), match.group(2)
+            templates.append({
+                "id": key,
+                "title": titles.get(key, key),
+                "code": code.replace("\\$", "$")
+            })
+    return templates
+
+
+INDEX_HTML = """<!doctype html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Render Video Code v3.0.0 — Remotion & 3D Cinema Ultra</title>
+  <style>
+    :root { color-scheme: dark; }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, system-ui, sans-serif;
+      background: radial-gradient(circle at 18% 12%, #132038 0%, #090d16 55%, #05070c 100%);
+      color: #f1f5f9;
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+    }
+    header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 12px 20px;
+      background: rgba(15, 23, 42, 0.72);
+      backdrop-filter: blur(18px);
+      border-bottom: 1px solid rgba(255, 255, 255, 0.12);
+    }
+    .brand { display: flex; align-items: center; gap: 12px; }
+    .badge {
+      background: rgba(56, 189, 248, 0.16);
+      border: 1px solid rgba(56, 189, 248, 0.45);
+      color: #7dd3fc;
+      font-size: 11px;
+      font-weight: 700;
+      padding: 4px 10px;
+      border-radius: 999px;
+    }
+    .apk-btn {
+      background: linear-gradient(135deg, #38bdf8, #2563eb);
+      color: #fff;
+      text-decoration: none;
+      font-size: 12px;
+      font-weight: 700;
+      padding: 8px 14px;
+      border-radius: 999px;
+      border: 1px solid rgba(255,255,255,0.3);
+    }
+    main {
+      display: grid;
+      grid-template-columns: 360px 1fr;
+      gap: 16px;
+      padding: 16px 20px;
+      flex: 1;
+    }
+    @media (max-width: 900px) {
+      main { grid-template-columns: 1fr; }
+    }
+    .panel {
+      background: rgba(15, 23, 42, 0.62);
+      backdrop-filter: blur(16px);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 20px;
+      padding: 14px;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+    }
+    .canvas-wrap {
+      width: 100%;
+      height: 440px;
+      background: #05070c;
+      border-radius: 16px;
+      border: 1px solid rgba(255,255,255,0.14);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      overflow: hidden;
+      position: relative;
+    }
+    canvas {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+    }
+    .hud {
+      position: absolute;
+      top: 10px;
+      left: 10px;
+      background: rgba(6, 10, 18, 0.78);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 999px;
+      padding: 4px 10px;
+      font-size: 11px;
+      font-family: monospace;
+      color: #7dd3fc;
+    }
+    .row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+    button, select, input[type="text"] {
+      background: rgba(30, 41, 59, 0.85);
+      color: #f8fafc;
+      border: 1px solid rgba(255,255,255,0.18);
+      border-radius: 12px;
+      padding: 7px 11px;
+      font-size: 12px;
+      cursor: pointer;
+    }
+    button.primary {
+      background: linear-gradient(135deg, #0ea5e9, #2563eb);
+      font-weight: 700;
+    }
+    button.chip.active {
+      background: #0284c7;
+      border-color: #7dd3fc;
+      font-weight: 700;
+    }
+    textarea {
+      width: 100%;
+      flex: 1;
+      min-height: 360px;
+      background: rgba(6, 10, 18, 0.88);
+      color: #e2e8f0;
+      border: 1px solid rgba(255,255,255,0.14);
+      border-radius: 14px;
+      padding: 12px;
+      font-family: 'JetBrains Mono', monospace;
+      font-size: 12px;
+      line-height: 1.5;
+      resize: vertical;
+    }
+    .label { font-size: 11px; color: #94a3b8; font-weight: 600; text-transform: uppercase; letter-spacing: 0.6px; }
+  </style>
+</head>
+<body>
+  <header>
+    <div class="brand">
+      <strong>Render Video Code · CodeToVideoStudio</strong>
+      <span class="badge">v3.0.0 · Remotion & 3D Cinema Ultra</span>
+    </div>
+    <div class="row">
+      <a class="apk-btn" href="/download/app-debug.apk">⬇ Unduh Android APK (v3.0.0)</a>
+    </div>
+  </header>
+  <main>
+    <section class="panel">
+      <div class="label">Live WebGL2 + Remotion + PBR 3D Preview</div>
+      <div class="canvas-wrap">
+        <canvas id="preview" width="540" height="960"></canvas>
+        <div class="hud" id="hud">READY · 1080×1920 (9:16)</div>
+      </div>
+      <div class="row" style="justify-content: space-between;">
+        <span id="frameLabel" style="font-size:12px;font-family:monospace;">Frame 1 / 360 (0.00s)</span>
+        <span id="durBadge" class="badge">12s (00:12)</span>
+      </div>
+      <input id="scrubber" type="range" min="0" max="359" value="30" style="width:100%;">
+      <div class="row" id="sceneBar"></div>
+      <div class="row">
+        <button class="primary" id="playBtn">▶ Putar Preview</button>
+        <select id="gradeSelect" title="Cinema Color Grading (fx.grade)">
+          <option value="none">Grade: Script Default</option>
+          <option value="cinema_teal_orange">cinema_teal_orange</option>
+          <option value="kodak_2383">kodak_2383</option>
+          <option value="fuji_warm_film">fuji_warm_film</option>
+          <option value="pixar_vibrant">pixar_vibrant</option>
+          <option value="kinfolk_editorial">kinfolk_editorial</option>
+          <option value="apple_clean">apple_clean</option>
+          <option value="moonlight_blue">moonlight_blue</option>
+          <option value="botanical_rich">botanical_rich</option>
+          <option value="noir_gold">noir_gold</option>
+        </select>
+        <input id="durInput" type="text" value="12" placeholder="Detik / mm:ss (maks 180s)" style="width:92px;">
+      </div>
+    </section>
+    <section class="panel">
+      <div class="row" style="justify-content: space-between;">
+        <span class="label">Showcase Templates v3.0 & SOURCE.JS (Maks 512 KB · Durasi s/d 180s)</span>
+        <select id="templateSelect"></select>
+      </div>
+      <textarea id="codeEditor" spellcheck="false"></textarea>
+    </section>
+  </main>
+  <script src="/libs/three.min.js"></script>
+  <script src="/web/studio-engine.js"></script>
+  <script>
+    (async () => {
+      const canvas = document.getElementById('preview');
+      const hud = document.getElementById('hud');
+      const scrubber = document.getElementById('scrubber');
+      const frameLabel = document.getElementById('frameLabel');
+      const durBadge = document.getElementById('durBadge');
+      const playBtn = document.getElementById('playBtn');
+      const gradeSelect = document.getElementById('gradeSelect');
+      const durInput = document.getElementById('durInput');
+      const templateSelect = document.getElementById('templateSelect');
+      const codeEditor = document.getElementById('codeEditor');
+      const sceneBar = document.getElementById('sceneBar');
+
+      const res = await fetch('/api/templates');
+      const templates = await res.json();
+      templates.forEach((t, i) => {
+        const opt = document.createElement('option');
+        opt.value = i;
+        opt.textContent = t.title;
+        templateSelect.appendChild(opt);
+      });
+
+      let fps = 30;
+      let durationSec = 12;
+      let currentFrame = 30;
+      let playing = false;
+      let propsMap = {};
+      let scenes = [];
+
+      function parseDurationInput(raw) {
+        const s = String(raw || '').trim().replace(/s$/i, '');
+        if (!s) return null;
+        if (s.includes(':')) {
+          const [m, sec] = s.split(':').map(Number);
+          if (Number.isFinite(m) && Number.isFinite(sec)) return Math.min(180, Math.max(1, m * 60 + sec));
+        }
+        const n = Number(s);
+        return Number.isFinite(n) && n > 0 ? Math.min(180, Math.max(1, Math.round(n))) : null;
+      }
+
+      function parseMeta(source) {
+        propsMap = {};
+        scenes = [];
+        const m = source.match(/\\/\\*\\s*<studio-meta>([\\s\\S]*?)<\\/studio-meta>\\s*\\*\\//i);
+        if (!m) return;
+        try {
+          const meta = JSON.parse(m[1].trim());
+          if (meta.defaultDurationSeconds) {
+            durationSec = Math.min(180, Math.max(1, Number(meta.defaultDurationSeconds)));
+            durInput.value = String(durationSec);
+          }
+          if (Array.isArray(meta.props)) {
+            meta.props.forEach(p => { if (p && p.key) propsMap[p.key] = String(p.default ?? ''); });
+          } else if (meta.props && typeof meta.props === 'object') {
+            Object.entries(meta.props).forEach(([k, v]) => {
+              propsMap[k] = String((v && typeof v === 'object') ? (v.default ?? '') : v);
+            });
+          }
+          if (Array.isArray(meta.scenes)) {
+            scenes = meta.scenes;
+          }
+        } catch (_) {}
+        renderSceneChips();
+        updateDurationUI();
+      }
+
+      function renderSceneChips() {
+        sceneBar.innerHTML = '';
+        scenes.forEach(sc => {
+          const btn = document.createElement('button');
+          btn.className = 'chip';
+          btn.textContent = (sc.label || sc.id) + ' (' + sc.start + 's)';
+          btn.onclick = () => {
+            playing = false;
+            playBtn.textContent = '▶ Putar Preview';
+            currentFrame = Math.min(durationSec * fps - 1, Math.max(0, Math.round((sc.start || 0) * fps)));
+            scrubber.value = currentFrame;
+            renderFrame();
+          };
+          sceneBar.appendChild(btn);
+        });
+      }
+
+      function updateDurationUI() {
+        const totalFrames = durationSec * fps;
+        scrubber.max = Math.max(1, totalFrames - 1);
+        if (currentFrame >= totalFrames) currentFrame = 0;
+        const mm = String(Math.floor(durationSec / 60)).padStart(2, '0');
+        const ss = String(durationSec % 60).padStart(2, '0');
+        durBadge.textContent = `${durationSec}s (${mm}:${ss})`;
+      }
+
+      async function renderFrame() {
+        if (!window.StudioEngine) return;
+        const totalFrames = durationSec * fps;
+        const t = currentFrame / fps;
+        frameLabel.textContent = `Frame ${currentFrame + 1} / ${totalFrames} (${t.toFixed(2)}s)`;
+        try {
+          const out = await window.StudioEngine.renderPreviewToCanvas(canvas, {
+            mode: 'preview',
+            width: 540,
+            height: 960,
+            fullWidth: 1080,
+            fullHeight: 1920,
+            previewScale: 0.5,
+            frame: currentFrame,
+            totalFrames,
+            fps,
+            seed: 30,
+            motionBlurSamples: 1,
+            colorGradePreset: gradeSelect.value,
+            props: propsMap,
+            subtitles: { enabled: false, cues: [] },
+            sourceBody: codeEditor.value
+          });
+          hud.textContent = `READY · 1080×1920 · ${Math.round((out && out.renderMs) || 0)}ms`;
+        } catch (err) {
+          hud.textContent = 'ERROR: ' + String(err && err.message || err).slice(0, 64);
+        }
+      }
+
+      if (window.StudioEngine) {
+        await window.StudioEngine.init();
+      }
+      if (templates.length > 0) {
+        codeEditor.value = templates[0].code;
+        parseMeta(codeEditor.value);
+        await renderFrame();
+      }
+
+      templateSelect.onchange = () => {
+        const t = templates[Number(templateSelect.value)];
+        if (!t) return;
+        codeEditor.value = t.code;
+        currentFrame = 15;
+        parseMeta(codeEditor.value);
+        renderFrame();
+      };
+      scrubber.oninput = () => {
+        currentFrame = Number(scrubber.value);
+        renderFrame();
+      };
+      gradeSelect.onchange = () => renderFrame();
+      durInput.oninput = () => {
+        const parsed = parseDurationInput(durInput.value);
+        if (parsed) {
+          durationSec = parsed;
+          updateDurationUI();
+          renderFrame();
+        }
+      };
+      codeEditor.oninput = () => {
+        parseMeta(codeEditor.value);
+        renderFrame();
+      };
+      playBtn.onclick = () => {
+        playing = !playing;
+        playBtn.textContent = playing ? '⏸ Jeda' : '▶ Putar Preview';
+      };
+      setInterval(() => {
+        if (!playing) return;
+        const totalFrames = durationSec * fps;
+        currentFrame = (currentFrame + 2) % totalFrames;
+        scrubber.value = currentFrame;
+        renderFrame();
+      }, 80);
+    })();
+  </script>
+</body>
+</html>
+"""
+
+
+class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
+    def log_message(self, format, *args):
+        pass
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+
+        if path in ("/", "/index.html"):
+            body = INDEX_HTML.encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+            return
+
+        if path == "/api/templates":
+            data = json.dumps(load_showcase_templates()).encode("utf-8")
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        if path == "/download/app-debug.apk" and os.path.exists(APK_PATH):
+            size = os.path.getsize(APK_PATH)
+            self.send_response(200)
+            self.send_header("Content-Type", "application/vnd.android.package-archive")
+            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v3.0.0-debug.apk"')
+            self.send_header("Content-Length", str(size))
+            self.end_headers()
+            with open(APK_PATH, "rb") as f:
+                while chunk := f.read(65536):
+                    self.wfile.write(chunk)
+            return
+
+        # Serve assets from app/src/main/assets/
+        rel = path.lstrip("/")
+        candidate = os.path.join(ASSETS_DIR, rel)
+        if os.path.isfile(candidate):
+            ext = os.path.splitext(candidate)[1].lower()
+            ctype = {
+                ".js": "application/javascript; charset=utf-8",
+                ".css": "text/css; charset=utf-8",
+                ".html": "text/html; charset=utf-8",
+                ".ttf": "font/ttf",
+                ".wav": "audio/wav",
+                ".md": "text/markdown; charset=utf-8",
+            }.get(ext, "application/octet-stream")
+            data = open(candidate, "rb").read()
+            self.send_response(200)
+            self.send_header("Content-Type", ctype)
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+            return
+
+        self.send_response(404)
+        self.end_headers()
+
+
+if __name__ == "__main__":
+    port = 3000
+    with http.server.ThreadingHTTPServer(("0.0.0.0", port), StudioPreviewHandler) as httpd:
+        print(f"Render Video Code v3.0.0 preview server listening on http://0.0.0.0:{port}", flush=True)
+        httpd.serve_forever()

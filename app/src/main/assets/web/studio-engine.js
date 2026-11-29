@@ -2917,8 +2917,8 @@ function enhanceProFx(baseFx, W, H, S, t, frame, fps, rand, ui) {
 
 // ===== scripts/worker_parts/04d_studio3d_three.js =====
 // =======================================================
-// CINEMA ENGINE PRO v2.1 — STUDIO3D (THREE.JS WEBGL2) & CAM3D
-// Persistent Hardware WebGLRenderer Singleton + Geometry/Material Pool
+// CINEMA ENGINE PRO v3.0 — STUDIO3D (THREE.JS WEBGL2 PBR, MGA KIT & CAM3D v3)
+// Persistent Hardware WebGLRenderer Singleton + Procedural PBR Material Factory
 // =======================================================
 let __threeInitAttempted = false;
 let __threeReady = false;
@@ -2929,8 +2929,10 @@ let __threeH = 0;
 let __threeScene = null;
 let __threeSkyMesh = null;
 let __threeSkyMat = null;
+let __threeEnvMap = null;
 const __threeGeoCache = new Map();
 const __threeMatCache = new Map();
+const __threeTexCache = new Map();
 
 function ensureThreeLoaded() {
   if (__threeReady && typeof THREE !== "undefined") return true;
@@ -2955,8 +2957,14 @@ function resetThreeContext() {
   try { __threeRenderer && __threeRenderer.dispose(); } catch (_) {}
   __threeGeoCache.forEach((g) => { try { g.dispose(); } catch (_) {} });
   __threeMatCache.forEach((m) => { try { m.dispose(); } catch (_) {} });
+  __threeTexCache.forEach((tx) => { try { tx.dispose(); } catch (_) {} });
   __threeGeoCache.clear();
   __threeMatCache.clear();
+  __threeTexCache.clear();
+  if (__threeEnvMap) {
+    try { __threeEnvMap.dispose && __threeEnvMap.dispose(); } catch (_) {}
+    __threeEnvMap = null;
+  }
   if (__threeSkyMesh) {
     try { __threeSkyMesh.geometry.dispose(); } catch (_) {}
     try { __threeSkyMat && __threeSkyMat.dispose(); } catch (_) {}
@@ -2968,6 +2976,64 @@ function resetThreeContext() {
   __threeSkyMat = null;
   __threeW = 0;
   __threeH = 0;
+}
+
+function getSharedStudioEnvMap(renderer) {
+  if (__threeEnvMap) return __threeEnvMap;
+  if (!renderer || typeof THREE === "undefined") return null;
+  try {
+    const ew = 256;
+    const eh = 128;
+    const c = createWorkCanvas(ew, eh);
+    const g = c.getContext("2d");
+    // Studio HDRI equirectangular map: soft overhead softboxes + warm key + cool rim + ground bounce
+    const bg = g.createLinearGradient(0, 0, 0, eh);
+    bg.addColorStop(0.0, "#1E293B");
+    bg.addColorStop(0.42, "#334155");
+    bg.addColorStop(0.5, "#64748B");
+    bg.addColorStop(0.56, "#1E2430");
+    bg.addColorStop(1.0, "#0F172A");
+    g.fillStyle = bg;
+    g.fillRect(0, 0, ew, eh);
+
+    const drawSoftbox = (cx, cy, rx, ry, col, alpha) => {
+      g.save();
+      g.globalAlpha = alpha;
+      const rg = g.createRadialGradient(cx, cy, 1, cx, cy, Math.max(rx, ry));
+      rg.addColorStop(0.0, col);
+      rg.addColorStop(0.55, col);
+      rg.addColorStop(1.0, "rgba(0,0,0,0)");
+      g.fillStyle = rg;
+      g.beginPath();
+      g.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+      g.fill();
+      g.restore();
+    };
+    drawSoftbox(ew * 0.25, eh * 0.22, 48, 22, "#FFF7ED", 0.95);
+    drawSoftbox(ew * 0.72, eh * 0.28, 42, 20, "#E0F2FE", 0.85);
+    drawSoftbox(ew * 0.50, eh * 0.12, 65, 16, "#FFFFFF", 0.90);
+    drawSoftbox(ew * 0.15, eh * 0.46, 36, 14, "#FDE68A", 0.65);
+
+    const tex = new THREE.CanvasTexture(c);
+    if (typeof THREE.EquirectangularReflectionMapping !== "undefined") {
+      tex.mapping = THREE.EquirectangularReflectionMapping;
+    }
+    if (typeof THREE.PMREMGenerator === "function") {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      if (typeof pmrem.compileEquirectangularShader === "function") {
+        pmrem.compileEquirectangularShader();
+      }
+      const rt = pmrem.fromEquirectangular(tex);
+      tex.dispose();
+      pmrem.dispose();
+      __threeEnvMap = rt ? rt.texture : null;
+    } else {
+      __threeEnvMap = tex;
+    }
+  } catch (_) {
+    __threeEnvMap = null;
+  }
+  return __threeEnvMap;
 }
 
 function getSharedThreeRenderer(W, H, isExportMode) {
@@ -2997,9 +3063,11 @@ function getSharedThreeRenderer(W, H, isExportMode) {
       __threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
       if (typeof THREE.ACESFilmicToneMapping !== "undefined") {
         __threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-        __threeRenderer.toneMappingExposure = 1.12;
+        __threeRenderer.toneMappingExposure = 1.15;
       }
-      if (typeof THREE.sRGBEncoding !== "undefined") {
+      if (typeof THREE.SRGBColorSpace !== "undefined" && "outputColorSpace" in __threeRenderer) {
+        __threeRenderer.outputColorSpace = THREE.SRGBColorSpace;
+      } else if (typeof THREE.sRGBEncoding !== "undefined") {
         __threeRenderer.outputEncoding = THREE.sRGBEncoding;
       }
       __threeW = W;
@@ -3021,7 +3089,7 @@ function getPooledThreeGeo(key, factoryFn) {
   let g = __threeGeoCache.get(key);
   if (g) return g;
   g = factoryFn();
-  if (__threeGeoCache.size >= 160) {
+  if (__threeGeoCache.size >= 200) {
     const firstKey = __threeGeoCache.keys().next().value;
     const old = __threeGeoCache.get(firstKey);
     try { old && old.dispose(); } catch (_) {}
@@ -3031,29 +3099,158 @@ function getPooledThreeGeo(key, factoryFn) {
   return g;
 }
 
+// =======================================================
+// PROCEDURAL PBR TEXTURE & MATERIAL FACTORY (100% OFFLINE)
+// =======================================================
+function getProceduralPbrTexture(type, primaryCol, secondaryCol, scale) {
+  const key = type + "|" + (primaryCol || "") + "|" + (secondaryCol || "") + "|" + Math.round((scale || 1) * 10);
+  let cached = __threeTexCache.get(key);
+  if (cached) return cached;
+
+  const sz = 128;
+  const c = createWorkCanvas(sz, sz);
+  const g = c.getContext("2d");
+  const c1 = primaryCol || "#CCCCCC";
+  const c2 = secondaryCol || "#888888";
+
+  g.fillStyle = c1;
+  g.fillRect(0, 0, sz, sz);
+
+  // Deterministic PRNG for texture generation
+  let seed = 0x517cc1b7;
+  for (let i = 0; i < key.length; i++) seed = ((seed << 5) - seed + key.charCodeAt(i)) | 0;
+  const nextRnd = () => {
+    seed = (seed + 0x6D2B79F5) | 0;
+    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  if (type === "wood") {
+    for (let y = 0; y < sz; y++) {
+      const wave = Math.sin(y * 0.22 + Math.sin(y * 0.06) * 2.5) * 0.5 + 0.5;
+      g.fillStyle = c2;
+      g.globalAlpha = 0.12 + wave * 0.26;
+      g.fillRect(0, y, sz, 1);
+    }
+    g.globalAlpha = 0.14;
+    for (let i = 0; i < 65; i++) {
+      g.fillStyle = nextRnd() > 0.5 ? c2 : "#000000";
+      g.fillRect(nextRnd() * sz, nextRnd() * sz, 18 + nextRnd() * 40, 1 + nextRnd() * 1.5);
+    }
+  } else if (type === "marble") {
+    for (let y = 0; y < sz; y += 2) {
+      for (let x = 0; x < sz; x += 2) {
+        const v = Math.sin((x * 0.06 + y * 0.09) + Math.sin(x * 0.05) * 2.2 + Math.cos(y * 0.05) * 2.2);
+        const vein = Math.pow(Math.abs(v), 0.35);
+        g.fillStyle = c2;
+        g.globalAlpha = (1 - vein) * 0.55;
+        g.fillRect(x, y, 2, 2);
+      }
+    }
+  } else if (type === "brushed") {
+    for (let y = 0; y < sz; y++) {
+      g.fillStyle = (y % 2 === 0) ? "#FFFFFF" : "#000000";
+      g.globalAlpha = 0.03 + nextRnd() * 0.05;
+      g.fillRect(0, y, sz, 1);
+    }
+  } else if (type === "fabric") {
+    g.fillStyle = c2;
+    for (let y = 0; y < sz; y += 4) {
+      g.globalAlpha = 0.14;
+      g.fillRect(0, y, sz, 2);
+    }
+    for (let x = 0; x < sz; x += 4) {
+      g.globalAlpha = 0.14;
+      g.fillRect(x, 0, 2, sz);
+    }
+  } else {
+    // Granular noise (clay, soil, moss, stone, concrete)
+    const count = type === "clay" ? 320 : 650;
+    for (let i = 0; i < count; i++) {
+      const x = nextRnd() * sz;
+      const y = nextRnd() * sz;
+      const r = 1 + nextRnd() * (type === "stone" ? 4.2 : 2.6);
+      g.fillStyle = nextRnd() > 0.45 ? c2 : "#FFFFFF";
+      g.globalAlpha = type === "clay" ? (0.04 + nextRnd() * 0.06) : (0.12 + nextRnd() * 0.22);
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      g.fill();
+    }
+  }
+  g.globalAlpha = 1;
+
+  const tex = new THREE.CanvasTexture(c);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  const rep = scale || 1;
+  tex.repeat.set(rep, rep);
+  if (__threeTexCache.size >= 96) {
+    const firstKey = __threeTexCache.keys().next().value;
+    const old = __threeTexCache.get(firstKey);
+    try { old && old.dispose(); } catch (_) {}
+    __threeTexCache.delete(firstKey);
+  }
+  __threeTexCache.set(key, tex);
+  return tex;
+}
+
 function getPooledStdMat(opts) {
-  const c = String(opts.color || "#E2E8F0");
-  const e = String(opts.emissive || "#000000");
-  const ei = Math.round((opts.emissiveIntensity || 0) * 100);
-  const r = Math.round((opts.roughness !== undefined ? opts.roughness : 0.5) * 100);
-  const m = Math.round((opts.metalness !== undefined ? opts.metalness : 0.1) * 100);
-  const f = opts.flatShading ? 1 : 0;
-  const tr = opts.transparent ? 1 : 0;
-  const op = Math.round((opts.opacity !== undefined ? opts.opacity : 1) * 100);
-  const key = c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op;
+  const o = opts || {};
+  if (o.isMaterial) return o;
+  if (typeof o === "string") {
+    return createPbrMaterial(o, {});
+  }
+  if (o.material && typeof o.material === "string") {
+    return createPbrMaterial(o.material, o);
+  }
+  if (o.material && o.material.isMaterial) {
+    return o.material;
+  }
+  const c = String(o.color || "#E2E8F0");
+  const e = String(o.emissive || "#000000");
+  const ei = Math.round((o.emissiveIntensity || 0) * 100);
+  const r = Math.round((o.roughness !== undefined ? o.roughness : 0.45) * 100);
+  const m = Math.round((o.metalness !== undefined ? o.metalness : 0.1) * 100);
+  const f = o.flatShading ? 1 : 0;
+  const tr = o.transparent ? 1 : 0;
+  const op = Math.round((o.opacity !== undefined ? o.opacity : 1) * 100);
+  const envI = Math.round((o.envMapIntensity !== undefined ? o.envMapIntensity : 1.1) * 100);
+  const texKey = o._texKey || "";
+  const bumpS = Math.round((o.bumpScale || 0) * 1000);
+  const key = c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS;
   let mat = __threeMatCache.get(key);
   if (mat) return mat;
-  mat = new THREE.MeshStandardMaterial({
+
+  const matParams = {
     color: c,
     emissive: e,
-    emissiveIntensity: opts.emissiveIntensity || 0,
-    roughness: opts.roughness !== undefined ? opts.roughness : 0.5,
-    metalness: opts.metalness !== undefined ? opts.metalness : 0.1,
-    flatShading: !!opts.flatShading,
-    transparent: !!opts.transparent,
-    opacity: opts.opacity !== undefined ? opts.opacity : 1
-  });
-  if (__threeMatCache.size >= 128) {
+    emissiveIntensity: o.emissiveIntensity || 0,
+    roughness: o.roughness !== undefined ? o.roughness : 0.45,
+    metalness: o.metalness !== undefined ? o.metalness : 0.1,
+    flatShading: !!o.flatShading,
+    transparent: !!o.transparent,
+    opacity: o.opacity !== undefined ? o.opacity : 1,
+    envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 1.1
+  };
+  if (o.map) matParams.map = o.map;
+  if (o.bumpMap) {
+    matParams.bumpMap = o.bumpMap;
+    matParams.bumpScale = o.bumpScale !== undefined ? o.bumpScale : 0.02;
+  }
+  if (o.roughnessMap) matParams.roughnessMap = o.roughnessMap;
+
+  if (o.physical && typeof THREE.MeshPhysicalMaterial === "function") {
+    if (o.clearcoat !== undefined) matParams.clearcoat = o.clearcoat;
+    if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = o.clearcoatRoughness;
+    if (o.transmission !== undefined) matParams.transmission = o.transmission;
+    if (o.ior !== undefined) matParams.ior = o.ior;
+    mat = new THREE.MeshPhysicalMaterial(matParams);
+  } else {
+    mat = new THREE.MeshStandardMaterial(matParams);
+  }
+
+  if (__threeMatCache.size >= 160) {
     const firstKey = __threeMatCache.keys().next().value;
     const old = __threeMatCache.get(firstKey);
     try { old && old.dispose(); } catch (_) {}
@@ -3062,6 +3259,283 @@ function getPooledStdMat(opts) {
   __threeMatCache.set(key, mat);
   return mat;
 }
+
+function createPbrMaterial(presetName, customOpts) {
+  if (!ensureThreeLoaded()) return null;
+  const o = customOpts || {};
+  const p = String(presetName || "clay").toLowerCase().trim();
+
+  if (p === "clay" || p === "pixarmatte" || p === "pixar_matte") {
+    const col = o.color || "#F4845F";
+    const tex = getProceduralPbrTexture("clay", col, "#000000", o.scale || 2);
+    return getPooledStdMat({
+      color: col,
+      roughness: o.roughness !== undefined ? o.roughness : 0.62,
+      metalness: 0.03,
+      physical: true,
+      clearcoat: 0.14,
+      clearcoatRoughness: 0.55,
+      bumpMap: tex,
+      bumpScale: o.bumpScale !== undefined ? o.bumpScale : 0.012,
+      envMapIntensity: 0.95,
+      _texKey: "clay:" + col
+    });
+  }
+  if (p === "wood") {
+    const col = o.color || "#A47148";
+    const grain = o.grainColor || "#583101";
+    const tex = getProceduralPbrTexture("wood", col, grain, o.scale || 1.5);
+    return getPooledStdMat({
+      color: "#FFFFFF",
+      map: tex,
+      bumpMap: tex,
+      bumpScale: o.bumpScale !== undefined ? o.bumpScale : 0.025,
+      roughness: o.roughness !== undefined ? o.roughness : 0.52,
+      metalness: 0.04,
+      physical: true,
+      clearcoat: 0.22,
+      clearcoatRoughness: 0.4,
+      _texKey: "wood:" + col + ":" + grain
+    });
+  }
+  if (p === "marble") {
+    const col = o.color || "#F8FAFC";
+    const vein = o.veinColor || "#94A3B8";
+    const tex = getProceduralPbrTexture("marble", col, vein, o.scale || 1.2);
+    return getPooledStdMat({
+      color: "#FFFFFF",
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.008,
+      roughness: o.roughness !== undefined ? o.roughness : 0.14,
+      metalness: 0.08,
+      physical: true,
+      clearcoat: 0.75,
+      clearcoatRoughness: 0.12,
+      envMapIntensity: 1.35,
+      _texKey: "marble:" + col + ":" + vein
+    });
+  }
+  if (p === "gold") {
+    const col = o.color || "#FFD166";
+    const tex = getProceduralPbrTexture("brushed", col, "#B45309", 2);
+    return getPooledStdMat({
+      color: col,
+      roughness: o.roughness !== undefined ? o.roughness : 0.18,
+      metalness: o.metalness !== undefined ? o.metalness : 0.96,
+      bumpMap: tex,
+      bumpScale: 0.005,
+      envMapIntensity: 1.75,
+      _texKey: "gold:" + col
+    });
+  }
+  if (p === "brass") {
+    const col = o.color || "#D4A359";
+    const tex = getProceduralPbrTexture("brushed", col, "#78350F", 2.5);
+    return getPooledStdMat({
+      color: col,
+      roughness: o.roughness !== undefined ? o.roughness : 0.28,
+      metalness: o.metalness !== undefined ? o.metalness : 0.92,
+      bumpMap: tex,
+      bumpScale: 0.009,
+      envMapIntensity: 1.45,
+      _texKey: "brass:" + col
+    });
+  }
+  if (p === "chrome" || p === "silver") {
+    const col = o.color || "#E2E8F0";
+    return getPooledStdMat({
+      color: col,
+      roughness: o.roughness !== undefined ? o.roughness : 0.08,
+      metalness: o.metalness !== undefined ? o.metalness : 0.98,
+      envMapIntensity: 1.9,
+      _texKey: "chrome:" + col
+    });
+  }
+  if (p === "glass") {
+    const col = o.color || "#E0F2FE";
+    return getPooledStdMat({
+      color: col,
+      roughness: o.roughness !== undefined ? o.roughness : 0.06,
+      metalness: 0.12,
+      transparent: true,
+      opacity: o.opacity !== undefined ? o.opacity : 0.42,
+      physical: true,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.05,
+      ior: 1.52,
+      envMapIntensity: 2.0,
+      _texKey: "glass:" + col
+    });
+  }
+  if (p === "frostedglass" || p === "frosted_glass") {
+    const col = o.color || "#F1F5F9";
+    const tex = getProceduralPbrTexture("clay", col, "#CBD5E1", 3);
+    return getPooledStdMat({
+      color: col,
+      roughness: o.roughness !== undefined ? o.roughness : 0.38,
+      metalness: 0.08,
+      transparent: true,
+      opacity: o.opacity !== undefined ? o.opacity : 0.68,
+      bumpMap: tex,
+      bumpScale: 0.008,
+      physical: true,
+      clearcoat: 0.6,
+      clearcoatRoughness: 0.25,
+      envMapIntensity: 1.4,
+      _texKey: "frosted:" + col
+    });
+  }
+  if (p === "water") {
+    const col = o.color || "#38BDF8";
+    return getPooledStdMat({
+      color: col,
+      emissive: o.emissive || "#0369A1",
+      emissiveIntensity: o.emissiveIntensity !== undefined ? o.emissiveIntensity : 0.22,
+      roughness: 0.06,
+      metalness: 0.35,
+      transparent: true,
+      opacity: o.opacity !== undefined ? o.opacity : 0.86,
+      physical: true,
+      clearcoat: 1.0,
+      clearcoatRoughness: 0.04,
+      envMapIntensity: 1.85,
+      _texKey: "water:" + col
+    });
+  }
+  if (p === "soil" || p === "earth") {
+    const col = o.color || "#5C4033";
+    const tex = getProceduralPbrTexture("soil", col, "#2B1B12", o.scale || 2.5);
+    return getPooledStdMat({
+      color: "#FFFFFF",
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.045,
+      roughness: 0.92,
+      metalness: 0.02,
+      _texKey: "soil:" + col
+    });
+  }
+  if (p === "moss") {
+    const col = o.color || "#3F7D20";
+    const tex = getProceduralPbrTexture("moss", col, "#1E4611", o.scale || 3);
+    return getPooledStdMat({
+      color: "#FFFFFF",
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.038,
+      roughness: 0.86,
+      metalness: 0.02,
+      _texKey: "moss:" + col
+    });
+  }
+  if (p === "stone" || p === "concrete") {
+    const col = o.color || (p === "concrete" ? "#94A3B8" : "#64748B");
+    const tex = getProceduralPbrTexture("stone", col, "#334155", o.scale || 2);
+    return getPooledStdMat({
+      color: "#FFFFFF",
+      map: tex,
+      bumpMap: tex,
+      bumpScale: p === "concrete" ? 0.022 : 0.04,
+      roughness: 0.78,
+      metalness: 0.05,
+      _texKey: p + ":" + col
+    });
+  }
+  if (p === "fabric") {
+    const col = o.color || "#6366F1";
+    const tex = getProceduralPbrTexture("fabric", col, "#1E1B4B", o.scale || 3.5);
+    return getPooledStdMat({
+      color: "#FFFFFF",
+      map: tex,
+      bumpMap: tex,
+      bumpScale: 0.025,
+      roughness: 0.85,
+      metalness: 0.02,
+      _texKey: "fabric:" + col
+    });
+  }
+  if (p === "emissiveglow" || p === "emissive_glow" || p === "glow") {
+    const col = o.color || "#38BDF8";
+    return getPooledStdMat({
+      color: col,
+      emissive: o.emissive || col,
+      emissiveIntensity: o.emissiveIntensity !== undefined ? o.emissiveIntensity : 1.65,
+      roughness: 0.2,
+      metalness: 0.1,
+      _texKey: "glow:" + col
+    });
+  }
+  return getPooledStdMat(o);
+}
+
+const STUDIO3D_MAT_FACTORY = Object.freeze({
+  create: (preset, opts) => createPbrMaterial(preset, opts),
+  clay: (opts) => createPbrMaterial("clay", opts),
+  pixarMatte: (opts) => createPbrMaterial("pixarMatte", opts),
+  wood: (opts) => createPbrMaterial("wood", opts),
+  marble: (opts) => createPbrMaterial("marble", opts),
+  brass: (opts) => createPbrMaterial("brass", opts),
+  gold: (opts) => createPbrMaterial("gold", opts),
+  chrome: (opts) => createPbrMaterial("chrome", opts),
+  glass: (opts) => createPbrMaterial("glass", opts),
+  frostedGlass: (opts) => createPbrMaterial("frostedGlass", opts),
+  water: (opts) => createPbrMaterial("water", opts),
+  soil: (opts) => createPbrMaterial("soil", opts),
+  moss: (opts) => createPbrMaterial("moss", opts),
+  stone: (opts) => createPbrMaterial("stone", opts),
+  fabric: (opts) => createPbrMaterial("fabric", opts),
+  concrete: (opts) => createPbrMaterial("concrete", opts),
+  emissiveGlow: (opts) => createPbrMaterial("emissiveGlow", opts)
+});
+
+// =======================================================
+// 7 STUDIO LIGHTING PRESETS
+// =======================================================
+const STUDIO3D_LIGHTING_PRESETS = Object.freeze({
+  golden_hour: {
+    skyTop: "#1B1938", skyHorizon: "#F28C52", fogColor: "#E89B6C", fogDensity: 0.015,
+    hemiSky: "#FFE3B3", hemiGround: "#4A3525", hemiIntensity: 0.85,
+    sunColor: "#FFB35C", sunIntensity: 1.85, sunPos: [15, 11, 12],
+    rimColor: "#FF6B6B", rimIntensity: 0.65, exposure: 1.18
+  },
+  pixar_studio: {
+    skyTop: "#131C31", skyHorizon: "#38598B", fogColor: "#253A5E", fogDensity: 0.010,
+    hemiSky: "#E8F4FF", hemiGround: "#483C4E", hemiIntensity: 1.0,
+    sunColor: "#FFF5E4", sunIntensity: 1.65, sunPos: [11, 18, 13],
+    rimColor: "#72DDF7", rimIntensity: 0.85, exposure: 1.22
+  },
+  moonlight_cinema: {
+    skyTop: "#050B14", skyHorizon: "#16325B", fogColor: "#0F2342", fogDensity: 0.018,
+    hemiSky: "#78A6C8", hemiGround: "#0A111B", hemiIntensity: 0.65,
+    sunColor: "#9AD0EC", sunIntensity: 1.35, sunPos: [-12, 16, 10],
+    rimColor: "#38BDF8", rimIntensity: 0.90, exposure: 1.05
+  },
+  warm_editorial: {
+    skyTop: "#2B2118", skyHorizon: "#C6A992", fogColor: "#B79B84", fogDensity: 0.011,
+    hemiSky: "#FFF8F0", hemiGround: "#5E4B3C", hemiIntensity: 0.95,
+    sunColor: "#FFE8CC", sunIntensity: 1.55, sunPos: [10, 17, 14],
+    rimColor: "#F4A261", rimIntensity: 0.55, exposure: 1.16
+  },
+  neon_noir: {
+    skyTop: "#05050A", skyHorizon: "#1A102E", fogColor: "#110B22", fogDensity: 0.020,
+    hemiSky: "#7B2CBF", hemiGround: "#090814", hemiIntensity: 0.60,
+    sunColor: "#00F5D4", sunIntensity: 1.40, sunPos: [10, 14, 10],
+    rimColor: "#FF2A85", rimIntensity: 1.15, exposure: 1.14
+  },
+  sunlit_botanical: {
+    skyTop: "#0F291E", skyHorizon: "#65A37E", fogColor: "#4D8464", fogDensity: 0.014,
+    hemiSky: "#E6FCEB", hemiGround: "#2D3A27", hemiIntensity: 0.95,
+    sunColor: "#FFF3B0", sunIntensity: 1.80, sunPos: [13, 19, 10],
+    rimColor: "#80ED99", rimIntensity: 0.72, exposure: 1.20
+  },
+  apple_keynote: {
+    skyTop: "#07090E", skyHorizon: "#182232", fogColor: "#101622", fogDensity: 0.012,
+    hemiSky: "#E2E8F0", hemiGround: "#0F172A", hemiIntensity: 0.90,
+    sunColor: "#FFFFFF", sunIntensity: 1.75, sunPos: [10, 20, 14],
+    rimColor: "#60A5FA", rimIntensity: 0.85, exposure: 1.18
+  }
+});
 
 function getPooledSkyMesh(skyTop, skyHorizon, sunColor) {
   if (!__threeSkyMesh) {
@@ -3097,6 +3571,9 @@ function disposeEphemeralObjects(sceneObj) {
       if (Array.isArray(child.material)) child.material.forEach((m) => m && m.dispose && m.dispose());
       else if (typeof child.material.dispose === "function") child.material.dispose();
     }
+    if (child.userData && child.userData.__ephemeralTex && child.userData.__ephemeralTex.dispose) {
+      child.userData.__ephemeralTex.dispose();
+    }
   });
   sceneObj.clear();
 }
@@ -3108,16 +3585,30 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
   };
 
   function createScene(opts) {
-    const o = opts || {};
+    const rawOpts = opts || {};
+    const presetCfg = rawOpts.lightingPreset && STUDIO3D_LIGHTING_PRESETS[rawOpts.lightingPreset]
+      ? STUDIO3D_LIGHTING_PRESETS[rawOpts.lightingPreset]
+      : {};
+    const o = Object.assign({}, presetCfg, rawOpts);
+
     const renderer = getSharedThreeRenderer(W, H, !!isExportMode);
     if (!renderer) {
+      const noop = () => null;
       return {
         available: false,
-        cam3D: { splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {} },
-        addTerrain() { return null; }, addVilla() { return null; }, addBuilding() { return null; },
-        addTree() { return null; }, addPool() { return null; }, addExtrude() { return null; },
-        addBox() { return null; }, addSphere() { return null; }, addCylinder() { return null; },
-        addLight() { return null; }, addGlowOrb() { return null; }, addGroup() { return null; },
+        mat: STUDIO3D_MAT_FACTORY,
+        cam3D: {
+          splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
+          shake() {}, handheld() {}, autoFrame() {}, dof() {}
+        },
+        addLightingPreset: noop,
+        addTerrain: noop, addVilla: noop, addBuilding: noop,
+        addTree: noop, addPool: noop, addExtrude: noop, addBeveledExtrude: noop,
+        addBox: noop, addRoundedBox: noop, addSphere: noop, addCylinder: noop,
+        addTubePath: noop, addLathe: noop, addContactShadow: noop,
+        addVolumetricBeam: noop, addParticleField3D: noop,
+        addCharacter3D: noop, addPlant3D: noop, addFloatingCard3D: noop,
+        addLight: noop, addGlowOrb: noop, addGroup: noop,
         renderTo(targetCtx) {
           targetCtx.save();
           targetCtx.fillStyle = "#101724";
@@ -3127,16 +3618,26 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       };
     }
 
+    if (o.exposure !== undefined && typeof THREE.ACESFilmicToneMapping !== "undefined") {
+      renderer.toneMappingExposure = o.exposure;
+    }
+
     const useLight = shouldUseLightPreview(!!isExportMode);
     if (!__threeScene) __threeScene = new THREE.Scene();
     else __threeScene.clear();
     const scene = __threeScene;
     scene.fog = null;
 
-    const skyTop = o.skyTop || "#10203A";
-    const skyHorizon = o.skyHorizon || "#6FA8DC";
-    const fogColor = o.fogColor || skyHorizon;
-    const fogDensity = o.fogDensity !== undefined ? o.fogDensity : 0.018;
+    // Attach Studio PBR HDRI Environment Map for realistic metallic/glass/ceramic reflections
+    const envMap = getSharedStudioEnvMap(renderer);
+    if (envMap && o.envMap !== false) {
+      scene.environment = envMap;
+    }
+
+    let skyTop = o.skyTop || "#10203A";
+    let skyHorizon = o.skyHorizon || "#6FA8DC";
+    let fogColor = o.fogColor || skyHorizon;
+    let fogDensity = o.fogDensity !== undefined ? o.fogDensity : 0.015;
     if (o.transparent !== true && fogDensity > 0) {
       scene.fog = new THREE.FogExp2(fogColor, fogDensity);
     }
@@ -3146,10 +3647,10 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     }
 
     // PBR Lighting Rig: Hemisphere + Sun Directional (Adaptive Shadow Map) + Rim Light
-    const hemi = new THREE.HemisphereLight(o.hemiSky || "#D9ECFF", o.hemiGround || "#3C4654", o.hemiIntensity !== undefined ? o.hemiIntensity : 0.85);
+    const hemi = new THREE.HemisphereLight(o.hemiSky || "#D9ECFF", o.hemiGround || "#3C4654", o.hemiIntensity !== undefined ? o.hemiIntensity : 0.9);
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(o.sunColor || "#FFF1D6", o.sunIntensity !== undefined ? o.sunIntensity : 1.55);
+    const sun = new THREE.DirectionalLight(o.sunColor || "#FFF1D6", o.sunIntensity !== undefined ? o.sunIntensity : 1.6);
     const sunPos = o.sunPos || [12, 18, 10];
     sun.position.set(sunPos[0], sunPos[1], sunPos[2]);
     const enableShadows = o.shadows !== false && !useLight;
@@ -3159,7 +3660,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     sun.shadow.mapSize.height = shadowSize;
     const ext = o.shadowExtent || 16;
     sun.shadow.camera.near = 1;
-    sun.shadow.camera.far = 60;
+    sun.shadow.camera.far = 65;
     sun.shadow.camera.left = -ext;
     sun.shadow.camera.right = ext;
     sun.shadow.camera.top = ext;
@@ -3167,14 +3668,51 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     sun.shadow.bias = -0.0005;
     scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(o.rimColor || "#7AC8FF", o.rimIntensity !== undefined ? o.rimIntensity : 0.55);
-    rim.position.set(-10, 8, -12);
+    const rim = new THREE.DirectionalLight(o.rimColor || "#7AC8FF", o.rimIntensity !== undefined ? o.rimIntensity : 0.65);
+    rim.position.set(-10, 9, -12);
     scene.add(rim);
 
-    const camera = new THREE.PerspectiveCamera(o.fov || 42, W / Math.max(1, H), 0.1, 260);
+    function addLightingPreset(presetName, customPresetOpts) {
+      const pCfg = Object.assign({}, STUDIO3D_LIGHTING_PRESETS[presetName] || STUDIO3D_LIGHTING_PRESETS.pixar_studio, customPresetOpts || {});
+      hemi.color.set(pCfg.hemiSky);
+      hemi.groundColor.set(pCfg.hemiGround);
+      hemi.intensity = pCfg.hemiIntensity;
+      sun.color.set(pCfg.sunColor);
+      sun.intensity = pCfg.sunIntensity;
+      if (pCfg.sunPos) sun.position.set(pCfg.sunPos[0], pCfg.sunPos[1], pCfg.sunPos[2]);
+      rim.color.set(pCfg.rimColor);
+      rim.intensity = pCfg.rimIntensity;
+      if (pCfg.exposure !== undefined) renderer.toneMappingExposure = pCfg.exposure;
+      if (o.transparent !== true && pCfg.fogDensity > 0) {
+        scene.fog = new THREE.FogExp2(pCfg.fogColor, pCfg.fogDensity);
+      }
+      if (o.transparent !== true && o.sky !== false && __threeSkyMat) {
+        __threeSkyMat.uniforms.topColor.value.set(pCfg.skyTop);
+        __threeSkyMat.uniforms.bottomColor.value.set(pCfg.skyHorizon);
+        __threeSkyMat.uniforms.sunColor.value.set(pCfg.sunColor);
+      }
+      return { hemi, sun, rim };
+    }
+
+    const aspect = W / Math.max(1, H);
+    // Auto widen vertical FOV slightly on portrait 9:16 so 3D scenes stay framed properly
+    const defaultFov = aspect < 0.8 ? 48 : 42;
+    const camera = new THREE.PerspectiveCamera(o.fov || defaultFov, aspect, 0.1, 280);
     camera.position.set(10, 8, 14);
     camera.lookAt(0, 1.2, 0);
     const lookTarget = new THREE.Vector3(0, 1.2, 0);
+    let dofBlurAmount = 0;
+
+    const applyShakeOffset = (shakeAmt, speed) => {
+      if (!shakeAmt || shakeAmt <= 0) return;
+      const spd = speed || 1.35;
+      const nx = (Math.sin(t * 2.3 * spd) * 0.6 + Math.cos(t * 5.1 * spd) * 0.4) * shakeAmt;
+      const ny = (Math.cos(t * 1.9 * spd) * 0.6 + Math.sin(t * 4.7 * spd) * 0.4) * shakeAmt * 0.8;
+      const nz = Math.sin(t * 1.7 * spd) * shakeAmt * 0.5;
+      camera.position.x += nx;
+      camera.position.y += ny;
+      camera.position.z += nz;
+    };
 
     const cam3D = {
       splineDolly(progress, controlPts, targetPt, opts) {
@@ -3182,7 +3720,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         if (!Array.isArray(controlPts) || controlPts.length < 2) return;
         const vecs = controlPts.map((pt) => new THREE.Vector3(pt[0], pt[1], pt[2]));
         const curve = new THREE.CatmullRomCurve3(vecs);
-        const u = ease.apple(clampNum(progress, 0, 1));
+        const u = co.ease ? co.ease(clampNum(progress, 0, 1)) : ease.apple(clampNum(progress, 0, 1));
         const pos = curve.getPoint(u);
         const breath = co.breath !== undefined ? co.breath : 0.08;
         camera.position.set(
@@ -3190,6 +3728,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
           pos.y + Math.cos(t * 0.85) * breath * 0.7,
           pos.z
         );
+        if (co.shake) applyShakeOffset(co.shake, co.shakeSpeed);
         if (typeof targetPt === "function") {
           const tp = targetPt(u);
           if (tp) lookTarget.set(tp[0], tp[1], tp[2]);
@@ -3203,19 +3742,23 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         const c = center || [0, 1, 0];
         const u = co.ease ? co.ease(clampNum(progress, 0, 1)) : ease.apple(clampNum(progress, 0, 1));
         const az = lerpNum(startAz !== undefined ? startAz : -0.6, endAz !== undefined ? endAz : 0.9, u);
-        const r = Array.isArray(radius) ? lerpNum(radius[0], radius[1], u) : (radius || 14);
+        let r = Array.isArray(radius) ? lerpNum(radius[0], radius[1], u) : (radius || 14);
+        if (co.autoAspect !== false && aspect < 0.8) r *= 1.16;
         const h = Array.isArray(height) ? lerpNum(height[0], height[1], u) : (height !== undefined ? height : 7.5);
         camera.position.set(c[0] + Math.sin(az) * r, c[1] + h + Math.sin(t * 0.9) * 0.06, c[2] + Math.cos(az) * r);
+        if (co.shake) applyShakeOffset(co.shake, co.shakeSpeed);
         lookTarget.set(c[0], c[1], c[2]);
         camera.lookAt(lookTarget);
       },
-      pan(progress, fromPos, toPos, targetPos) {
-        const u = ease.apple(clampNum(progress, 0, 1));
+      pan(progress, fromPos, toPos, targetPos, opts) {
+        const co = opts || {};
+        const u = co.ease ? co.ease(clampNum(progress, 0, 1)) : ease.apple(clampNum(progress, 0, 1));
         camera.position.set(
           lerpNum(fromPos[0], toPos[0], u),
           lerpNum(fromPos[1], toPos[1], u),
           lerpNum(fromPos[2], toPos[2], u)
         );
+        if (co.shake) applyShakeOffset(co.shake, co.shakeSpeed);
         if (targetPos) lookTarget.set(targetPos[0], targetPos[1], targetPos[2]);
         camera.lookAt(lookTarget);
       },
@@ -3228,7 +3771,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       },
       focusOn(target, opts) {
         const co = opts || {};
-        const dist = co.distance || 8.5;
+        let dist = co.distance || 8.5;
+        if (co.autoAspect !== false && aspect < 0.8) dist *= 1.18;
         const az = co.azimuth !== undefined ? co.azimuth : 0.45;
         const elev = co.elevation !== undefined ? co.elevation : 0.36;
         const sp = co.progress !== undefined ? ease.apple(clampNum(co.progress, 0, 1)) : 1;
@@ -3238,7 +3782,28 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         const gz = tz + Math.cos(az) * Math.cos(elev) * dist;
         camera.position.lerp(new THREE.Vector3(gx, gy, gz), sp);
         lookTarget.lerp(new THREE.Vector3(tx, ty, tz), sp);
+        if (co.shake) applyShakeOffset(co.shake, co.shakeSpeed);
         camera.lookAt(lookTarget);
+      },
+      shake(intensity, speed) {
+        applyShakeOffset(intensity !== undefined ? intensity : 0.08, speed || 1.4);
+        camera.lookAt(lookTarget);
+      },
+      handheld(intensity, speed) {
+        applyShakeOffset(intensity !== undefined ? intensity : 0.06, speed || 1.1);
+        camera.lookAt(lookTarget);
+      },
+      autoFrame(target, opts) {
+        const co = opts || {};
+        const subjectRadius = co.radius || 3.5;
+        const fovRad = (camera.fov * Math.PI) / 180;
+        const minFov = aspect < 1 ? fovRad * aspect : fovRad;
+        const idealDist = (subjectRadius / Math.sin(Math.max(0.15, minFov * 0.5))) * (co.padding || 1.18);
+        this.focusOn(target || [0, 1.2, 0], Object.assign({}, co, { distance: idealDist, autoAspect: false }));
+      },
+      dof(opts) {
+        const co = opts || {};
+        dofBlurAmount = clampNum(co.aperture !== undefined ? co.aperture : (co.blur || 0), 0, 1);
       }
     };
 
@@ -3247,15 +3812,85 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     const coneGeo = (r, h, s) => getPooledThreeGeo("k:" + Math.round(r * 100) + ":" + Math.round(h * 100) + ":" + s, () => new THREE.ConeGeometry(r, h, s));
     const sphGeo = (r, ws, hs) => getPooledThreeGeo("s:" + Math.round(r * 100) + ":" + ws + ":" + hs, () => new THREE.SphereGeometry(r, ws, hs));
 
+    function addContactShadow(pos, radius, opacity) {
+      const r = radius || 1.4;
+      const op = opacity !== undefined ? opacity : 0.34;
+      const geo = getPooledThreeGeo("cshadow:" + Math.round(r * 100), () => new THREE.CircleGeometry(r, 24));
+      const mat = getPooledStdMat({
+        color: "#000000",
+        roughness: 1,
+        metalness: 0,
+        transparent: true,
+        opacity: op
+      });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.rotation.x = -Math.PI * 0.5;
+      mesh.position.set(pos[0], (pos[1] || 0) + 0.012, pos[2]);
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function addRoundedBox(pos, size, opts) {
+      const cfg = opts || {};
+      const w = size[0] || 1;
+      const h = size[1] || 1;
+      const d = size[2] || 1;
+      const rad = Math.min(cfg.radius !== undefined ? cfg.radius : Math.min(w, h, d) * 0.16, Math.min(w, h, d) * 0.48);
+      const segs = isExportMode ? 4 : 2;
+      const key = "rbox:" + Math.round(w * 100) + ":" + Math.round(h * 100) + ":" + Math.round(d * 100) + ":" + Math.round(rad * 100) + ":" + segs;
+      const geo = getPooledThreeGeo(key, () => {
+        const hw = Math.max(0.01, w * 0.5 - rad);
+        const hh = Math.max(0.01, h * 0.5 - rad);
+        const shape = new THREE.Shape();
+        shape.moveTo(-hw, -hh - rad);
+        shape.lineTo(hw, -hh - rad);
+        shape.absarc(hw, -hh, rad, -Math.PI * 0.5, 0, false);
+        shape.lineTo(hw + rad, hh);
+        shape.absarc(hw, hh, rad, 0, Math.PI * 0.5, false);
+        shape.lineTo(-hw, hh + rad);
+        shape.absarc(-hw, hh, rad, Math.PI * 0.5, Math.PI, false);
+        shape.lineTo(-hw - rad, -hh);
+        shape.absarc(-hw, -hh, rad, Math.PI, Math.PI * 1.5, false);
+        const extrudeDepth = Math.max(0.02, d - rad * 2);
+        const g = new THREE.ExtrudeGeometry(shape, {
+          depth: extrudeDepth,
+          bevelEnabled: true,
+          bevelSegments: segs,
+          steps: 1,
+          bevelSize: rad,
+          bevelThickness: rad
+        });
+        g.center();
+        return g;
+      });
+      const mat = getPooledStdMat(cfg);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      if (cfg.rot) mesh.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
+      if (cfg.progress !== undefined) {
+        const pop = Math.max(0.001, springPop(cfg.progress, cfg.delay || 0));
+        mesh.scale.set(pop, pop, pop);
+      }
+      mesh.castShadow = enableShadows && cfg.castShadow !== false;
+      mesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      scene.add(mesh);
+      if (cfg.contactShadow) {
+        addContactShadow([pos[0], 0, pos[2]], Math.max(w, d) * 0.65, 0.28);
+      }
+      return mesh;
+    }
+
     function addTerrain(to) {
       const cfg = to || {};
       const grp = new THREE.Group();
       const size = cfg.size || 24;
       const th = cfg.thickness || 1.2;
-      const base = new THREE.Mesh(
-        boxGeo(size, th, size),
-        getPooledStdMat({ color: cfg.color || "#3B5E42", roughness: cfg.roughness !== undefined ? cfg.roughness : 0.88, metalness: 0.04 })
-      );
+      const mat = cfg.material ? getPooledStdMat(cfg) : getPooledStdMat({
+        color: cfg.color || "#3B5E42",
+        roughness: cfg.roughness !== undefined ? cfg.roughness : 0.88,
+        metalness: 0.04
+      });
+      const base = new THREE.Mesh(boxGeo(size, th, size), mat);
       base.position.y = -th * 0.5;
       base.receiveShadow = enableShadows;
       grp.add(base);
@@ -3284,15 +3919,15 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       const h = cfg.height || 2.8;
       const d = cfg.depth || 3.8;
       const floors = clampNum(cfg.floors || 2, 1, 5);
-      const wallMat = getPooledStdMat({ color: cfg.wallColor || "#F3EFE8", roughness: 0.65, metalness: 0.05 });
-      const woodMat = getPooledStdMat({ color: cfg.woodColor || "#9C6B43", roughness: 0.72, metalness: 0.04 });
-      const roofMat = getPooledStdMat({ color: cfg.roofColor || "#252B36", roughness: 0.45, metalness: 0.25 });
+      const wallMat = createPbrMaterial("concrete", { color: cfg.wallColor || "#F3EFE8", roughness: 0.62 });
+      const woodMat = createPbrMaterial("wood", { color: cfg.woodColor || "#9C6B43" });
+      const roofMat = getPooledStdMat({ color: cfg.roofColor || "#252B36", roughness: 0.42, metalness: 0.28 });
       const glassMat = getPooledStdMat({
         color: cfg.windowColor || "#9ED6FF",
         emissive: cfg.glowColor || "#FFB86C",
         emissiveIntensity: cfg.glowIntensity !== undefined ? cfg.glowIntensity : 0.52,
-        roughness: 0.12,
-        metalness: 0.35
+        roughness: 0.1,
+        metalness: 0.4
       });
 
       const deck = new THREE.Mesh(boxGeo(w + 1.2, 0.28, d + 1.2), woodMat);
@@ -3340,23 +3975,23 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       const grp = new THREE.Group();
       const sc = (cfg.scale || 1) * (cfg.progress !== undefined ? Math.max(0.001, springPop(cfg.progress, cfg.delay || 0)) : 1);
       const trunk = new THREE.Mesh(
-        cylGeo(0.11, 0.18, 0.95, 7),
-        getPooledStdMat({ color: cfg.trunkColor || "#6E4732", roughness: 0.9, metalness: 0.02 })
+        cylGeo(0.11, 0.18, 0.95, 8),
+        createPbrMaterial("wood", { color: cfg.trunkColor || "#6E4732" })
       );
       trunk.position.y = 0.47;
       trunk.castShadow = enableShadows;
       grp.add(trunk);
 
-      const leafMat = getPooledStdMat({ color: cfg.leafColor || "#2E9E5B", roughness: 0.75, metalness: 0.02, flatShading: true });
+      const leafMat = createPbrMaterial("moss", { color: cfg.leafColor || "#2E9E5B" });
       const tiers = cfg.tiers || 3;
       for (let i = 0; i < tiers; i++) {
-        const cone = new THREE.Mesh(coneGeo(0.85 - i * 0.18, 1.15 - i * 0.12, 7), leafMat);
+        const cone = new THREE.Mesh(coneGeo(0.85 - i * 0.18, 1.15 - i * 0.12, 9), leafMat);
         cone.position.y = 1.15 + i * 0.55;
         cone.castShadow = enableShadows;
         cone.receiveShadow = enableShadows;
         grp.add(cone);
       }
-      const sway = Math.sin(t * 1.8 + (cfg.pos ? cfg.pos[0] : 0)) * 0.035;
+      const sway = Math.sin(t * 1.8 + (cfg.pos ? cfg.pos[0] : 0)) * 0.038;
       grp.rotation.z = sway;
       grp.scale.set(sc, sc, sc);
       if (cfg.pos) grp.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
@@ -3371,13 +4006,13 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       const pd = cfg.depth || 2.4;
       const pop = cfg.progress !== undefined ? Math.max(0.001, springPop(cfg.progress, cfg.delay || 0)) : 1;
 
-      const rim = new THREE.Mesh(
+      const rimMesh = new THREE.Mesh(
         boxGeo(pw + 0.45, 0.24, pd + 0.45),
-        getPooledStdMat({ color: cfg.rimColor || "#E4E8EE", roughness: 0.5, metalness: 0.05 })
+        createPbrMaterial("marble", { color: cfg.rimColor || "#E4E8EE" })
       );
-      rim.position.y = 0.12;
-      rim.receiveShadow = enableShadows;
-      grp.add(rim);
+      rimMesh.position.y = 0.12;
+      rimMesh.receiveShadow = enableShadows;
+      grp.add(rimMesh);
 
       const wSegX = isExportMode ? 24 : 12;
       const wSegY = isExportMode ? 16 : 8;
@@ -3390,15 +4025,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         posAttr.setZ(i, wave);
       }
       waterGeo.computeVertexNormals();
-      const waterMat = getPooledStdMat({
-        color: cfg.waterColor || "#22B8E6",
-        emissive: "#0A4C6E",
-        emissiveIntensity: 0.32,
-        roughness: 0.08,
-        metalness: 0.45,
-        transparent: true,
-        opacity: 0.88
-      });
+      const waterMat = createPbrMaterial("water", { color: cfg.waterColor || "#22B8E6" });
       const water = new THREE.Mesh(waterGeo, waterMat);
       water.userData.__ephemeralGeo = true;
       water.rotation.x = -Math.PI * 0.5;
@@ -3424,38 +4051,92 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         bevelEnabled: cfg.bevel !== false,
         bevelThickness: cfg.bevelThickness || 0.08,
         bevelSize: cfg.bevelSize || 0.06,
-        bevelSegments: isExportMode ? 3 : 2
+        bevelSegments: isExportMode ? 4 : 2
       });
-      const mat = getPooledStdMat({
-        color: cfg.color || "#5CC8FF",
-        emissive: cfg.emissive || "#000000",
-        emissiveIntensity: cfg.emissiveIntensity || 0,
-        roughness: cfg.roughness !== undefined ? cfg.roughness : 0.35,
-        metalness: cfg.metalness !== undefined ? cfg.metalness : 0.2
-      });
+      if (cfg.center) geo.center();
+      const mat = getPooledStdMat(cfg);
       const mesh = new THREE.Mesh(geo, mat);
       mesh.userData.__ephemeralGeo = true;
-      mesh.castShadow = enableShadows;
-      mesh.receiveShadow = enableShadows;
+      mesh.castShadow = enableShadows && cfg.castShadow !== false;
+      mesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
       if (cfg.pos) mesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
       if (cfg.rot) mesh.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
+      if (cfg.progress !== undefined) {
+        const pop = Math.max(0.001, springPop(cfg.progress, cfg.delay || 0));
+        mesh.scale.set(pop, pop, pop);
+      }
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function addTubePath(points3D, opts) {
+      const cfg = opts || {};
+      if (!Array.isArray(points3D) || points3D.length < 2) return null;
+      const prog = cfg.progress !== undefined ? clampNum(cfg.progress, 0.02, 1) : 1;
+      const vecs = points3D.map((pt) => new THREE.Vector3(pt[0], pt[1], pt[2]));
+      const fullCurve = new THREE.CatmullRomCurve3(vecs, !!cfg.closed);
+      let activeCurve = fullCurve;
+      if (prog < 0.999) {
+        const subCount = Math.max(2, Math.round(points3D.length * 4));
+        const subPts = [];
+        for (let i = 0; i <= subCount; i++) {
+          subPts.push(fullCurve.getPoint((i / subCount) * prog));
+        }
+        activeCurve = new THREE.CatmullRomCurve3(subPts);
+      }
+      const tSegs = cfg.tubularSegments || (isExportMode ? 48 : 24);
+      const rSegs = cfg.radialSegments || (isExportMode ? 12 : 8);
+      const radius = cfg.radius !== undefined ? cfg.radius : 0.14;
+      const geo = new THREE.TubeGeometry(activeCurve, tSegs, radius, rSegs, !!cfg.closed);
+      const mat = getPooledStdMat(cfg);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData.__ephemeralGeo = true;
+      mesh.castShadow = enableShadows && cfg.castShadow !== false;
+      mesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      if (cfg.pos) mesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function addLathe(points2D, opts) {
+      const cfg = opts || {};
+      if (!Array.isArray(points2D) || points2D.length < 2) return null;
+      const lathePts = points2D.map((pt) => new THREE.Vector2(pt[0], pt[1]));
+      const segs = cfg.segments || (isExportMode ? 32 : 18);
+      const geo = new THREE.LatheGeometry(lathePts, segs);
+      const mat = getPooledStdMat(cfg);
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData.__ephemeralGeo = true;
+      mesh.castShadow = enableShadows && cfg.castShadow !== false;
+      mesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      if (cfg.pos) mesh.position.set(cfg.pos[0], cfg.pos[1], cfg.pos[2]);
+      if (cfg.rot) mesh.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
+      if (cfg.progress !== undefined) {
+        const pop = Math.max(0.001, springPop(cfg.progress, cfg.delay || 0));
+        mesh.scale.set(pop, pop, pop);
+      }
       scene.add(mesh);
       return mesh;
     }
 
     function addBox(pos, size, matCfg) {
       const m = matCfg || {};
-      const mesh = new THREE.Mesh(
-        boxGeo(size[0], size[1], size[2]),
-        getPooledStdMat({
-          color: m.color || "#E2E8F0",
-          emissive: m.emissive || "#000000",
-          emissiveIntensity: m.emissiveIntensity || 0,
-          roughness: m.roughness !== undefined ? m.roughness : 0.5,
-          metalness: m.metalness !== undefined ? m.metalness : 0.1
-        })
-      );
+      if (m.rounded) return addRoundedBox(pos, size, m);
+      const mesh = new THREE.Mesh(boxGeo(size[0], size[1], size[2]), getPooledStdMat(m));
       mesh.position.set(pos[0], pos[1], pos[2]);
+      if (m.rot) mesh.rotation.set(m.rot[0], m.rot[1], m.rot[2]);
+      mesh.castShadow = enableShadows && m.castShadow !== false;
+      mesh.receiveShadow = enableShadows && m.receiveShadow !== false;
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function addCylinder(pos, radiusTop, radiusBottom, height, matCfg) {
+      const m = matCfg || {};
+      const segs = m.segments || (isExportMode ? 24 : 14);
+      const mesh = new THREE.Mesh(cylGeo(radiusTop || 0.5, radiusBottom !== undefined ? radiusBottom : 0.5, height || 1.0, segs), getPooledStdMat(m));
+      mesh.position.set(pos[0], pos[1], pos[2]);
+      if (m.rot) mesh.rotation.set(m.rot[0], m.rot[1], m.rot[2]);
       mesh.castShadow = enableShadows && m.castShadow !== false;
       mesh.receiveShadow = enableShadows && m.receiveShadow !== false;
       scene.add(mesh);
@@ -3464,18 +4145,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
 
     function addSphere(pos, radius, matCfg) {
       const m = matCfg || {};
-      const segW = isExportMode ? 24 : 16;
-      const segH = isExportMode ? 18 : 12;
-      const mesh = new THREE.Mesh(
-        sphGeo(radius || 0.6, segW, segH),
-        getPooledStdMat({
-          color: m.color || "#7AC8FF",
-          emissive: m.emissive || "#000000",
-          emissiveIntensity: m.emissiveIntensity || 0,
-          roughness: m.roughness !== undefined ? m.roughness : 0.25,
-          metalness: m.metalness !== undefined ? m.metalness : 0.2
-        })
-      );
+      const segW = isExportMode ? 28 : 16;
+      const segH = isExportMode ? 20 : 12;
+      const mesh = new THREE.Mesh(sphGeo(radius || 0.6, segW, segH), getPooledStdMat(m));
       mesh.position.set(pos[0], pos[1], pos[2]);
       mesh.castShadow = enableShadows && m.castShadow !== false;
       mesh.receiveShadow = enableShadows && m.receiveShadow !== false;
@@ -3484,11 +4156,354 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     }
 
     function addGlowOrb(pos, radius, color, intensity) {
-      const orb = addSphere(pos, radius || 0.25, { color: color || "#FFE08A", emissive: color || "#FFE08A", emissiveIntensity: 1.8, castShadow: false });
-      const pt = new THREE.PointLight(color || "#FFE08A", intensity || 1.6, 10);
+      const orb = addSphere(pos, radius || 0.25, {
+        color: color || "#FFE08A",
+        emissive: color || "#FFE08A",
+        emissiveIntensity: 1.85,
+        castShadow: false
+      });
+      const pt = new THREE.PointLight(color || "#FFE08A", intensity || 1.6, 12);
       pt.position.set(pos[0], pos[1], pos[2]);
       scene.add(pt);
       return orb;
+    }
+
+    // =======================================================
+    // VOLUMETRIC GOD-RAY BEAM & 3D PARTICLE FIELD
+    // =======================================================
+    function addVolumetricBeam(opts) {
+      const cfg = opts || {};
+      const from = cfg.from || [4, 11, 3];
+      const to = cfg.to || [0, 0, 0];
+      const topR = cfg.topRadius !== undefined ? cfg.topRadius : 0.45;
+      const botR = cfg.bottomRadius !== undefined ? cfg.bottomRadius : 3.2;
+      const col = cfg.color || "#FFE599";
+      const op = cfg.opacity !== undefined ? cfg.opacity : 0.16;
+
+      const vFrom = new THREE.Vector3(from[0], from[1], from[2]);
+      const vTo = new THREE.Vector3(to[0], to[1], to[2]);
+      const dir = new THREE.Vector3().subVectors(vTo, vFrom);
+      const len = Math.max(0.5, dir.length());
+      const mid = new THREE.Vector3().addVectors(vFrom, vTo).multiplyScalar(0.5);
+
+      const geo = new THREE.CylinderGeometry(topR, botR, len, 20, 1, true);
+      const mat = new THREE.ShaderMaterial({
+        transparent: true,
+        depthWrite: false,
+        side: THREE.DoubleSide,
+        blending: THREE.AdditiveBlending,
+        uniforms: {
+          uColor: { value: new THREE.Color(col) },
+          uOpacity: { value: op }
+        },
+        vertexShader: "varying vec2 vUv; varying vec3 vNorm; void main(){ vUv = uv; vNorm = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
+        fragmentShader: "uniform vec3 uColor; uniform float uOpacity; varying vec2 vUv; varying vec3 vNorm; void main(){ float vFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y)); float edge = pow(max(0.0, abs(vNorm.z)), 1.35); gl_FragColor = vec4(uColor, uOpacity * vFade * edge); }"
+      });
+
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.userData.__ephemeralGeo = true;
+      mesh.userData.__ephemeralMat = true;
+      mesh.position.copy(mid);
+      const up = new THREE.Vector3(0, -1, 0);
+      mesh.quaternion.setFromUnitVectors(up, dir.clone().normalize());
+      scene.add(mesh);
+      return mesh;
+    }
+
+    function addParticleField3D(opts) {
+      const cfg = opts || {};
+      const type = String(cfg.type || "dust").toLowerCase();
+      const count = clampNum(cfg.count || (isExportMode ? 140 : 75), 10, 400);
+      const area = cfg.area || [14, 10, 14];
+      const center = cfg.center || [0, 3.5, 0];
+      const col = cfg.color || (type === "fireflies" ? "#FFE066" : (type === "rain" ? "#93C5FD" : "#FFF8E7"));
+
+      const geo = new THREE.BufferGeometry();
+      const positions = new Float32Array(count * 3);
+      for (let i = 0; i < count; i++) {
+        const s1 = Math.sin(i * 12.9898 + 78.233) * 43758.5453;
+        const s2 = Math.sin(i * 45.164 + 19.13) * 23421.631;
+        const s3 = Math.sin(i * 93.719 + 51.77) * 65432.123;
+        const rx = (s1 - Math.floor(s1)) - 0.5;
+        const ry = (s2 - Math.floor(s2)) - 0.5;
+        const rz = (s3 - Math.floor(s3)) - 0.5;
+
+        let px = center[0] + rx * area[0];
+        let py = center[1] + ry * area[1];
+        let pz = center[2] + rz * area[2];
+
+        if (type === "rain") {
+          const fall = ((ry + 0.5) - (t * (cfg.speed || 2.8)) % 1.0 + 1.0) % 1.0;
+          py = (center[1] - area[1] * 0.5) + fall * area[1];
+        } else if (type === "petals") {
+          const fall = ((ry + 0.5) - (t * (cfg.speed || 0.35)) % 1.0 + 1.0) % 1.0;
+          py = (center[1] - area[1] * 0.5) + fall * area[1];
+          px += Math.sin(t * 1.6 + i) * 0.65;
+          pz += Math.cos(t * 1.3 + i) * 0.65;
+        } else {
+          px += Math.sin(t * 0.85 + i * 1.7) * 0.35;
+          py += Math.cos(t * 0.72 + i * 2.1) * 0.28;
+          pz += Math.sin(t * 0.65 + i * 1.3) * 0.35;
+        }
+
+        positions[i * 3] = px;
+        positions[i * 3 + 1] = py;
+        positions[i * 3 + 2] = pz;
+      }
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+
+      const mat = new THREE.PointsMaterial({
+        color: col,
+        size: cfg.size !== undefined ? cfg.size : (type === "fireflies" ? 0.16 : 0.09),
+        transparent: true,
+        opacity: cfg.opacity !== undefined ? cfg.opacity : 0.72,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false
+      });
+      const pts = new THREE.Points(geo, mat);
+      pts.userData.__ephemeralGeo = true;
+      pts.userData.__ephemeralMat = true;
+      scene.add(pts);
+      return pts;
+    }
+
+    // =======================================================
+    // 3D STYLIZED CHARACTER, BOTANICAL PLANT & FLOATING CARD
+    // =======================================================
+    function addCharacter3D(opts) {
+      const cfg = opts || {};
+      const grp = new THREE.Group();
+      const pos = cfg.pos || [0, 0, 0];
+      const sc = (cfg.scale || 1) * (cfg.progress !== undefined ? Math.max(0.001, springPop(cfg.progress, cfg.delay || 0)) : 1);
+
+      const skinMat = createPbrMaterial("clay", { color: cfg.skinColor || "#F7C59F" });
+      const outfitMat = createPbrMaterial("clay", { color: cfg.outfitColor || "#3B82F6" });
+      const hairMat = createPbrMaterial("clay", { color: cfg.hairColor || "#2B2D42" });
+      const darkMat = getPooledStdMat({ color: "#1E293B", roughness: 0.25, metalness: 0.1 });
+      const whiteMat = getPooledStdMat({ color: "#FFFFFF", roughness: 0.2, metalness: 0.05 });
+
+      const action = String(cfg.action || "idle").toLowerCase();
+      const walkCycle = action === "walk" ? Math.sin(t * 6.5) : 0;
+      const breathe = Math.sin(t * 2.4) * 0.035;
+
+      // Legs
+      const legL = new THREE.Mesh(cylGeo(0.13, 0.11, 0.75, 12), darkMat);
+      legL.position.set(-0.18, 0.37, 0);
+      legL.rotation.x = walkCycle * 0.45;
+      legL.castShadow = enableShadows;
+      grp.add(legL);
+
+      const legR = new THREE.Mesh(cylGeo(0.13, 0.11, 0.75, 12), darkMat);
+      legR.position.set(0.18, 0.37, 0);
+      legR.rotation.x = -walkCycle * 0.45;
+      legR.castShadow = enableShadows;
+      grp.add(legR);
+
+      // Torso
+      const torso = new THREE.Mesh(cylGeo(0.34, 0.40, 0.92, 16), outfitMat);
+      torso.position.set(0, 1.12 + breathe, 0);
+      torso.castShadow = enableShadows;
+      torso.receiveShadow = enableShadows;
+      grp.add(torso);
+
+      // Arms
+      const armL = new THREE.Mesh(cylGeo(0.10, 0.09, 0.72, 12), outfitMat);
+      armL.position.set(-0.46, 1.18 + breathe, 0);
+      armL.rotation.z = 0.18;
+      armL.rotation.x = -walkCycle * 0.35;
+      armL.castShadow = enableShadows;
+      grp.add(armL);
+
+      const armR = new THREE.Mesh(cylGeo(0.10, 0.09, 0.72, 12), outfitMat);
+      armR.position.set(0.46, 1.18 + breathe, 0);
+      if (action === "wave") {
+        armR.position.y = 1.48 + breathe;
+        armR.rotation.z = -2.35 + Math.sin(t * 8.0) * 0.28;
+      } else {
+        armR.rotation.z = -0.18;
+        armR.rotation.x = walkCycle * 0.35;
+      }
+      armR.castShadow = enableShadows;
+      grp.add(armR);
+
+      // Head Group
+      const headGrp = new THREE.Group();
+      headGrp.position.set(0, 1.92 + breathe, 0);
+      const headMesh = new THREE.Mesh(sphGeo(0.42, 22, 18), skinMat);
+      headMesh.castShadow = enableShadows;
+      headGrp.add(headMesh);
+
+      // Hair Cap
+      const hairCap = new THREE.Mesh(sphGeo(0.44, 18, 14), hairMat);
+      hairCap.position.set(0, 0.08, -0.05);
+      hairCap.scale.set(1.02, 0.92, 1.02);
+      headGrp.add(hairCap);
+
+      // Blinking Eyes
+      const blinkCycle = Math.sin(t * 1.45 + (pos[0] || 0));
+      const eyeScaleY = blinkCycle > 0.96 ? 0.12 : 1.0;
+      const eyeL = new THREE.Mesh(sphGeo(0.068, 12, 10), whiteMat);
+      eyeL.position.set(-0.14, 0.04, 0.36);
+      eyeL.scale.set(1, eyeScaleY, 0.6);
+      headGrp.add(eyeL);
+
+      const pupilL = new THREE.Mesh(sphGeo(0.036, 10, 8), darkMat);
+      pupilL.position.set(-0.14, 0.04, 0.40);
+      pupilL.scale.set(1, eyeScaleY, 0.6);
+      headGrp.add(pupilL);
+
+      const eyeR = new THREE.Mesh(sphGeo(0.068, 12, 10), whiteMat);
+      eyeR.position.set(0.14, 0.04, 0.36);
+      eyeR.scale.set(1, eyeScaleY, 0.6);
+      headGrp.add(eyeR);
+
+      const pupilR = new THREE.Mesh(sphGeo(0.036, 10, 8), darkMat);
+      pupilR.position.set(0.14, 0.04, 0.40);
+      pupilR.scale.set(1, eyeScaleY, 0.6);
+      headGrp.add(pupilR);
+
+      if (cfg.lookAt && Array.isArray(cfg.lookAt)) {
+        headGrp.lookAt(cfg.lookAt[0], cfg.lookAt[1], cfg.lookAt[2]);
+      } else {
+        headGrp.rotation.y = Math.sin(t * 1.2) * 0.15;
+        headGrp.rotation.x = Math.cos(t * 0.9) * 0.06;
+      }
+
+      grp.add(headGrp);
+      addContactShadow([pos[0], 0, pos[2]], 0.65 * sc, 0.32);
+
+      grp.position.set(pos[0], pos[1], pos[2]);
+      if (cfg.rotY !== undefined) grp.rotation.y = cfg.rotY;
+      grp.scale.set(sc, sc, sc);
+      scene.add(grp);
+      return grp;
+    }
+
+    function addPlant3D(opts) {
+      const cfg = opts || {};
+      const grp = new THREE.Group();
+      const pos = cfg.pos || [0, 0, 0];
+      const growth = cfg.growth !== undefined ? clampNum(cfg.growth, 0.01, 1) : 1;
+      const sc = (cfg.scale || 1) * growth;
+
+      // Soil mound or ceramic pot
+      if (cfg.pot !== false) {
+        const potMat = createPbrMaterial("clay", { color: cfg.potColor || "#C86D51" });
+        const pot = new THREE.Mesh(cylGeo(0.55, 0.38, 0.68, 18), potMat);
+        pot.position.y = 0.34;
+        pot.castShadow = enableShadows;
+        pot.receiveShadow = enableShadows;
+        grp.add(pot);
+      }
+      const soilMat = createPbrMaterial("soil", { color: cfg.soilColor || "#4A3222" });
+      const mound = new THREE.Mesh(sphGeo(0.48, 16, 12), soilMat);
+      mound.position.y = cfg.pot !== false ? 0.64 : 0.05;
+      mound.scale.set(1, 0.35, 1);
+      grp.add(mound);
+
+      const baseY = cfg.pot !== false ? 0.66 : 0.1;
+      const stemH = (cfg.stemHeight || 1.65) * growth;
+      const swayX = Math.sin(t * 1.9 + pos[0]) * 0.08 * (cfg.wind !== undefined ? cfg.wind : 1);
+      const swayZ = Math.cos(t * 1.5 + pos[2]) * 0.06 * (cfg.wind !== undefined ? cfg.wind : 1);
+
+      const stemMat = createPbrMaterial("moss", { color: cfg.stemColor || "#38A169" });
+      const stemCurve = new THREE.CatmullRomCurve3([
+        new THREE.Vector3(0, baseY, 0),
+        new THREE.Vector3(swayX * 0.5, baseY + stemH * 0.5, swayZ * 0.5),
+        new THREE.Vector3(swayX, baseY + stemH, swayZ)
+      ]);
+      const stemGeo = new THREE.TubeGeometry(stemCurve, 16, 0.065, 8, false);
+      const stemMesh = new THREE.Mesh(stemGeo, stemMat);
+      stemMesh.userData.__ephemeralGeo = true;
+      stemMesh.castShadow = enableShadows;
+      grp.add(stemMesh);
+
+      const leafCount = clampNum(cfg.leaves || 5, 2, 12);
+      const leafMat = createPbrMaterial("moss", { color: cfg.leafColor || "#48BB78" });
+      for (let i = 0; i < leafCount; i++) {
+        const frac = (i + 1) / leafCount;
+        const pt = stemCurve.getPoint(frac * 0.92);
+        const angle = i * 2.39996; // Golden angle
+        const leafLen = (0.45 + (1 - frac * 0.4) * 0.35) * clampNum(growth * 1.2 - frac * 0.25, 0.05, 1);
+        const leafMesh = new THREE.Mesh(sphGeo(leafLen * 0.5, 12, 10), leafMat);
+        leafMesh.scale.set(1.6, 0.22, 0.72);
+        leafMesh.position.set(
+          pt.x + Math.cos(angle) * leafLen * 0.52,
+          pt.y,
+          pt.z + Math.sin(angle) * leafLen * 0.52
+        );
+        leafMesh.rotation.y = -angle;
+        leafMesh.rotation.z = 0.25 + Math.sin(t * 2.4 + i) * 0.09;
+        leafMesh.castShadow = enableShadows;
+        leafMesh.receiveShadow = enableShadows;
+        grp.add(leafMesh);
+      }
+
+      grp.position.set(pos[0], pos[1], pos[2]);
+      const overallScale = cfg.scale || 1;
+      grp.scale.set(overallScale, overallScale, overallScale);
+      scene.add(grp);
+      return grp;
+    }
+
+    function addFloatingCard3D(opts) {
+      const cfg = opts || {};
+      const pos = cfg.pos || [0, 2.2, 0];
+      const w = cfg.width || 2.8;
+      const h = cfg.height || 1.5;
+      const pop = cfg.progress !== undefined ? Math.max(0.001, springPop(cfg.progress, cfg.delay || 0)) : 1;
+
+      const cw = 512;
+      const ch = Math.round(512 * (h / w));
+      const c = createWorkCanvas(cw, ch);
+      const g = c.getContext("2d");
+
+      // Frosted dark glass card surface
+      g.fillStyle = cfg.bgColor || "rgba(15, 23, 42, 0.86)";
+      g.fillRect(0, 0, cw, ch);
+      g.strokeStyle = cfg.accentColor || "#38BDF8";
+      g.lineWidth = 10;
+      g.strokeRect(5, 5, cw - 10, ch - 10);
+
+      // Accent top bar
+      g.fillStyle = cfg.accentColor || "#38BDF8";
+      g.fillRect(28, 28, 84, 8);
+
+      // Title
+      g.fillStyle = "#F8FAFC";
+      g.font = "700 38px 'Plus Jakarta Sans', sans-serif";
+      g.fillText(String(cfg.title || "STUDIO 3D"), 28, 82);
+
+      // Subtitle / Value
+      if (cfg.value) {
+        g.fillStyle = cfg.accentColor || "#38BDF8";
+        g.font = "800 54px 'JetBrains Mono', monospace";
+        g.fillText(String(cfg.value), 28, 152);
+      }
+      if (cfg.subtitle) {
+        g.fillStyle = "#94A3B8";
+        g.font = "500 26px 'Inter', sans-serif";
+        g.fillText(String(cfg.subtitle), 28, cfg.value ? 196 : 132);
+      }
+
+      const tex = new THREE.CanvasTexture(c);
+      const mat = new THREE.MeshStandardMaterial({
+        map: tex,
+        roughness: 0.22,
+        metalness: 0.15,
+        transparent: true,
+        opacity: cfg.opacity !== undefined ? cfg.opacity : 0.95
+      });
+      const mesh = new THREE.Mesh(boxGeo(w, h, 0.08), mat);
+      mesh.userData.__ephemeralMat = true;
+      mesh.userData.__ephemeralTex = tex;
+      mesh.position.set(pos[0], pos[1] + Math.sin(t * 2.0 + pos[0]) * 0.06, pos[2]);
+      if (cfg.rot) mesh.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
+      else if (cfg.lookAtCamera !== false) mesh.lookAt(camera.position);
+      mesh.scale.set(pop, pop, pop);
+      mesh.castShadow = enableShadows;
+      scene.add(mesh);
+      return mesh;
     }
 
     function renderTo(targetCtx, alpha) {
@@ -3497,6 +4512,12 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       targetCtx.save();
       if (alpha !== undefined) targetCtx.globalAlpha *= clampNum(alpha, 0, 1);
       targetCtx.drawImage(__threeCanvas, 0, 0, W, H);
+      // Optional simulated optical bokeh / selective bloom glow pass
+      if (dofBlurAmount > 0.01 && isExportMode) {
+        targetCtx.globalAlpha = clampNum(dofBlurAmount * 0.28, 0, 0.35);
+        targetCtx.globalCompositeOperation = "screen";
+        targetCtx.drawImage(__threeCanvas, -2, -2, W + 4, H + 4);
+      }
       targetCtx.restore();
       disposeEphemeralObjects(scene);
     }
@@ -3504,20 +4525,33 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     return {
       available: true,
       THREE: typeof THREE !== "undefined" ? THREE : null,
+      mat: STUDIO3D_MAT_FACTORY,
       scene,
       camera,
       cam3D,
+      addLightingPreset,
       addTerrain,
       addVilla,
       addBuilding: addVilla,
       addTree,
       addPool,
       addExtrude,
+      addBeveledExtrude: addExtrude,
+      addTubePath,
+      addLathe,
       addBox,
+      addRoundedBox,
+      addCylinder,
       addSphere,
+      addContactShadow,
       addGlowOrb,
+      addVolumetricBeam,
+      addParticleField3D,
+      addCharacter3D,
+      addPlant3D,
+      addFloatingCard3D,
       addLight(pos, color, intensity, distance) {
-        const pt = new THREE.PointLight(color || "#FFFFFF", intensity || 1.2, distance || 12);
+        const pt = new THREE.PointLight(color || "#FFFFFF", intensity || 1.2, distance || 14);
         pt.position.set(pos[0], pos[1], pos[2]);
         scene.add(pt);
         return pt;
@@ -3529,6 +4563,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
 
   return Object.freeze({
     isAvailable: () => ensureThreeLoaded(),
+    mat: STUDIO3D_MAT_FACTORY,
+    presets: Object.keys(STUDIO3D_LIGHTING_PRESETS),
     createScene,
     springPop
   });
@@ -3536,7 +4572,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
 
 // ===== scripts/worker_parts/04e_optical_glass_shader.js =====
 // =======================================================
-// CINEMA ENGINE PRO v2.1 — OPTICAL LIQUID GLASS & POST-FX WEBGL2 SHADERS
+// CINEMA ENGINE PRO v3.0 — OPTICAL LIQUID GLASS, POST-FX & CINEMA COLOR GRADING (fx.grade)
 // =======================================================
 let __fxGlCanvas = null;
 let __fxGl = null;
@@ -3544,8 +4580,132 @@ let __fxGlW = 0;
 let __fxGlH = 0;
 let __fxGlassProg = null;
 let __fxPostProg = null;
+let __fxGradeProg = null;
 let __fxQuadBuf = null;
 let __fxSrcTex = null;
+
+const COLOR_GRADE_PRESET_TABLE = Object.freeze({
+  none: {
+    shadows: [0.0, 0.0, 0.0],
+    highlights: [0.0, 0.0, 0.0],
+    exposure: 1.0,
+    contrast: 1.0,
+    saturation: 1.0,
+    warmth: 0.0,
+    halation: 0.0,
+    grain: 0.0,
+    vignette: 0.0,
+    tintCss: "transparent"
+  },
+  cinema_teal_orange: {
+    shadows: [-0.08, 0.03, 0.11],
+    highlights: [0.12, 0.04, -0.09],
+    exposure: 1.04,
+    contrast: 1.15,
+    saturation: 1.12,
+    warmth: 0.05,
+    halation: 0.24,
+    grain: 0.022,
+    vignette: 0.28,
+    tintCss: "rgba(255, 140, 66, 0.06)"
+  },
+  kodak_2383: {
+    shadows: [-0.03, -0.01, 0.06],
+    highlights: [0.11, 0.08, -0.06],
+    exposure: 1.03,
+    contrast: 1.18,
+    saturation: 1.08,
+    warmth: 0.07,
+    halation: 0.30,
+    grain: 0.028,
+    vignette: 0.32,
+    tintCss: "rgba(255, 195, 120, 0.07)"
+  },
+  fuji_warm_film: {
+    shadows: [0.02, 0.04, 0.01],
+    highlights: [0.10, 0.07, -0.04],
+    exposure: 1.06,
+    contrast: 1.07,
+    saturation: 1.06,
+    warmth: 0.09,
+    halation: 0.22,
+    grain: 0.025,
+    vignette: 0.22,
+    tintCss: "rgba(255, 210, 150, 0.07)"
+  },
+  pixar_vibrant: {
+    shadows: [-0.02, 0.0, 0.05],
+    highlights: [0.08, 0.05, 0.0],
+    exposure: 1.07,
+    contrast: 1.12,
+    saturation: 1.24,
+    warmth: 0.04,
+    halation: 0.18,
+    grain: 0.008,
+    vignette: 0.16,
+    tintCss: "rgba(255, 180, 120, 0.04)"
+  },
+  kinfolk_editorial: {
+    shadows: [0.04, 0.03, 0.02],
+    highlights: [0.07, 0.05, 0.02],
+    exposure: 1.04,
+    contrast: 0.96,
+    saturation: 0.84,
+    warmth: 0.06,
+    halation: 0.15,
+    grain: 0.030,
+    vignette: 0.24,
+    tintCss: "rgba(235, 210, 180, 0.08)"
+  },
+  apple_clean: {
+    shadows: [-0.01, 0.0, 0.02],
+    highlights: [0.03, 0.04, 0.06],
+    exposure: 1.05,
+    contrast: 1.10,
+    saturation: 1.05,
+    warmth: -0.01,
+    halation: 0.08,
+    grain: 0.005,
+    vignette: 0.14,
+    tintCss: "rgba(220, 240, 255, 0.04)"
+  },
+  moonlight_blue: {
+    shadows: [-0.07, -0.01, 0.12],
+    highlights: [-0.03, 0.05, 0.14],
+    exposure: 0.97,
+    contrast: 1.14,
+    saturation: 0.92,
+    warmth: -0.10,
+    halation: 0.20,
+    grain: 0.020,
+    vignette: 0.34,
+    tintCss: "rgba(56, 189, 248, 0.08)"
+  },
+  botanical_rich: {
+    shadows: [-0.04, 0.05, -0.01],
+    highlights: [0.08, 0.09, -0.03],
+    exposure: 1.05,
+    contrast: 1.12,
+    saturation: 1.18,
+    warmth: 0.04,
+    halation: 0.20,
+    grain: 0.016,
+    vignette: 0.24,
+    tintCss: "rgba(134, 239, 172, 0.05)"
+  },
+  noir_gold: {
+    shadows: [-0.03, -0.03, -0.02],
+    highlights: [0.16, 0.10, -0.08],
+    exposure: 0.99,
+    contrast: 1.26,
+    saturation: 0.58,
+    warmth: 0.08,
+    halation: 0.28,
+    grain: 0.034,
+    vignette: 0.40,
+    tintCss: "rgba(251, 191, 36, 0.08)"
+  }
+});
 
 function compileFxGlShader(gl, type, src) {
   const sh = gl.createShader(type);
@@ -3577,7 +4737,8 @@ function createFxGlProgram(gl, vsSrc, fsSrc) {
 
 function resetFxGlContext() {
   __fxGl = null; __fxGlCanvas = null; __fxGlW = 0; __fxGlH = 0;
-  __fxGlassProg = null; __fxPostProg = null; __fxQuadBuf = null; __fxSrcTex = null;
+  __fxGlassProg = null; __fxPostProg = null; __fxGradeProg = null;
+  __fxQuadBuf = null; __fxSrcTex = null;
 }
 
 function ensureFxGl(W, H) {
@@ -3615,12 +4776,12 @@ function ensureFxGl(W, H) {
         }
       `;
 
-      // Optical Liquid Glass Fragment Shader: SDF rounded box, refraction IOR, RGB chromatic aberration, frosted blur, Fresnel specular rim & sweep
+      // Optical Liquid Glass Fragment Shader
       const glassFs = `
         precision highp float;
         uniform sampler2D uTex;
         uniform vec2 uRes;
-        uniform vec4 uRect; // x, y, w, h in pixels (top-left origin)
+        uniform vec4 uRect;
         uniform float uRadius;
         uniform float uIor;
         uniform float uChroma;
@@ -3671,12 +4832,10 @@ function ensureFxGl(W, H) {
           float bCh = sampleFrosted(clamp(refrUv - vec2(ca, 0.0), 0.002, 0.998), blurPx).b;
           vec3 glassCol = vec3(rCh, gCh, bCh);
 
-          // Tint + internal glass depth + top sheen
           glassCol = mix(glassCol, uTint.rgb, uTint.a);
           float topSheen = smoothstep(0.6, -0.8, local.y / max(1.0, halfSize.y)) * 0.14;
           glassCol += vec3(0.92, 0.96, 1.0) * topSheen;
 
-          // Animated diagonal light sweep
           if (uSweep >= 0.0) {
             float sx = (local.x / max(1.0, halfSize.x) + local.y / max(1.0, halfSize.y) * 0.45);
             float swPos = mix(-1.8, 1.8, fract(uSweep));
@@ -3684,7 +4843,6 @@ function ensureFxGl(W, H) {
             glassCol += vec3(0.86, 0.94, 1.0) * beam;
           }
 
-          // Specular Fresnel rim highlight (chromatic prismatic border)
           float rimMask = smoothstep(-5.5, -0.6, d) * edgeAA;
           vec3 rimTint = mix(vec3(1.0), vec3(0.65, 0.85, 1.0), clamp(n.x * 0.5 + 0.5, 0.0, 1.0));
           glassCol += rimTint * rimMask * (0.48 * uRimGlow);
@@ -3693,7 +4851,7 @@ function ensureFxGl(W, H) {
         }
       `;
 
-      // Post-FX Shader: Soft Bloom, Vignette, Film Grain, Optical Ripple & Chromatic Edge
+      // Post-FX Shader
       const postFs = `
         precision highp float;
         uniform sampler2D uTex;
@@ -3758,8 +4916,88 @@ function ensureFxGl(W, H) {
         }
       `;
 
+      // Cinema Color Grading & Film Finishing Shader (fx.grade)
+      const gradeFs = `
+        precision highp float;
+        uniform sampler2D uTex;
+        uniform vec2 uRes;
+        uniform float uTime;
+        uniform vec3 uShadows;
+        uniform vec3 uHighlights;
+        uniform float uExposure;
+        uniform float uContrast;
+        uniform float uSaturation;
+        uniform float uWarmth;
+        uniform float uHalation;
+        uniform float uGrain;
+        uniform float uVignette;
+        varying vec2 vUv;
+
+        float hash12(vec2 p) {
+          vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+          p3 += dot(p3, p3.yzx + 33.33);
+          return fract((p3.x + p3.y) * p3.z);
+        }
+
+        void main() {
+          vec2 uv = vUv;
+          vec3 col = texture2D(uTex, uv).rgb;
+
+          // 1. Halation (warm orange-red film bloom around bright highlights)
+          if (uHalation > 0.005) {
+            vec2 px = vec2(7.5) / uRes;
+            vec3 hAcc = vec3(0.0);
+            hAcc += max(texture2D(uTex, uv + vec2(px.x, 0.0)).rgb - 0.64, 0.0);
+            hAcc += max(texture2D(uTex, uv - vec2(px.x, 0.0)).rgb - 0.64, 0.0);
+            hAcc += max(texture2D(uTex, uv + vec2(0.0, px.y)).rgb - 0.64, 0.0);
+            hAcc += max(texture2D(uTex, uv - vec2(0.0, px.y)).rgb - 0.64, 0.0);
+            hAcc += max(texture2D(uTex, uv + px * 1.35).rgb - 0.64, 0.0);
+            hAcc += max(texture2D(uTex, uv - px * 1.35).rgb - 0.64, 0.0);
+            float hLum = dot(hAcc, vec3(0.299, 0.587, 0.114));
+            col += vec3(1.0, 0.42, 0.18) * (hLum * 0.22 * uHalation);
+          }
+
+          // 2. Exposure & Warmth (White Balance shift)
+          col *= uExposure;
+          col.r += uWarmth * 0.18;
+          col.g += uWarmth * 0.05;
+          col.b -= uWarmth * 0.18;
+
+          // 3. Split-Toning (Lift / Shadows & Gain / Highlights)
+          float luma = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
+          float shadowMask = pow(1.0 - luma, 1.55);
+          float highlightMask = pow(luma, 1.45);
+          col += uShadows * shadowMask * 0.55;
+          col += uHighlights * highlightMask * 0.55;
+
+          // 4. Filmic S-Curve Contrast
+          col = (col - 0.5) * uContrast + 0.5;
+          col = clamp(col, 0.0, 1.0);
+
+          // 5. Perceptual Luma-Preserving Saturation
+          float newLuma = dot(col, vec3(0.2126, 0.7152, 0.0722));
+          col = mix(vec3(newLuma), col, uSaturation);
+
+          // 6. Soft Cinema Lens Vignette
+          if (uVignette > 0.005) {
+            float d = length((uv - 0.5) * vec2(1.06, 1.0));
+            col *= 1.0 - smoothstep(0.30, 0.94, d) * uVignette;
+          }
+
+          // 7. 35mm Organic Film Grain (stronger in midtones)
+          if (uGrain > 0.001) {
+            float midWeight = 1.0 - abs(newLuma - 0.5) * 1.35;
+            float g = (hash12(gl_FragCoord.xy + fract(uTime * 19.7) * 120.0) - 0.5) * 2.0;
+            col += vec3(g * uGrain * max(0.3, midWeight));
+          }
+
+          gl_FragColor = vec4(clamp(col, 0.0, 1.0), 1.0);
+        }
+      `;
+
       __fxGlassProg = createFxGlProgram(gl, vs, glassFs);
       __fxPostProg = createFxGlProgram(gl, vs, postFs);
+      __fxGradeProg = createFxGlProgram(gl, vs, gradeFs);
       __fxGlW = W;
       __fxGlH = H;
     }
@@ -3786,6 +5024,8 @@ function parseRgbaTint(str) {
 
 function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
   const lightPreview = shouldUseLightPreview(!!isExportMode);
+  let gradeAppliedCount = 0;
+
   const glass = Object.freeze({
     refract(targetCtx, x, y, w, h, radius, opts) {
       const o = opts || {};
@@ -3896,7 +5136,85 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
     }
   });
 
-  return { glass, shader };
+  function grade(targetCtx, presetOrOpts, maybeOpts) {
+    let presetName = "cinema_teal_orange";
+    let o = {};
+    if (typeof presetOrOpts === "string") {
+      presetName = presetOrOpts.toLowerCase().trim();
+      o = maybeOpts || {};
+    } else if (presetOrOpts && typeof presetOrOpts === "object") {
+      presetName = String(presetOrOpts.preset || "cinema_teal_orange").toLowerCase().trim();
+      o = presetOrOpts;
+    }
+    const base = COLOR_GRADE_PRESET_TABLE[presetName] || COLOR_GRADE_PRESET_TABLE.cinema_teal_orange;
+    if (presetName === "none" && !o.exposure && !o.contrast && !o.saturation && !o.warmth && !o.halation && !o.grain && !o.vignette) {
+      return;
+    }
+    gradeAppliedCount++;
+
+    const intensity = clampNum(o.intensity !== undefined ? o.intensity : 1.0, 0, 1.5);
+    const sh = o.shadows || base.shadows;
+    const hi = o.highlights || base.highlights;
+    const exposure = lerpNum(1.0, o.exposure !== undefined ? o.exposure : base.exposure, intensity);
+    const contrast = lerpNum(1.0, o.contrast !== undefined ? o.contrast : base.contrast, intensity);
+    const saturation = lerpNum(1.0, o.saturation !== undefined ? o.saturation : base.saturation, intensity);
+    const warmth = (o.warmth !== undefined ? o.warmth : base.warmth) * intensity;
+    const halation = (o.halation !== undefined ? o.halation : base.halation) * intensity;
+    const grain = (o.grain !== undefined ? o.grain : base.grain) * intensity;
+    const vignette = (o.vignette !== undefined ? o.vignette : base.vignette) * intensity;
+
+    const gl = ensureFxGl(W, H);
+    if (gl && __fxGradeProg) {
+      gl.useProgram(__fxGradeProg);
+      gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+      const locPos = getGlAttrib(gl, __fxGradeProg, "aPos");
+      gl.enableVertexAttribArray(locPos);
+      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+      gl.activeTexture(gl.TEXTURE0);
+      gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+
+      gl.uniform1i(getGlUniform(gl, __fxGradeProg, "uTex"), 0);
+      gl.uniform2f(getGlUniform(gl, __fxGradeProg, "uRes"), W, H);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uTime"), t);
+      gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uShadows"), sh[0] * intensity, sh[1] * intensity, sh[2] * intensity);
+      gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uHighlights"), hi[0] * intensity, hi[1] * intensity, hi[2] * intensity);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uExposure"), exposure);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uContrast"), contrast);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uSaturation"), saturation);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uWarmth"), warmth);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uHalation"), lightPreview ? halation * 0.5 : halation);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uGrain"), lightPreview ? 0.0 : grain);
+      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uVignette"), vignette);
+
+      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      targetCtx.save();
+      targetCtx.globalCompositeOperation = "copy";
+      targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+      targetCtx.restore();
+    } else {
+      // 2D Canvas Fallback when WebGL is unavailable
+      targetCtx.save();
+      if (base.tintCss && base.tintCss !== "transparent") {
+        targetCtx.fillStyle = base.tintCss;
+        targetCtx.fillRect(0, 0, W, H);
+      }
+      if (vignette > 0.01) {
+        ui.drawVignette(targetCtx, W, H, vignette, false);
+      }
+      targetCtx.restore();
+    }
+  }
+
+  return {
+    glass,
+    shader,
+    grade,
+    wasGradeApplied: () => gradeAppliedCount > 0,
+    presets: Object.keys(COLOR_GRADE_PRESET_TABLE)
+  };
 }
 
 // ===== scripts/worker_parts/04f_pro2d_rig_world_swarm.js =====
@@ -4635,6 +5953,1240 @@ function drawMagnifierCallout(c, W, H, S, ui, cx, cy, radius, opts) {
     ui.drawPill(c, cx - 72 * S, cy + r + 14 * S, String(o.label), "rgba(15,23,42,0.85)", "#FFFFFF", Math.round(20 * S));
   }
   c.restore();
+}
+
+// ===== scripts/worker_parts/04g_remotion_core.js =====
+// =======================================================
+// CINEMA ENGINE ULTRA v3.0 — REMOTION-GRADE CORE ENGINE OFFLINE (`rm` API)
+// 100% Deterministic Physics Springs, OKLab Perceptual Colors, Series & Transitions,
+// SVG Path Evolution & Sampling, Seeded 2D/3D Simplex Noise, and Smart Kinetic Typography
+// =======================================================
+
+const RM_SPRING_PRESETS = Object.freeze({
+  snappy: Object.freeze({ mass: 0.7, damping: 14, stiffness: 220, overshootClamping: false }),
+  bouncy: Object.freeze({ mass: 1.0, damping: 8.5, stiffness: 185, overshootClamping: false }),
+  smooth: Object.freeze({ mass: 1.0, damping: 22, stiffness: 125, overshootClamping: false }),
+  heavy: Object.freeze({ mass: 1.85, damping: 19, stiffness: 110, overshootClamping: false }),
+  apple: Object.freeze({ mass: 0.9, damping: 16, stiffness: 170, overshootClamping: false }),
+  gentle: Object.freeze({ mass: 1.1, damping: 18, stiffness: 100, overshootClamping: false })
+});
+
+// Deterministic string/number hash combined with project seed
+function rmHashSeed(projectSeed, key) {
+  let h = (2166136261 ^ (projectSeed | 0)) >>> 0;
+  const s = String(key === undefined || key === null ? "default" : key);
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+// Permutation table cache per seed for fast 2D/3D Simplex Noise
+const __rmNoisePermCache = new Map();
+function getSimplexPerm(seedInt) {
+  const k = seedInt >>> 0;
+  let perm = __rmNoisePermCache.get(k);
+  if (perm) return perm;
+  const p = new Uint8Array(256);
+  for (let i = 0; i < 256; i++) p[i] = i;
+  let s = (k || 0x9E3779B9) >>> 0;
+  for (let i = 255; i > 0; i--) {
+    s = (Math.imul(s, 1664525) + 1013904223) >>> 0;
+    const j = s % (i + 1);
+    const tmp = p[i];
+    p[i] = p[j];
+    p[j] = tmp;
+  }
+  perm = new Uint8Array(512);
+  for (let i = 0; i < 512; i++) perm[i] = p[i & 255];
+  if (__rmNoisePermCache.size >= 32) {
+    const first = __rmNoisePermCache.keys().next().value;
+    __rmNoisePermCache.delete(first);
+  }
+  __rmNoisePermCache.set(k, perm);
+  return perm;
+}
+
+const __GRAD3 = [
+  [1,1,0],[-1,1,0],[1,-1,0],[-1,-1,0],
+  [1,0,1],[-1,0,1],[1,0,-1],[-1,0,-1],
+  [0,1,1],[0,-1,1],[0,1,-1],[0,-1,-1]
+];
+
+function simplex2D(perm, xin, yin) {
+  const F2 = 0.5 * (Math.sqrt(3.0) - 1.0);
+  const G2 = (3.0 - Math.sqrt(3.0)) / 6.0;
+  const s = (xin + yin) * F2;
+  const i = Math.floor(xin + s);
+  const j = Math.floor(yin + s);
+  const t = (i + j) * G2;
+  const X0 = i - t;
+  const Y0 = j - t;
+  const x0 = xin - X0;
+  const y0 = yin - Y0;
+  const i1 = x0 > y0 ? 1 : 0;
+  const j1 = x0 > y0 ? 0 : 1;
+  const x1 = x0 - i1 + G2;
+  const y1 = y0 - j1 + G2;
+  const x2 = x0 - 1.0 + 2.0 * G2;
+  const y2 = y0 - 1.0 + 2.0 * G2;
+  const ii = i & 255;
+  const jj = j & 255;
+  const gi0 = perm[ii + perm[jj]] % 12;
+  const gi1 = perm[ii + i1 + perm[jj + j1]] % 12;
+  const gi2 = perm[ii + 1 + perm[jj + 1]] % 12;
+
+  let n0 = 0, n1 = 0, n2 = 0;
+  let t0 = 0.5 - x0 * x0 - y0 * y0;
+  if (t0 >= 0) {
+    t0 *= t0;
+    n0 = t0 * t0 * (__GRAD3[gi0][0] * x0 + __GRAD3[gi0][1] * y0);
+  }
+  let t1 = 0.5 - x1 * x1 - y1 * y1;
+  if (t1 >= 0) {
+    t1 *= t1;
+    n1 = t1 * t1 * (__GRAD3[gi1][0] * x1 + __GRAD3[gi1][1] * y1);
+  }
+  let t2 = 0.5 - x2 * x2 - y2 * y2;
+  if (t2 >= 0) {
+    t2 *= t2;
+    n2 = t2 * t2 * (__GRAD3[gi2][0] * x2 + __GRAD3[gi2][1] * y2);
+  }
+  return clampNum(70.0 * (n0 + n1 + n2), -1, 1);
+}
+
+function simplex3D(perm, xin, yin, zin) {
+  const F3 = 1.0 / 3.0;
+  const G3 = 1.0 / 6.0;
+  const s = (xin + yin + zin) * F3;
+  const i = Math.floor(xin + s);
+  const j = Math.floor(yin + s);
+  const k = Math.floor(zin + s);
+  const t = (i + j + k) * G3;
+  const x0 = xin - (i - t);
+  const y0 = yin - (j - t);
+  const z0 = zin - (k - t);
+  let i1, j1, k1, i2, j2, k2;
+  if (x0 >= y0) {
+    if (y0 >= z0) { i1=1; j1=0; k1=0; i2=1; j2=1; k2=0; }
+    else if (x0 >= z0) { i1=1; j1=0; k1=0; i2=1; j2=0; k2=1; }
+    else { i1=0; j1=0; k1=1; i2=1; j2=0; k2=1; }
+  } else {
+    if (y0 < z0) { i1=0; j1=0; k1=1; i2=0; j2=1; k2=1; }
+    else if (x0 < z0) { i1=0; j1=1; k1=0; i2=0; j2=1; k2=1; }
+    else { i1=0; j1=1; k1=0; i2=1; j2=1; k2=0; }
+  }
+  const x1 = x0 - i1 + G3, y1 = y0 - j1 + G3, z1 = z0 - k1 + G3;
+  const x2 = x0 - i2 + 2.0 * G3, y2 = y0 - j2 + 2.0 * G3, z2 = z0 - k2 + 2.0 * G3;
+  const x3 = x0 - 1.0 + 3.0 * G3, y3 = y0 - 1.0 + 3.0 * G3, z3 = z0 - 1.0 + 3.0 * G3;
+  const ii = i & 255, jj = j & 255, kk = k & 255;
+  const gi0 = perm[ii + perm[jj + perm[kk]]] % 12;
+  const gi1 = perm[ii + i1 + perm[jj + j1 + perm[kk + k1]]] % 12;
+  const gi2 = perm[ii + i2 + perm[jj + j2 + perm[kk + k2]]] % 12;
+  const gi3 = perm[ii + 1 + perm[jj + 1 + perm[kk + 1]]] % 12;
+
+  const contrib = (gi, x, y, z) => {
+    let tt = 0.6 - x * x - y * y - z * z;
+    if (tt < 0) return 0;
+    tt *= tt;
+    const g = __GRAD3[gi];
+    return tt * tt * (g[0] * x + g[1] * y + g[2] * z);
+  };
+  return clampNum(32.0 * (contrib(gi0, x0, y0, z0) + contrib(gi1, x1, y1, z1) + contrib(gi2, x2, y2, z2) + contrib(gi3, x3, y3, z3)), -1, 1);
+}
+
+// =======================================================
+// OKLab Perceptual Color Space Conversion & Interpolation
+// =======================================================
+function parseCssColorRgba(colStr) {
+  if (!colStr) return [1, 1, 1, 1];
+  if (Array.isArray(colStr)) {
+    return [
+      clampNum(Number(colStr[0] || 0) / (colStr[0] > 1 ? 255 : 1), 0, 1),
+      clampNum(Number(colStr[1] || 0) / (colStr[1] > 1 ? 255 : 1), 0, 1),
+      clampNum(Number(colStr[2] || 0) / (colStr[2] > 1 ? 255 : 1), 0, 1),
+      colStr[3] !== undefined ? clampNum(Number(colStr[3]), 0, 1) : 1
+    ];
+  }
+  const s = String(colStr).trim();
+  const m = s.match(/rgba?\s*\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)/i);
+  if (m) {
+    return [
+      clampNum(Number(m[1]) / 255, 0, 1),
+      clampNum(Number(m[2]) / 255, 0, 1),
+      clampNum(Number(m[3]) / 255, 0, 1),
+      m[4] !== undefined ? clampNum(Number(m[4]), 0, 1) : 1
+    ];
+  }
+  const clean = s.replace(/^#/, "");
+  if (clean.length === 8 && /^[0-9a-fA-F]{8}$/.test(clean)) {
+    return [
+      parseInt(clean.slice(0, 2), 16) / 255,
+      parseInt(clean.slice(2, 4), 16) / 255,
+      parseInt(clean.slice(4, 6), 16) / 255,
+      parseInt(clean.slice(6, 8), 16) / 255
+    ];
+  }
+  const rgb = parseHexRGB(s, [255, 255, 255]);
+  return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 1];
+}
+
+function srgbToLinear(c) {
+  return c <= 0.04045 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+}
+
+function linearToSrgb(c) {
+  const v = clampNum(c, 0, 1);
+  return v <= 0.0031308 ? 12.92 * v : 1.055 * Math.pow(v, 1.0 / 2.4) - 0.055;
+}
+
+function rgbaToOklab(rgba) {
+  const r = srgbToLinear(rgba[0]);
+  const g = srgbToLinear(rgba[1]);
+  const b = srgbToLinear(rgba[2]);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  return [
+    0.2104542553 * l + 0.7936177850 * m - 0.0040720468 * s,
+    1.9779984951 * l - 2.4285922050 * m + 0.4505937099 * s,
+    0.0259040371 * l + 0.7827717662 * m - 0.8086757660 * s,
+    rgba[3]
+  ];
+}
+
+function oklabToCss(L, a, b, alpha) {
+  const l_ = L + 0.3963377774 * a + 0.2158037573 * b;
+  const m_ = L - 0.1055613458 * a - 0.0638541728 * b;
+  const s_ = L - 0.0894841775 * a - 1.2914855480 * b;
+  const l = l_ * l_ * l_;
+  const m = m_ * m_ * m_;
+  const s = s_ * s_ * s_;
+  const r = Math.round(clampNum(linearToSrgb(+4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s) * 255, 0, 255));
+  const g = Math.round(clampNum(linearToSrgb(-1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s) * 255, 0, 255));
+  const bl = Math.round(clampNum(linearToSrgb(-0.0041960863 * l - 0.7034186147 * m + 1.7076147010 * s) * 255, 0, 255));
+  if (alpha !== undefined && alpha < 0.999) {
+    return "rgba(" + r + "," + g + "," + bl + "," + (Math.round(clampNum(alpha, 0, 1) * 1000) / 1000) + ")";
+  }
+  const hx = (n) => n.toString(16).padStart(2, "0").toUpperCase();
+  return "#" + hx(r) + hx(g) + hx(bl);
+}
+
+// =======================================================
+// Remotion Easing Suite (`rm.Easing`)
+// =======================================================
+const RmEasing = Object.freeze({
+  linear: (t) => t,
+  quad: (t) => t * t,
+  cubic: (t) => t * t * t,
+  sin: (t) => 1 - Math.cos((t * Math.PI) / 2),
+  exp: (t) => (t <= 0 ? 0 : Math.pow(2, 10 * (t - 1))),
+  circle: (t) => 1 - Math.sqrt(1 - clampNum(t * t, 0, 1)),
+  bezier: (x1, y1, x2, y2) => bezier(x1, y1, x2, y2),
+  back: (s) => {
+    const c1 = s !== undefined ? Number(s) : 1.70158;
+    const c3 = c1 + 1;
+    return (t) => c3 * t * t * t - c1 * t * t;
+  },
+  elastic: (bounciness) => {
+    const b = Math.max(0.1, bounciness !== undefined ? Number(bounciness) : 1);
+    const p = 0.3 / b;
+    return (t) => {
+      if (t <= 0) return 0;
+      if (t >= 1) return 1;
+      return -Math.pow(2, 10 * (t - 1)) * Math.sin(((t - 1 - p / 4) * (2 * Math.PI)) / p);
+    };
+  },
+  bounce: (t) => {
+    const n1 = 7.5625, d1 = 2.75;
+    let u = t;
+    if (u < 1 / d1) return n1 * u * u;
+    if (u < 2 / d1) return n1 * (u -= 1.5 / d1) * u + 0.75;
+    if (u < 2.5 / d1) return n1 * (u -= 2.25 / d1) * u + 0.9375;
+    return n1 * (u -= 2.625 / d1) * u + 0.984375;
+  },
+  in: (easingFn) => (t) => easingFn(clampNum(t, 0, 1)),
+  out: (easingFn) => (t) => 1 - easingFn(1 - clampNum(t, 0, 1)),
+  inOut: (easingFn) => (t) => {
+    const u = clampNum(t, 0, 1);
+    return u < 0.5 ? easingFn(u * 2) / 2 : 1 - easingFn((1 - u) * 2) / 2;
+  },
+  apple: ease.apple,
+  snap: ease.snap,
+  whip: ease.whip,
+  smooth: ease.smooth,
+  ios: ease.ios,
+  liquid: ease.liquid
+});
+
+// =======================================================
+// SVG Path Parser & Sampler (`rm.evolvePath`, `rm.getPointAtLength`, `rm.getTangentAtLength`)
+// =======================================================
+const __svgSampleCache = new Map();
+
+function parseAndSampleSvgPath(svgPathData) {
+  const key = String(svgPathData || "").trim();
+  if (!key) return { totalLength: 0, points: [[0, 0]], cumLengths: [0] };
+  const cached = __svgSampleCache.get(key);
+  if (cached) return cached;
+
+  const tokens = key.match(/[a-zA-Z]|[-+]?(?:\d+\.?\d*|\.\d+)(?:e[-+]?\d+)?/g) || [];
+  const pts = [];
+  let cx = 0, cy = 0, sx = 0, sy = 0, prevCx = 0, prevCy = 0;
+  let i = 0, cmd = "M";
+
+  const pushPt = (x, y) => {
+    if (!pts.length || Math.hypot(x - pts[pts.length - 1][0], y - pts[pts.length - 1][1]) > 0.05) {
+      pts.push([x, y]);
+    }
+  };
+
+  const sampleCubic = (x0, y0, x1, y1, x2, y2, x3, y3) => {
+    const steps = 20;
+    for (let s = 1; s <= steps; s++) {
+      const u = s / steps, inv = 1 - u;
+      const px = inv*inv*inv*x0 + 3*inv*inv*u*x1 + 3*inv*u*u*x2 + u*u*u*x3;
+      const py = inv*inv*inv*y0 + 3*inv*inv*u*y1 + 3*inv*u*u*y2 + u*u*u*y3;
+      pushPt(px, py);
+    }
+  };
+
+  const sampleQuad = (x0, y0, x1, y1, x2, y2) => {
+    const steps = 14;
+    for (let s = 1; s <= steps; s++) {
+      const u = s / steps, inv = 1 - u;
+      const px = inv*inv*x0 + 2*inv*u*x1 + u*u*x2;
+      const py = inv*inv*y0 + 2*inv*u*y1 + u*u*y2;
+      pushPt(px, py);
+    }
+  };
+
+  while (i < tokens.length) {
+    const tk = tokens[i];
+    if (/^[a-zA-Z]$/.test(tk)) {
+      cmd = tk;
+      i++;
+      if (cmd === "Z" || cmd === "z") {
+        pushPt(sx, sy);
+        cx = sx; cy = sy;
+      }
+      continue;
+    }
+    const readNum = () => Number(tokens[i++] || 0);
+    switch (cmd) {
+      case "M": cx = readNum(); cy = readNum(); sx = cx; sy = cy; pushPt(cx, cy); cmd = "L"; break;
+      case "m": cx += readNum(); cy += readNum(); sx = cx; sy = cy; pushPt(cx, cy); cmd = "l"; break;
+      case "L": cx = readNum(); cy = readNum(); pushPt(cx, cy); break;
+      case "l": cx += readNum(); cy += readNum(); pushPt(cx, cy); break;
+      case "H": cx = readNum(); pushPt(cx, cy); break;
+      case "h": cx += readNum(); pushPt(cx, cy); break;
+      case "V": cy = readNum(); pushPt(cx, cy); break;
+      case "v": cy += readNum(); pushPt(cx, cy); break;
+      case "C": {
+        const x1 = readNum(), y1 = readNum(), x2 = readNum(), y2 = readNum(), x3 = readNum(), y3 = readNum();
+        sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+        prevCx = x2; prevCy = y2; cx = x3; cy = y3;
+        break;
+      }
+      case "c": {
+        const x1 = cx + readNum(), y1 = cy + readNum(), x2 = cx + readNum(), y2 = cy + readNum(), x3 = cx + readNum(), y3 = cy + readNum();
+        sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+        prevCx = x2; prevCy = y2; cx = x3; cy = y3;
+        break;
+      }
+      case "S": {
+        const x1 = 2 * cx - prevCx, y1 = 2 * cy - prevCy;
+        const x2 = readNum(), y2 = readNum(), x3 = readNum(), y3 = readNum();
+        sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+        prevCx = x2; prevCy = y2; cx = x3; cy = y3;
+        break;
+      }
+      case "s": {
+        const x1 = 2 * cx - prevCx, y1 = 2 * cy - prevCy;
+        const x2 = cx + readNum(), y2 = cy + readNum(), x3 = cx + readNum(), y3 = cy + readNum();
+        sampleCubic(cx, cy, x1, y1, x2, y2, x3, y3);
+        prevCx = x2; prevCy = y2; cx = x3; cy = y3;
+        break;
+      }
+      case "Q": {
+        const x1 = readNum(), y1 = readNum(), x2 = readNum(), y2 = readNum();
+        sampleQuad(cx, cy, x1, y1, x2, y2);
+        prevCx = x1; prevCy = y1; cx = x2; cy = y2;
+        break;
+      }
+      case "q": {
+        const x1 = cx + readNum(), y1 = cy + readNum(), x2 = cx + readNum(), y2 = cy + readNum();
+        sampleQuad(cx, cy, x1, y1, x2, y2);
+        prevCx = x1; prevCy = y1; cx = x2; cy = y2;
+        break;
+      }
+      default:
+        i++;
+        break;
+    }
+  }
+  if (!pts.length) pts.push([0, 0]);
+  const cum = [0];
+  let total = 0;
+  for (let k = 1; k < pts.length; k++) {
+    total += Math.hypot(pts[k][0] - pts[k - 1][0], pts[k][1] - pts[k - 1][1]);
+    cum.push(total);
+  }
+  const result = { totalLength: total, points: pts, cumLengths: cum };
+  if (__svgSampleCache.size >= 64) {
+    __svgSampleCache.delete(__svgSampleCache.keys().next().value);
+  }
+  __svgSampleCache.set(key, result);
+  return result;
+}
+
+function samplePointAndTangent(svgPathData, lengthOrProgress, isNormalized) {
+  const data = parseAndSampleSvgPath(svgPathData);
+  const pts = data.points;
+  const cum = data.cumLengths;
+  const total = data.totalLength;
+  if (pts.length < 2 || total <= 0.0001) {
+    return { x: pts[0][0], y: pts[0][1], tx: 1, ty: 0, angle: 0, length: 0, totalLength: total };
+  }
+  const raw = Number(lengthOrProgress || 0);
+  const targetLen = isNormalized
+    ? clampNum(raw, 0, 1) * total
+    : (raw <= 1.0 && raw >= 0.0 && total > 2.5 ? raw * total : clampNum(raw, 0, total));
+
+  let idx = 0;
+  while (idx < cum.length - 2 && cum[idx + 1] < targetLen) idx++;
+  const l0 = cum[idx], l1 = cum[idx + 1];
+  const segLen = Math.max(0.0001, l1 - l0);
+  const u = clampNum((targetLen - l0) / segLen, 0, 1);
+  const p0 = pts[idx], p1 = pts[idx + 1];
+  const dx = p1[0] - p0[0], dy = p1[1] - p0[1];
+  const dm = Math.hypot(dx, dy) || 1;
+  return {
+    x: lerpNum(p0[0], p1[0], u),
+    y: lerpNum(p0[1], p1[1], u),
+    tx: dx / dm,
+    ty: dy / dm,
+    angle: Math.atan2(dy, dx),
+    length: targetLen,
+    totalLength: total,
+    progress: targetLen / total
+  };
+}
+
+// =======================================================
+// Factory for `rm` API per frame
+// =======================================================
+function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, projectSeed, ui, fx) {
+  // 1. rm.spring
+  function rmSpring(opts) {
+    const o = opts || {};
+    const curFrame = o.frame !== undefined ? Number(o.frame) : frame;
+    const curFps = Math.max(1, o.fps !== undefined ? Number(o.fps) : fps);
+    const delay = Number(o.delay || 0);
+    const from = o.from !== undefined ? Number(o.from) : 0;
+    const to = o.to !== undefined ? Number(o.to) : 1;
+    const cfg = typeof o.config === "string"
+      ? (RM_SPRING_PRESETS[o.config] || RM_SPRING_PRESETS.apple)
+      : (o.config || RM_SPRING_PRESETS.apple);
+
+    let effectiveFrame = curFrame - delay;
+    if (effectiveFrame <= 0) return o.reverse ? to : from;
+
+    if (o.durationInFrames !== undefined && Number(o.durationInFrames) > 0) {
+      const targetDurF = Math.max(1, Number(o.durationInFrames));
+      // Remotion durationInFrames stretches the spring timeline so settling occurs at durationInFrames
+      const naturalFrames = curFps * 0.65;
+      effectiveFrame = (effectiveFrame / targetDurF) * naturalFrames;
+    }
+
+    let unit = spring({
+      frame: effectiveFrame,
+      fps: curFps,
+      from: 0,
+      to: 1,
+      config: cfg
+    });
+    if (o.durationInFrames !== undefined && (curFrame - delay) >= Number(o.durationInFrames)) {
+      unit = 1;
+    }
+    if (o.reverse) unit = 1 - unit;
+    return from + (to - from) * unit;
+  }
+
+  // 2. rm.interpolate
+  function rmInterpolate(input, inputRange, outputRange, opts) {
+    if (!Array.isArray(inputRange) || !Array.isArray(outputRange) || inputRange.length < 2) return Number(input || 0);
+    // Support color strings automatically if outputRange contains hex/rgb strings
+    if (typeof outputRange[0] === "string") {
+      return rmInterpolateColors(input, inputRange, outputRange);
+    }
+    const o = opts || {};
+    const exL = o.extrapolateLeft || "extend";
+    const exR = o.extrapolateRight || "extend";
+    const easingFn = typeof o.easing === "function" ? o.easing : null;
+    const x = Number(input);
+
+    if (x < inputRange[0]) {
+      if (exL === "identity") return x;
+      if (exL === "clamp") return Number(outputRange[0]);
+    }
+    const lastIdx = inputRange.length - 1;
+    if (x > inputRange[lastIdx]) {
+      if (exR === "identity") return x;
+      if (exR === "clamp") return Number(outputRange[lastIdx]);
+    }
+
+    let idx = 0;
+    for (let i = 1; i < lastIdx; i++) {
+      if (x >= inputRange[i]) idx = i;
+    }
+    const inMin = Number(inputRange[idx]);
+    const inMax = Number(inputRange[idx + 1]);
+    const outMin = Number(outputRange[idx]);
+    const outMax = Number(outputRange[idx + 1]);
+    const span = inMax - inMin;
+    let u = Math.abs(span) < 1e-9 ? 0 : (x - inMin) / span;
+    if (u < 0 && exL === "clamp") u = 0;
+    if (u > 1 && exR === "clamp") u = 1;
+    if (easingFn) {
+      if (u >= 0 && u <= 1) u = easingFn(u);
+      else if (u < 0) u = -easingFn(clampNum(-u, 0, 1));
+      else u = 1 + easingFn(clampNum(u - 1, 0, 1));
+    }
+    return outMin + (outMax - outMin) * u;
+  }
+
+  // 3. rm.interpolateColors (OKLab perceptual color blending)
+  function rmInterpolateColors(input, inputRange, colorArray) {
+    if (!Array.isArray(inputRange) || !Array.isArray(colorArray) || inputRange.length < 2 || colorArray.length < 2) {
+      return (Array.isArray(colorArray) && colorArray[0]) || "#FFFFFF";
+    }
+    const x = Number(input);
+    if (x <= inputRange[0]) return String(colorArray[0]);
+    const last = Math.min(inputRange.length, colorArray.length) - 1;
+    if (x >= inputRange[last]) return String(colorArray[last]);
+
+    let idx = 0;
+    for (let i = 1; i < last; i++) {
+      if (x >= inputRange[i]) idx = i;
+    }
+    const inMin = Number(inputRange[idx]);
+    const inMax = Number(inputRange[idx + 1]);
+    const u = clampNum((x - inMin) / Math.max(1e-6, inMax - inMin), 0, 1);
+    const labA = rgbaToOklab(parseCssColorRgba(colorArray[idx]));
+    const labB = rgbaToOklab(parseCssColorRgba(colorArray[idx + 1]));
+    return oklabToCss(
+      lerpNum(labA[0], labB[0], u),
+      lerpNum(labA[1], labB[1], u),
+      lerpNum(labA[2], labB[2], u),
+      lerpNum(labA[3], labB[3], u)
+    );
+  }
+
+  // 4. Transition Renderer (`fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak`)
+  function renderTransition(c, type, progressVal, drawA, drawB, opts) {
+    const ctxToUse = c || targetCtx;
+    const o = opts || {};
+    const u = clampNum(progressVal, 0, 1);
+    const k = o.easing ? o.easing(u) : RmEasing.apple(u);
+    const trType = String(type || "fade").trim().toLowerCase();
+
+    if (u <= 0.001) { if (typeof drawA === "function") drawA(0); return; }
+    if (u >= 0.999) { if (typeof drawB === "function") drawB(1); return; }
+
+    switch (trType) {
+      case "slide": {
+        const dir = String(o.direction || "left").toLowerCase();
+        const dx = dir === "right" ? W : (dir === "left" ? -W : 0);
+        const dy = dir === "down" ? H : (dir === "up" ? -H : 0);
+        ctxToUse.save();
+        ctxToUse.translate(dx * k, dy * k);
+        if (typeof drawA === "function") drawA(k);
+        ctxToUse.restore();
+        ctxToUse.save();
+        ctxToUse.translate(-dx * (1 - k), -dy * (1 - k));
+        if (typeof drawB === "function") drawB(k);
+        ctxToUse.restore();
+        break;
+      }
+      case "wipe": {
+        if (typeof drawA === "function") drawA(k);
+        const dir = String(o.direction || "left").toLowerCase();
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        if (dir === "right") ctxToUse.rect(0, 0, W * k, H);
+        else if (dir === "down") ctxToUse.rect(0, 0, W, H * k);
+        else if (dir === "up") ctxToUse.rect(0, H * (1 - k), W, H * k);
+        else ctxToUse.rect(W * (1 - k), 0, W * k, H);
+        ctxToUse.clip();
+        if (typeof drawB === "function") drawB(k);
+        ctxToUse.restore();
+        break;
+      }
+      case "iris": {
+        if (typeof drawA === "function") drawA(k);
+        const cx = o.cx !== undefined ? o.cx : W * 0.5;
+        const cy = o.cy !== undefined ? o.cy : H * 0.5;
+        const maxR = Math.hypot(W, H) * 0.75;
+        const r = Math.max(0.5, maxR * k);
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        ctxToUse.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxToUse.clip();
+        if (typeof drawB === "function") drawB(k);
+        ctxToUse.restore();
+        if (o.ringColor !== false) {
+          ctxToUse.save();
+          ctxToUse.strokeStyle = o.ringColor || "rgba(255,255,255,0.45)";
+          ctxToUse.lineWidth = 3 * S;
+          ctxToUse.beginPath();
+          ctxToUse.arc(cx, cy, r, 0, Math.PI * 2);
+          ctxToUse.stroke();
+          ctxToUse.restore();
+        }
+        break;
+      }
+      case "clockwipe":
+      case "clock_wipe": {
+        if (typeof drawA === "function") drawA(k);
+        const cx = W * 0.5, cy = H * 0.5;
+        const maxR = Math.hypot(W, H);
+        const startAng = -Math.PI * 0.5;
+        const endAng = startAng + k * Math.PI * 2;
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        ctxToUse.moveTo(cx, cy);
+        ctxToUse.arc(cx, cy, maxR, startAng, endAng, false);
+        ctxToUse.closePath();
+        ctxToUse.clip();
+        if (typeof drawB === "function") drawB(k);
+        ctxToUse.restore();
+        break;
+      }
+      case "zoomblur":
+      case "zoom_blur": {
+        const sA = 1 + k * 0.42;
+        ctxToUse.save();
+        ctxToUse.globalAlpha *= (1 - k);
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sA, sA);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
+        if (typeof drawA === "function") drawA(k);
+        ctxToUse.restore();
+
+        const sB = lerpNum(0.76, 1.0, k);
+        ctxToUse.save();
+        ctxToUse.globalAlpha *= k;
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sB, sB);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
+        if (typeof drawB === "function") drawB(k);
+        ctxToUse.restore();
+        break;
+      }
+      case "filmburn":
+      case "film_burn":
+      case "lightleak":
+      case "light_leak": {
+        ctxToUse.save();
+        if (k < 0.5) {
+          if (typeof drawA === "function") drawA(k);
+        } else {
+          if (typeof drawB === "function") drawB(k);
+        }
+        // Crossfade mid-window
+        if (k > 0.25 && k < 0.75) {
+          const bAlpha = clampNum((k - 0.25) / 0.5, 0, 1);
+          ctxToUse.save();
+          ctxToUse.globalAlpha *= bAlpha;
+          if (typeof drawB === "function") drawB(k);
+          ctxToUse.restore();
+        }
+        const flash = Math.pow(Math.sin(u * Math.PI), 1.35);
+        if (flash > 0.01) {
+          const isLeak = trType.indexOf("leak") !== -1;
+          const colCore = o.color || (isLeak ? "#FFB347" : "#FF5E36");
+          const colOuter = isLeak ? "#FF4E88" : "#FF9E00";
+          ctxToUse.save();
+          ctxToUse.globalCompositeOperation = "screen";
+          const gx = W * (0.25 + 0.5 * u);
+          const gy = H * (0.35 + 0.3 * Math.sin(u * Math.PI));
+          const rad = Math.max(W, H) * (0.65 + 0.35 * flash);
+          const g = ctxToUse.createRadialGradient(gx, gy, 0, gx, gy, rad);
+          g.addColorStop(0, ui.rgba("#FFF8E7", flash * 0.92));
+          g.addColorStop(0.35, ui.rgba(colCore, flash * 0.78));
+          g.addColorStop(0.72, ui.rgba(colOuter, flash * 0.42));
+          g.addColorStop(1, "rgba(0,0,0,0)");
+          ctxToUse.fillStyle = g;
+          ctxToUse.fillRect(0, 0, W, H);
+          ctxToUse.restore();
+        }
+        ctxToUse.restore();
+        break;
+      }
+      case "fade":
+      default: {
+        ctxToUse.save();
+        ctxToUse.globalAlpha *= (1 - k);
+        if (typeof drawA === "function") drawA(k);
+        ctxToUse.restore();
+        ctxToUse.save();
+        ctxToUse.globalAlpha *= k;
+        if (typeof drawB === "function") drawB(k);
+        ctxToUse.restore();
+        break;
+      }
+    }
+  }
+
+  // 5. Scene Orchestrators: rm.sequence, rm.series, rm.transitionSeries
+  function rmSequence(arg0, arg1, arg2) {
+    let fromF = 0, durF = totalFrames, renderFn = null, name = "";
+    if (arg0 && typeof arg0 === "object") {
+      fromF = arg0.from !== undefined ? Number(arg0.from) : Math.round(Number(arg0.fromSeconds || 0) * fps);
+      durF = arg0.durationInFrames !== undefined
+        ? Number(arg0.durationInFrames)
+        : (arg0.durationInSeconds !== undefined ? Math.round(Number(arg0.durationInSeconds) * fps) : (totalFrames - fromF));
+      renderFn = arg0.render || arg0.draw || arg1;
+      name = arg0.name || arg0.label || "";
+    } else {
+      fromF = Number(arg0 || 0);
+      durF = Number(arg1 || (totalFrames - fromF));
+      renderFn = arg2;
+    }
+    const localFrame = frame - fromF;
+    const active = localFrame >= 0 && localFrame < durF;
+    const progress = clampNum(localFrame / Math.max(1, durF - 1), 0, 1);
+    const state = {
+      active,
+      localFrame: clampNum(localFrame, 0, Math.max(0, durF - 1)),
+      durationInFrames: Math.max(1, durF),
+      progress,
+      localTime: clampNum(localFrame, 0, Math.max(0, durF)) / fps,
+      inProgress: clampNum(localFrame / Math.max(1, Math.min(18, durF * 0.2)), 0, 1),
+      outProgress: clampNum((durF - 1 - localFrame) / Math.max(1, Math.min(18, durF * 0.2)), 0, 1),
+      name
+    };
+    if (active && typeof renderFn === "function") {
+      targetCtx.save();
+      renderFn(state);
+      targetCtx.restore();
+    }
+    return state;
+  }
+
+  function resolveSceneDurationFrames(sc, fallbackFrames) {
+    if (!sc) return fallbackFrames;
+    if (sc.durationInFrames !== undefined) return Math.max(1, Math.round(Number(sc.durationInFrames)));
+    if (sc.durationInSeconds !== undefined) return Math.max(1, Math.round(Number(sc.durationInSeconds) * fps));
+    if (sc.duration !== undefined) {
+      const d = Number(sc.duration);
+      return Math.max(1, d <= 180 ? Math.round(d * fps) : Math.round(d));
+    }
+    if (sc.sec !== undefined) return Math.max(1, Math.round(Number(sc.sec) * fps));
+    return Math.max(1, fallbackFrames);
+  }
+
+  function makeSceneContext(sc, index, startF, durF, localF) {
+    const lf = clampNum(localF, 0, Math.max(0, durF - 1));
+    const prog = clampNum(lf / Math.max(1, durF - 1), 0, 1);
+    return {
+      index,
+      id: sc.id || ("scene_" + (index + 1)),
+      name: sc.name || sc.label || sc.title || ("Scene " + (index + 1)),
+      fromFrame: startF,
+      localFrame: lf,
+      durationInFrames: durF,
+      progress: prog,
+      p: prog,
+      localTime: lf / fps,
+      t: lf / fps,
+      fps,
+      inProgress: rmSpring({ frame: lf, fps, config: RM_SPRING_PRESETS.apple }),
+      outProgress: clampNum((durF - 1 - lf) / Math.max(1, Math.min(fps * 0.5, durF * 0.25)), 0, 1)
+    };
+  }
+
+  function rmSeries(scenesArray) {
+    if (!Array.isArray(scenesArray) || !scenesArray.length) return null;
+    const defaultDur = Math.max(1, Math.floor(totalFrames / scenesArray.length));
+    let cursor = 0;
+    for (let i = 0; i < scenesArray.length; i++) {
+      const sc = scenesArray[i];
+      if (!sc) continue;
+      let durF = resolveSceneDurationFrames(sc, defaultDur);
+      if (i === scenesArray.length - 1 && cursor + durF < totalFrames && sc.durationInFrames === undefined && sc.durationInSeconds === undefined && sc.duration === undefined) {
+        durF = totalFrames - cursor;
+      }
+      if (frame >= cursor && (frame < cursor + durF || i === scenesArray.length - 1)) {
+        const ctxObj = makeSceneContext(sc, i, cursor, durF, frame - cursor);
+        const fn = sc.render || sc.draw || sc.component || sc.fn;
+        if (typeof fn === "function") {
+          targetCtx.save();
+          fn(ctxObj);
+          targetCtx.restore();
+        }
+        return ctxObj;
+      }
+      cursor += durF;
+    }
+    return null;
+  }
+
+  function rmTransitionSeries(scenesArray, opts) {
+    if (!Array.isArray(scenesArray) || !scenesArray.length) return null;
+    const o = opts || {};
+    const defaultTransitionType = o.transition || o.type || "fade";
+    const defaultTransitionFrames = o.transitionFrames !== undefined
+      ? Math.max(1, Math.round(Number(o.transitionFrames)))
+      : Math.max(4, Math.round(Number(o.transitionSeconds || 0.45) * fps));
+
+    const defaultDur = Math.max(1, Math.floor((totalFrames + defaultTransitionFrames * Math.max(0, scenesArray.length - 1)) / scenesArray.length));
+    const layouts = [];
+    let cursor = 0;
+    for (let i = 0; i < scenesArray.length; i++) {
+      const sc = scenesArray[i] || {};
+      const durF = resolveSceneDurationFrames(sc, defaultDur);
+      const trFrames = i < scenesArray.length - 1
+        ? Math.min(
+            Math.floor(durF * 0.48),
+            sc.transitionFrames !== undefined
+              ? Math.max(1, Math.round(Number(sc.transitionFrames)))
+              : (sc.transitionSeconds !== undefined ? Math.max(1, Math.round(Number(sc.transitionSeconds) * fps)) : defaultTransitionFrames)
+          )
+        : 0;
+      const trType = sc.transition || defaultTransitionType;
+      const trOpts = sc.transitionOpts || o.transitionOpts || {};
+      layouts.push({ sc, index: i, startF: cursor, durF, endF: cursor + durF, trFrames, trType, trOpts });
+      cursor += durF - trFrames;
+    }
+
+    // Check if current frame sits inside an overlap transition window between scene i and scene i+1
+    for (let i = 0; i < layouts.length - 1; i++) {
+      const A = layouts[i];
+      const B = layouts[i + 1];
+      if (A.trFrames > 0 && frame >= B.startF && frame < A.endF) {
+        const trProgress = clampNum((frame - B.startF) / Math.max(1, A.trFrames), 0, 1);
+        const ctxA = makeSceneContext(A.sc, A.index, A.startF, A.durF, frame - A.startF);
+        const ctxB = makeSceneContext(B.sc, B.index, B.startF, B.durF, frame - B.startF);
+        const fnA = A.sc.render || A.sc.draw || A.sc.fn;
+        const fnB = B.sc.render || B.sc.draw || B.sc.fn;
+        renderTransition(
+          targetCtx,
+          A.trType,
+          trProgress,
+          () => { if (typeof fnA === "function") { targetCtx.save(); fnA(ctxA); targetCtx.restore(); } },
+          () => { if (typeof fnB === "function") { targetCtx.save(); fnB(ctxB); targetCtx.restore(); } },
+          A.trOpts
+        );
+        return ctxB;
+      }
+    }
+
+    // Otherwise render active single scene
+    for (let i = 0; i < layouts.length; i++) {
+      const L = layouts[i];
+      if (frame >= L.startF && (frame < L.endF || i === layouts.length - 1)) {
+        const ctxObj = makeSceneContext(L.sc, L.index, L.startF, L.durF, frame - L.startF);
+        const fn = L.sc.render || L.sc.draw || L.sc.fn;
+        if (typeof fn === "function") {
+          targetCtx.save();
+          fn(ctxObj);
+          targetCtx.restore();
+        }
+        return ctxObj;
+      }
+    }
+    return null;
+  }
+
+  // 6. SVG Paths & Shapes (`rm.evolvePath`, `rm.getPointAtLength`, `rm.getTangentAtLength`, shapes)
+  function rmEvolvePath(progressVal, svgPathData, drawCtxOrOpts, maybeOpts) {
+    const pClamped = clampNum(progressVal, 0, 1);
+    const data = parseAndSampleSvgPath(svgPathData);
+    const len = Math.max(0.001, data.totalLength);
+    const drawn = len * pClamped;
+    const dashArray = drawn + " " + (len + 16);
+    const tip = samplePointAndTangent(svgPathData, pClamped, true);
+
+    const drawFn = (c, opts) => {
+      const ctxToUse = c || targetCtx;
+      const o = opts || {};
+      const pts = data.points;
+      if (pts.length < 2 || pClamped <= 0.001) return tip;
+      ctxToUse.save();
+      if (o.x || o.y) ctxToUse.translate(o.x || 0, o.y || 0);
+      if (o.scale && o.scale !== 1) ctxToUse.scale(o.scale, o.scale);
+      ctxToUse.strokeStyle = o.stroke || o.color || "#FFFFFF";
+      ctxToUse.lineWidth = o.lineWidth || o.width || (3.5 * S);
+      ctxToUse.lineCap = o.lineCap || "round";
+      ctxToUse.lineJoin = o.lineJoin || "round";
+      if (typeof Path2D !== "undefined" && typeof svgPathData === "string") {
+        const p2d = new Path2D(svgPathData);
+        if (o.fill && pClamped > 0.85) {
+          ctxToUse.save();
+          ctxToUse.globalAlpha *= clampNum((pClamped - 0.85) / 0.15, 0, 1);
+          ctxToUse.fillStyle = o.fill;
+          ctxToUse.fill(p2d);
+          ctxToUse.restore();
+        }
+        ctxToUse.setLineDash([drawn, len + 20]);
+        ctxToUse.stroke(p2d);
+      } else {
+        ui.drawTrimPath(ctxToUse, pts, pClamped, { color: o.stroke || o.color || "#FFFFFF", width: o.lineWidth || (3.5 * S) });
+      }
+      ctxToUse.restore();
+      return tip;
+    };
+
+    // If user passed (progress, path, ctx, opts) directly, render immediately
+    if (drawCtxOrOpts && typeof drawCtxOrOpts.beginPath === "function") {
+      drawFn(drawCtxOrOpts, maybeOpts);
+    }
+
+    return {
+      strokeDasharray: dashArray,
+      strokeDashoffset: 0,
+      length: len,
+      drawnLength: drawn,
+      point: { x: tip.x, y: tip.y },
+      tangent: { x: tip.tx, y: tip.ty, angle: tip.angle },
+      draw: drawFn
+    };
+  }
+
+  function rmGetLength(svgPathData) {
+    return parseAndSampleSvgPath(svgPathData).totalLength;
+  }
+
+  function rmGetPointAtLength(svgPathData, lengthOrProgress) {
+    const s = samplePointAndTangent(svgPathData, lengthOrProgress, false);
+    return { x: s.x, y: s.y, length: s.length, totalLength: s.totalLength, progress: s.progress };
+  }
+
+  function rmGetTangentAtLength(svgPathData, lengthOrProgress) {
+    const s = samplePointAndTangent(svgPathData, lengthOrProgress, false);
+    return { x: s.tx, y: s.ty, angle: s.angle };
+  }
+
+  function drawSquircle(c, x, y, w, h, radius, opts) {
+    const ctxToUse = c || targetCtx;
+    const o = opts || {};
+    const r = Math.min(radius !== undefined ? radius : Math.min(w, h) * 0.26, w * 0.5, h * 0.5);
+    const k = clampNum(o.smoothing !== undefined ? o.smoothing : 0.88, 0.55, 1.0);
+    ctxToUse.save();
+    ctxToUse.beginPath();
+    ctxToUse.moveTo(x + r, y);
+    ctxToUse.lineTo(x + w - r, y);
+    ctxToUse.bezierCurveTo(x + w - r * (1 - k), y, x + w, y + r * (1 - k), x + w, y + r);
+    ctxToUse.lineTo(x + w, y + h - r);
+    ctxToUse.bezierCurveTo(x + w, y + h - r * (1 - k), x + w - r * (1 - k), y + h, x + w - r, y + h);
+    ctxToUse.lineTo(x + r, y + h);
+    ctxToUse.bezierCurveTo(x + r * (1 - k), y + h, x, y + h - r * (1 - k), x, y + h - r);
+    ctxToUse.lineTo(x, y + r);
+    ctxToUse.bezierCurveTo(x, y + r * (1 - k), x + r * (1 - k), y, x + r, y);
+    ctxToUse.closePath();
+    if (o.fill) { ctxToUse.fillStyle = o.fill; ctxToUse.fill(); }
+    if (o.stroke) { ctxToUse.strokeStyle = o.stroke; ctxToUse.lineWidth = o.lineWidth || (2 * S); ctxToUse.stroke(); }
+    ctxToUse.restore();
+  }
+
+  function drawOrganicBlob(c, cx, cy, radius, opts) {
+    const ctxToUse = c || targetCtx;
+    const o = opts || {};
+    const ptsCount = clampNum(o.points || 12, 6, 32);
+    const amp = (o.irregularity !== undefined ? o.irregularity : 0.18) * radius;
+    const speed = o.speed !== undefined ? o.speed : 0.65;
+    const seedStr = o.seed || "blob";
+    const perm = getSimplexPerm(rmHashSeed(projectSeed, seedStr));
+    const pts = [];
+    for (let i = 0; i < ptsCount; i++) {
+      const ang = (i / ptsCount) * Math.PI * 2;
+      const n = simplex2D(perm, Math.cos(ang) * 1.3 + t * speed, Math.sin(ang) * 1.3 + t * speed);
+      const r = Math.max(2, radius + n * amp);
+      pts.push([cx + Math.cos(ang) * r, cy + Math.sin(ang) * r]);
+    }
+    ctxToUse.save();
+    ctxToUse.beginPath();
+    const len = pts.length;
+    const mid0 = [(pts[len - 1][0] + pts[0][0]) * 0.5, (pts[len - 1][1] + pts[0][1]) * 0.5];
+    ctxToUse.moveTo(mid0[0], mid0[1]);
+    for (let i = 0; i < len; i++) {
+      const next = pts[(i + 1) % len];
+      const mid = [(pts[i][0] + next[0]) * 0.5, (pts[i][1] + next[1]) * 0.5];
+      ctxToUse.quadraticCurveTo(pts[i][0], pts[i][1], mid[0], mid[1]);
+    }
+    ctxToUse.closePath();
+    if (o.fill !== false) { ctxToUse.fillStyle = o.fill || o.color || "#7AC8FF"; ctxToUse.fill(); }
+    if (o.stroke) { ctxToUse.strokeStyle = o.stroke; ctxToUse.lineWidth = o.lineWidth || (2 * S); ctxToUse.stroke(); }
+    ctxToUse.restore();
+  }
+
+  function drawRingProgress(c, cx, cy, radius, progressVal, opts) {
+    const ctxToUse = c || targetCtx;
+    const o = opts || {};
+    ui.drawRing(
+      ctxToUse,
+      cx,
+      cy,
+      Math.max(1, radius),
+      clampNum(progressVal, 0, 1),
+      o.color || "#7AC8FF",
+      o.label !== undefined ? o.label : "",
+      o.trackColor || "rgba(255,255,255,0.12)",
+      o.textColor || "#FFFFFF",
+      o.lineWidth || (8 * S)
+    );
+  }
+
+  function drawRibbon(c, points, progressVal, opts) {
+    const ctxToUse = c || targetCtx;
+    const o = opts || {};
+    return ui.drawTrimPath(ctxToUse, points, clampNum(progressVal === undefined ? 1 : progressVal, 0, 1), {
+      color: o.color || "#7AC8FF",
+      width: o.width || (6 * S),
+      arrow: !!o.arrow,
+      dot: o.dot !== false
+    });
+  }
+
+  // 7. Deterministic Simplex Noise (`rm.noise2D`, `rm.noise3D`)
+  function rmNoise2D(seedOrX, xOrY, maybeY) {
+    if (maybeY === undefined) {
+      const perm = getSimplexPerm(rmHashSeed(projectSeed, "default2d"));
+      return simplex2D(perm, Number(seedOrX || 0), Number(xOrY || 0));
+    }
+    const perm = getSimplexPerm(rmHashSeed(projectSeed, seedOrX));
+    return simplex2D(perm, Number(xOrY || 0), Number(maybeY || 0));
+  }
+
+  function rmNoise3D(seedOrX, xOrY, yOrZ, maybeZ) {
+    if (maybeZ === undefined) {
+      const perm = getSimplexPerm(rmHashSeed(projectSeed, "default3d"));
+      return simplex3D(perm, Number(seedOrX || 0), Number(xOrY || 0), Number(yOrZ || 0));
+    }
+    const perm = getSimplexPerm(rmHashSeed(projectSeed, seedOrX));
+    return simplex3D(perm, Number(xOrY || 0), Number(yOrZ || 0), Number(maybeZ || 0));
+  }
+
+  // 8. Smart Typography Layout (`rm.fitText`, `rm.wrapText`, `rm.drawKineticText`)
+  function rmFitText(arg0, arg1, arg2, arg3, arg4) {
+    let c = targetCtx, text = "", withinWidth = W * 0.84, maxFontSize = 96 * S, minFontSize = 18 * S, weight = "800", family = "'Plus Jakarta Sans', sans-serif";
+    if (arg0 && typeof arg0 === "object" && typeof arg0.measureText !== "function") {
+      c = arg0.ctx || targetCtx;
+      text = String(arg0.text || "");
+      withinWidth = Number(arg0.withinWidth || arg0.maxWidth || (W * 0.84));
+      maxFontSize = Number(arg0.maxFontSize || arg0.fontSize || (96 * S));
+      minFontSize = Number(arg0.minFontSize || (18 * S));
+      weight = String(arg0.fontWeight || arg0.weight || "800");
+      family = String(arg0.fontFamily || arg0.font || "'Plus Jakarta Sans', sans-serif");
+    } else {
+      if (arg0 && typeof arg0.measureText === "function") {
+        c = arg0; text = String(arg1 || ""); withinWidth = Number(arg2 || (W * 0.84)); maxFontSize = Number(arg3 || (88 * S)); family = String(arg4 || "'Plus Jakarta Sans', sans-serif");
+      } else {
+        text = String(arg0 || ""); withinWidth = Number(arg1 || (W * 0.84)); maxFontSize = Number(arg2 || (88 * S));
+      }
+    }
+    let fSize = Math.round(maxFontSize);
+    const minF = Math.round(minFontSize);
+    c.save();
+    while (fSize > minF) {
+      c.font = weight + " " + fSize + "px " + family;
+      if (c.measureText(text).width <= withinWidth) break;
+      fSize = Math.max(minF, Math.floor(fSize * 0.94));
+    }
+    c.font = weight + " " + fSize + "px " + family;
+    const width = c.measureText(text).width;
+    c.restore();
+    return { fontSize: fSize, width, font: weight + " " + fSize + "px " + family };
+  }
+
+  function rmWrapText(c, text, maxW, opts) {
+    const ctxToUse = (c && typeof c.measureText === "function") ? c : targetCtx;
+    const str = (c && typeof c.measureText === "function") ? text : c;
+    const mw = (c && typeof c.measureText === "function") ? maxW : text;
+    const o = ((c && typeof c.measureText === "function") ? opts : maxW) || {};
+    ctxToUse.save();
+    if (o.font || o.size) {
+      const fSize = Math.round(o.size || 36 * S);
+      const weight = o.weight || "700";
+      const fam = o.font || "'Plus Jakarta Sans', sans-serif";
+      ctxToUse.font = weight + " " + fSize + "px " + fam;
+    }
+    const lines = ui.wrapText(ctxToUse, str, mw || (W * 0.84));
+    ctxToUse.restore();
+    return lines;
+  }
+
+  function rmDrawKineticText(c, text, x, y, maxW, opts) {
+    const ctxToUse = (c && typeof c.measureText === "function") ? c : targetCtx;
+    const o = opts || {};
+    const str = String(text || "").trim();
+    if (!str) return 0;
+
+    // Safe Zone guard: keep text inside horizontal & vertical safe bounds unless disabled
+    const safePadX = o.safeZone !== false ? Math.min(W, H) * 0.055 : 0;
+    const safeMaxW = Math.min(maxW || (W - safePadX * 2), W - safePadX * 2);
+    const weight = (o.italic ? "italic " : "") + (o.weight || "800");
+    const family = o.font || "'Plus Jakarta Sans', sans-serif";
+    const baseSize = Math.round(o.size || 68 * S);
+    const mode = String(o.mode || "word_stagger").toLowerCase().replace(/[-_]/g, "");
+    const curFrame = o.frame !== undefined ? Number(o.frame) : frame;
+    const delayF = Number(o.delayFrames || o.startFrame || 0);
+    const col = o.color || "#FFFFFF";
+    const align = o.align || "left";
+
+    ctxToUse.save();
+    ctxToUse.font = weight + " " + baseSize + "px " + family;
+    const lines = ui.wrapText(ctxToUse, str, safeMaxW);
+    const lineH = baseSize * (o.lineHeight || 1.2);
+    ctxToUse.textBaseline = "top";
+    ctxToUse.textAlign = "left";
+
+    if (mode === "highlightsweep" || mode === "highlight") {
+      const prog = o.progress !== undefined
+        ? clampNum(o.progress, 0, 1)
+        : rmSpring({ frame: curFrame - delayF, fps, config: RM_SPRING_PRESETS.snappy });
+      for (let li = 0; li < lines.length; li++) {
+        fx.text.highlightSweep(
+          ctxToUse,
+          lines[li],
+          x,
+          y + li * lineH,
+          baseSize,
+          o.highlightColor || "#7AC8FF",
+          col,
+          clampNum(prog - li * 0.12, 0, 1),
+          align
+        );
+      }
+      ctxToUse.restore();
+      return lines.length * lineH;
+    }
+
+    if (mode === "charwave" || mode === "wave") {
+      const inSp = rmSpring({ frame: curFrame - delayF, fps, config: RM_SPRING_PRESETS.apple });
+      for (let li = 0; li < lines.length; li++) {
+        const line = lines[li];
+        const lw = ctxToUse.measureText(line).width;
+        let cx = align === "center" ? x - lw * 0.5 : (align === "right" ? x - lw : x);
+        const ly = y + li * lineH;
+        for (let ci = 0; ci < line.length; ci++) {
+          const ch = line[ci];
+          const wave = Math.sin(t * (o.speed || 4.2) + ci * 0.42) * (o.amp || (7 * S)) * inSp;
+          ctxToUse.fillStyle = col;
+          ctxToUse.globalAlpha = clampNum(inSp, 0, 1);
+          ctxToUse.fillText(ch, cx, ly + (1 - inSp) * baseSize * 0.45 + wave);
+          cx += ctxToUse.measureText(ch).width;
+        }
+      }
+      ctxToUse.restore();
+      return lines.length * lineH;
+    }
+
+    if (mode === "maskreveal" || mode === "mask") {
+      for (let li = 0; li < lines.length; li++) {
+        const sp = rmSpring({ frame: curFrame - delayF - li * 4, fps, config: RM_SPRING_PRESETS.apple });
+        const line = lines[li];
+        const lw = ctxToUse.measureText(line).width;
+        const sx = align === "center" ? x - lw * 0.5 : (align === "right" ? x - lw : x);
+        const ly = y + li * lineH;
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        ctxToUse.rect(sx - 12 * S, ly - baseSize * 0.15, lw + 24 * S, lineH * 1.15);
+        ctxToUse.clip();
+        ctxToUse.fillStyle = col;
+        ctxToUse.globalAlpha = clampNum(sp, 0, 1);
+        ctxToUse.fillText(line, sx, ly + (1 - sp) * lineH * 0.95);
+        ctxToUse.restore();
+      }
+      ctxToUse.restore();
+      return lines.length * lineH;
+    }
+
+    // Default: word_stagger
+    const spW = ctxToUse.measureText(" ").width;
+    let wordIdx = 0;
+    for (let li = 0; li < lines.length; li++) {
+      const words = lines[li].split(/\s+/).filter(Boolean);
+      const lw = ctxToUse.measureText(lines[li]).width;
+      let cx = align === "center" ? x - lw * 0.5 : (align === "right" ? x - lw : x);
+      const ly = y + li * lineH;
+      for (let wi = 0; wi < words.length; wi++) {
+        const wStr = words[wi];
+        const sp = rmSpring({
+          frame: curFrame - delayF - wordIdx * Math.max(2, Math.round(fps * 0.055)),
+          fps,
+          config: o.springConfig || RM_SPRING_PRESETS.snappy
+        });
+        if (sp > 0.01) {
+          ctxToUse.save();
+          ctxToUse.fillStyle = col;
+          ctxToUse.globalAlpha = clampNum(sp * 1.2, 0, 1);
+          ctxToUse.fillText(wStr, cx, ly + (1 - sp) * baseSize * 0.52);
+          ctxToUse.restore();
+        }
+        cx += ctxToUse.measureText(wStr).width + spW;
+        wordIdx++;
+      }
+    }
+    ctxToUse.restore();
+    return lines.length * lineH;
+  }
+
+  const pathsNamespace = Object.freeze({
+    evolvePath: rmEvolvePath,
+    getLength: rmGetLength,
+    getPointAtLength: rmGetPointAtLength,
+    getTangentAtLength: rmGetTangentAtLength
+  });
+
+  const shapesNamespace = Object.freeze({
+    drawSquircle,
+    drawOrganicBlob,
+    drawRingProgress,
+    drawRibbon
+  });
+
+  const transitionsNamespace = Object.freeze({
+    render: renderTransition,
+    fade: (c, u, a, b, o) => renderTransition(c, "fade", u, a, b, o),
+    slide: (c, u, a, b, o) => renderTransition(c, "slide", u, a, b, o),
+    wipe: (c, u, a, b, o) => renderTransition(c, "wipe", u, a, b, o),
+    iris: (c, u, a, b, o) => renderTransition(c, "iris", u, a, b, o),
+    clockWipe: (c, u, a, b, o) => renderTransition(c, "clockWipe", u, a, b, o),
+    zoomBlur: (c, u, a, b, o) => renderTransition(c, "zoomBlur", u, a, b, o),
+    filmBurn: (c, u, a, b, o) => renderTransition(c, "filmBurn", u, a, b, o),
+    lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o)
+  });
+
+  return Object.freeze({
+    SPRINGS: RM_SPRING_PRESETS,
+    Easing: RmEasing,
+    spring: rmSpring,
+    interpolate: rmInterpolate,
+    interpolateColors: rmInterpolateColors,
+    sequence: rmSequence,
+    series: rmSeries,
+    transitionSeries: rmTransitionSeries,
+    transitions: transitionsNamespace,
+    paths: pathsNamespace,
+    shapes: shapesNamespace,
+    evolvePath: rmEvolvePath,
+    getLength: rmGetLength,
+    getPointAtLength: rmGetPointAtLength,
+    getTangentAtLength: rmGetTangentAtLength,
+    drawSquircle,
+    drawOrganicBlob,
+    drawRingProgress,
+    drawRibbon,
+    noise2D: rmNoise2D,
+    noise3D: rmNoise3D,
+    fitText: rmFitText,
+    wrapText: rmWrapText,
+    drawKineticText: rmDrawKineticText
+  });
 }
 
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
@@ -5423,7 +7975,7 @@ function compileUserBody(sourceBody) {
   const fn = new Function(
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "ui", "fx", "d3", "g3d",
-    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum",
+    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "rm", "Easing",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -5470,6 +8022,8 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const fx = Object.freeze(Object.assign({}, baseFx, {
     glass: optical.glass,
     shader: optical.shader,
+    grade: optical.grade,
+    gradePresets: optical.presets,
     swarm: swarmApi,
     captions(c, cues, tSec, opts) { return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts); }
   }));
@@ -5479,6 +8033,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const rig2D = makeRig2DApi(W, H, S, t, clampedFrame, fps, ui);
   const world2D = makeWorld2DApi(W, H, S, t, rand);
   const assets = makeAssetsApi(S, ui);
+  const rm = makeRemotionApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui);
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -5488,9 +8043,15 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     return seededRandom(message.seed | 0, detIdx);
   };
   try {
-    body(targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand, spring, interpolate, bezier, cam, ui, fx, d3, g3d, studio3D, rig2D, world2D, assets, lerpNum, clampNum);
+    body(targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand, spring, interpolate, bezier, cam, ui, fx, d3, g3d, studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing);
   } finally {
     Math.random = origMathRandom;
+  }
+
+  // Apply project-level Cinema Color Grading if set in UI/metadata and not already applied in script
+  const gradePreset = message.colorGradePreset ? String(message.colorGradePreset).trim().toLowerCase() : "none";
+  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied()) {
+    optical.grade(targetCtx, gradePreset);
   }
 
   // Automatic UI Subtitle Overlay if enabled in project settings
@@ -5508,14 +8069,19 @@ function validateMessage(message) {
   const W = message.W | 0, H = message.H | 0;
   const frame = message.frame | 0, fps = message.fps | 0;
   const D = Number(message.D), totalFrames = message.totalFrames | 0;
-  if (W < 2 || H < 2 || W > 3840 || H > 3840 || W * H * 4 > 35_000_000) throw new Error("Output dimensions exceed the runtime safety limit.");
-  if (![24, 30, 60].includes(fps) || totalFrames < 1 || totalFrames > 3600 || frame < 0 || frame >= totalFrames) throw new Error("Invalid frame settings.");
-  if (typeof message.sourceBody !== "string" || message.sourceBody.length > 262144) throw new Error("Source body must be 256 KiB or smaller.");
+  if (W < 2 || H < 2 || W > 3840 || H > 3840 || W * H * 4 > 40_000_000) throw new Error("Output dimensions exceed the runtime safety limit.");
+  if (![24, 30, 60].includes(fps) || totalFrames < 1 || totalFrames > 10800 || frame < 0 || frame >= totalFrames) throw new Error("Invalid frame settings (max 180s / 10800 frames).");
+  if (typeof message.sourceBody !== "string" || message.sourceBody.length > 524288) throw new Error("Source body must be 512 KiB or smaller.");
   return { W, H, frame, fps, D, totalFrames };
 }
 
 function scriptUses3d(sourceBody) {
-  return typeof sourceBody === "string" && (sourceBody.indexOf("g3d.") !== -1 || sourceBody.indexOf("studio3D.") !== -1 || sourceBody.indexOf("fx.glass.") !== -1);
+  return typeof sourceBody === "string" && (
+    sourceBody.indexOf("g3d.") !== -1 ||
+    sourceBody.indexOf("studio3D.") !== -1 ||
+    sourceBody.indexOf("fx.glass.") !== -1 ||
+    sourceBody.indexOf("fx.grade") !== -1
+  );
 }
 
 const StudioEngine = {

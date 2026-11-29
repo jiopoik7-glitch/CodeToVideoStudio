@@ -84,8 +84,8 @@ object AiVideoDirector {
             appendLine("- Cerita / Naskah / Ide Pengguna:")
             appendLine(clean)
             appendLine()
-            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 21,")
-            appendLine("set defaultDurationSeconds = $durationSeconds, dan sertakan konfigurasi audio (ambience + cues SFX yang sinkron dengan adegan).")
+            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 30,")
+            appendLine("set defaultDurationSeconds = $durationSeconds, sertakan daftar scenes jika durasi >= 15 detik, dan konfigurasi audio (ambience + cues SFX yang sinkron dengan adegan).")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript siap render tanpa teks penjelasan tambahan.")
         }
 
@@ -114,7 +114,7 @@ object AiVideoDirector {
             appendLine("PERMINTAAN REVISI PENGGUNA:")
             appendLine(clean)
             appendLine()
-            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 21 + audio cues.")
+            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 30 + audio cues.")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript lengkap siap render.")
         }
 
@@ -166,13 +166,13 @@ object AiVideoDirector {
     private fun buildSystemPrompt(context: Context): String {
         val skillDoc = runCatching {
             context.assets.open("docs/skill.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrDefault("").take(15_000)
+        }.getOrDefault("").take(18_000)
 
         return buildString {
-            appendLine(MasterPromptV21.buildCopyablePrompt())
+            appendLine(MasterPromptV30.buildCopyablePrompt())
             if (skillDoc.isNotBlank()) {
                 appendLine()
-                appendLine("=== DOKUMENTASI LENGKAP ENGINE v2.1 (skill.md) ===")
+                appendLine("=== DOKUMENTASI LENGKAP ENGINE v3.0 (skill.md) ===")
                 appendLine(skillDoc)
             }
         }
@@ -186,12 +186,12 @@ object AiVideoDirector {
 
     private fun validateCode(code: String): String? {
         if (code.length < 60) return "Output kode kosong atau terlalu pendek."
-        if (code.length > ProjectMetadataParser.MAX_SOURCE_CHARS) return "Kode melebihi batas 256 KiB."
-        if (!code.contains("/*<studio-meta>") || !code.contains("</studio-meta>*/")) {
+        if (code.length > ProjectMetadataParser.MAX_SOURCE_CHARS) return "Kode melebihi batas 512 KiB."
+        if (!code.contains("<studio-meta>") || !code.contains("</studio-meta>")) {
             return "Blok metadata wajib menggunakan tag /*<studio-meta> ... </studio-meta>*/."
         }
         val banned = listOf(
-            Regex("\\bMath\\.random\\s*\\(") to "Menggunakan Math.random() yang dilarang (gunakan rand() atau seeded hash).",
+            Regex("\\bMath\\.random\\s*\\(") to "Menggunakan Math.random() yang dilarang (gunakan rand() atau rm.noise2D).",
             Regex("\\b(window|document)\\s*\\.") to "Mengakses DOM (window/document) yang dilarang di WebWorker.",
             Regex("\\b(setTimeout|setInterval|requestAnimationFrame)\\s*\\(") to "Menggunakan timer non-deterministik.",
             Regex("\\b(fetch|XMLHttpRequest)\\s*\\(") to "Mengakses jaringan di dalam kode render.",
@@ -217,8 +217,9 @@ object AiVideoDirector {
         val meta = runCatching { ProjectMetadataParser.parse(code) }.getOrNull()
         val propsMap = linkedMapOf<String, String>()
         meta?.props?.forEach { prop -> propsMap[prop.key] = prop.defaultValue }
-        val finalDuration = (meta?.defaultDurationSeconds ?: durationSeconds).coerceIn(1, 60)
+        val finalDuration = (meta?.defaultDurationSeconds ?: durationSeconds).coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS)
         val safeAspect = if (aspect in setOf("9:16", "16:9", "1:1", "4:5")) aspect else base.renderSettings.aspect
+        val grade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: base.renderSettings.colorGradePreset
 
         return base.copy(
             name = (meta?.title?.ifBlank { base.name } ?: base.name).take(80),
@@ -228,7 +229,8 @@ object AiVideoDirector {
             renderSettings = base.renderSettings.copy(
                 aspect = safeAspect,
                 durationSeconds = finalDuration,
-                includeAudio = true
+                includeAudio = true,
+                colorGradePreset = grade
             ),
             updatedAtEpochMs = System.currentTimeMillis()
         )
