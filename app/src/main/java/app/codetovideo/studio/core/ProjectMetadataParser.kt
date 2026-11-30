@@ -115,7 +115,7 @@ object SrtSubtitleParser {
     private val SRT_TIME = Regex("""(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})\s*-->\s*(\d{1,2}):(\d{2}):(\d{2})[,.](\d{1,3})""")
     private val SIMPLE_LINE = Regex("""^(\d+(?:\.\d+)?)\s*[-–>]\s*(\d+(?:\.\d+)?)\s*[:|]\s*(.+)$""")
 
-    fun parse(input: String): List<SubtitleCue> {
+    fun parse(input: String, totalDurationSeconds: Double = 10.0): List<SubtitleCue> {
         val text = input.replace("\r\n", "\n").trim()
         if (text.isEmpty()) return emptyList()
         val out = mutableListOf<SubtitleCue>()
@@ -144,7 +144,20 @@ object SrtSubtitleParser {
                 }
             }
         }
-        return out.sortedBy { it.start }
+        if (out.isNotEmpty()) return out.sortedBy { it.start }
+
+        // Fallback: plain text lines without timestamps -> auto-time evenly across totalDurationSeconds
+        val plainLines = text.lines()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() && !it.all { ch -> ch.isDigit() } }
+        if (plainLines.isEmpty()) return emptyList()
+        val safeDur = totalDurationSeconds.coerceIn(1.0, 180.0)
+        val slot = (safeDur / plainLines.size.toDouble()).coerceAtLeast(0.4)
+        return plainLines.mapIndexed { idx, line ->
+            val st = (idx * slot).coerceAtMost(safeDur - 0.2)
+            val en = ((idx + 1) * slot - 0.06).coerceAtLeast(st + 0.25).coerceAtMost(safeDur)
+            SubtitleCue(st, en, line)
+        }
     }
 
     fun formatToSrt(cues: List<SubtitleCue>): String = buildString {
@@ -401,8 +414,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 40)
-        require(version in 1..40) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 50)
+        require(version in 1..50) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -591,8 +604,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 40
-        require(version in 1..40) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 50
+        require(version in 1..50) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -756,15 +769,15 @@ object ProjectMetadataParser {
             runCatching { JSONObject(extracted.second) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 40)
-                put("title", "Director's Cut OS v4.0")
+                put("schemaVersion", 50)
+                put("title", "Studio Craft v5.0")
                 put("defaultDurationSeconds", 8)
-                put("seed", 40)
+                put("seed", 50)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 40)
+            json.put("schemaVersion", 50)
         }
         if (cues != null) {
             val audioObj = json.optJSONObject("audio") ?: JSONObject().apply {
@@ -806,4 +819,185 @@ object ProjectMetadataParser {
             "$block\n\n$source"
         }
     }
+
+    /**
+     * Resolves synced project name whenever /*<studio-meta>*/ title is present and non-default.
+     */
+    fun resolveSyncedTitle(source: String, fallbackName: String): String {
+        val parsed = runCatching { parse(source) }.getOrNull() ?: return fallbackName
+        val candidate = parsed.title.trim()
+        return if (candidate.isNotEmpty() && !candidate.equals("Untitled Motion", ignoreCase = true)) {
+            candidate.take(80)
+        } else {
+            fallbackName
+        }
+    }
 }
+
+enum class HealthSeverity { OK, WARNING, ERROR }
+
+data class ScriptHealthIssue(
+    val severity: HealthSeverity,
+    val message: String,
+    val line: Int? = null
+) {
+    val lineNumber: Int? get() = line
+    val title: String
+        get() = when (severity) {
+            HealthSeverity.ERROR -> "Error Sintaks"
+            HealthSeverity.WARNING -> "Peringatan"
+            HealthSeverity.OK -> "Info"
+        }
+    val detail: String get() = message
+}
+
+data class ScriptHealthReport(
+    val status: HealthSeverity,
+    val issues: List<ScriptHealthIssue>,
+    val uses3d: Boolean,
+    val lineCount: Int,
+    val charCount: Int
+) {
+    val hasErrors: Boolean get() = status == HealthSeverity.ERROR
+    val hasWarnings: Boolean get() = status == HealthSeverity.WARNING
+    val isHealthy: Boolean get() = status == HealthSeverity.OK
+    val summaryLabel: String
+        get() = when (status) {
+            HealthSeverity.OK -> if (uses3d) "Skrip Sehat • 3D" else "Skrip Sehat • 2D"
+            HealthSeverity.WARNING -> "${issues.size} Peringatan"
+            HealthSeverity.ERROR -> "${issues.count { it.severity == HealthSeverity.ERROR }} Error Sintaks"
+        }
+}
+
+object ScriptHealthValidator {
+    private val DRAW_CALL_REGEX = Regex("""\b(ctx|ui|rm|fx|studio3D|g3d|d3|assets|world2D|rig2D)\s*\.""")
+    private val BLOCKED_API_REGEX = Regex("""\b(window|document|fetch|XMLHttpRequest|WebSocket|setTimeout|setInterval|requestAnimationFrame)\b""")
+
+    fun validate(source: String): ScriptHealthReport {
+        val trimmed = source.trim()
+        val lineCount = if (source.isEmpty()) 0 else source.count { it == '\n' } + 1
+        val charCount = source.length
+        val issues = mutableListOf<ScriptHealthIssue>()
+
+        if (trimmed.isEmpty()) {
+            return ScriptHealthReport(
+                status = HealthSeverity.ERROR,
+                issues = listOf(ScriptHealthIssue(HealthSeverity.ERROR, "Kode skrip masih kosong. Tempel kode JS atau pilih template.", 1)),
+                uses3d = false,
+                lineCount = lineCount,
+                charCount = charCount
+            )
+        }
+
+        if (charCount > ProjectMetadataParser.MAX_SOURCE_CHARS) {
+            issues += ScriptHealthIssue(HealthSeverity.ERROR, "Ukuran kode melebihi batas 512 KiB.")
+        }
+
+        // 1. Validate /*<studio-meta>*/ block if present
+        if (source.contains("<studio-meta>", ignoreCase = true)) {
+            runCatching { ProjectMetadataParser.parse(source) }.onFailure { err ->
+                issues += ScriptHealthIssue(HealthSeverity.ERROR, err.message ?: "Blok /*<studio-meta>*/ tidak valid.", 1)
+            }
+        }
+
+        // 2. Scan balanced brackets outside strings/comments
+        var braces = 0
+        var parens = 0
+        var brackets = 0
+        var inSingle = false
+        var inDouble = false
+        var inTemplate = false
+        var inLineComment = false
+        var inBlockComment = false
+        var escape = false
+        var curLine = 1
+        var firstNegativeLine: Int? = null
+
+        val codeWithoutComments = StringBuilder(source.length)
+        var i = 0
+        while (i < source.length) {
+            val ch = source[i]
+            val next = if (i + 1 < source.length) source[i + 1] else '\u0000'
+            if (ch == '\n') {
+                curLine++
+                inLineComment = false
+                codeWithoutComments.append('\n')
+                i++
+                continue
+            }
+            if (inLineComment) { i++; continue }
+            if (inBlockComment) {
+                if (ch == '*' && next == '/') { inBlockComment = false; i += 2; continue }
+                i++; continue
+            }
+            if (escape) { escape = false; i++; continue }
+            if (inSingle) {
+                if (ch == '\\') escape = true else if (ch == '\'') inSingle = false
+                i++; continue
+            }
+            if (inDouble) {
+                if (ch == '\\') escape = true else if (ch == '"') inDouble = false
+                i++; continue
+            }
+            if (inTemplate) {
+                if (ch == '\\') escape = true else if (ch == '`') inTemplate = false
+                i++; continue
+            }
+
+            if (ch == '/' && next == '/') { inLineComment = true; i += 2; continue }
+            if (ch == '/' && next == '*') { inBlockComment = true; i += 2; continue }
+            if (ch == '\'') { inSingle = true; i++; continue }
+            if (ch == '"') { inDouble = true; i++; continue }
+            if (ch == '`') { inTemplate = true; i++; continue }
+
+            codeWithoutComments.append(ch)
+            when (ch) {
+                '{' -> braces++
+                '}' -> { braces--; if (braces < 0 && firstNegativeLine == null) firstNegativeLine = curLine }
+                '(' -> parens++
+                ')' -> { parens--; if (parens < 0 && firstNegativeLine == null) firstNegativeLine = curLine }
+                '[' -> brackets++
+                ']' -> { brackets--; if (brackets < 0 && firstNegativeLine == null) firstNegativeLine = curLine }
+            }
+            i++
+        }
+
+        if (braces != 0) {
+            issues += ScriptHealthIssue(HealthSeverity.ERROR, "Kurung kurawal { } tidak seimbang (selisih $braces).", firstNegativeLine ?: lineCount)
+        }
+        if (parens != 0) {
+            issues += ScriptHealthIssue(HealthSeverity.ERROR, "Tanda kurung ( ) tidak seimbang (selisih $parens).", firstNegativeLine ?: lineCount)
+        }
+        if (brackets != 0) {
+            issues += ScriptHealthIssue(HealthSeverity.ERROR, "Kurung siku [ ] tidak seimbang (selisih $brackets).", firstNegativeLine ?: lineCount)
+        }
+
+        val cleanCode = codeWithoutComments.toString()
+        val uses3d = cleanCode.contains("studio3D.") || cleanCode.contains("g3d.")
+
+        if (!DRAW_CALL_REGEX.containsMatchIn(cleanCode)) {
+            issues += ScriptHealthIssue(HealthSeverity.WARNING, "Tidak terdeteksi panggilan gambar ke ctx / ui / rm / studio3D — layar bisa kosong.")
+        }
+
+        val blocked = BLOCKED_API_REGEX.find(cleanCode)
+        if (blocked != null) {
+            val idx = blocked.range.first
+            val ln = cleanCode.substring(0, idx).count { it == '\n' } + 1
+            issues += ScriptHealthIssue(HealthSeverity.WARNING, "API browser '${blocked.value}' tidak tersedia di sandbox offline.", ln)
+        }
+
+        val status = when {
+            issues.any { it.severity == HealthSeverity.ERROR } -> HealthSeverity.ERROR
+            issues.any { it.severity == HealthSeverity.WARNING } -> HealthSeverity.WARNING
+            else -> HealthSeverity.OK
+        }
+        return ScriptHealthReport(
+            status = status,
+            issues = issues,
+            uses3d = uses3d,
+            lineCount = lineCount,
+            charCount = charCount
+        )
+    }
+}
+

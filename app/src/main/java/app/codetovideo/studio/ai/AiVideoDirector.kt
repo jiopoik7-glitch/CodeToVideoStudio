@@ -84,8 +84,8 @@ object AiVideoDirector {
             appendLine("- Cerita / Naskah / Ide Pengguna:")
             appendLine(clean)
             appendLine()
-            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 30,")
-            appendLine("set defaultDurationSeconds = $durationSeconds, sertakan daftar scenes jika durasi >= 15 detik, dan konfigurasi audio (ambience + cues SFX yang sinkron dengan adegan).")
+            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 50,")
+            appendLine("set defaultDurationSeconds = $durationSeconds, sertakan daftar scenes jika durasi >= 15 detik, gunakan ui.safeRect(W, H), dan konfigurasi audio (bgmPreset / ambience + cues SFX yang sinkron dengan adegan).")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript siap render tanpa teks penjelasan tambahan.")
         }
 
@@ -114,7 +114,7 @@ object AiVideoDirector {
             appendLine("PERMINTAAN REVISI PENGGUNA:")
             appendLine(clean)
             appendLine()
-            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 30 + audio cues.")
+            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 50 + audio cues.")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript lengkap siap render.")
         }
 
@@ -169,10 +169,10 @@ object AiVideoDirector {
         }.getOrDefault("").take(18_000)
 
         return buildString {
-            appendLine(MasterPromptV30.buildCopyablePrompt())
+            appendLine(MasterPromptV50.buildCopyablePrompt())
             if (skillDoc.isNotBlank()) {
                 appendLine()
-                appendLine("=== DOKUMENTASI LENGKAP ENGINE v3.0 (skill.md) ===")
+                appendLine("=== DOKUMENTASI LENGKAP ENGINE v5.0 (skill.md) ===")
                 appendLine(skillDoc)
             }
         }
@@ -241,7 +241,7 @@ object AiVideoDirector {
             AiMode.INSTANT_PROXY -> {
                 val url = cfg.proxyUrl.trim()
                 if (url.isBlank() || !url.startsWith("http")) {
-                    throw IllegalStateException("Alamat Server Mode Instan belum diisi. Buka Pengaturan AI (⚙) untuk isi URL Proxy atau pindah ke Mode Kunci Sendiri (Gratis).")
+                    throw IllegalStateException("Alamat Server Mode Instan belum diisi. Buka Pengaturan AI di kanan atas untuk isi URL Proxy atau pindah ke Mode Kunci Sendiri (Gratis).")
                 }
                 val payload = JSONObject().apply {
                     put("systemPrompt", systemPrompt)
@@ -257,7 +257,7 @@ object AiVideoDirector {
                 ByokProvider.GEMINI -> {
                     val key = cfg.geminiKey.trim()
                     if (key.isBlank()) {
-                        throw IllegalStateException("API Key Gemini belum diisi. Ketuk tombol ⚙ AI di kanan atas, pilih Kunci Sendiri, lalu tempel API Key gratis dari Google AI Studio.")
+                        throw IllegalStateException("API Key Gemini belum diisi. Ketuk ikon Pengaturan AI di kanan atas, pilih Kunci Sendiri, lalu tempel API Key gratis dari Google AI Studio.")
                     }
                     val modelEnc = URLEncoder.encode(cfg.geminiModel.trim().ifBlank { "gemini-2.5-flash" }, "UTF-8")
                     val keyEnc = URLEncoder.encode(key, "UTF-8")
@@ -288,7 +288,7 @@ object AiVideoDirector {
                 ByokProvider.OPENROUTER -> {
                     val key = cfg.openRouterKey.trim()
                     if (key.isBlank()) {
-                        throw IllegalStateException("API Key OpenRouter belum diisi. Buka Pengaturan AI (⚙) terlebih dahulu.")
+                        throw IllegalStateException("API Key OpenRouter belum diisi. Buka Pengaturan AI terlebih dahulu.")
                     }
                     val payload = JSONObject().apply {
                         put("model", cfg.openRouterModel.trim().ifBlank { "google/gemini-2.5-flash" })

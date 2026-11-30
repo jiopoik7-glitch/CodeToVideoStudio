@@ -379,6 +379,53 @@ function makeUiApi(S) {
         c.fillRect(gx, gy, gs, gs);
       }
       c.restore();
+    },
+    // v5.0 Studio Craft: Safe-Zone Layout Helper (Reels/TikTok/Shorts/16:9/1:1/4:5)
+    safeRect(w, h, ratio) {
+      const cw = Number(w || 1080);
+      const ch = Number(h || 1920);
+      const rKey = String(ratio || (ch > cw * 1.4 ? "9:16" : (cw > ch * 1.3 ? "16:9" : (ch > cw * 1.1 ? "4:5" : "1:1")))).trim();
+      let padLeft = cw * 0.06, padRight = cw * 0.06, padTop = ch * 0.08, padBottom = ch * 0.08;
+      if (rKey === "9:16") {
+        padLeft = cw * 0.07;
+        padRight = cw * 0.13;
+        padTop = ch * 0.11;
+        padBottom = ch * 0.18;
+      } else if (rKey === "4:5") {
+        padLeft = cw * 0.065;
+        padRight = cw * 0.065;
+        padTop = ch * 0.085;
+        padBottom = ch * 0.11;
+      } else if (rKey === "1:1") {
+        padLeft = cw * 0.07;
+        padRight = cw * 0.07;
+        padTop = ch * 0.07;
+        padBottom = ch * 0.09;
+      } else {
+        // 16:9 broadcast title-safe
+        padLeft = cw * 0.06;
+        padRight = cw * 0.06;
+        padTop = ch * 0.08;
+        padBottom = ch * 0.10;
+      }
+      const sw = Math.max(10, cw - padLeft - padRight);
+      const sh = Math.max(10, ch - padTop - padBottom);
+      return Object.freeze({
+        x: padLeft,
+        y: padTop,
+        w: sw,
+        h: sh,
+        left: padLeft,
+        top: padTop,
+        right: padLeft + sw,
+        bottom: padTop + sh,
+        cx: padLeft + sw * 0.5,
+        cy: padTop + sh * 0.5,
+        padX: padLeft,
+        padTop,
+        padBottom,
+        ratio: rKey
+      });
     }
   });
 }
@@ -870,19 +917,129 @@ function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
   });
 }
 
+// v5.0 Studio Craft: Deterministic 2D Camera Auto-Director (`cam2D`)
+function makeCam2DApi(W, H, S, t) {
+  let curState = { x: W * 0.5, y: H * 0.5, zoom: 1, rot: 0, sx: 0, sy: 0 };
+
+  function follow(targetX, targetY, zoomVal, smoothVal) {
+    const tx = targetX !== undefined ? Number(targetX) : W * 0.5;
+    const ty = targetY !== undefined ? Number(targetY) : H * 0.5;
+    const z = clampNum(zoomVal !== undefined ? Number(zoomVal) : 1.0, 0.35, 6.0);
+    const sm = clampNum(smoothVal !== undefined ? Number(smoothVal) : 1.0, 0.02, 1.0);
+    const fx = lerpNum(W * 0.5, tx, sm);
+    const fy = lerpNum(H * 0.5, ty, sm);
+    const fz = lerpNum(1.0, z, sm);
+    curState = { x: fx, y: fy, zoom: fz, rot: curState.rot, sx: curState.sx, sy: curState.sy };
+    return Object.freeze({
+      x: fx,
+      y: fy,
+      zoom: fz,
+      tx: W * 0.5 - fx * fz,
+      ty: H * 0.5 - fy * fz,
+      apply(c) {
+        if (!c) return;
+        c.translate(W * 0.5 + curState.sx, H * 0.5 + curState.sy);
+        if (curState.rot) c.rotate(curState.rot);
+        c.scale(fz, fz);
+        c.translate(-fx, -fy);
+      }
+    });
+  }
+
+  return Object.freeze({
+    follow,
+    shake(ampPx, freqHz) {
+      const a = Number(ampPx !== undefined ? ampPx : 6 * S);
+      const f = Number(freqHz !== undefined ? freqHz : 18);
+      const sx = Math.sin(t * f * 2.1) * a * 0.65 + Math.cos(t * f * 3.7) * a * 0.35;
+      const sy = Math.cos(t * f * 2.5) * a * 0.65 + Math.sin(t * f * 4.1) * a * 0.35;
+      curState = Object.assign({}, curState, { sx, sy });
+      return { x: sx, y: sy };
+    },
+    apply(c, stateOrX, y, zoomVal, rotVal) {
+      if (!c) return;
+      if (stateOrX && typeof stateOrX === "object" && typeof stateOrX.apply === "function") {
+        stateOrX.apply(c);
+        return;
+      }
+      const fx = typeof stateOrX === "number" ? stateOrX : curState.x;
+      const fy = typeof y === "number" ? y : curState.y;
+      const fz = typeof zoomVal === "number" ? clampNum(zoomVal, 0.35, 6.0) : curState.zoom;
+      const rot = typeof rotVal === "number" ? rotVal : curState.rot;
+      c.translate(W * 0.5 + curState.sx, H * 0.5 + curState.sy);
+      if (rot) c.rotate(rot);
+      c.scale(fz, fz);
+      c.translate(-fx, -fy);
+    },
+    reset(c) {
+      curState = { x: W * 0.5, y: H * 0.5, zoom: 1, rot: 0, sx: 0, sy: 0 };
+      if (c && typeof c.setTransform === "function") c.setTransform(1, 0, 0, 1, 0, 0);
+    },
+    state() {
+      return Object.freeze({ x: curState.x, y: curState.y, zoom: curState.zoom, rot: curState.rot });
+    }
+  });
+}
+
+// Fast 12x12 grid sampler for Smart Blank-Frame Guard (anti-black-screen diagnostic)
+function inspectCanvasBlankness(targetCtx, W, H, overlayMode) {
+  if (overlayMode === "pure_black") {
+    return { blankFrame: false, blankReason: null };
+  }
+  if (!targetCtx || typeof targetCtx.getImageData !== "function" || W < 4 || H < 4) {
+    return { blankFrame: false, blankReason: null };
+  }
+  try {
+    const steps = 10;
+    let nonEmpty = 0;
+    let opaqueBlack = 0;
+    let total = 0;
+    for (let gy = 0; gy < steps; gy++) {
+      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / steps) * H));
+      for (let gx = 0; gx < steps; gx++) {
+        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / steps) * W));
+        const d = targetCtx.getImageData(px, py, 1, 1).data;
+        total++;
+        if (d[3] >= 8) {
+          if (d[0] > 4 || d[1] > 4 || d[2] > 4) {
+            nonEmpty++;
+          } else {
+            opaqueBlack++;
+          }
+        }
+      }
+    }
+    if (nonEmpty === 0 && total > 0) {
+      const reason = opaqueBlack > 0
+        ? "Frame merender hitam polos (0 piksel berwarna). Pastikan latar & objek digambar ke ctx, atau cek apakah fungsi render() dipanggil."
+        : "Frame kosong/transparan (0 piksel tergambar). Pastikan kode menggambar ke ctx pada frame saat ini.";
+      return { blankFrame: true, blankReason: reason };
+    }
+    return { blankFrame: false, blankReason: null };
+  } catch (_) {
+    return { blankFrame: false, blankReason: null };
+  }
+}
+
 function compileUserBody(sourceBody) {
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
   }
+  const trailer =
+    '\n;return { ' +
+    'render: (typeof render === "function" ? render : null), ' +
+    'draw: (typeof draw === "function" ? draw : null), ' +
+    'renderFrame: (typeof renderFrame === "function" ? renderFrame : null) ' +
+    '};';
   const fn = new Function(
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
-    "spring", "interpolate", "bezier", "cam", "ui", "fx", "d3", "g3d",
-    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "rm", "Easing",
+    "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
+    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
-    '"use strict";\n' + sourceBody
+    '"use strict";\n' + sourceBody + trailer
   );
   __compiledCacheSource = sourceBody;
   __compiledCacheFn = fn;
@@ -924,6 +1081,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const P = Object.freeze(message.props || {});
   const rand = (index) => seededRandom(message.seed | 0, index | 0);
   const cam = makeCameraApi(W, H);
+  const cam2D = makeCam2DApi(W, H, S, t);
 
   const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
   const comicApi = typeof makeComicHudApi === "function" ? makeComicHudApi(W, H, S, baseUi, t) : null;
@@ -939,8 +1097,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     }
   }));
 
+  const uses3d = scriptUses3d(message.sourceBody);
   const baseFx = typeof enhanceProFx === "function" ? enhanceProFx(makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui), W, H, S, t, clampedFrame, fps, rand, ui) : makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui);
-  const optical = makeOpticalShaderApis(W, H, S, t, ui, isExportMode);
+  // Safe 3D Auto-Isolation: allow WebGL grading only when script actively uses 3D or explicit WebGL glass/shader.
+  const optical = makeOpticalShaderApis(W, H, S, t, ui, isExportMode, uses3d);
   const swarmApi = makeSwarmApi(S, t);
   const cinema25DApi = typeof makeCinema25DApi === "function" ? makeCinema25DApi(W, H, S, t, ui) : null;
   const fx = Object.freeze(Object.assign({}, baseFx, {
@@ -956,7 +1116,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     }
   }));
 
-  // v4.0 Deterministic Audio-Reactive & Sound Runtime APIs
+  // v4.0/v5.0 Deterministic Audio-Reactive & Sound Runtime APIs
   const audioReactApi = makeAudioReactRuntime(message, clampedFrame, fps, totalFrames);
   if (typeof globalThis !== "undefined") {
     globalThis.__currentAudioReact = audioReactApi;
@@ -1000,7 +1160,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     music
   });
 
-  // v4.0 Deterministic Physics & Secondary Motion Runtime APIs
+  // v4.0/v5.0 Deterministic Physics & Secondary Motion Runtime APIs
   const phys2D = typeof makePhysics2DApi === "function" ? makePhysics2DApi(t) : null;
   const phys3D = typeof makePhysics3DApi === "function" ? makePhysics3DApi(t) : null;
 
@@ -1018,13 +1178,23 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     detIdx = (detIdx + 1) | 0;
     return seededRandom(message.seed | 0, detIdx);
   };
+  let exportedHooks = null;
   try {
-    body(
+    exportedHooks = body(
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
-      spring, interpolate, bezier, cam, ui, fx, d3, g3d,
-      studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing,
+      spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
+      studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
       audio, sfx, music, phys2D, phys3D
     );
+    // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
+    // without calling it at top-level and canvas is still blank, invoke it safely!
+    if (exportedHooks && (exportedHooks.render || exportedHooks.draw || exportedHooks.renderFrame)) {
+      const checkBefore = inspectCanvasBlankness(targetCtx, W, H, overlayMode);
+      if (checkBefore.blankFrame) {
+        const entryFn = exportedHooks.render || exportedHooks.renderFrame || exportedHooks.draw;
+        entryFn(targetCtx, W, H, t, p, clampedFrame, fps, D);
+      }
+    }
   } finally {
     Math.random = origMathRandom;
   }
@@ -1062,12 +1232,18 @@ function validateMessage(message) {
   return { W, H, frame, fps, D, totalFrames };
 }
 
+function stripJsCommentsForScan(src) {
+  return String(src || "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, "$1 ");
+}
+
 function scriptUses3d(sourceBody) {
-  return typeof sourceBody === "string" && (
-    sourceBody.indexOf("g3d.") !== -1 ||
-    sourceBody.indexOf("studio3D.") !== -1 ||
-    sourceBody.indexOf("fx.glass.") !== -1 ||
-    sourceBody.indexOf("fx.grade") !== -1
+  if (typeof sourceBody !== "string") return false;
+  const clean = stripJsCommentsForScan(sourceBody);
+  return (
+    clean.indexOf("g3d.") !== -1 ||
+    clean.indexOf("studio3D.") !== -1
   );
 }
 
@@ -1075,7 +1251,7 @@ const StudioEngine = {
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Engine 3D…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Engine Studio…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -1105,23 +1281,30 @@ const StudioEngine = {
   },
 
   extractLineColumn,
+  inspectCanvasBlankness,
 
   async renderPreviewToCanvas(displayCanvas, message) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    ensureThreeLoaded();
+    const is3d = scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
     const body = compileUserBody(message.sourceBody);
-    const dCtx = displayCanvas.getContext("2d", { alpha: false });
+    const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
 
-    const is3d = scriptUses3d(message.sourceBody);
     const wasFirst3d = is3d && !__hasWarm3dStarted;
     if (is3d) __hasWarm3dStarted = true;
 
     executeSingleSampleOn(displayCanvas, dCtx, body, message, W, H, frame, fps, D, totalFrames, false);
+
+    const overlayMode = message && message.overlayExportMode
+      ? String(message.overlayExportMode).trim().toLowerCase()
+      : "normal";
+    const blankCheck = inspectCanvasBlankness(dCtx, W, H, overlayMode);
+
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
     // Ignore one-time shader compile cost on the very first 3D frame when tracking slow frames
     if (!wasFirst3d) {
@@ -1133,7 +1316,10 @@ const StudioEngine = {
       height: H,
       renderMs,
       fontsLoaded: __fontsLoaded,
-      threeLoaded: __threeReady,
+      threeLoaded: is3d ? __threeReady : false,
+      uses3d: is3d,
+      blankFrame: blankCheck.blankFrame,
+      blankReason: blankCheck.blankReason,
       softwareGpu: __gpuProfile.isSoftware || shouldUseLightPreview(false)
     };
   },
@@ -1143,7 +1329,8 @@ const StudioEngine = {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    ensureThreeLoaded();
+    const is3d = scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
     const body = compileUserBody(message.sourceBody);

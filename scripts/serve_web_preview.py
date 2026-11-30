@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Render Video Code / CodeToVideoStudio v4.0.0 ("Director's Cut OS") — Port 3000 Interactive Web Preview & APK Server.
-Serves the real v4.0 WebGL2 + Director's Cut OS + Toon Cinema Pro + Remotion + Three.js engine from app/src/main/assets/
+Render Video Code / CodeToVideoStudio v5.0.0 ("Studio Craft") — Port 3000 Interactive Web Preview & APK Server.
+Serves the real v5.0 Canvas 2D + WebGL2 Three.js + Director's Cut OS engine from app/src/main/assets/
 along with an interactive Studio UI and direct APK download.
 """
 import http.server
@@ -59,6 +59,72 @@ def load_showcase_templates():
                 templates.append(found.pop(k))
         for k, val in found.items():
             templates.append(val)
+    v50_swiss_demo = {
+        "id": "V50_SWISS_EDITORIAL_2D_SAFE",
+        "title": "v5.0 Studio Craft: Swiss Editorial 2D + Safe-Zone + rm.fx (6s)",
+        "code": """/*<studio-meta>
+{
+  "schemaVersion": 50,
+  "title": "v5.0 Swiss Editorial Safe-Zone",
+  "defaultDurationSeconds": 6,
+  "seed": 501,
+  "colorGrade": "apple_clean",
+  "props": [
+    { "key": "headline", "label": "Judul Utama", "type": "text", "default": "STUDIO CRAFT 5.0" },
+    { "key": "accent", "label": "Warna Aksen", "type": "color", "default": "#2563EB" }
+  ],
+  "scenes": [
+    { "id": "s1", "label": "Hero Editorial", "start": 0.0, "end": 3.0 },
+    { "id": "s2", "label": "Metrik Presisi", "start": 3.0, "end": 6.0 }
+  ]
+}
+</studio-meta>*/
+const safe = ui.safeRect(W, H);
+const accent = P.accent || "#2563EB";
+function drawSceneA(sc) {
+  ctx.fillStyle = "#F6F7F9";
+  ctx.fillRect(0, 0, W, H);
+  ui.drawGrid(ctx, W, H, 96 * S, "rgba(15,23,42,0.05)");
+  const kIn = rm.spring({ frame: sc.localFrame, fps, config: "apple" });
+  ctx.fillStyle = accent;
+  ui.rrect(ctx, safe.x, safe.y, 260 * S * clamp(kIn, 0.1, 1), 46 * S, 10 * S);
+  ctx.fill();
+  ctx.fillStyle = "#FFFFFF";
+  ctx.font = "700 " + Math.round(22 * S) + "px 'JetBrains Mono', monospace";
+  ctx.textBaseline = "middle";
+  ctx.textAlign = "left";
+  ctx.fillText("ANTI-BLACK-SCREEN", safe.x + 16 * S, safe.y + 23 * S);
+  ui.drawDisplayText(ctx, P.headline || "STUDIO CRAFT 5.0", safe.x, safe.y + 84 * S, safe.w, {
+    size: 86 * S, color: "#0F172A", weight: "800"
+  });
+  rm.drawTile(ctx, safe.x, safe.y + 290 * S, safe.w, 360 * S, {
+    bg: "#FFFFFF", borderColor: "rgba(15,23,42,0.12)", radius: 26 * S,
+    renderContent: (c, x, y, w, h) => {
+      c.fillStyle = "#0F172A";
+      c.font = "700 " + Math.round(34 * S) + "px 'Plus Jakarta Sans', sans-serif";
+      c.fillText("2D Auto-Isolated + fx.grade Safe", x + 32 * S, y + 66 * S);
+      ui.drawProgressBar(c, x + 32 * S, y + h - 76 * S, w - 64 * S, 18 * S, 0.86, accent, "rgba(15,23,42,0.08)");
+    }
+  });
+}
+function drawSceneB(sc) {
+  ctx.fillStyle = "#0B0D11";
+  ctx.fillRect(0, 0, W, H);
+  ui.drawDisplayText(ctx, "ZERO BLACK FLASH", safe.x, safe.y + 40 * S, safe.w, {
+    size: 76 * S, color: "#F3F5F8", weight: "800"
+  });
+  fx.chart.bars(ctx, [
+    { label: "2D", value: 0.96, color: accent },
+    { label: "3D", value: 0.92, color: "#22C55E" },
+    { label: "SFX", value: 1.0, color: "#F59E0B" }
+  ], safe.x, safe.y + 210 * S, safe.w, 420 * S, Math.max(0, frame - sc.localFrame), { light: false });
+}
+rm.transitionSeries([
+  { id: "s1", durationInSeconds: 3.2, transition: "kineticSplit", transitionFrames: 16, transitionOpts: { accentColor: accent }, render: drawSceneA },
+  { id: "s2", durationInSeconds: 3.2, render: drawSceneB }
+]);"""
+    }
+    templates.insert(0, v50_swiss_demo)
     return templates
 
 
@@ -67,7 +133,7 @@ INDEX_HTML = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Render Video Code v4.0.0 — Director's Cut OS & Mobile Cinema Studio</title>
+  <title>Render Video Code v5.0.0 — Studio Craft Preview</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -198,10 +264,10 @@ INDEX_HTML = """<!doctype html>
   <header>
     <div class="brand">
       <strong>Render Video Code · CodeToVideoStudio</strong>
-      <span class="badge">v4.0.0 · Director's Cut OS</span>
+      <span class="badge">v5.0.0 · Studio Craft</span>
     </div>
     <div class="row">
-      <a class="apk-btn" href="/download/app-debug.apk">⬇ Unduh Android APK (v4.0.0)</a>
+      <a class="apk-btn" href="/download/app-debug.apk">Unduh Android APK (v5.0.0)</a>
     </div>
   </header>
   <main>
@@ -363,7 +429,9 @@ INDEX_HTML = """<!doctype html>
             subtitles: { enabled: false, cues: [] },
             sourceBody: codeEditor.value
           });
-          hud.textContent = `READY · 1080×1920 · ${Math.round((out && out.renderMs) || 0)}ms`;
+          const modeTag = out && out.uses3d ? '3D' : '2D';
+          const blankTag = out && out.blankFrame ? ' · BLANK!' : '';
+          hud.textContent = `READY · 1080×1920 · ${Math.round((out && out.renderMs) || 0)}ms · ${modeTag}${blankTag}`;
         } catch (err) {
           hud.textContent = 'ERROR: ' + String(err && err.message || err).slice(0, 64);
         }
@@ -451,7 +519,7 @@ class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
             size = os.path.getsize(APK_PATH)
             self.send_response(200)
             self.send_header("Content-Type", "application/vnd.android.package-archive")
-            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v4.0.0-debug.apk"')
+            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v5.0.0-debug.apk"')
             self.send_header("Content-Length", str(size))
             self.end_headers()
             with open(APK_PATH, "rb") as f:
@@ -487,5 +555,5 @@ class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = 3000
     with http.server.ThreadingHTTPServer(("0.0.0.0", port), StudioPreviewHandler) as httpd:
-        print(f"Render Video Code v4.0.0 preview server listening on http://0.0.0.0:{port}", flush=True)
+        print(f"Render Video Code v5.0.0 preview server listening on http://0.0.0.0:{port}", flush=True)
         httpd.serve_forever()

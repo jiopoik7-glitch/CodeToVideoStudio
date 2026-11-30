@@ -1027,6 +1027,87 @@ object ProceduralAudioEngine {
                 }
                 writeAcousticPluck(chord, 1.35, 0.035, 0.28f, 0.9975f, 0.56f, 0.80f)
             }
+            // --- v5.0 STUDIO CRAFT: EDITORIAL, LAB, HAPTICS, CREATURE, COMEDY & CINEMA ---
+            "hologram_hum_burst", "iris_portal_open", "sub_swell_clean" ->
+                writeSilkyWhoosh(0.62, 160.0, 2100.0, 95.0, 0.45, 0.46f, 64.0, 0.56f)
+            "cinema_riser_braam" -> {
+                writeSilkyWhoosh(1.05, 180.0, 3600.0, 140.0, 0.85, 0.36f, 52.0, 0.64f)
+                writeTapticImpulse(0.32, 140.0, 40.0, 10.0, 1400.0, 90.0, 0.68f, 0.58f)
+            }
+            "cinema_impact_deep" ->
+                writeTapticImpulse(0.38, 130.0, 34.0, 9.0, 1200.0, 80.0, 0.82f, 0.54f)
+            "shutter_flash_snap", "camera_shutter_pro" -> {
+                writeTapticImpulse(0.028, 620.0, 190.0, 165.0, 4800.0, 1350.0, 0.64f, 0.14f)
+                writeSilkyWhoosh(0.11, 900.0, 4200.0, 450.0, 0.25, 0.22f, 0.0, 0.16f)
+            }
+            "match_cut_whoosh", "kinetic_split_slide", "tape_rewind" ->
+                writeSilkyWhoosh(0.24, 300.0, 3400.0, 210.0, 0.34, 0.52f, 84.0, 0.28f)
+            "apple_pay_chime", "notification_harmony", "stinger_clean_resolve" ->
+                writeAcousticPluck(doubleArrayOf(587.33, 880.0, 1174.66), 0.78, 0.042, 0.34f, 0.9968f, 0.56f, 0.64f)
+            "soft_ui_focus", "haptic_subtle_tick", "dial_detent_pro", "microscope_dial_click" ->
+                writeTapticImpulse(0.018, 480.0, 160.0, 210.0, 3800.0, 980.0, 0.46f, 0.08f)
+            "haptic_confirm_double" -> {
+                writeTapticImpulse(0.022, 420.0, 140.0, 180.0, 3200.0, 820.0, 0.50f, 0.10f)
+                writeModalTap(987.77, 1.5, 0.12, 26.0, 48.0, 0.38f, 0.24f)
+            }
+            "haptic_error_thud" ->
+                writeTapticImpulse(0.12, 160.0, 62.0, 38.0, 900.0, 140.0, 0.58f, 0.18f)
+            "editorial_paper_fold", "blueprint_ruler_slide", "drafting_pen_stroke", "cardboard_open", "scissor_cut", "root_grow_creak", "thought_cloud_puff" ->
+                writeSilkyWhoosh(0.26, 540.0, 3200.0, 340.0, 0.36, 0.28f, 0.0, 0.20f)
+            "lab_pipette_drop", "dew_drop_plink", "seed_pop" ->
+                writeModalTap(880.0, 1.85, 0.14, 24.0, 52.0, 0.44f, 0.42f)
+            "glass_beaker_tap", "sonar_ping" ->
+                writeModalTap(if (sfx == "sonar_ping") 1320.0 else 1840.0, 1.50, 0.68, 6.2, 14.0, 0.46f, 0.72f)
+            "branch_snap", "shrimp_sonic_snap", "crab_claw_click", "slapstick_whack", "acoustic_snap_clean" ->
+                writeTapticImpulse(0.036, 840.0, 210.0, 120.0, 5400.0, 1400.0, 0.74f, 0.22f)
+            "cat_meow_cute", "cat_meow_shock", "jaw_drop_slide", "sad_trombone" -> {
+                val n = (0.42 * SAMPLE_RATE).toInt()
+                var ph = 0.0
+                val up = sfx == "cat_meow_shock"
+                for (i in 0 until n) {
+                    val u = i.toDouble() / n
+                    val baseF = when (sfx) {
+                        "sad_trombone" -> 260.0 - 95.0 * u
+                        "jaw_drop_slide" -> 680.0 - 460.0 * u
+                        "cat_meow_shock" -> 520.0 + 420.0 * sin(u * PI)
+                        else -> 580.0 + 180.0 * sin(u * PI) - 120.0 * u
+                    }
+                    ph += TWO_PI * (baseF * pitch) / SAMPLE_RATE
+                    val env = sin(u * PI).pow(if (up) 0.5 else 0.7).toFloat() * 0.48f
+                    val s = (sin(ph) * 0.75 + sin(ph * 2.0) * 0.25).toFloat() * env
+                    emit(start + i, s * gL, s * gR, 0.30f)
+                }
+            }
+            "cat_hiss_short", "bee_buzz_pass" ->
+                writeSilkyWhoosh(0.32, 950.0, 5200.0, 620.0, 0.35, 0.36f, 0.0, 0.22f)
+            "whale_distant_call" -> {
+                val n = (1.10 * SAMPLE_RATE).toInt()
+                var ph = 0.0
+                for (i in 0 until n) {
+                    val u = i.toDouble() / n
+                    val f = (190.0 + 95.0 * sin(u * PI) - 45.0 * u) * pitch
+                    ph += TWO_PI * f / SAMPLE_RATE
+                    val env = sin(u * PI).pow(0.85).toFloat() * 0.44f
+                    val s = sin(ph).toFloat() * env
+                    emit(start + i, s * gL, s * gR, 0.82f)
+                }
+            }
+            "cricket_awkward" -> {
+                val n = (0.45 * SAMPLE_RATE).toInt()
+                var ph = 0.0
+                for (i in 0 until n) {
+                    val t = i.toDouble() / SAMPLE_RATE
+                    val chirp = if (((t * 14.0).toInt() % 2) == 0) 1.0 else 0.08
+                    ph += TWO_PI * (4200.0 * pitch) / SAMPLE_RATE
+                    val env = sin((i.toDouble() / n) * PI) * chirp
+                    val s = sin(ph).toFloat() * env.toFloat() * 0.28f
+                    emit(start + i, s * gL, s * gR, 0.38f)
+                }
+            }
+            "cartoon_tiptoe", "marimba_editorial_cue" ->
+                writeAcousticPluck(doubleArrayOf(523.25, 659.25, 783.99), 0.48, 0.075, 0.30f, 0.994f, 0.64f, 0.42f)
+            "magic_poof", "harp_bloom_soft", "felt_piano_cadence" ->
+                writeAcousticPluck(doubleArrayOf(261.63, 329.63, 392.0, 493.88, 659.25), 1.15, 0.030, 0.28f, 0.9972f, 0.56f, 0.78f)
             else -> writeTapticImpulse(0.055, 190.0, 68.0, 72.0, 1400.0, 240.0, 0.32f, 0.14f)
         }
     }
@@ -1536,6 +1617,37 @@ object ProceduralAudioEngine {
                 runCatching { extractor.release() }
             }
         }
+    }
+
+    /**
+     * Decodes normalized peak waveform amplitudes (0f..1f) from an imported audio URI for Mini-NLE & Audio tab preview.
+     */
+    fun computeAudioWaveform(context: Context, uriString: String, bars: Int = 48): List<Float> {
+        val count = bars.coerceIn(12, 120)
+        val dur = getAudioDurationSeconds(context, uriString)?.toDouble()?.coerceIn(0.5, 180.0) ?: return emptyList()
+        val totalFrames = (dur * SAMPLE_RATE).toInt().coerceIn(SAMPLE_RATE / 2, SAMPLE_RATE * 180)
+        val decoded = runCatching { decodeAudioUri(context, uriString, totalFrames) }.getOrNull() ?: return emptyList()
+        val framesPerBar = max(1, totalFrames / count)
+        val peaks = MutableList(count) { 0f }
+        var maxPeak = 0.001f
+        for (b in 0 until count) {
+            val startF = b * framesPerBar
+            val endF = min(totalFrames, startF + framesPerBar)
+            val stride = max(1, (endF - startF) / 64)
+            var peak = 0f
+            var f = startF
+            while (f < endF) {
+                val idx = f * CHANNELS
+                if (idx + 1 < decoded.size) {
+                    val v = max(abs(decoded[idx]), abs(decoded[idx + 1]))
+                    if (v > peak) peak = v
+                }
+                f += stride
+            }
+            peaks[b] = peak
+            if (peak > maxPeak) maxPeak = peak
+        }
+        return peaks.map { (it / maxPeak).coerceIn(0.08f, 1.0f) }
     }
 
     private fun masterToPcm16(

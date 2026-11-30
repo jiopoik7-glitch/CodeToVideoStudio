@@ -1,90 +1,162 @@
-# CodeToVideoStudio v4.0.0 ("Director's Cut OS") — Master Technical Reference
+# CodeToVideoStudio v5.0.0 — Studio Craft Engine Skill Manual
 
-Engine rendering video & Mini-NLE JavaScript **100% OFFLINE** untuk Android & Web Preview (Durasi s/d 180 Detik + True Full HD 1080×1920 + 4-Track Audio Mixer & Sidechain Auto-Ducking + Pre-Decoded Deterministic Audio-Reactive `audio.react` + 1-Line Auto Lip-Sync & Beat-Sync + Deterministic Physics `phys2D`/`phys3D` + 269 Studio SFX/Ambience & Procedural BGM `music.bed` + Three.js r149 WebGL2 Calibrated PBR & Cel-Shaded Toon `studio3D` + Weather/Time-of-Day + 3D Smart Props + 3D Bokeh Rack Focus + 2.5D Photo Parallax + Pure 2D Comic HUD `ui.comic` + Kinetic Mograph `rm`).
-
----
-
-## 1. Arsitektur Wajib v4.0 (Single Color Path & Layer Isolation)
-1. **Format Skrip**: Awali dengan `/*<studio-meta> ... </studio-meta>*/` (`"schemaVersion": 40`, `title`, `defaultDurationSeconds`, `seed`, `colorGrade`, `props`, `scenes`, `audio`: `{ ambience, ambienceVolume, bgmPreset, bgmVolume, cues }`).
-2. **Urutan Render Wajib (Strict Layer Isolation)**:
-   - `[1] Background 2D` -> `[2] World 3D (sc.renderTo(ctx))` -> `[2b] Opsional fx.grade(ctx, ...)` -> `[3] HUD 2D (ui.comic.*, rm.drawKineticRow, rm.drawTile)` -> `[4] Captions (ui.captions(..., { preset: 'toon_stroke' }))`.
-   - **DILARANG** memanggil `fx.grade()` atau `fx.shader.postFx()` **setelah** menggambar HUD/teks (`[studio3D:E201]` akan memblokir dan memberi peringatan agar teks tidak overexposed/washed-out!).
-   - **JANGAN** mengubah `renderer.toneMappingExposure` manual (dikelola tunggal oleh `configureRendererColorPipeline`) dan hindari albedo putih `#FFFFFF` (gunakan `#F2EFE6` atau `studio3D.safe.clampColor(...)`).
-3. **100% Deterministik & Scrub-Safe**: Semua frame murni fungsi dari `(t, frame, p, seed)`. Dilarang `Math.random()`, `Date.now()`, `performance.now()`, atau `fetch`. Gunakan `rand(i)`, `studio3D.rng(seed)`, `rm.noise2D(x,y)`, `rm.noise3D(x,y,z)`.
-4. **Font Offline Preloaded**: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'`.
+Panduan resmi single-source-of-truth untuk menulis skrip animasi 100% offline di **CodeToVideoStudio v5.0.0 ("Studio Craft")**.
 
 ---
 
-## 2. 4-Track Audio Mixer, Deterministic Audio-Reactive (`audio.react`), Auto Lip-Sync & Beat-Sync
-- **4 Track Audio Independen**:
-  1. `Track 1: Voiceover (VO)` — impor MP3/WAV/M4A + volume + offset detik (`voiceoverOffsetSec`).
-  2. `Track 2: BGM / Musik` — pilih **Procedural BGM (`music.bed`)** bawaan atau impor MP3/WAV/M4A + volume.
-  3. `Track 3: Studio SFX (248 SFX & Foley)` — trigger dari kode `sfx.play(...)` atau pin timeline + spatial pan/pitch/reverb.
-  4. `Track 4: Ambience Bed (21 Beds)` — latar atmosfer kontinu + volume.
-- **True Sidechain Auto-Ducking**: Saat track `Voiceover` aktif berbicara atau SFX bertanda `impact/boom` berbunyi, volume `BGM` dan `Ambience` otomatis turun mulus (smooth attack/release) dan naik kembali.
-- **Pre-Decoded Deterministic Audio Analysis (`audio.react`)**:
-  - `audio.react.vo(frame)` -> `{ rms, peak, active, mouthOpen, syllablePulse }`
+## 1. Kontrak Wajib & Checklist Anti-Layar-Hitam
+
+1. Output berupa **satu file JavaScript murni** (tanpa HTML, React, `import`, atau `export`).
+2. Awali dengan blok metadata JSON valid `/*<studio-meta> ... </studio-meta>*/`:
+   - `"schemaVersion": 50` (kompatibel penuh dengan `11, 21, 30, 31, 40`).
+   - `"title"`: Judul proyek (otomatis menyinkronkan nama proyek di Top Bar & tab Simpan).
+   - `"defaultDurationSeconds"`: `1..180`.
+   - `"colorGrade"`: gunakan `"none"` untuk 2D Editorial & Toon 3D agar warna tajam 100%.
+   - `"props"`, `"scenes"`, `"audio"`, dan opsional `"subtitles"`.
+3. **100% Deterministik**: dilarang memakai `Math.random()`, `Date.now()`, `performance.now()`, `setTimeout`, `setInterval`, `requestAnimationFrame`, `window`, `document`, atau `fetch`.
+4. **Urutan Render Wajib (Layer Isolation)**:
+   - `[1]` Background 2D (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);`)
+   - `[2]` World 2D / 3D (`sc.renderTo(ctx)`)
+   - `[2b]` Opsional `fx.grade(ctx, ...)` — hanya sebelum HUD!
+   - `[3]` HUD 2D (`ui.*`, `ui.comic.*`, `rm.drawKineticRow`, `rm.drawTile`)
+   - `[4]` Captions (`ui.captions`)
+5. **Safe 3D Auto-Isolation**: skrip 2D murni berjalan 100% pada Canvas 2D tanpa overhead WebGL2. Jika skrip mendefinisikan `function render(...)` tanpa memanggilnya, Engine v5.0 otomatis menyelamatkannya agar tidak pernah hitam kosong.
+
+### Variabel Runtime Bawaan
+`ctx`, `W`, `H`, `S` (`Math.min(W,H)/1080`), `t`, `D`, `p` (`0..1`), `frame`, `fps`, `P` (props), `ease`, `rand(i)`, `spring`, `interpolate`, `bezier`, `clamp`, `lerp`, `clampNum`, `lerpNum`, `cam`, `cam2D`, `ui`, `fx`, `rm`, `Easing`, `studio3D`, `rig2D`, `world2D`, `assets`, `audio`, `sfx`, `music`, `phys2D`, `phys3D`.
+
+Font offline preloaded: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'`.
+
+---
+
+## 2. API Baru v5.0 Studio Craft
+
+### A. Safe-Zone Otomatis (`ui.safeRect`)
+```js
+const safe = ui.safeRect(W, H); // atau ui.safeRect(W, H, "9:16")
+// Return: { x, y, w, h, left, top, right, bottom, cx, cy, padX, padTop, padBottom, ratio }
+```
+
+### B. Smart Transitions (`rm.fx` & `rm.transitionSeries`)
+Bebas kedipan hitam (*anti-black-flash*) antar adegan:
+- `rm.fx.whipPan(ctx, u, drawA, drawB, { direction: "left"|"right", accentColor })`
+- `rm.fx.matchCutZoom(ctx, u, drawA, drawB)`
+- `rm.fx.irisReveal(ctx, u, drawA, drawB, { cx, cy, ringColor })`
+- `rm.fx.shutterFlash(ctx, u, drawA, drawB, { flashColor })`
+- `rm.fx.kineticSplit(ctx, u, drawA, drawB, { axis: "horizontal"|"vertical", accentColor })`
+- Semua nama di atas juga bisa langsung dipakai di `rm.transitionSeries([{ durationInSeconds, transition: "whipPan"|"matchCutZoom"|"irisReveal"|"shutterFlash"|"kineticSplit"|"fade"|"slide"|"wipe"|"iris"|"clockWipe"|"zoomBlur"|"filmBurn"|"lightLeak", transitionFrames: 14, render }])`.
+
+### C. Kamera 2D Auto-Director (`cam2D`)
+```js
+const c2 = cam2D.follow(targetX, targetY, 1.45, ease.apple(p));
+cam2D.shake(6 * S, 18); // opsional micro-shake deterministik
+ctx.save();
+cam2D.apply(ctx, c2);
+// Gambar adegan 2D di sini
+ctx.restore();
+```
+
+---
+
+## 3. Kamus API Lengkap (v3.1 / v4.0 / v5.0)
+
+### Kinetic Mograph (`rm`)
+- `rm.spring({ frame, fps, delay, config: "snappy"|"bouncy"|"smooth"|"heavy"|"apple"|"gentle" })`
+- `rm.beatPump(frame, { base: 1.0, intensity: 0.18 })` & `rm.beatSpring(frame, { base: 1.0, intensity: 0.22 })` — memantul sinkron dengan beat BGM
+- `rm.interpolate(input, inRange, outRange, { extrapolateLeft: "clamp", extrapolateRight: "clamp", easing })`
+- `rm.interpolateColors(input, inRange, ["#0B0D11", "#3B82F6"])` (OKLab perceptual)
+- `rm.EZ`: `amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`
+- `rm.add`, `rm.evalCamChain(frame, moves, base)` (overlapping camera physics 65%-84%)
+- `rm.measureTextWidth(text, fontSpec)`, `rm.drawKineticRow(ctx, words, opts)`, `rm.drawTile(ctx, x, y, w, h, opts)`, `rm.drawWaveform(ctx, frame, rmsArray, opts)`
+- `rm.evolvePath`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.drawKineticText`, `rm.noise2D`, `rm.noise3D`
+
+### 3D Cinema Pro (`studio3D` — Three.js r149 WebGL2)
+- `const sc = studio3D.createScene({ mode: "toon"|"pbr", lightingPreset, shadows: true, fov: 44 })`
+  - Lighting presets: `studio_soft`, `warm_room`, `toon_day`, `toon_night`, `underwater_soft`, `cutaway_flat`, `apple_keynote`, `sunlit_botanical`, `pixar_studio`, `golden_hour`, `moonlight_cinema`, `warm_editorial`, `neon_noir`.
+- Toon & PBR: `sc.mat.toon`, `studio3D.buildToonMaterial`, `studio3D.addToonOutline`, `studio3D.mat.*` (`clay`, `pixarMatte`, `wood`, `marble`, `brass`, `gold`, `chrome`, `glass`, `frostedGlass`, `water`, `soil`, `moss`, `stone`, `fabric`, `concrete`, `emissiveGlow`), `sc.enableSceneOutlines`, `sc.addEdgeLines`, `sc.addBlobShadow`.
+- Actors, Limbs, Textures & Diorama: `sc.actor.addChibiHuman`, `sc.actor.addCat`, `sc.actor.addSeaCreature("shrimp"|"fish")`, `studio3D.buildCharacter`, `studio3D.animateCharacter`, `studio3D.addLimb`, `studio3D.createProceduralTexture`, `sc.geo.monsteraLeaf`, `sc.tex.*` (`sandCaustics`, `cardboard`, `wireMesh`, `ceramicTile`, `woodPlank`, `furPattern`, `soilCutaway`), `sc.kit.*` (`room`, `cardboardBox`, `wireCage`, `aquarium`, `ground`, `addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`), `sc.weather.setTimeOfDay`, `sc.addPlant3D`, `sc.addCutawayBlock`, `studio3D.addVolumetricBeam`, `studio3D.addGroundFog`, `studio3D.buildProp`.
+- Kamera 3D & Proyeksi: `sc.cam3D.shotPreset`, `sc.cam3D.sequence`, `sc.cam3D.setFocus`, `studio3D.setCameraRig`, `sc.cam3D.attachPovProp`, `sc.projectToScreen(anchor)`, `sc.worldToScreenRect(obj)`, `sc.renderTo(ctx)`.
+
+### Audio-Reactive, Physics 2D/3D, Comic HUD & Cinema FX
+- **Audio-Reactive (`audio.react`)**:
+  - `audio.react.vo(frame)` -> `{ rms, peak, active, mouthOpen, syllablePulse }` + `enableAutoLipSync` pada aktor 3D/2D
   - `audio.react.bgm(frame)` -> `{ rms, bass, mid, treble, beat, beatIntensity, onset }`
-  - `audio.react.energy(frame)` -> gabungan energi audio `0..1`
-- **Auto Lip-Sync & Beat-Sync 1 Baris**:
-  - `actor.enableAutoLipSync(true)` atau `sc.actor.addChibiHuman({ ..., autoLipSync: true, frame })` (juga untuk `addCat` & `rig2D.enableAutoLipSync(true)`).
-  - `sc.cam3D.beatPump(intensity, opts)` — kamera memompa halus sinkron ketukan bass/beat BGM.
-  - `rm.beatSpring(frame, { intensity: 0.25 })` — pegas teredam otomatis memompa pada setiap ketukan BGM.
+  - `audio.react.energy(frame)` -> `0..1`
+  - `music.bed("lofi_warm_piano"|"editorial_minimal_pad"|"upbeat_explainer_marimba"|"dark_suspense_pulse"|"cinematic_emotional_strings"|"playful_toon_plucks")`
+- **Physics (`phys2D` & `phys3D`)**:
+  - `phys2D.createChain`, `phys2D.bounceY`, `phys2D.pendulum`, `phys2D.projectile`, `phys2D.spring1D`, `phys2D.waveField`
+  - `phys3D.createChain`, `phys3D.squashStretch`, `phys3D.followSpring`, `phys3D.orbit`, `phys3D.gravityArc`, `phys3D.turbulence`, `phys3D.jiggle`
+- **HUD Komik & Captions**:
+  - `ui.comic.drawBadgeHeader`, `drawFloatingAlert`, `drawDocumentCard`, `drawCrosshairHud`, `drawComparisonMeter`, `drawStamp`, `drawReplayBadge`, `drawSpeechBubble`, `drawNameTag`
+  - `ui.captions(ctx, cues, t, { preset: "pill_highlight"|"universe_bold"|"toon_stroke"|"editorial_glass" })`
+- **Cinema 2.5D, Glass, Grade & Media**:
+  - `fx.cinema.drawPhotoParallax`, `fx.cinema.*` (parallax, anamorphic, speed lines, handheld)
+  - `fx.glass.refract`, `fx.glass.lens`, `fx.glass.pill`, `fx.grade`
+  - `assets.drawImage(ctx, "alias", x, y, w, h, { fit: "cover"|"contain", radius })`
 
 ---
 
-## 3. Deterministic Physics & Secondary Motion Engine (`phys2D` & `phys3D`)
-Solver fisika *fixed-timestep* berbasis `seed` dengan state cache (100% aman saat *scrubbing* maju-mundur):
-- **Verlet Chain Simulation (`phys3D.createChain` & `phys2D.createChain`)**:
-  - `const chain3 = phys3D.createChain({ id: "scarf", anchor: [x,y,z], segments: 6, segmentLength: 0.16, gravity: [0,-7,0], windForce: [1.2,0,0.3], damping: 0.94, frame, fps, seed })` -> `{ points, applyToGroup(meshes) }`
-  - `const chain2 = phys2D.createChain({ id: "ribbon", anchor: [x,y], segments: 7, segmentLength: 22*S, gravity: [0,600*S], windForce: [30,0], frame, fps, seed })` -> `chain2.draw(ctx, { color, width })`
-- **Lightweight Rigid-Body 2D/3D (`phys2D.world` & `phys3D.world`)**:
-  - `const w3 = phys3D.world({ id: "orbs", frame, fps, seed, floorY: 0, restitution: 0.72, friction: 0.88, bodies: [{ id: "b1", pos: [0,3,0], vel: [0.3,0,0], radius: 0.2 }] })`
-  - `const w2 = phys2D.world({ id: "coins", frame, fps, seed, floorY: H*0.85, restitution: 0.72, bodies: [...] })`
-- **Volume-Preserving 3D Squash-Stretch & Jelly Deformer**:
-  - `phys3D.squashStretch(meshOrRoot, amount, "y" | "x" | "z")` (`scale_main = 1 + amount`, `scale_perp = 1 / sqrt(1 + amount)`).
+## 4. 5 Resep Produksi Cepat
+
+### Resep 1 — 2D Swiss Editorial & Data
+```js
+const safe = ui.safeRect(W, H);
+ctx.fillStyle = "#F6F7F9"; ctx.fillRect(0, 0, W, H);
+const k = rm.spring({ frame, fps, config: "apple" });
+ui.drawDisplayText(ctx, P.headline || "JUDUL BERSIH", safe.x, safe.y + 32 * S, safe.w, { size: 78 * S, color: "#0F172A" });
+fx.chart.spline(ctx, [12, 28, 44, 62, 88], safe.x, safe.cy, safe.w, 320 * S, "#2563EB", k);
+```
+
+### Resep 2 — 3D PBR Product Showcase
+```js
+ctx.fillStyle = "#0B0D11"; ctx.fillRect(0, 0, W, H);
+const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "apple_keynote", shadows: true });
+const mesh = sc.addMesh(sc.geo.roundedBox(1.4, 2.2, 0.22, 0.16), studio3D.mat.chrome({ color: "#D8E0EA" }));
+mesh.rotation.y = t * 0.8;
+sc.cam3D.shotPreset("medium", [0, 0, 0], { distance: 4.5 });
+sc.renderTo(ctx);
+```
+
+### Resep 3 — 3D Toon Story + Lip-Sync VO
+```js
+ctx.fillStyle = "#E6EFF8"; ctx.fillRect(0, 0, W, H);
+const sc = studio3D.createScene({ mode: "toon", lightingPreset: "toon_day" });
+sc.enableSceneOutlines({ pxWidth: 2.2, color: "#141820" });
+const hero = sc.actor.addChibiHuman({ pos: [0, 0, 0], mood: "happy", talk: audio.react.vo(frame).mouthOpen, t });
+sc.cam3D.shotPreset("closeup", hero.anchors.headTop, { distance: 3.0 });
+sc.renderTo(ctx);
+ui.comic.drawBadgeHeader(ctx, "CERITA 3D TOON", { progress: clamp(t / 0.6, 0, 1) });
+```
+
+### Resep 4 — Botanical / Lab Cutaway
+```js
+const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "sunlit_botanical" });
+sc.addCutawayBlock({ pos: [0, -0.7, 0], width: 3.4, height: 1.4, depth: 2.2, seed: 7 });
+sc.addPlant3D({ pos: [0, 0, 0], scale: 1.15, leaves: 8, wind: Math.sin(t * 2) * 0.25, growth: ease.apple(p) });
+sc.renderTo(ctx);
+```
+
+### Resep 5 — Audio-Reactive Lyric / Beat Graphic
+```js
+const safe = ui.safeRect(W, H);
+const beat = rm.beatSpring(frame, { base: 1, intensity: 0.22 });
+ctx.fillStyle = "#0B0D11"; ctx.fillRect(0, 0, W, H);
+ui.drawRing(ctx, safe.cx, safe.cy, 150 * S * beat, clamp(audio.react.bgm(frame).bass, 0.1, 1), "#3B82F6", "BEAT");
+rm.drawWaveform(ctx, frame, [audio.react.energy(frame)], { y: safe.bottom - 70 * S, dark: true });
+```
 
 ---
 
-## 4. Studio Sound Engine v4.0: 269 SFX/Ambience, 3D Spatial Audio & Procedural BGM (`music.bed`)
-- **3D Spatial SFX Trigger**:
-  - `sfx.play(id, { time, volume: 0.7, pan: -1..1, pitch: 0.5..2.0, reverb: "none"|"room"|"hall"|"underwater" })`
-- **Offline Procedural BGM Composer (`music.bed`)**:
-  - `music.bed("lofi_warm_piano" | "editorial_minimal_pad" | "upbeat_explainer_marimba" | "dark_suspense_pulse" | "cinematic_emotional_strings" | "playful_toon_plucks", { volume: 0.25 })`
-- **Kategori 248 Studio SFX & Foley + 21 Ambience Beds**:
-  - *Botanical & ASMR Foley*: `pruning_snip`, `mist_spray`, `soil_pour`, `root_grow_creak`, `leaf_rustle`, `soil_crunch`, `dew_drop_plink`, `seed_pop`, `branch_snap`, `watering_can_shower`, `cardboard_open`, `scissor_cut`, dll.
-  - *Comedy & Storytelling Timing*: `record_scratch`, `cricket_awkward`, `sad_trombone`, `boing_cartoon`, `eye_blink_pop`, `lightbulb_idea_ding`, `jaw_drop_slide`, `thought_cloud_puff`, `slapstick_whack`, `cartoon_tiptoe`, `confetti_cannon`, `magic_poof`, dll.
-  - *Animal & Creature Foley*: `cat_meow_cute`, `cat_meow_shock`, `cat_purr_loop`, `cat_hiss_short`, `shrimp_sonic_snap`, `underwater_bubble_stream`, `sonar_ping`, `whale_distant_call`, `crab_claw_click`, `bird_wing_flap`, `bee_buzz_pass`, dll.
-  - *Cinema & Documentary Tension*: `cinema_boom`, `sub_drop`, `heartbeat_slow`, `heartbeat_fast`, `clock_tick_tense`, `camera_shutter_pro`, `tape_rewind`, `stamp_slam`, `apple_pay_chime`, `notification_harmony`, dll.
+## 5. Katalog Audio Studio v5.0 (300+ SFX & Foley + 21 Ambience + 6 BGM)
 
----
+### Procedural BGM (`audio.bgmPreset`)
+- `lofi_warm_piano` (84 BPM), `editorial_minimal_pad` (108 BPM), `upbeat_explainer_marimba` (116 BPM), `dark_suspense_pulse` (96 BPM), `cinematic_emotional_strings` (78 BPM), `playful_toon_plucks` (120 BPM).
 
-## 5. Cinema 3D VFX, Weather, Smart Props & Toon Cinema Pro (`studio3D` v4.0)
-
-### A. Dynamic Weather & Time-of-Day (`sc.weather`)
-- `sc.weather.setTimeOfDay(hour0to24)` — transisi mulus langit, posisi matahari/bulan, fog, dan suhu cahaya dari fajar (05:30) -> siang (12:00) -> golden hour (17:30) -> malam berbintang (22:00).
-- `sc.weather.enable("rain" | "snow" | "underwater" | "sunbeams" | "falling_leaves" | "fireflies", { intensity: 1.0, lightning: false, t })`
-
-### B. True 3D Depth-of-Field (Bokeh) & Rack Focus (`sc.cam3D.setFocus`)
-- `sc.cam3D.setFocus(distanceOrTarget, aperture)` — efek rack focus bokeh khusus pada layer 3D (tidak pernah memblur HUD 2D, otomatis hemat di Adaptive Preview).
-
-### C. 3D Smart Props Library (`sc.kit` v4.0 + v3.1)
-- `sc.kit.addDeviceMockup("phone" | "laptop", { pos, rot, scale, title, subtitle, accentColor, bodyColor, screenCanvasOrAsset })`
-- `sc.kit.addAnimatedBook({ pos, scale, openProgress, flipProgress, title, coverColor })`
-- `sc.kit.addChart3D("bar" | "line" | "pie", [38, 64, 88, 100], progress, { pos, width, height, labels, colors })`
-- `sc.kit.addRoomStage({ width, height, depth, wallColor, floorTex, windowGodRays: true, desk: true, seed })`
-- `sc.kit.addSoilCrossSection({ pos, width, height, depth, roots: 7, waterFlowProgress })`
-- Plus v3.1 kits: `sc.kit.room`, `sc.kit.cardboardBox`, `sc.kit.wireCage`, `sc.kit.aquarium`, `sc.kit.ground`, `sc.addCutawayBlock`, `sc.addPlant3D`.
-
-### D. 2.5D Photo Parallax & Overlay Export Mode
-- `fx.cinema.drawPhotoParallax(ctx, assetName, { x, y, w, h, tiltX, tiltY, zoom: 1.08, depthShadow: true, lightSweep: p, radius })`
-- **Overlay Export Mode**: `normal`, `pure_black` (`#000000` untuk Screen/Add blend di CapCut/Alight Motion), `chroma_green` (`#00FF00`).
-
-### E. Expressive Actors, Procedural Textures, Comic HUD & Kinetic Mograph (v3.1 / v3.0 Active 100%)
-- **Toon Material & Outlines**: `studio3D.mat`, `sc.mat.toon`, `sc.enableSceneOutlines`, `sc.addEdgeLines`, `sc.addBlobShadow`, `sc.geo.monsteraLeaf`, `sc.addPlant3D`, `sc.addCutawayBlock`.
-- **Procedural Story Textures (`sc.tex`)**: `sandCaustics` (`.update(t)`), `cardboard`, `wireMesh`, `ceramicTile`, `woodPlank`, `furPattern`, `soilCutaway`.
-- **Expressive Actors (`sc.actor`)**: `addChibiHuman`, `addCat`, `addSeaCreature` (`.aimAntenna`, `.snapClaw`).
-- **Story Camera & Projection (`sc.cam3D`)**: `projectToScreen`, `worldToScreenRect`, `shotPreset`, `sequence`, `evalCamChain`, `attachPovProp`, `setFocus`, `beatPump`.
-- **Pure 2D Comic HUD (`ui.comic`)**: `drawBadgeHeader`, `drawFloatingAlert`, `drawDocumentCard`, `drawCrosshairHud`, `drawComparisonMeter`, `drawStamp`, `drawReplayBadge`, `drawSpeechBubble`, `drawNameTag`, `ui.captions` (`toon_stroke`, `toon_stroke_yellow`).
-- **Kinetic Mograph (`rm`)**: `rm.EZ`, `rm.add`, `rm.evalCamChain`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.beatSpring`, `rm.spring`, `rm.interpolate`, `rm.interpolateColors`, `rm.evolvePath`, `rm.transitionSeries`, `fx.grade`, `fx.glass`, `rig2D`, `world2D`, `fx.swarm`.
-
+### SFX Populer Pilihan (semua ID 100% terverifikasi di SfxCatalog)
+- **Editorial & Lab Foley**: `editorial_paper_fold`, `blueprint_ruler_slide`, `drafting_pen_stroke`, `page_flip`, `paper_slide`, `lab_pipette_drop`, `microscope_dial_click`, `glass_beaker_tap`, `cardboard_open`, `scissor_cut`.
+- **Micro-Haptics & UI**: `haptic_tick`, `haptic_subtle_tick`, `haptic_confirm_double`, `haptic_error_thud`, `soft_ui_focus`, `dial_detent_pro`, `camera_shutter_pro`, `apple_pay_chime`, `notification_harmony`, `glass_tap`, `crystal_tap`, `mech_key_click`.
+- **Cinema & Transisi**: `silk_swoosh`, `whip_pan`, `match_cut_whoosh`, `shutter_flash_snap`, `kinetic_split_slide`, `iris_portal_open`, `cinema_riser_braam`, `cinema_impact_deep`, `sub_swell_clean`, `sub_drop`, `impact_thud`, `braam_low`, `tape_rewind`, `hologram_hum_burst`, `sonar_ping`.
+- **Botanical, Alam & Makhluk**: `water_drop`, `dew_drop_plink`, `root_grow_creak`, `seed_pop`, `branch_snap`, `pruning_snip`, `mist_spray`, `soil_crunch`, `leaf_rustle`, `shrimp_sonic_snap`, `whale_distant_call`, `crab_claw_click`, `bee_buzz_pass`.
+- **Komedi & Cerita**: `cat_meow_cute`, `cat_meow_shock`, `cat_hiss_short`, `sad_trombone`, `cricket_awkward`, `jaw_drop_slide`, `thought_cloud_puff`, `slapstick_whack`, `cartoon_tiptoe`, `magic_poof`, `record_scratch`, `comic_bonk`.
+- **Melodik & Stinger**: `stinger_clean_resolve`, `marimba_editorial_cue`, `felt_piano_cadence`, `acoustic_snap_clean`, `harp_bloom_soft`, `chime`, `sparkle`, `chord_resolve`, `outro_logo_mnemonic`.
+- **Ambience Beds (21)**: `warm_room_tone`, `editorial_minimal_pad` (BGM), `botanical_air`, `lofi_garden`, `keynote_pulse`, `documentary_pulse`, `ios_glass_chimes`, `warm_pad`, `dark_cinema`, `dark_cinema_drone`, `warm_editorial_hum`, `room_tone`, `soft_wind`, `soil_nature`, `night_rain`, `soft_rain`, `heavy_thunder_rumble`, `underwater_bubbles`, `night_crickets`, `deep_space`, `tech_minimal`, `acoustic_studio`.

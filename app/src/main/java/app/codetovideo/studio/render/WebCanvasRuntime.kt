@@ -59,6 +59,10 @@ class WebCanvasRuntime(private val context: Context) {
         private set
     @Volatile var lastPreviewScale: Float = 0.5f
         private set
+    @Volatile var lastUses3d: Boolean = false
+        private set
+    @Volatile var blankFrameWarning: String? = null
+        private set
     @Volatile var lastError: RuntimeErrorInfo? = null
         private set
 
@@ -74,6 +78,7 @@ class WebCanvasRuntime(private val context: Context) {
 
     fun clearError() {
         lastError = null
+        blankFrameWarning = null
     }
 
     fun createWebView(): WebView {
@@ -237,12 +242,20 @@ class WebCanvasRuntime(private val context: Context) {
                         lastRenderMs = json.optDouble("renderMs", 0.0)
                         fontsPreloaded = json.optBoolean("fontsLoaded", fontsPreloaded)
                         threeLoaded = json.optBoolean("threeLoaded", threeLoaded)
+                        lastUses3d = json.optBoolean("uses3d", false)
                         isSoftwareGpu = json.optBoolean("softwareGpu", isSoftwareGpu)
                         val w = json.optInt("width", 0)
                         val h = json.optInt("height", 0)
                         if (w > 0 && h > 0) {
                             lastPreviewWidth = w
                             lastPreviewHeight = h
+                        }
+                        val isBlank = json.optBoolean("blankFrame", false)
+                        val reason = json.optString("blankReason", "").trim()
+                        blankFrameWarning = if (isBlank) {
+                            reason.ifBlank { "Frame terlihat kosong/hitam polos. Pastikan kode menggambar ke ctx." }
+                        } else {
+                            null
                         }
                         lastError = null
                     }
@@ -348,8 +361,8 @@ class WebCanvasRuntime(private val context: Context) {
         fun buildSmartError(rawMessage: String, line: Int?, col: Int?, sourceBody: String): RuntimeErrorInfo {
             val lower = rawMessage.lowercase()
             val explanation = when {
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v4.0 seperti rm, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, fx.cinema, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi v4.0."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v5.0 seperti rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md v5.0."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript (kurung kurawal {}, tanda kurung (), atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."

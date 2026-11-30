@@ -696,6 +696,127 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
         ctxToUse.restore();
         break;
       }
+      case "whippan":
+      case "whip_pan": {
+        const kw = ease.whip(u);
+        const dir = String(o.direction || "left").toLowerCase();
+        const sign = dir === "right" ? 1 : -1;
+        ctxToUse.save();
+        ctxToUse.translate(sign * W * kw * 0.42, 0);
+        if (typeof drawA === "function") drawA(kw);
+        ctxToUse.restore();
+
+        const cutX = dir === "right" ? W * kw : W * (1 - kw);
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        if (dir === "right") ctxToUse.rect(0, 0, cutX + 2, H);
+        else ctxToUse.rect(cutX, 0, W - cutX + 2, H);
+        ctxToUse.clip();
+        ctxToUse.translate(-sign * W * (1 - kw) * 0.42, 0);
+        if (typeof drawB === "function") drawB(kw);
+        ctxToUse.restore();
+
+        const seamA = Math.sin(u * Math.PI);
+        if (seamA > 0.02) {
+          ctxToUse.save();
+          ctxToUse.fillStyle = o.accentColor || ("rgba(255,255,255," + (seamA * 0.45).toFixed(3) + ")");
+          ctxToUse.fillRect(cutX - 3 * S, 0, 6 * S, H);
+          ctxToUse.restore();
+        }
+        break;
+      }
+      case "matchcutzoom":
+      case "match_cut_zoom": {
+        const kz = ease.whip(u);
+        const sA = 1 + kz * 0.42;
+        ctxToUse.save();
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sA, sA);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
+        if (typeof drawA === "function") drawA(kz);
+        ctxToUse.restore();
+
+        const bAlpha = clampNum((kz - 0.12) / 0.88, 0, 1);
+        const sB = lerpNum(0.76, 1.0, bAlpha);
+        ctxToUse.save();
+        ctxToUse.globalAlpha *= bAlpha;
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sB, sB);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
+        if (typeof drawB === "function") drawB(bAlpha);
+        ctxToUse.restore();
+        break;
+      }
+      case "irisreveal":
+      case "iris_reveal": {
+        const ki = ease.apple(u);
+        if (typeof drawA === "function") drawA(ki);
+        const cx = o.cx !== undefined ? o.cx : W * 0.5;
+        const cy = o.cy !== undefined ? o.cy : H * 0.5;
+        const maxR = Math.hypot(W, H) * 0.82;
+        const r = Math.max(0.5, maxR * ki);
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        ctxToUse.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxToUse.clip();
+        if (typeof drawB === "function") drawB(ki);
+        ctxToUse.restore();
+        ctxToUse.save();
+        ctxToUse.strokeStyle = o.ringColor || ("rgba(255,255,255," + ((1 - ki) * 0.65).toFixed(3) + ")");
+        ctxToUse.lineWidth = Math.max(2, 4 * S);
+        ctxToUse.beginPath();
+        ctxToUse.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxToUse.stroke();
+        ctxToUse.restore();
+        break;
+      }
+      case "shutterflash":
+      case "shutter_flash": {
+        const ks = ease.snap(u);
+        if (ks < 0.5) {
+          if (typeof drawA === "function") drawA(ks * 2);
+        } else {
+          if (typeof drawB === "function") drawB((ks - 0.5) * 2);
+        }
+        const flash = Math.pow(Math.sin(u * Math.PI), 2.2);
+        if (flash > 0.01) {
+          ctxToUse.save();
+          ctxToUse.fillStyle = o.flashColor || ("rgba(255,250,240," + (flash * 0.68).toFixed(3) + ")");
+          ctxToUse.fillRect(0, 0, W, H);
+          ctxToUse.restore();
+        }
+        break;
+      }
+      case "kineticsplit":
+      case "kinetic_split": {
+        const kk = ease.whip(u);
+        if (typeof drawB === "function") drawB(kk);
+        const vertical = String(o.axis || "horizontal").toLowerCase() === "vertical";
+        if (vertical) {
+          const halfW = W * 0.5 * (1 - kk);
+          if (halfW > 1) {
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(0, 0, halfW, H); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(W - halfW, 0, halfW, H); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            if (o.accentColor) {
+              ctxToUse.fillStyle = o.accentColor;
+              ctxToUse.fillRect(halfW - 2 * S, 0, 4 * S, H);
+              ctxToUse.fillRect(W - halfW - 2 * S, 0, 4 * S, H);
+            }
+          }
+        } else {
+          const halfH = H * 0.5 * (1 - kk);
+          if (halfH > 1) {
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(0, 0, W, halfH); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(0, H - halfH, W, halfH); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            if (o.accentColor) {
+              ctxToUse.fillStyle = o.accentColor;
+              ctxToUse.fillRect(0, halfH - 2 * S, W, 4 * S);
+              ctxToUse.fillRect(0, H - halfH - 2 * S, W, 4 * S);
+            }
+          }
+        }
+        break;
+      }
       case "fade":
       default: {
         // Anti-black-flash crossfade (Addendum B): Scene A remains 100% opaque with subtle
@@ -1488,7 +1609,22 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     clockWipe: (c, u, a, b, o) => renderTransition(c, "clockWipe", u, a, b, o),
     zoomBlur: (c, u, a, b, o) => renderTransition(c, "zoomBlur", u, a, b, o),
     filmBurn: (c, u, a, b, o) => renderTransition(c, "filmBurn", u, a, b, o),
-    lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o)
+    lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o),
+    whipPan: (c, u, a, b, o) => renderTransition(c, "whipPan", u, a, b, o),
+    matchCutZoom: (c, u, a, b, o) => renderTransition(c, "matchCutZoom", u, a, b, o),
+    irisReveal: (c, u, a, b, o) => renderTransition(c, "irisReveal", u, a, b, o),
+    shutterFlash: (c, u, a, b, o) => renderTransition(c, "shutterFlash", u, a, b, o),
+    kineticSplit: (c, u, a, b, o) => renderTransition(c, "kineticSplit", u, a, b, o)
+  });
+
+  // v5.0 Studio Craft Smart Transitions namespace (`rm.fx.*`)
+  const fxNamespace = Object.freeze({
+    render: renderTransition,
+    whipPan: (c, u, a, b, o) => renderTransition(c, "whipPan", u, a, b, o),
+    matchCutZoom: (c, u, a, b, o) => renderTransition(c, "matchCutZoom", u, a, b, o),
+    irisReveal: (c, u, a, b, o) => renderTransition(c, "irisReveal", u, a, b, o),
+    shutterFlash: (c, u, a, b, o) => renderTransition(c, "shutterFlash", u, a, b, o),
+    kineticSplit: (c, u, a, b, o) => renderTransition(c, "kineticSplit", u, a, b, o)
   });
 
   function rmBeatSpring(frameOrOpts, maybeOpts) {
@@ -1539,6 +1675,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     series: rmSeries,
     transitionSeries: rmTransitionSeries,
     transitions: transitionsNamespace,
+    fx: fxNamespace,
     paths: pathsNamespace,
     shapes: shapesNamespace,
     evolvePath: rmEvolvePath,

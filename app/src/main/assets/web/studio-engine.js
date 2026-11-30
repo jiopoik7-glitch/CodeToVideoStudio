@@ -94,6 +94,8 @@ function shouldUseLightPreview(isExportMode) {
 
 const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerpNum = (a, b, u) => a + (b - a) * u;
+function clamp(v, lo, hi) { return clampNum(Number(v) || 0, lo, hi); }
+function lerp(a, b, u) { return lerpNum(a, b, u); }
 
 function bezier(x1, y1, x2, y2) {
   return (x) => {
@@ -6895,9 +6897,7 @@ function enhanceCam3DApi(cam3D, camera, lookTarget, scene, W, H, t, fps, aspect,
 //   - applyStudio3DDepthOfFieldPost (True 3D Bokeh / Rack Focus isolated to 3D Canvas layer)
 // ---------------------------------------------------------------------------
 
-function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, Number(v) || 0));
-}
+// Uses canonical clamp() from 01_math_core.js
 
 function makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, isExportMode) {
   const THREE = globalThis.THREE;
@@ -10334,57 +10334,109 @@ function parseRgbaTint(str) {
   return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 0.16];
 }
 
-function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
+function isFxGlOutputValid(gl, W, H) {
+  if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) return false;
+  if (typeof gl.getError === "function" && gl.getError() !== gl.NO_ERROR) return false;
+  try {
+    const px = new Uint8Array(4);
+    const pts = [
+      [Math.floor(W * 0.5), Math.floor(H * 0.5)],
+      [Math.floor(W * 0.25), Math.floor(H * 0.25)],
+      [Math.floor(W * 0.75), Math.floor(H * 0.25)],
+      [Math.floor(W * 0.25), Math.floor(H * 0.75)],
+      [Math.floor(W * 0.75), Math.floor(H * 0.75)]
+    ];
+    for (let i = 0; i < pts.length; i++) {
+      gl.readPixels(pts[i][0], pts[i][1], 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (px[3] > 8 && (px[0] > 3 || px[1] > 3 || px[2] > 3)) return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function applyGrade2DSafe(targetCtx, W, H, base, intensity, vignette, warmth, ui) {
+  targetCtx.save();
+  targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+  targetCtx.globalCompositeOperation = "source-over";
+  if (base && base.tintCss && base.tintCss !== "transparent") {
+    targetCtx.globalAlpha = clampNum(intensity, 0, 1);
+    targetCtx.fillStyle = base.tintCss;
+    targetCtx.fillRect(0, 0, W, H);
+  }
+  if (Math.abs(warmth) > 0.015) {
+    targetCtx.globalAlpha = clampNum(Math.abs(warmth) * 0.35, 0, 0.14);
+    targetCtx.fillStyle = warmth > 0 ? "#FFAA55" : "#4EA8DE";
+    targetCtx.fillRect(0, 0, W, H);
+  }
+  targetCtx.globalAlpha = 1;
+  if (vignette > 0.01 && ui && typeof ui.drawVignette === "function") {
+    ui.drawVignette(targetCtx, W, H, clampNum(vignette * 0.85, 0, 0.55), false);
+  }
+  targetCtx.restore();
+}
+
+function makeOpticalShaderApis(W, H, S, t, ui, isExportMode, allowWebGlGrade) {
   const lightPreview = shouldUseLightPreview(!!isExportMode);
+  const useWebGlGrading = allowWebGlGrade !== false;
   let gradeAppliedCount = 0;
 
   const glass = Object.freeze({
     refract(targetCtx, x, y, w, h, radius, opts) {
       const o = opts || {};
       const rad = Math.min(radius !== undefined ? radius : 32 * S, w * 0.5, h * 0.5);
-      const gl = ensureFxGl(W, H);
-      if (gl && __fxGlassProg) {
-        if (o.shadow !== false && !lightPreview) {
-          targetCtx.save();
-          targetCtx.shadowColor = "rgba(0,0,0,0.36)";
-          targetCtx.shadowBlur = 24 * S;
-          targetCtx.shadowOffsetY = 10 * S;
-          targetCtx.fillStyle = "rgba(255,255,255,0.02)";
-          ui.rrect(targetCtx, x, y, w, h, rad);
-          targetCtx.fill();
-          targetCtx.restore();
+      const gl = useWebGlGrading ? ensureFxGl(W, H) : null;
+      if (gl && __fxGlassProg && !(typeof gl.isContextLost === "function" && gl.isContextLost())) {
+        try {
+          if (o.shadow !== false && !lightPreview) {
+            targetCtx.save();
+            targetCtx.shadowColor = "rgba(0,0,0,0.36)";
+            targetCtx.shadowBlur = 24 * S;
+            targetCtx.shadowOffsetY = 10 * S;
+            targetCtx.fillStyle = "rgba(255,255,255,0.02)";
+            ui.rrect(targetCtx, x, y, w, h, rad);
+            targetCtx.fill();
+            targetCtx.restore();
+          }
+
+          gl.useProgram(__fxGlassProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+          const locPos = getGlAttrib(gl, __fxGlassProg, "aPos");
+          gl.enableVertexAttribArray(locPos);
+          gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.uniform1i(getGlUniform(gl, __fxGlassProg, "uTex"), 0);
+          gl.uniform2f(getGlUniform(gl, __fxGlassProg, "uRes"), W, H);
+          gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uRect"), x, y, w, h);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRadius"), rad);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uIor"), o.ior !== undefined ? o.ior : 1.45);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uChroma"), o.chroma !== undefined ? o.chroma : 0.012);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uBlur"), lightPreview ? Math.min(0.4, o.blur !== undefined ? o.blur : 0.4) : (o.blur !== undefined ? o.blur : 1.0));
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRimGlow"), clampNum(o.rimGlow !== undefined ? o.rimGlow : 0.45, 0, 1));
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uSweep"), o.sweep !== undefined ? o.sweep : -1.0);
+          const tint = parseRgbaTint(o.tint || "rgba(15, 23, 42, 0.62)");
+          gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uTint"), tint[0], tint[1], tint[2], Math.max(tint[3], 0.45));
+
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          if (gl.getError() === gl.NO_ERROR) {
+            targetCtx.save();
+            targetCtx.globalCompositeOperation = "source-over";
+            targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+            targetCtx.restore();
+          } else {
+            ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
+          }
+        } catch (_) {
+          ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
         }
-
-        gl.useProgram(__fxGlassProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
-        const locPos = getGlAttrib(gl, __fxGlassProg, "aPos");
-        gl.enableVertexAttribArray(locPos);
-        gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
-
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.uniform1i(getGlUniform(gl, __fxGlassProg, "uTex"), 0);
-        gl.uniform2f(getGlUniform(gl, __fxGlassProg, "uRes"), W, H);
-        gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uRect"), x, y, w, h);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRadius"), rad);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uIor"), o.ior !== undefined ? o.ior : 1.45);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uChroma"), o.chroma !== undefined ? o.chroma : 0.012);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uBlur"), lightPreview ? Math.min(0.4, o.blur !== undefined ? o.blur : 0.4) : (o.blur !== undefined ? o.blur : 1.0));
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRimGlow"), clampNum(o.rimGlow !== undefined ? o.rimGlow : 0.45, 0, 1));
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uSweep"), o.sweep !== undefined ? o.sweep : -1.0);
-        const tint = parseRgbaTint(o.tint || "rgba(15, 23, 42, 0.62)");
-        gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uTint"), tint[0], tint[1], tint[2], Math.max(tint[3], 0.45));
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        targetCtx.save();
-        targetCtx.globalCompositeOperation = "source-over";
-        targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
-        targetCtx.restore();
       } else {
         ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
       }
@@ -10415,43 +10467,47 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
       if (typeof __studioLayerState !== "undefined" && !o.allowAfterHud && !__studioLayerState.assertFxAllowed("fx.shader.postFx")) {
         return;
       }
-      if (lightPreview) {
+      if (lightPreview || !useWebGlGrading) {
         if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
         return;
       }
       const gl = ensureFxGl(W, H);
-      if (gl && __fxPostProg) {
-        gl.useProgram(__fxPostProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
-        const locPos = getGlAttrib(gl, __fxPostProg, "aPos");
-        gl.enableVertexAttribArray(locPos);
-        gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+      if (gl && __fxPostProg && !(typeof gl.isContextLost === "function" && gl.isContextLost())) {
+        try {
+          gl.useProgram(__fxPostProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+          const locPos = getGlAttrib(gl, __fxPostProg, "aPos");
+          gl.enableVertexAttribArray(locPos);
+          gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
 
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
 
-        gl.uniform1i(getGlUniform(gl, __fxPostProg, "uTex"), 0);
-        gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRes"), W, H);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uTime"), t);
-        const cappedBloom = clampNum(o.bloom !== undefined ? o.bloom : 0.0, 0, STUDIO3D_CALIBRATION.BLOOM_MAX_STRENGTH);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uBloom"), cappedBloom);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uVignette"), clampNum(o.vignette !== undefined ? o.vignette : 0.22, 0, 0.65));
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uGrain"), clampNum(o.grain !== undefined ? o.grain : 0.015, 0, 0.06));
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uRipple"), o.ripple !== undefined ? o.ripple : 0.0);
-        const rc = o.rippleCenter || [0.5, 0.5];
-        gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRippleCenter"), rc[0], 1.0 - rc[1]);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uAberration"), clampNum(o.aberration !== undefined ? o.aberration : 0.0, 0, 0.012));
+          gl.uniform1i(getGlUniform(gl, __fxPostProg, "uTex"), 0);
+          gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRes"), W, H);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uTime"), t);
+          const cappedBloom = clampNum(o.bloom !== undefined ? o.bloom : 0.0, 0, STUDIO3D_CALIBRATION.BLOOM_MAX_STRENGTH);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uBloom"), cappedBloom);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uVignette"), clampNum(o.vignette !== undefined ? o.vignette : 0.22, 0, 0.65));
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uGrain"), clampNum(o.grain !== undefined ? o.grain : 0.015, 0, 0.06));
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uRipple"), o.ripple !== undefined ? o.ripple : 0.0);
+          const rc = o.rippleCenter || [0.5, 0.5];
+          gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRippleCenter"), rc[0], 1.0 - rc[1]);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uAberration"), clampNum(o.aberration !== undefined ? o.aberration : 0.0, 0, 0.012));
 
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        targetCtx.save();
-        targetCtx.globalCompositeOperation = "copy";
-        targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
-        targetCtx.restore();
-      } else {
-        if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          if (isFxGlOutputValid(gl, W, H)) {
+            targetCtx.save();
+            targetCtx.globalCompositeOperation = "copy";
+            targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+            targetCtx.restore();
+            return;
+          }
+        } catch (_) {}
       }
+      if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
     }
   });
 
@@ -10485,49 +10541,47 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
     const grain = (o.grain !== undefined ? o.grain : base.grain) * intensity;
     const vignette = (o.vignette !== undefined ? o.vignette : base.vignette) * intensity;
 
-    const gl = ensureFxGl(W, H);
-    if (gl && __fxGradeProg) {
-      gl.useProgram(__fxGradeProg);
-      gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
-      const locPos = getGlAttrib(gl, __fxGradeProg, "aPos");
-      gl.enableVertexAttribArray(locPos);
-      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+    // v5.0 Safe Canvas & 3D Auto-Isolation:
+    // For pure 2D scripts (allowWebGlGrade === false) or when WebGL context is unavailable/empty,
+    // NEVER blit with destructive globalCompositeOperation="copy" from WebGL. Use crisp 2D grading.
+    const gl = useWebGlGrading ? ensureFxGl(W, H) : null;
+    if (gl && __fxGradeProg && !(typeof gl.isContextLost === "function" && gl.isContextLost())) {
+      try {
+        gl.useProgram(__fxGradeProg);
+        gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+        const locPos = getGlAttrib(gl, __fxGradeProg, "aPos");
+        gl.enableVertexAttribArray(locPos);
+        gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
 
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
 
-      gl.uniform1i(getGlUniform(gl, __fxGradeProg, "uTex"), 0);
-      gl.uniform2f(getGlUniform(gl, __fxGradeProg, "uRes"), W, H);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uTime"), t);
-      gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uShadows"), sh[0] * intensity, sh[1] * intensity, sh[2] * intensity);
-      gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uHighlights"), hi[0] * intensity, hi[1] * intensity, hi[2] * intensity);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uExposure"), exposure);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uContrast"), contrast);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uSaturation"), saturation);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uWarmth"), warmth);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uHalation"), lightPreview ? halation * 0.5 : halation);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uGrain"), lightPreview ? 0.0 : grain);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uVignette"), vignette);
+        gl.uniform1i(getGlUniform(gl, __fxGradeProg, "uTex"), 0);
+        gl.uniform2f(getGlUniform(gl, __fxGradeProg, "uRes"), W, H);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uTime"), t);
+        gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uShadows"), sh[0] * intensity, sh[1] * intensity, sh[2] * intensity);
+        gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uHighlights"), hi[0] * intensity, hi[1] * intensity, hi[2] * intensity);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uExposure"), exposure);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uContrast"), contrast);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uSaturation"), saturation);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uWarmth"), warmth);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uHalation"), lightPreview ? halation * 0.5 : halation);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uGrain"), lightPreview ? 0.0 : grain);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uVignette"), vignette);
 
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      targetCtx.save();
-      targetCtx.globalCompositeOperation = "copy";
-      targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
-      targetCtx.restore();
-    } else {
-      // 2D Canvas Fallback when WebGL is unavailable
-      targetCtx.save();
-      if (base.tintCss && base.tintCss !== "transparent") {
-        targetCtx.fillStyle = base.tintCss;
-        targetCtx.fillRect(0, 0, W, H);
-      }
-      if (vignette > 0.01) {
-        ui.drawVignette(targetCtx, W, H, vignette, false);
-      }
-      targetCtx.restore();
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (isFxGlOutputValid(gl, W, H)) {
+          targetCtx.save();
+          targetCtx.globalCompositeOperation = "copy";
+          targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+          targetCtx.restore();
+          return;
+        }
+      } catch (_) {}
     }
+    applyGrade2DSafe(targetCtx, W, H, base, intensity, vignette, warmth, ui);
   }
 
   return {
@@ -12064,6 +12118,127 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
         ctxToUse.restore();
         break;
       }
+      case "whippan":
+      case "whip_pan": {
+        const kw = ease.whip(u);
+        const dir = String(o.direction || "left").toLowerCase();
+        const sign = dir === "right" ? 1 : -1;
+        ctxToUse.save();
+        ctxToUse.translate(sign * W * kw * 0.42, 0);
+        if (typeof drawA === "function") drawA(kw);
+        ctxToUse.restore();
+
+        const cutX = dir === "right" ? W * kw : W * (1 - kw);
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        if (dir === "right") ctxToUse.rect(0, 0, cutX + 2, H);
+        else ctxToUse.rect(cutX, 0, W - cutX + 2, H);
+        ctxToUse.clip();
+        ctxToUse.translate(-sign * W * (1 - kw) * 0.42, 0);
+        if (typeof drawB === "function") drawB(kw);
+        ctxToUse.restore();
+
+        const seamA = Math.sin(u * Math.PI);
+        if (seamA > 0.02) {
+          ctxToUse.save();
+          ctxToUse.fillStyle = o.accentColor || ("rgba(255,255,255," + (seamA * 0.45).toFixed(3) + ")");
+          ctxToUse.fillRect(cutX - 3 * S, 0, 6 * S, H);
+          ctxToUse.restore();
+        }
+        break;
+      }
+      case "matchcutzoom":
+      case "match_cut_zoom": {
+        const kz = ease.whip(u);
+        const sA = 1 + kz * 0.42;
+        ctxToUse.save();
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sA, sA);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
+        if (typeof drawA === "function") drawA(kz);
+        ctxToUse.restore();
+
+        const bAlpha = clampNum((kz - 0.12) / 0.88, 0, 1);
+        const sB = lerpNum(0.76, 1.0, bAlpha);
+        ctxToUse.save();
+        ctxToUse.globalAlpha *= bAlpha;
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sB, sB);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
+        if (typeof drawB === "function") drawB(bAlpha);
+        ctxToUse.restore();
+        break;
+      }
+      case "irisreveal":
+      case "iris_reveal": {
+        const ki = ease.apple(u);
+        if (typeof drawA === "function") drawA(ki);
+        const cx = o.cx !== undefined ? o.cx : W * 0.5;
+        const cy = o.cy !== undefined ? o.cy : H * 0.5;
+        const maxR = Math.hypot(W, H) * 0.82;
+        const r = Math.max(0.5, maxR * ki);
+        ctxToUse.save();
+        ctxToUse.beginPath();
+        ctxToUse.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxToUse.clip();
+        if (typeof drawB === "function") drawB(ki);
+        ctxToUse.restore();
+        ctxToUse.save();
+        ctxToUse.strokeStyle = o.ringColor || ("rgba(255,255,255," + ((1 - ki) * 0.65).toFixed(3) + ")");
+        ctxToUse.lineWidth = Math.max(2, 4 * S);
+        ctxToUse.beginPath();
+        ctxToUse.arc(cx, cy, r, 0, Math.PI * 2);
+        ctxToUse.stroke();
+        ctxToUse.restore();
+        break;
+      }
+      case "shutterflash":
+      case "shutter_flash": {
+        const ks = ease.snap(u);
+        if (ks < 0.5) {
+          if (typeof drawA === "function") drawA(ks * 2);
+        } else {
+          if (typeof drawB === "function") drawB((ks - 0.5) * 2);
+        }
+        const flash = Math.pow(Math.sin(u * Math.PI), 2.2);
+        if (flash > 0.01) {
+          ctxToUse.save();
+          ctxToUse.fillStyle = o.flashColor || ("rgba(255,250,240," + (flash * 0.68).toFixed(3) + ")");
+          ctxToUse.fillRect(0, 0, W, H);
+          ctxToUse.restore();
+        }
+        break;
+      }
+      case "kineticsplit":
+      case "kinetic_split": {
+        const kk = ease.whip(u);
+        if (typeof drawB === "function") drawB(kk);
+        const vertical = String(o.axis || "horizontal").toLowerCase() === "vertical";
+        if (vertical) {
+          const halfW = W * 0.5 * (1 - kk);
+          if (halfW > 1) {
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(0, 0, halfW, H); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(W - halfW, 0, halfW, H); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            if (o.accentColor) {
+              ctxToUse.fillStyle = o.accentColor;
+              ctxToUse.fillRect(halfW - 2 * S, 0, 4 * S, H);
+              ctxToUse.fillRect(W - halfW - 2 * S, 0, 4 * S, H);
+            }
+          }
+        } else {
+          const halfH = H * 0.5 * (1 - kk);
+          if (halfH > 1) {
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(0, 0, W, halfH); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            ctxToUse.save(); ctxToUse.beginPath(); ctxToUse.rect(0, H - halfH, W, halfH); ctxToUse.clip(); if (typeof drawA === "function") drawA(kk); ctxToUse.restore();
+            if (o.accentColor) {
+              ctxToUse.fillStyle = o.accentColor;
+              ctxToUse.fillRect(0, halfH - 2 * S, W, 4 * S);
+              ctxToUse.fillRect(0, H - halfH - 2 * S, W, 4 * S);
+            }
+          }
+        }
+        break;
+      }
       case "fade":
       default: {
         // Anti-black-flash crossfade (Addendum B): Scene A remains 100% opaque with subtle
@@ -12856,7 +13031,22 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     clockWipe: (c, u, a, b, o) => renderTransition(c, "clockWipe", u, a, b, o),
     zoomBlur: (c, u, a, b, o) => renderTransition(c, "zoomBlur", u, a, b, o),
     filmBurn: (c, u, a, b, o) => renderTransition(c, "filmBurn", u, a, b, o),
-    lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o)
+    lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o),
+    whipPan: (c, u, a, b, o) => renderTransition(c, "whipPan", u, a, b, o),
+    matchCutZoom: (c, u, a, b, o) => renderTransition(c, "matchCutZoom", u, a, b, o),
+    irisReveal: (c, u, a, b, o) => renderTransition(c, "irisReveal", u, a, b, o),
+    shutterFlash: (c, u, a, b, o) => renderTransition(c, "shutterFlash", u, a, b, o),
+    kineticSplit: (c, u, a, b, o) => renderTransition(c, "kineticSplit", u, a, b, o)
+  });
+
+  // v5.0 Studio Craft Smart Transitions namespace (`rm.fx.*`)
+  const fxNamespace = Object.freeze({
+    render: renderTransition,
+    whipPan: (c, u, a, b, o) => renderTransition(c, "whipPan", u, a, b, o),
+    matchCutZoom: (c, u, a, b, o) => renderTransition(c, "matchCutZoom", u, a, b, o),
+    irisReveal: (c, u, a, b, o) => renderTransition(c, "irisReveal", u, a, b, o),
+    shutterFlash: (c, u, a, b, o) => renderTransition(c, "shutterFlash", u, a, b, o),
+    kineticSplit: (c, u, a, b, o) => renderTransition(c, "kineticSplit", u, a, b, o)
   });
 
   function rmBeatSpring(frameOrOpts, maybeOpts) {
@@ -12907,6 +13097,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     series: rmSeries,
     transitionSeries: rmTransitionSeries,
     transitions: transitionsNamespace,
+    fx: fxNamespace,
     paths: pathsNamespace,
     shapes: shapesNamespace,
     evolvePath: rmEvolvePath,
@@ -14701,16 +14892,134 @@ function makePhysics3DApi(tSec = 0) {
       const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
       return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
     },
+    followSpring: (fromPos, toPos, dtOrU, opts = {}) => {
+      const a = Array.isArray(fromPos) ? fromPos : [0, 0, 0];
+      const b = Array.isArray(toPos) ? toPos : [0, 0, 0];
+      const u = clamp(Number(dtOrU !== undefined ? dtOrU : tSec), 0, 1);
+      const stiffness = Number(opts.stiffness ?? 8.5);
+      const damping = Number(opts.damping ?? 0.68);
+      const k = 1 - Math.exp(-stiffness * u) * Math.cos(Math.sqrt(Math.max(0.1, stiffness * 1.6)) * u * (1.25 - damping));
+      return [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k
+      ];
+    },
+    orbit: (center, radius = 2.0, speed = 1.0, opts = {}) => {
+      const c = Array.isArray(center) ? center : [0, 0, 0];
+      const phase = Number(opts.phase ?? 0);
+      const tilt = Number(opts.tilt ?? 0);
+      const time = Number(opts.t !== undefined ? opts.t : tSec);
+      const ang = time * speed + phase;
+      const ox = Math.cos(ang) * radius;
+      const oz = Math.sin(ang) * radius;
+      const oy = Math.sin(ang) * Math.sin(tilt) * radius;
+      return [c[0] + ox, c[1] + oy, c[2] + oz];
+    },
+    gravityArc: (startPos, velocity, timeVal, gravity = 9.8) => {
+      const s = Array.isArray(startPos) ? startPos : [0, 0, 0];
+      const v = Array.isArray(velocity) ? velocity : [0, 5, 0];
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      return [
+        s[0] + v[0] * dt,
+        s[1] + v[1] * dt - 0.5 * gravity * dt * dt,
+        s[2] + v[2] * dt
+      ];
+    },
+    turbulence: (seedOrIndex = 1, amp = 0.15, freq = 1.8) => {
+      const s = Number(seedOrIndex) || 1;
+      const tt = tSec * freq + s * 1.73;
+      return [
+        (Math.sin(tt * 1.1) + Math.cos(tt * 2.3) * 0.5) * amp,
+        (Math.cos(tt * 1.3 + 0.8) + Math.sin(tt * 2.7) * 0.5) * amp,
+        (Math.sin(tt * 0.9 + 1.9) + Math.cos(tt * 2.1) * 0.5) * amp
+      ];
+    },
+    jiggle: (meshOrActor, tLocal, opts = {}) => {
+      const freq = Number(opts.freq ?? 12);
+      const decay = Number(opts.decay ?? 4.2);
+      const amp = Number(opts.amp ?? 0.25);
+      const dt = Math.max(0, Number(tLocal !== undefined ? tLocal : tSec) || 0);
+      const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
+      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+    },
   };
 }
 
 function makePhysics2DApi(tSec = 0) {
   return {
     createChain: (opts = {}) => createDeterministicChain2D(opts, tSec),
+    chain: (opts = {}) => createDeterministicChain2D(opts, tSec),
     world: (opts = {}) => createDeterministicWorld2D(opts, tSec),
     squashStretch: (amount = 0, axis = 'y') => {
       const s = applySquashStretch3D(null, amount, axis);
       return { scaleX: s.x, scaleY: s.y };
+    },
+    bounceY: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const h0 = Math.max(1, Number(opts.height ?? 200));
+      const g = Math.max(10, Number(opts.gravity ?? 1400));
+      const e = clamp(Number(opts.restitution ?? 0.65), 0.05, 0.95);
+      const tFirst = Math.sqrt((2 * h0) / g);
+      if (dt <= tFirst) {
+        const y = Math.max(0, h0 - 0.5 * g * dt * dt);
+        return { y, vy: -g * dt, bounceCount: 0, impact: dt > tFirst - 0.03 };
+      }
+      let rem = dt - tFirst;
+      let vBounce = Math.sqrt(2 * g * h0) * e;
+      let bounces = 1;
+      while (bounces < 12 && vBounce > 18) {
+        const tArc = (2 * vBounce) / g;
+        if (rem <= tArc) {
+          const y = Math.max(0, vBounce * rem - 0.5 * g * rem * rem);
+          const vy = vBounce - g * rem;
+          return { y, vy, bounceCount: bounces, impact: rem < 0.03 || rem > tArc - 0.03 };
+        }
+        rem -= tArc;
+        vBounce *= e;
+        bounces++;
+      }
+      return { y: 0, vy: 0, bounceCount: bounces, impact: false };
+    },
+    pendulum: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const amp = Number(opts.amplitude ?? 0.55);
+      const freq = Number(opts.freq ?? 2.6);
+      const damping = Number(opts.damping ?? 0.12);
+      const len = Number(opts.length ?? 180);
+      const angle = amp * Math.exp(-damping * dt) * Math.cos(freq * dt);
+      return { angle, x: Math.sin(angle) * len, y: Math.cos(angle) * len };
+    },
+    projectile: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const vx = Number(opts.vx ?? 220);
+      const vy = Number(opts.vy ?? -460);
+      const g = Number(opts.gravity ?? 980);
+      return { x: vx * dt, y: vy * dt + 0.5 * g * dt * dt, vx, vy: vy + g * dt };
+    },
+    spring1D: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const from = Number(opts.from ?? 0);
+      const to = Number(opts.to ?? 1);
+      const stiffness = Number(opts.stiffness ?? 120);
+      const damping = Number(opts.damping ?? 12);
+      const omega = Math.sqrt(Math.max(1, stiffness));
+      const zeta = damping / (2 * omega);
+      let progress;
+      if (zeta < 1) {
+        const wd = omega * Math.sqrt(1 - zeta * zeta);
+        progress = 1 - Math.exp(-zeta * omega * dt) * (Math.cos(wd * dt) + (zeta * omega / wd) * Math.sin(wd * dt));
+      } else {
+        progress = 1 - Math.exp(-omega * dt) * (1 + omega * dt);
+      }
+      return from + (to - from) * progress;
+    },
+    waveField: (xNorm, timeVal, opts = {}) => {
+      const tt = Number(timeVal !== undefined ? timeVal : tSec) || 0;
+      const amp = Number(opts.amplitude ?? 24);
+      const freq = Number(opts.freq ?? 4.0);
+      const speed = Number(opts.speed ?? 3.0);
+      return Math.sin(xNorm * freq + tt * speed) * amp * 0.65 + Math.cos(xNorm * freq * 1.7 - tt * speed * 0.7) * amp * 0.35;
     },
   };
 }
@@ -15097,6 +15406,53 @@ function makeUiApi(S) {
         c.fillRect(gx, gy, gs, gs);
       }
       c.restore();
+    },
+    // v5.0 Studio Craft: Safe-Zone Layout Helper (Reels/TikTok/Shorts/16:9/1:1/4:5)
+    safeRect(w, h, ratio) {
+      const cw = Number(w || 1080);
+      const ch = Number(h || 1920);
+      const rKey = String(ratio || (ch > cw * 1.4 ? "9:16" : (cw > ch * 1.3 ? "16:9" : (ch > cw * 1.1 ? "4:5" : "1:1")))).trim();
+      let padLeft = cw * 0.06, padRight = cw * 0.06, padTop = ch * 0.08, padBottom = ch * 0.08;
+      if (rKey === "9:16") {
+        padLeft = cw * 0.07;
+        padRight = cw * 0.13;
+        padTop = ch * 0.11;
+        padBottom = ch * 0.18;
+      } else if (rKey === "4:5") {
+        padLeft = cw * 0.065;
+        padRight = cw * 0.065;
+        padTop = ch * 0.085;
+        padBottom = ch * 0.11;
+      } else if (rKey === "1:1") {
+        padLeft = cw * 0.07;
+        padRight = cw * 0.07;
+        padTop = ch * 0.07;
+        padBottom = ch * 0.09;
+      } else {
+        // 16:9 broadcast title-safe
+        padLeft = cw * 0.06;
+        padRight = cw * 0.06;
+        padTop = ch * 0.08;
+        padBottom = ch * 0.10;
+      }
+      const sw = Math.max(10, cw - padLeft - padRight);
+      const sh = Math.max(10, ch - padTop - padBottom);
+      return Object.freeze({
+        x: padLeft,
+        y: padTop,
+        w: sw,
+        h: sh,
+        left: padLeft,
+        top: padTop,
+        right: padLeft + sw,
+        bottom: padTop + sh,
+        cx: padLeft + sw * 0.5,
+        cy: padTop + sh * 0.5,
+        padX: padLeft,
+        padTop,
+        padBottom,
+        ratio: rKey
+      });
     }
   });
 }
@@ -15588,19 +15944,129 @@ function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
   });
 }
 
+// v5.0 Studio Craft: Deterministic 2D Camera Auto-Director (`cam2D`)
+function makeCam2DApi(W, H, S, t) {
+  let curState = { x: W * 0.5, y: H * 0.5, zoom: 1, rot: 0, sx: 0, sy: 0 };
+
+  function follow(targetX, targetY, zoomVal, smoothVal) {
+    const tx = targetX !== undefined ? Number(targetX) : W * 0.5;
+    const ty = targetY !== undefined ? Number(targetY) : H * 0.5;
+    const z = clampNum(zoomVal !== undefined ? Number(zoomVal) : 1.0, 0.35, 6.0);
+    const sm = clampNum(smoothVal !== undefined ? Number(smoothVal) : 1.0, 0.02, 1.0);
+    const fx = lerpNum(W * 0.5, tx, sm);
+    const fy = lerpNum(H * 0.5, ty, sm);
+    const fz = lerpNum(1.0, z, sm);
+    curState = { x: fx, y: fy, zoom: fz, rot: curState.rot, sx: curState.sx, sy: curState.sy };
+    return Object.freeze({
+      x: fx,
+      y: fy,
+      zoom: fz,
+      tx: W * 0.5 - fx * fz,
+      ty: H * 0.5 - fy * fz,
+      apply(c) {
+        if (!c) return;
+        c.translate(W * 0.5 + curState.sx, H * 0.5 + curState.sy);
+        if (curState.rot) c.rotate(curState.rot);
+        c.scale(fz, fz);
+        c.translate(-fx, -fy);
+      }
+    });
+  }
+
+  return Object.freeze({
+    follow,
+    shake(ampPx, freqHz) {
+      const a = Number(ampPx !== undefined ? ampPx : 6 * S);
+      const f = Number(freqHz !== undefined ? freqHz : 18);
+      const sx = Math.sin(t * f * 2.1) * a * 0.65 + Math.cos(t * f * 3.7) * a * 0.35;
+      const sy = Math.cos(t * f * 2.5) * a * 0.65 + Math.sin(t * f * 4.1) * a * 0.35;
+      curState = Object.assign({}, curState, { sx, sy });
+      return { x: sx, y: sy };
+    },
+    apply(c, stateOrX, y, zoomVal, rotVal) {
+      if (!c) return;
+      if (stateOrX && typeof stateOrX === "object" && typeof stateOrX.apply === "function") {
+        stateOrX.apply(c);
+        return;
+      }
+      const fx = typeof stateOrX === "number" ? stateOrX : curState.x;
+      const fy = typeof y === "number" ? y : curState.y;
+      const fz = typeof zoomVal === "number" ? clampNum(zoomVal, 0.35, 6.0) : curState.zoom;
+      const rot = typeof rotVal === "number" ? rotVal : curState.rot;
+      c.translate(W * 0.5 + curState.sx, H * 0.5 + curState.sy);
+      if (rot) c.rotate(rot);
+      c.scale(fz, fz);
+      c.translate(-fx, -fy);
+    },
+    reset(c) {
+      curState = { x: W * 0.5, y: H * 0.5, zoom: 1, rot: 0, sx: 0, sy: 0 };
+      if (c && typeof c.setTransform === "function") c.setTransform(1, 0, 0, 1, 0, 0);
+    },
+    state() {
+      return Object.freeze({ x: curState.x, y: curState.y, zoom: curState.zoom, rot: curState.rot });
+    }
+  });
+}
+
+// Fast 12x12 grid sampler for Smart Blank-Frame Guard (anti-black-screen diagnostic)
+function inspectCanvasBlankness(targetCtx, W, H, overlayMode) {
+  if (overlayMode === "pure_black") {
+    return { blankFrame: false, blankReason: null };
+  }
+  if (!targetCtx || typeof targetCtx.getImageData !== "function" || W < 4 || H < 4) {
+    return { blankFrame: false, blankReason: null };
+  }
+  try {
+    const steps = 10;
+    let nonEmpty = 0;
+    let opaqueBlack = 0;
+    let total = 0;
+    for (let gy = 0; gy < steps; gy++) {
+      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / steps) * H));
+      for (let gx = 0; gx < steps; gx++) {
+        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / steps) * W));
+        const d = targetCtx.getImageData(px, py, 1, 1).data;
+        total++;
+        if (d[3] >= 8) {
+          if (d[0] > 4 || d[1] > 4 || d[2] > 4) {
+            nonEmpty++;
+          } else {
+            opaqueBlack++;
+          }
+        }
+      }
+    }
+    if (nonEmpty === 0 && total > 0) {
+      const reason = opaqueBlack > 0
+        ? "Frame merender hitam polos (0 piksel berwarna). Pastikan latar & objek digambar ke ctx, atau cek apakah fungsi render() dipanggil."
+        : "Frame kosong/transparan (0 piksel tergambar). Pastikan kode menggambar ke ctx pada frame saat ini.";
+      return { blankFrame: true, blankReason: reason };
+    }
+    return { blankFrame: false, blankReason: null };
+  } catch (_) {
+    return { blankFrame: false, blankReason: null };
+  }
+}
+
 function compileUserBody(sourceBody) {
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
   }
+  const trailer =
+    '\n;return { ' +
+    'render: (typeof render === "function" ? render : null), ' +
+    'draw: (typeof draw === "function" ? draw : null), ' +
+    'renderFrame: (typeof renderFrame === "function" ? renderFrame : null) ' +
+    '};';
   const fn = new Function(
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
-    "spring", "interpolate", "bezier", "cam", "ui", "fx", "d3", "g3d",
-    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "rm", "Easing",
+    "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
+    "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
-    '"use strict";\n' + sourceBody
+    '"use strict";\n' + sourceBody + trailer
   );
   __compiledCacheSource = sourceBody;
   __compiledCacheFn = fn;
@@ -15642,6 +16108,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const P = Object.freeze(message.props || {});
   const rand = (index) => seededRandom(message.seed | 0, index | 0);
   const cam = makeCameraApi(W, H);
+  const cam2D = makeCam2DApi(W, H, S, t);
 
   const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
   const comicApi = typeof makeComicHudApi === "function" ? makeComicHudApi(W, H, S, baseUi, t) : null;
@@ -15657,8 +16124,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     }
   }));
 
+  const uses3d = scriptUses3d(message.sourceBody);
   const baseFx = typeof enhanceProFx === "function" ? enhanceProFx(makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui), W, H, S, t, clampedFrame, fps, rand, ui) : makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui);
-  const optical = makeOpticalShaderApis(W, H, S, t, ui, isExportMode);
+  // Safe 3D Auto-Isolation: allow WebGL grading only when script actively uses 3D or explicit WebGL glass/shader.
+  const optical = makeOpticalShaderApis(W, H, S, t, ui, isExportMode, uses3d);
   const swarmApi = makeSwarmApi(S, t);
   const cinema25DApi = typeof makeCinema25DApi === "function" ? makeCinema25DApi(W, H, S, t, ui) : null;
   const fx = Object.freeze(Object.assign({}, baseFx, {
@@ -15674,7 +16143,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     }
   }));
 
-  // v4.0 Deterministic Audio-Reactive & Sound Runtime APIs
+  // v4.0/v5.0 Deterministic Audio-Reactive & Sound Runtime APIs
   const audioReactApi = makeAudioReactRuntime(message, clampedFrame, fps, totalFrames);
   if (typeof globalThis !== "undefined") {
     globalThis.__currentAudioReact = audioReactApi;
@@ -15718,7 +16187,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     music
   });
 
-  // v4.0 Deterministic Physics & Secondary Motion Runtime APIs
+  // v4.0/v5.0 Deterministic Physics & Secondary Motion Runtime APIs
   const phys2D = typeof makePhysics2DApi === "function" ? makePhysics2DApi(t) : null;
   const phys3D = typeof makePhysics3DApi === "function" ? makePhysics3DApi(t) : null;
 
@@ -15736,13 +16205,23 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     detIdx = (detIdx + 1) | 0;
     return seededRandom(message.seed | 0, detIdx);
   };
+  let exportedHooks = null;
   try {
-    body(
+    exportedHooks = body(
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
-      spring, interpolate, bezier, cam, ui, fx, d3, g3d,
-      studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing,
+      spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
+      studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
       audio, sfx, music, phys2D, phys3D
     );
+    // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
+    // without calling it at top-level and canvas is still blank, invoke it safely!
+    if (exportedHooks && (exportedHooks.render || exportedHooks.draw || exportedHooks.renderFrame)) {
+      const checkBefore = inspectCanvasBlankness(targetCtx, W, H, overlayMode);
+      if (checkBefore.blankFrame) {
+        const entryFn = exportedHooks.render || exportedHooks.renderFrame || exportedHooks.draw;
+        entryFn(targetCtx, W, H, t, p, clampedFrame, fps, D);
+      }
+    }
   } finally {
     Math.random = origMathRandom;
   }
@@ -15780,12 +16259,18 @@ function validateMessage(message) {
   return { W, H, frame, fps, D, totalFrames };
 }
 
+function stripJsCommentsForScan(src) {
+  return String(src || "")
+    .replace(/\/\*[\s\S]*?\*\//g, " ")
+    .replace(/(^|[^:\\])\/\/[^\n]*/g, "$1 ");
+}
+
 function scriptUses3d(sourceBody) {
-  return typeof sourceBody === "string" && (
-    sourceBody.indexOf("g3d.") !== -1 ||
-    sourceBody.indexOf("studio3D.") !== -1 ||
-    sourceBody.indexOf("fx.glass.") !== -1 ||
-    sourceBody.indexOf("fx.grade") !== -1
+  if (typeof sourceBody !== "string") return false;
+  const clean = stripJsCommentsForScan(sourceBody);
+  return (
+    clean.indexOf("g3d.") !== -1 ||
+    clean.indexOf("studio3D.") !== -1
   );
 }
 
@@ -15793,7 +16278,7 @@ const StudioEngine = {
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Engine 3D…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Engine Studio…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -15823,23 +16308,30 @@ const StudioEngine = {
   },
 
   extractLineColumn,
+  inspectCanvasBlankness,
 
   async renderPreviewToCanvas(displayCanvas, message) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    ensureThreeLoaded();
+    const is3d = scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
     const body = compileUserBody(message.sourceBody);
-    const dCtx = displayCanvas.getContext("2d", { alpha: false });
+    const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
 
-    const is3d = scriptUses3d(message.sourceBody);
     const wasFirst3d = is3d && !__hasWarm3dStarted;
     if (is3d) __hasWarm3dStarted = true;
 
     executeSingleSampleOn(displayCanvas, dCtx, body, message, W, H, frame, fps, D, totalFrames, false);
+
+    const overlayMode = message && message.overlayExportMode
+      ? String(message.overlayExportMode).trim().toLowerCase()
+      : "normal";
+    const blankCheck = inspectCanvasBlankness(dCtx, W, H, overlayMode);
+
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
     // Ignore one-time shader compile cost on the very first 3D frame when tracking slow frames
     if (!wasFirst3d) {
@@ -15851,7 +16343,10 @@ const StudioEngine = {
       height: H,
       renderMs,
       fontsLoaded: __fontsLoaded,
-      threeLoaded: __threeReady,
+      threeLoaded: is3d ? __threeReady : false,
+      uses3d: is3d,
+      blankFrame: blankCheck.blankFrame,
+      blankReason: blankCheck.blankReason,
       softwareGpu: __gpuProfile.isSoftware || shouldUseLightPreview(false)
     };
   },
@@ -15861,7 +16356,8 @@ const StudioEngine = {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    ensureThreeLoaded();
+    const is3d = scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
     const body = compileUserBody(message.sourceBody);

@@ -2,7 +2,7 @@
   'use strict';
 
   const canvas = document.getElementById('preview');
-  const previewContext = canvas ? canvas.getContext('2d', { alpha: false }) : null;
+  const previewContext = canvas ? canvas.getContext('2d', { alpha: true, willReadFrequently: true }) : null;
   const engine = window.StudioEngine || null;
 
   let engineReady = false;
@@ -130,6 +130,9 @@
               renderMs: res.renderMs || 0,
               fontsLoaded,
               threeLoaded,
+              uses3d: !!res.uses3d,
+              blankFrame: !!res.blankFrame,
+              blankReason: res.blankReason || '',
               softwareGpu
             });
           }

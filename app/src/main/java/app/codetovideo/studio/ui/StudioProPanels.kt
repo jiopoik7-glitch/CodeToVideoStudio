@@ -1,5 +1,7 @@
 package app.codetovideo.studio.ui
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -12,6 +14,7 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,6 +22,8 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -33,11 +38,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -51,27 +58,37 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.codetovideo.studio.MainActivity
+import app.codetovideo.studio.ai.MasterPromptV50
 import app.codetovideo.studio.core.SrtSubtitleParser
 import app.codetovideo.studio.core.StudioSubtitleConfig
 import app.codetovideo.studio.render.RuntimeErrorInfo
 import app.codetovideo.studio.storage.MediaAssetRepository
+import app.codetovideo.studio.ui.theme.LocalStudioPalette
+import app.codetovideo.studio.ui.theme.StudioInterFamily
+import app.codetovideo.studio.ui.theme.StudioMonoFamily
+import app.codetovideo.studio.ui.theme.StudioPalette
+import app.codetovideo.studio.ui.theme.StudioSansFamily
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Non-destructive TikTok / Instagram Reels Safe Zone Guide overlay drawn on top of the preview canvas.
+ * Non-destructive TikTok / Reels / Shorts Safe Zone overlay drawn on top of the preview canvas.
  */
 @Composable
 fun TikTokSafeZoneOverlay(modifier: Modifier = Modifier) {
@@ -80,19 +97,16 @@ fun TikTokSafeZoneOverlay(modifier: Modifier = Modifier) {
             val w = size.width
             val h = size.height
             val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f), 0f)
-            val dangerFill = Color(0x28FF3B5C)
-            val guideStroke = Color(0xBBFF6B7A)
+            val dangerFill = Color(0x28EF4444)
+            val guideStroke = Color(0xBBF87171)
 
-            // Top unsafe header zone (~11%)
             drawRect(dangerFill, Offset(0f, 0f), Size(w, h * 0.11f))
             drawLine(guideStroke, Offset(0f, h * 0.11f), Offset(w, h * 0.11f), strokeWidth = 1.5f, pathEffect = dash)
 
-            // Bottom unsafe caption/audio/nav zone (~22%)
             val botTop = h * 0.78f
             drawRect(dangerFill, Offset(0f, botTop), Size(w, h - botTop))
             drawLine(guideStroke, Offset(0f, botTop), Offset(w, botTop), strokeWidth = 1.5f, pathEffect = dash)
 
-            // Right TikTok/Reels action buttons rail (~16% width, 42%..78% height)
             val railLeft = w * 0.84f
             drawRect(dangerFill, Offset(railLeft, h * 0.42f), Size(w - railLeft, h * 0.36f))
             drawRect(
@@ -102,7 +116,6 @@ fun TikTokSafeZoneOverlay(modifier: Modifier = Modifier) {
                 style = Stroke(width = 1.5f, pathEffect = dash)
             )
 
-            // Center vertical & horizontal alignment hairlines
             drawLine(Color(0x44FFFFFF), Offset(w * 0.5f, h * 0.11f), Offset(w * 0.5f, botTop), strokeWidth = 1f, pathEffect = dash)
             drawLine(Color(0x44FFFFFF), Offset(0f, h * 0.5f), Offset(railLeft, h * 0.5f), strokeWidth = 1f, pathEffect = dash)
         }
@@ -110,55 +123,64 @@ fun TikTokSafeZoneOverlay(modifier: Modifier = Modifier) {
             modifier = Modifier
                 .align(Alignment.TopEnd)
                 .padding(8.dp)
-                .clip(RoundedCornerShape(50))
-                .background(Color(0xBBFF3B5C))
-                .padding(horizontal = 8.dp, vertical = 3.dp)
+                .clip(RoundedCornerShape(6.dp))
+                .background(Color(0xCCDC2626))
+                .padding(horizontal = 7.dp, vertical = 3.dp)
         ) {
-            Text("SAFE ZONE 9:16", color = Color.White, fontSize = 8.5.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+            Text(
+                text = "SAFE ZONE",
+                color = Color.White,
+                fontSize = 8.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = StudioMonoFamily,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }
 
 /**
- * Subtle frosted glass loading pill shown during cold-start GPU/3D scene initialization.
- * Never displays a red error card while fonts, Three.js, or shaders are compiling.
+ * Calm status pill shown while fonts or WebGL2 Three.js are initializing.
  */
 @Composable
 fun PreviewInitLoadingPill(
     stageMessage: String,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalStudioPalette.current
     val transition = rememberInfiniteTransition(label = "preview_init_shimmer")
     val pulseAlpha by transition.animateFloat(
-        initialValue = 0.42f,
+        initialValue = 0.45f,
         targetValue = 1.0f,
         animationSpec = infiniteRepeatable(
-            animation = tween(durationMillis = 900),
+            animation = tween(durationMillis = 850),
             repeatMode = RepeatMode.Reverse
         ),
         label = "pulse_alpha"
     )
     Row(
         modifier = modifier
-            .clip(RoundedCornerShape(50))
-            .background(Color(0xC80E1524))
-            .border(1.dp, Color(0x4892C5FF), RoundedCornerShape(50))
-            .padding(horizontal = 14.dp, vertical = 9.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(Color(0xDD111622))
+            .border(1.dp, p.accent.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp)
             .testTag("preview_init_loading_pill"),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Box(
             modifier = Modifier
-                .size(8.dp)
+                .size(7.dp)
                 .clip(CircleShape)
-                .background(Color(0xFF60B8FF).copy(alpha = pulseAlpha))
+                .background(p.accent.copy(alpha = pulseAlpha))
         )
         Text(
-            text = stageMessage.ifBlank { "Menyiapkan Scene 3D…" },
-            color = Color(0xFFEAF3FF).copy(alpha = 0.72f + pulseAlpha * 0.28f),
+            text = stageMessage.ifBlank { "Menyiapkan Engine Preview..." },
+            color = Color(0xFFF3F5F8),
             fontSize = 11.5.sp,
-            fontWeight = FontWeight.SemiBold,
+            fontWeight = FontWeight.Medium,
+            fontFamily = StudioSansFamily,
             maxLines = 1,
             overflow = TextOverflow.Ellipsis
         )
@@ -166,84 +188,149 @@ fun PreviewInitLoadingPill(
 }
 
 /**
- * Slim Liquid Glass error pill shown below preview/editor ONLY when user JS code has a real syntax/runtime error.
- * Tapping expands a clean detail dialog with Indonesian explanation, code snippet, and 1-tap AI error copy.
+ * Slim, calm diagnostic banner for both JS runtime errors and Blank-Frame warnings.
+ * Never displays an oversized neon-red wall; offers 1-tap "Perbaiki Otomatis" and "Salin ke AI".
  */
 @Composable
-fun CompactErrorPill(
+fun ErrorDiagnosticBanner(
     activity: MainActivity,
-    error: RuntimeErrorInfo,
-    isLight: Boolean,
+    error: RuntimeErrorInfo?,
+    blankFrameWarning: String?,
+    onAutoFix: (() -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
+    if (error == null && blankFrameWarning.isNullOrBlank()) return
+    val p = LocalStudioPalette.current
     val clipboard = LocalClipboardManager.current
-    var showDetail by remember(error.timestampMs) { mutableStateOf(false) }
+    var showDetail by remember(error?.timestampMs, blankFrameWarning) { mutableStateOf(false) }
 
-    val pillBg = if (isLight) Color(0xD8FFFFFF) else Color(0xCC161B28)
-    val pillBorder = Color(0x55FF6B7A)
-    val accentCoral = Color(0xFFFF6B7A)
-    val txtPrimary = if (isLight) Color(0xFF1A1F2C) else Color(0xFFF3F6FB)
-    val txtSecondary = if (isLight) Color(0xFF5A6475) else Color(0xFFA7B3C6)
-    val label = buildString {
-        if (error.lineNumber != null) append("Baris ${error.lineNumber} · ")
-        append(error.indonesianExplanation)
+    val isHardError = error != null
+    val statusColor = if (isHardError) p.errorRed else p.warningAmber
+    val headline = when {
+        error != null -> buildString {
+            if (error.lineNumber != null) append("Baris ${error.lineNumber} - ")
+            append(error.indonesianExplanation)
+        }
+        else -> blankFrameWarning.orEmpty()
     }
 
-    Row(
+    fun copyForAi() {
+        val promptText = buildString {
+            appendLine("Tolong perbaiki skrip CodeToVideoStudio v5.0 ini agar bebas error dan tidak menghasilkan frame kosong:")
+            if (error != null) {
+                if (error.lineNumber != null) appendLine("- Baris error: ${error.lineNumber}")
+                appendLine("- Pesan teknis: ${error.rawMessage}")
+                appendLine("- Diagnosis: ${error.indonesianExplanation}")
+                if (error.codeSnippet.isNotBlank()) {
+                    appendLine("- Potongan kode:")
+                    appendLine("```javascript")
+                    appendLine(error.codeSnippet)
+                    appendLine("```")
+                }
+            } else if (!blankFrameWarning.isNullOrBlank()) {
+                appendLine("- Peringatan Blank Frame: $blankFrameWarning")
+                appendLine("- Pastikan background penuh digambar (ctx.fillStyle + ctx.fillRect(0,0,W,H)) dan kode dijalankan di top-level atau memanggil render().")
+            }
+            appendLine("Kembalikan satu blok kode JavaScript lengkap yang deterministik dan siap jalan.")
+        }
+        clipboard.setText(AnnotatedString(promptText))
+        Toast.makeText(activity, "Detail diagnostik disalin untuk AI", Toast.LENGTH_SHORT).show()
+    }
+
+    Column(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 48.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .background(pillBg)
-            .border(1.dp, pillBorder, RoundedCornerShape(16.dp))
-            .clickable { showDetail = true }
-            .padding(horizontal = 12.dp, vertical = 8.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(p.surfaceTier1)
+            .border(1.dp, statusColor.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
             .testTag("compact_error_pill"),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(9.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
-        Box(
+        Row(
             modifier = Modifier
-                .size(8.dp)
-                .clip(CircleShape)
-                .background(accentCoral)
-        )
-        Text(
-            text = label,
-            color = txtPrimary,
-            fontSize = 11.5.sp,
-            fontWeight = FontWeight.Medium,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f)
-        )
-        Box(
-            modifier = Modifier
-                .clip(RoundedCornerShape(50))
-                .background(accentCoral.copy(alpha = 0.16f))
-                .padding(horizontal = 9.dp, vertical = 4.dp)
+                .fillMaxWidth()
+                .clickable { if (error != null) showDetail = true },
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text("Detail ›", color = accentCoral, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+            StudioIcon(CraftIcon.WARNING, tint = statusColor, size = 16.dp)
+            Column(Modifier.weight(1f)) {
+                Text(
+                    text = if (isHardError) "Diagnostik Skrip" else "Peringatan Layar Kosong",
+                    color = statusColor,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = StudioSansFamily,
+                    maxLines = 1
+                )
+                Text(
+                    text = headline,
+                    color = p.textPrimary,
+                    fontSize = 11.5.sp,
+                    fontFamily = StudioInterFamily,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(28.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(onClick = onDismiss),
+                contentAlignment = Alignment.Center
+            ) {
+                StudioIcon(CraftIcon.CLOSE, tint = p.textMuted, size = 14.dp)
+            }
+        }
+
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (onAutoFix != null) {
+                CraftActionChip(
+                    label = "Perbaiki Otomatis",
+                    icon = CraftIcon.WAND,
+                    filled = true,
+                    onClick = onAutoFix
+                )
+            }
+            CraftActionChip(
+                label = "Salin ke AI",
+                icon = CraftIcon.COPY,
+                filled = false,
+                onClick = { copyForAi() },
+                modifier = Modifier.testTag("copy_error_for_ai_button")
+            )
+            if (error != null) {
+                CraftActionChip(
+                    label = "Detail",
+                    icon = CraftIcon.CODE,
+                    filled = false,
+                    onClick = { showDetail = true }
+                )
+            }
         }
     }
 
-    if (showDetail) {
-        val dialogBg = if (isLight) Color(0xFFF6F8FC) else Color(0xFF131823)
-        val codeBg = if (isLight) Color(0x141A1F2C) else Color(0x88080B12)
+    if (showDetail && error != null) {
         AlertDialog(
             onDismissRequest = { showDetail = false },
-            containerColor = dialogBg,
+            containerColor = p.surfaceTier1,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Box(Modifier.size(8.dp).background(accentCoral, CircleShape))
+                    StudioIcon(CraftIcon.WARNING, tint = p.errorRed, size = 18.dp)
                     Text(
-                        buildString {
+                        text = buildString {
                             append("Diagnostik Skrip JS")
-                            if (error.lineNumber != null) append(" · Baris ${error.lineNumber}")
+                            if (error.lineNumber != null) append(" - Baris ${error.lineNumber}")
                         },
-                        color = txtPrimary,
+                        color = p.textPrimary,
                         fontWeight = FontWeight.Bold,
-                        fontSize = 15.sp
+                        fontSize = 15.sp,
+                        fontFamily = StudioSansFamily
                     )
                 }
             },
@@ -253,32 +340,33 @@ fun CompactErrorPill(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Text(
-                        error.indonesianExplanation,
-                        color = txtPrimary,
+                        text = error.indonesianExplanation,
+                        color = p.textPrimary,
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
                         lineHeight = 18.sp
                     )
                     Text(
-                        error.rawMessage,
-                        color = txtSecondary,
+                        text = error.rawMessage,
+                        color = p.textSecondary,
                         fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
+                        fontFamily = StudioMonoFamily,
                         lineHeight = 15.sp
                     )
                     if (error.codeSnippet.isNotBlank()) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(codeBg)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.codeBg)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                                 .padding(10.dp)
                         ) {
                             Text(
-                                error.codeSnippet,
-                                color = txtPrimary,
+                                text = error.codeSnippet,
+                                color = p.codeInk,
                                 fontSize = 10.sp,
-                                fontFamily = FontFamily.Monospace,
+                                fontFamily = StudioMonoFamily,
                                 lineHeight = 14.sp
                             )
                         }
@@ -286,154 +374,110 @@ fun CompactErrorPill(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .heightIn(min = 48.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xFF0A84FF))
-                            .clickable {
-                                val promptText = buildString {
-                                    appendLine("Tolong perbaiki error JavaScript pada skrip CodeToVideoStudio v2.1 ini:")
-                                    if (error.lineNumber != null) appendLine("- Baris error: Baris ${error.lineNumber}")
-                                    appendLine("- Pesan error: ${error.rawMessage}")
-                                    appendLine("- Diagnosis: ${error.indonesianExplanation}")
-                                    if (error.codeSnippet.isNotBlank()) {
-                                        appendLine("- Potongan kode bermasalah:")
-                                        appendLine("```javascript")
-                                        appendLine(error.codeSnippet)
-                                        appendLine("```")
-                                    }
-                                    appendLine("Kembalikan kode JavaScript lengkap yang sudah diperbaiki agar 100% deterministik dan bebas error.")
-                                }
-                                clipboard.setText(AnnotatedString(promptText))
-                                Toast.makeText(activity, "Detail error + cuplikan kode disalin untuk AI!", Toast.LENGTH_SHORT).show()
-                            }
-                            .padding(vertical = 11.dp)
-                            .testTag("copy_error_for_ai_button"),
+                            .heightIn(min = 42.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.accent)
+                            .clickable { copyForAi() }
+                            .padding(vertical = 10.dp),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("Salin Error untuk Diperbaiki AI", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioIcon(CraftIcon.COPY, tint = p.onAccent, size = 15.dp)
+                            Text("Salin Error untuk Diperbaiki AI", color = p.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { showDetail = false }) {
-                    Text("Tutup", color = txtPrimary, fontWeight = FontWeight.SemiBold)
+                    Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDetail = false; onDismiss() }) {
-                    Text("Sembunyikan", color = txtSecondary)
+                    Text("Sembunyikan", color = p.textSecondary)
                 }
             }
         )
     }
 }
 
-/**
- * Smart Error Debugger Card: shows exact line number, plain Indonesian explanation,
- * offending code lines, and 1-tap "Salin Error untuk Diperbaiki AI" button.
- */
 @Composable
-fun SmartErrorDebuggerCard(
+fun CompactErrorPill(
     activity: MainActivity,
     error: RuntimeErrorInfo,
-    isLight: Boolean,
+    isLight: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
-    val bg = if (isLight) Color(0xFFFFF1F2) else Color(0xFF281219)
-    val border = Color(0x99FF5E6C)
-    val txtPrimary = if (isLight) Color(0xFF2E0B12) else Color(0xFFFFE5E8)
-    val txtSecondary = if (isLight) Color(0xFF6B2130) else Color(0xFFF5B7C0)
-    val codeBg = if (isLight) Color(0x182E0B12) else Color(0x880B070A)
+    ErrorDiagnosticBanner(
+        activity = activity,
+        error = error,
+        blankFrameWarning = null,
+        onAutoFix = null,
+        onDismiss = onDismiss
+    )
+}
 
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(20.dp))
+@Composable
+internal fun CraftActionChip(
+    label: String,
+    icon: CraftIcon? = null,
+    filled: Boolean = false,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalStudioPalette.current
+    val bg = if (filled) p.accent else p.surfaceTier2
+    val fg = if (filled) p.onAccent else p.textPrimary
+    val borderCol = if (filled) p.accent else p.hairlineBorder
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(8.dp))
             .background(bg)
-            .border(1.dp, border, RoundedCornerShape(20.dp))
-            .padding(14.dp)
-            .testTag("smart_error_debugger_card"),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+            .border(1.dp, borderCol, RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Box(Modifier.size(8.dp).background(Color(0xFFFF453A), CircleShape))
-            Text(
-                buildString {
-                    append("SMART DEBUGGER")
-                    if (error.lineNumber != null) append(" · BARIS ${error.lineNumber}")
-                },
-                color = Color(0xFFFF5E6C),
-                fontWeight = FontWeight.ExtraBold,
-                fontSize = 11.sp,
-                letterSpacing = 0.7.sp,
-                modifier = Modifier.weight(1f)
-            )
-            Text(
-                "Tutup",
-                color = txtSecondary,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.clickable(onClick = onDismiss).padding(horizontal = 4.dp)
-            )
+        if (icon != null) {
+            StudioIcon(icon, tint = fg, size = 13.dp)
         }
-
-        Text(error.indonesianExplanation, color = txtPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, lineHeight = 17.sp)
-        Text(error.rawMessage, color = txtSecondary, fontSize = 10.5.sp, fontFamily = FontFamily.Monospace)
-
-        if (error.codeSnippet.isNotBlank()) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(codeBg)
-                    .padding(10.dp)
-            ) {
-                Text(error.codeSnippet, color = txtPrimary, fontSize = 10.sp, fontFamily = FontFamily.Monospace, lineHeight = 14.sp)
-            }
-        }
-
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(50))
-                .background(Color(0xFFFF453A))
-                .clickable {
-                    val promptText = buildString {
-                        appendLine("Tolong perbaiki error JavaScript pada skrip CodeToVideoStudio v2.1 ini:")
-                        if (error.lineNumber != null) appendLine("- Baris error: Baris ${error.lineNumber}")
-                        appendLine("- Pesan error: ${error.rawMessage}")
-                        appendLine("- Diagnosis: ${error.indonesianExplanation}")
-                        if (error.codeSnippet.isNotBlank()) {
-                            appendLine("- Potongan kode bermasalah:")
-                            appendLine("```javascript")
-                            appendLine(error.codeSnippet)
-                            appendLine("```")
-                        }
-                        appendLine("Kembalikan kode JavaScript lengkap yang sudah diperbaiki agar 100% deterministik dan bebas error.")
-                    }
-                    clipboard.setText(AnnotatedString(promptText))
-                    Toast.makeText(activity, "Detail error + cuplikan kode disalin untuk AI!", Toast.LENGTH_SHORT).show()
-                }
-                .padding(vertical = 10.dp)
-                .testTag("copy_error_for_ai_button"),
-            contentAlignment = Alignment.Center
-        ) {
-            Text("Salin Error untuk Diperbaiki AI", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-        }
+        Text(
+            text = label,
+            color = fg,
+            fontSize = 11.sp,
+            fontWeight = FontWeight.SemiBold,
+            fontFamily = StudioSansFamily,
+            maxLines = 1,
+            softWrap = false
+        )
     }
 }
 
+private fun decodeThumbnailSafe(filePath: String, targetSizePx: Int = 120): Bitmap? = runCatching {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(filePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (bounds.outWidth / sample > targetSizePx * 2 && bounds.outHeight / sample > targetSizePx * 2) {
+        sample *= 2
+    }
+    val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+    BitmapFactory.decodeFile(filePath, opts)
+}.getOrNull()
+
 /**
- * Local Media Asset Manager Dialog (Zero-Permission Photo Picker + SVG OpenDocument).
+ * Local Media Asset Manager Dialog with real downsampled image thumbnails, alias, snippet copy, and delete.
  */
 @Composable
 fun MediaAssetManagerDialog(
     activity: MainActivity,
-    isLight: Boolean,
+    isLight: Boolean = false,
     onAssetsChanged: () -> Unit,
     onDismiss: () -> Unit
 ) {
+    val p = LocalStudioPalette.current
     val clipboard = LocalClipboardManager.current
     val scope = rememberCoroutineScope()
     var aliasInput by remember { mutableStateOf("") }
@@ -451,7 +495,7 @@ fun MediaAssetManagerDialog(
                 aliasInput = ""
                 refreshTick++
                 onAssetsChanged()
-                Toast.makeText(activity, "Aset '${imported.alias}' siap dipakai!", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "Aset '${imported.alias}' siap dipakai", Toast.LENGTH_SHORT).show()
             }.onFailure { err ->
                 Toast.makeText(activity, err.message ?: "Gagal impor gambar", Toast.LENGTH_LONG).show()
             }
@@ -461,20 +505,13 @@ fun MediaAssetManagerDialog(
     val photoPicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> importUri(uri) }
     val svgPicker = rememberLauncherForActivityResult(OpenDocument()) { uri -> importUri(uri) }
 
-    val bgDialog = if (isLight) Color(0xFFF4F7FC) else Color(0xFF131823)
-    val cardBg = if (isLight) Color(0xE8FFFFFF) else Color(0xFF1D2434)
-    val borderCol = if (isLight) Color(0x301D3557) else Color(0x2EFFFFFF)
-    val txtPrimary = if (isLight) Color(0xFF0E141D) else Color(0xFFF6F8FB)
-    val txtSecondary = if (isLight) Color(0xFF516075) else Color(0xFF9AA8BC)
-    val accentBlue = if (isLight) Color(0xFF007AFF) else Color(0xFF4AA3FF)
-
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = bgDialog,
+        containerColor = p.surfaceTier1,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Media Asset Manager", color = txtPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("Impor Foto/PNG/SVG lokal lalu panggil via assets.drawImage(ctx, 'alias', ...)", color = txtSecondary, fontSize = 11.sp)
+                Text("Media Aset Lokal", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
+                Text("Impor Foto/PNG/SVG lalu panggil via assets.drawImage(ctx, 'alias', ...)", color = p.textSecondary, fontSize = 11.5.sp)
             }
         },
         text = {
@@ -483,23 +520,23 @@ fun MediaAssetManagerDialog(
                     value = aliasInput,
                     onValueChange = { aliasInput = it.take(32) },
                     singleLine = true,
-                    label = { Text("Nama alias opsional (mis. logo, produk)", fontSize = 10.sp, color = txtSecondary) },
+                    label = { Text("Nama alias opsional (mis. logo, produk)", fontSize = 11.sp, color = p.textSecondary) },
                     modifier = Modifier.fillMaxWidth().testTag("media_alias_input"),
-                    shape = RoundedCornerShape(14.dp),
-                    textStyle = TextStyle(color = txtPrimary, fontSize = 12.sp, fontFamily = FontFamily.Monospace),
+                    shape = RoundedCornerShape(10.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp, fontFamily = StudioMonoFamily),
                     colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentBlue,
-                        unfocusedBorderColor = borderCol,
-                        focusedContainerColor = cardBg,
-                        unfocusedContainerColor = cardBg
+                        focusedBorderColor = p.accent,
+                        unfocusedBorderColor = p.hairlineBorder,
+                        focusedContainerColor = p.surfaceTier2,
+                        unfocusedContainerColor = p.surfaceTier2
                     )
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(50))
-                            .background(accentBlue)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.accent)
                             .clickable {
                                 photoPicker.launch(PickVisualMediaRequest(PickVisualMedia.ImageOnly))
                             }
@@ -507,14 +544,17 @@ fun MediaAssetManagerDialog(
                             .testTag("import_photo_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("+ Foto / PNG", color = Color.White, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioIcon(CraftIcon.IMAGE, tint = p.onAccent, size = 14.dp)
+                            Text("Foto / PNG", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        }
                     }
                     Box(
                         modifier = Modifier
                             .weight(1f)
-                            .clip(RoundedCornerShape(50))
-                            .background(cardBg)
-                            .border(1.dp, borderCol, RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.surfaceTier2)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                             .clickable {
                                 svgPicker.launch(arrayOf("image/svg+xml", "image/png", "image/jpeg", "image/webp"))
                             }
@@ -522,57 +562,106 @@ fun MediaAssetManagerDialog(
                             .testTag("import_svg_button"),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text("+ File SVG/PNG", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            StudioIcon(CraftIcon.PLUS, tint = p.textPrimary, size = 14.dp)
+                            Text("File SVG/PNG", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        }
                     }
                 }
 
                 Column(
-                    modifier = Modifier.fillMaxWidth().height(230.dp).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(7.dp)
+                    modifier = Modifier.fillMaxWidth().height(250.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (assets.isEmpty()) {
-                        Text("Belum ada aset gambar lokal. Impor logo/foto produk agar bisa dipakai 100% offline.", color = txtSecondary, fontSize = 11.sp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .padding(14.dp)
+                        ) {
+                            Text(
+                                "Belum ada aset gambar lokal. Impor logo atau foto produk agar bisa digambar 100% offline di kanvas.",
+                                color = p.textSecondary,
+                                fontSize = 11.5.sp,
+                                lineHeight = 16.sp
+                            )
+                        }
                     }
                     assets.forEach { asset ->
+                        var thumb by remember(asset.fileName, refreshTick) { mutableStateOf<Bitmap?>(null) }
+                        val isSvg = asset.mimeType.contains("svg", ignoreCase = true) || asset.fileName.endsWith(".svg", true)
+                        LaunchedEffect(asset.fileName, refreshTick) {
+                            if (!isSvg) {
+                                thumb = withContext(Dispatchers.IO) {
+                                    MediaAssetRepository.resolveFile(activity, asset.fileName)?.let { decodeThumbnailSafe(it.absolutePath) }
+                                }
+                            }
+                        }
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .background(cardBg)
-                                .border(1.dp, borderCol, RoundedCornerShape(14.dp))
-                                .padding(horizontal = 11.dp, vertical = 9.dp),
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .padding(8.dp),
                             verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.codeBg)
+                                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                val bmp = thumb
+                                if (bmp != null) {
+                                    Image(
+                                        bitmap = bmp.asImageBitmap(),
+                                        contentDescription = asset.alias,
+                                        contentScale = ContentScale.Crop,
+                                        modifier = Modifier.fillMaxSize()
+                                    )
+                                } else if (isSvg) {
+                                    Text("SVG", color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily)
+                                } else {
+                                    StudioIcon(CraftIcon.IMAGE, tint = p.textMuted, size = 18.dp)
+                                }
+                            }
                             Column(Modifier.weight(1f)) {
-                                Text(asset.alias, color = txtPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, fontFamily = FontFamily.Monospace)
-                                Text("${asset.fileName} · ${asset.sizeBytes / 1024} KB", color = txtSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(asset.alias, color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, fontFamily = StudioMonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text("${asset.fileName} - ${(asset.sizeBytes / 1024).coerceAtLeast(1)} KB", color = p.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                             }
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(accentBlue.copy(alpha = 0.16f))
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.accentSoft)
                                     .clickable {
-                                        val snippet = "assets.drawImage(ctx, \"${asset.alias}\", pad, H * 0.35, 360 * S, 360 * S, { radius: 28 * S, fit: \"cover\", shadow: true, popIn: ui.seg(p, 0.1, 0.25) });"
+                                        val snippet = "assets.drawImage(ctx, \"${asset.alias}\", safe.x, safe.y + 80 * S, 360 * S, 360 * S, { radius: 24 * S, fit: \"cover\", shadow: true });"
                                         clipboard.setText(AnnotatedString(snippet))
                                         Toast.makeText(activity, "Snippet '${asset.alias}' disalin", Toast.LENGTH_SHORT).show()
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    .padding(horizontal = 9.dp, vertical = 6.dp)
                             ) {
-                                Text("Salin Kode", color = accentBlue, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                                Text("Salin", color = p.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
                             }
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(Color(0x22FF5E57))
+                                    .size(30.dp)
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(p.errorRed.copy(alpha = 0.12f))
                                     .clickable {
                                         MediaAssetRepository.delete(activity, asset.fileName)
                                         refreshTick++
                                         onAssetsChanged()
-                                    }
-                                    .padding(horizontal = 8.dp, vertical = 5.dp)
+                                    },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Text("×", color = Color(0xFFFF5E57), fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                StudioIcon(CraftIcon.TRASH, tint = p.errorRed, size = 14.dp)
                             }
                         }
                     }
@@ -580,93 +669,97 @@ fun MediaAssetManagerDialog(
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup", color = accentBlue, fontWeight = FontWeight.Bold) }
+            TextButton(onClick = onDismiss) { Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold) }
         }
     )
 }
 
 /**
- * Viral Subtitle / Karaoke UI Panel (supports .srt paste or quick timestamp lines,
- * 3 viral presets: pill_highlight | universe_bold | editorial_glass, and 1-tap Write to Code).
+ * Viral Subtitle / Karaoke UI Panel:
+ * - Supports standard .srt, timestamp lines, OR plain lines (auto-timed across project duration!)
+ * - Supports all 4 presets: pill_highlight, universe_bold, toon_stroke, editorial_glass
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ViralSubtitlePanel(
     config: StudioSubtitleConfig,
-    isLight: Boolean,
+    isLight: Boolean = false,
+    durationSeconds: Int = 10,
     onConfigChange: (StudioSubtitleConfig) -> Unit,
     onWriteBackToCode: () -> Unit
 ) {
-    val txtPrimary = if (isLight) Color(0xFF0E141D) else Color(0xFFF6F8FB)
-    val txtSecondary = if (isLight) Color(0xFF516075) else Color(0xFF9AA8BC)
-    val wellBg = if (isLight) Color(0xADFFFFFF) else Color(0x6605070C)
-    val borderCol = if (isLight) Color(0x341D3557) else Color(0x2892C5FF)
-    val accentBlue = if (isLight) Color(0xFF007AFF) else Color(0xFF4AA3FF)
-    val accentGreen = if (isLight) Color(0xFF28A745) else Color(0xFF32D74B)
-
+    val p = LocalStudioPalette.current
     var expanded by remember { mutableStateOf(false) }
 
-    Column(verticalArrangement = Arrangement.spacedBy(9.dp)) {
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StudioIcon(CraftIcon.SUBTITLES, tint = p.accent, size = 18.dp)
             Column(Modifier.weight(1f)) {
-                Text("VIRAL SUBTITLE / KARAOKE", color = txtPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                Text("Subtitle Karaoke", color = p.textPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
                 Text(
-                    if (config.enabled && config.cues.isNotEmpty()) "${config.cues.size} baris aktif · gaya ${config.preset}"
-                    else "Tempel .SRT atau daftar detik · 3 preset viral",
-                    color = if (config.enabled && config.cues.isNotEmpty()) accentGreen else txtSecondary,
-                    fontSize = 10.sp
+                    if (config.enabled && config.cues.isNotEmpty()) "${config.cues.size} baris aktif - gaya ${config.preset}"
+                    else "Tempel .SRT atau teks baris biasa (auto-timing)",
+                    color = if (config.enabled && config.cues.isNotEmpty()) p.readyGreen else p.textSecondary,
+                    fontSize = 11.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
             }
+            CraftActionChip(
+                label = if (expanded) "Tutup" else "Atur SRT",
+                filled = expanded,
+                onClick = { expanded = !expanded },
+                modifier = Modifier.testTag("toggle_subtitle_editor_button")
+            )
             Box(
                 modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (expanded) accentBlue else accentBlue.copy(alpha = 0.14f))
-                    .clickable { expanded = !expanded }
-                    .padding(horizontal = 10.dp, vertical = 6.dp)
-                    .testTag("toggle_subtitle_editor_button")
-            ) {
-                Text(if (expanded) "Tutup" else "Atur SRT", color = if (expanded) Color.White else accentBlue, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-            }
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(if (config.enabled) accentGreen else borderCol)
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(if (config.enabled) p.readyGreen else p.surfaceTier2)
+                    .border(1.dp, if (config.enabled) p.readyGreen else p.hairlineBorder, RoundedCornerShape(8.dp))
                     .clickable { onConfigChange(config.copy(enabled = !config.enabled)) }
                     .padding(horizontal = 10.dp, vertical = 6.dp)
                     .testTag("subtitle_enable_toggle")
             ) {
-                Text(if (config.enabled) "ON" else "OFF", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(
+                    if (config.enabled) "ON" else "OFF",
+                    color = if (config.enabled) Color.White else p.textSecondary,
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = StudioMonoFamily
+                )
             }
         }
 
         if (expanded) {
-            // 3 Viral Presets
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                val presets = listOf(
-                    "pill_highlight" to "Pill Highlight",
-                    "universe_bold" to "Universe Bold",
-                    "editorial_glass" to "Editorial Glass"
-                )
+            val presets = listOf(
+                "pill_highlight" to "Pill Highlight",
+                "universe_bold" to "Universe Bold",
+                "toon_stroke" to "Toon Stroke",
+                "editorial_glass" to "Editorial Glass"
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
                 presets.forEach { (id, label) ->
                     val sel = config.preset == id
                     Box(
                         modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(if (sel) accentBlue else wellBg)
-                            .border(1.dp, if (sel) accentBlue else borderCol, RoundedCornerShape(12.dp))
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (sel) p.accent else p.surfaceTier2)
+                            .border(1.dp, if (sel) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
                             .clickable { onConfigChange(config.copy(preset = id, enabled = true)) }
-                            .padding(vertical = 8.dp),
-                        contentAlignment = Alignment.Center
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
                     ) {
-                        Text(label, color = if (sel) Color.White else txtPrimary, fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                        Text(label, color = if (sel) p.onAccent else p.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, softWrap = false)
                     }
                 }
             }
 
-            // Quick accent color swatches
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Text("Warna Aksen:", color = txtSecondary, fontSize = 10.5.sp)
-                listOf("#FF3B5C", "#FFE600", "#32D74B", "#4AA3FF", "#C084FC").forEach { hex ->
+                Text("Aksen:", color = p.textSecondary, fontSize = 11.sp)
+                listOf("#3B82F6", "#EF4444", "#F59E0B", "#22C55E", "#A855F7").forEach { hex ->
                     val parsedCol = Color(android.graphics.Color.parseColor(hex))
                     val active = config.accentColor.equals(hex, true)
                     Box(
@@ -674,7 +767,7 @@ fun ViralSubtitlePanel(
                             .size(if (active) 24.dp else 20.dp)
                             .clip(CircleShape)
                             .background(parsedCol)
-                            .border(if (active) 2.dp else 1.dp, Color.White, CircleShape)
+                            .border(if (active) 2.dp else 1.dp, p.textPrimary, CircleShape)
                             .clickable { onConfigChange(config.copy(accentColor = hex)) }
                     )
                 }
@@ -683,55 +776,56 @@ fun ViralSubtitlePanel(
             OutlinedTextField(
                 value = config.rawSrt,
                 onValueChange = { raw ->
-                    val cues = SrtSubtitleParser.parse(raw)
+                    val cues = SrtSubtitleParser.parse(raw, durationSeconds.coerceAtLeast(1).toDouble())
                     onConfigChange(config.copy(rawSrt = raw, cues = cues, enabled = cues.isNotEmpty() || config.enabled))
                 },
                 modifier = Modifier.fillMaxWidth().height(126.dp).testTag("subtitle_srt_input"),
-                shape = RoundedCornerShape(14.dp),
-                textStyle = TextStyle(color = txtPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace, lineHeight = 15.sp),
+                shape = RoundedCornerShape(10.dp),
+                textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp, fontFamily = StudioMonoFamily, lineHeight = 16.sp),
                 placeholder = {
                     Text(
-                        "Format .SRT atau cepat:\n0.2 - 2.4 : Render video sinematik offline!\n2.5 - 5.0 : Langsung 60 FPS di HP Android.",
-                        fontSize = 10.5.sp, color = txtSecondary
+                        "Tempel .SRT, detik (0.2 - 2.4 : Teks), atau teks baris biasa (otomatis dibagi sesuai durasi video).",
+                        fontSize = 11.sp,
+                        color = p.textMuted
                     )
                 },
                 colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = accentBlue,
-                    unfocusedBorderColor = borderCol,
-                    focusedContainerColor = wellBg,
-                    unfocusedContainerColor = wellBg
+                    focusedBorderColor = p.accent,
+                    unfocusedBorderColor = p.hairlineBorder,
+                    focusedContainerColor = p.surfaceTier2,
+                    unfocusedContainerColor = p.surfaceTier2
                 )
             )
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(wellBg)
-                        .border(1.dp, borderCol, RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.surfaceTier2)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                         .clickable {
-                            val sample = "1\n00:00:00,200 --> 00:00:02,400\nRender video sinematik langsung dari HP!\n\n2\n00:00:02,500 --> 00:00:05,200\nWebGL2 3D, Liquid Glass & 108 Studio SFX!"
-                            val parsed = SrtSubtitleParser.parse(sample)
+                            val sample = "1\n00:00:00,200 --> 00:00:02,400\nRender video sinematik langsung dari HP!\n\n2\n00:00:02,500 --> 00:00:05,200\nStudio Craft v5.0 dengan 300+ SFX offline."
+                            val parsed = SrtSubtitleParser.parse(sample, durationSeconds.coerceAtLeast(1).toDouble())
                             onConfigChange(config.copy(rawSrt = sample, cues = parsed, enabled = true))
                         }
-                        .padding(vertical = 8.dp),
+                        .padding(vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Isi Contoh SRT", color = txtPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    Text("Isi Contoh SRT", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                 }
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(50))
-                        .background(accentGreen.copy(alpha = 0.2f))
-                        .border(1.dp, accentGreen.copy(alpha = 0.6f), RoundedCornerShape(50))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.readyGreen.copy(alpha = 0.16f))
+                        .border(1.dp, p.readyGreen.copy(alpha = 0.55f), RoundedCornerShape(10.dp))
                         .clickable { onWriteBackToCode() }
-                        .padding(vertical = 8.dp)
+                        .padding(vertical = 9.dp)
                         .testTag("write_subtitles_to_code_button"),
                     contentAlignment = Alignment.Center
                 ) {
-                    Text("Tulis ke Kode", color = accentGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("Tulis ke Kode", color = p.readyGreen, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
                 }
             }
         }
@@ -739,213 +833,837 @@ fun ViralSubtitlePanel(
 }
 
 /**
- * 5. VISUAL PROMPT WIZARD v4.0 ("Director's Cut OS")
- * Interactive Prompt Builder modal for Editor & Docs tabs.
+ * Reusable Visual Prompt Wizard v5.0 content:
+ * - Uses FlowRow multi-line wrapping so every single feature chip reads 100% without ellipsis truncation!
+ * - Shows concise 1-line descriptions of the latest toggled feature
+ * - Offers expandable prompt preview + 1-tap copy with confirmation toast
  */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun VisualPromptWizardContent(
+    activity: MainActivity,
+    defaultDurationSec: Int = 15,
+    defaultAspect: String = "9:16",
+    onCopied: (() -> Unit)? = null
+) {
+    val p = LocalStudioPalette.current
+    val clipboard = LocalClipboardManager.current
+
+    val styles = MasterPromptV50.WIZARD_STYLES
+    val durations = remember { listOf(10, 15, 30, 45, 60, 90, 120, 180) }
+    val aspects = remember { listOf("9:16", "16:9", "1:1", "4:5") }
+    val allFeatures = MasterPromptV50.WIZARD_FEATURES
+
+    var selectedStyle by remember { mutableStateOf(styles.first().first) }
+    var selectedDuration by remember { mutableIntStateOf(defaultDurationSec.coerceIn(5, 180)) }
+    var selectedAspect by remember { mutableStateOf(if (defaultAspect in aspects) defaultAspect else "9:16") }
+    var selectedFeatureIds by remember {
+        mutableStateOf(setOf("safe_layout", "smart_transitions", "beatsync_bgm", "studio_sfx"))
+    }
+    var lastFocusedFeatureId by remember { mutableStateOf("safe_layout") }
+    var customBrief by remember { mutableStateOf("") }
+    var showPreview by remember { mutableStateOf(false) }
+
+    val builtPrompt = remember(customBrief, selectedAspect, selectedDuration, selectedStyle, selectedFeatureIds) {
+        MasterPromptV50.buildWizardPrompt(
+            topic = customBrief,
+            aspect = selectedAspect,
+            durationSeconds = selectedDuration,
+            styleTitle = selectedStyle,
+            selectedFeatureIds = selectedFeatureIds
+        )
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        // 1. Gaya Visual
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("1. Gaya Visual Utama", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                styles.forEach { (title, _) ->
+                    val active = title == selectedStyle
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) p.accent else p.surfaceTier2)
+                            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                            .clickable { selectedStyle = title }
+                            .padding(horizontal = 10.dp, vertical = 7.dp)
+                    ) {
+                        Text(
+                            text = title,
+                            color = if (active) p.onAccent else p.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+        }
+
+        // 2. Durasi & Rasio Aspek
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("2. Durasi & Rasio Aspek", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                durations.forEach { d ->
+                    val active = d == selectedDuration
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) p.accent else p.surfaceTier2)
+                            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                            .clickable { selectedDuration = d }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                    ) {
+                        Text("${d}s", color = if (active) p.onAccent else p.textPrimary, fontSize = 11.sp, fontFamily = StudioMonoFamily, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                aspects.forEach { asp ->
+                    val active = asp == selectedAspect
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) p.readyGreen else p.surfaceTier2)
+                            .border(1.dp, if (active) p.readyGreen else p.hairlineBorder, RoundedCornerShape(8.dp))
+                            .clickable { selectedAspect = asp }
+                            .padding(horizontal = 11.dp, vertical = 6.dp)
+                    ) {
+                        Text(asp, color = if (active) Color.White else p.textPrimary, fontSize = 11.sp, fontFamily = StudioMonoFamily, fontWeight = FontWeight.SemiBold)
+                    }
+                }
+            }
+        }
+
+        // 3. Fitur v5.0 Aktif (Multi-line FlowRow, 100% utuh tanpa elipsis terpotong!)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "3. Fitur v5.0 Aktif (${selectedFeatureIds.size} dipilih)",
+                color = p.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = StudioSansFamily
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                allFeatures.forEach { feat ->
+                    val active = feat.id in selectedFeatureIds
+                    Row(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) p.accentSoft else p.surfaceTier2)
+                            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                            .clickable {
+                                lastFocusedFeatureId = feat.id
+                                selectedFeatureIds = if (active) selectedFeatureIds - feat.id else selectedFeatureIds + feat.id
+                            }
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                    ) {
+                        StudioIcon(
+                            icon = if (active) CraftIcon.CHECK else CraftIcon.PLUS,
+                            tint = if (active) p.accent else p.textMuted,
+                            size = 12.dp
+                        )
+                        Text(
+                            text = feat.label,
+                            color = if (active) p.accent else p.textPrimary,
+                            fontSize = 11.sp,
+                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                        )
+                    }
+                }
+            }
+            val focusedFeature = allFeatures.firstOrNull { it.id == lastFocusedFeatureId }
+            if (focusedFeature != null) {
+                Text(
+                    text = "${focusedFeature.label}: ${focusedFeature.shortDesc}",
+                    color = p.textSecondary,
+                    fontSize = 11.sp,
+                    lineHeight = 15.sp
+                )
+            }
+        }
+
+        // 4. Topik / Cerita Video
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("4. Topik / Cerita Video (Opsional)", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+            OutlinedTextField(
+                value = customBrief,
+                onValueChange = { customBrief = it.take(400) },
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(10.dp),
+                placeholder = {
+                    Text(
+                        "Contoh: Explainer 30 detik tentang cara kerja baterai solid-state dengan diagram cutaway dan transisi cepat.",
+                        fontSize = 11.sp,
+                        color = p.textMuted
+                    )
+                },
+                textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = p.accent,
+                    unfocusedBorderColor = p.hairlineBorder,
+                    focusedContainerColor = p.surfaceTier2,
+                    unfocusedContainerColor = p.surfaceTier2
+                )
+            )
+        }
+
+        // Preview & Copy row
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            Box(
+                modifier = Modifier
+                    .weight(1f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surfaceTier2)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .clickable { showPreview = !showPreview }
+                    .padding(vertical = 10.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                Text(if (showPreview) "Tutup Preview" else "Preview Prompt", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+            }
+            Box(
+                modifier = Modifier
+                    .weight(1.4f)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.accent)
+                    .clickable {
+                        clipboard.setText(AnnotatedString(builtPrompt))
+                        Toast.makeText(activity, "Prompt Wizard v5.0 disalin! Tempel ke Gemini/Claude.", Toast.LENGTH_LONG).show()
+                        onCopied?.invoke()
+                    }
+                    .padding(vertical = 10.dp)
+                    .testTag("wizard_copy_prompt_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    StudioIcon(CraftIcon.COPY, tint = p.onAccent, size = 14.dp)
+                    Text("Salin Prompt v5.0", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+
+        if (showPreview) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 180.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.codeBg)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .verticalScroll(rememberScrollState())
+                    .padding(10.dp)
+            ) {
+                Text(
+                    text = builtPrompt,
+                    color = p.codeInk,
+                    fontSize = 10.sp,
+                    fontFamily = StudioMonoFamily,
+                    lineHeight = 14.sp
+                )
+            }
+        }
+    }
+}
+
 @Composable
 fun VisualPromptWizardDialog(
     activity: MainActivity,
-    isLight: Boolean,
+    isLight: Boolean = false,
     defaultDurationSec: Int = 15,
     defaultAspect: String = "9:16",
     onDismiss: () -> Unit
 ) {
-    val clipboard = LocalClipboardManager.current
-    val bgDialog = if (isLight) Color(0xFFF4F7FC) else Color(0xFF131823)
-    val cardBg = if (isLight) Color(0xE8FFFFFF) else Color(0xFF1D2434)
-    val borderCol = if (isLight) Color(0x301D3557) else Color(0x2EFFFFFF)
-    val txtPrimary = if (isLight) Color(0xFF0E141D) else Color(0xFFF6F8FB)
-    val txtSecondary = if (isLight) Color(0xFF516075) else Color(0xFF9AA8BC)
-    val accentBlue = if (isLight) Color(0xFF007AFF) else Color(0xFF4AA3FF)
-    val accentGreen = if (isLight) Color(0xFF28A745) else Color(0xFF32D74B)
-
-    val styles = remember {
-        listOf(
-            "Toon 3D Story",
-            "Pixar PBR Diorama",
-            "Remotion Kinetic",
-            "Apple Liquid Glass",
-            "Botanical 3D/2D",
-            "Pure-Black Lyric Overlay"
-        )
-    }
-    val durations = remember { listOf(10, 15, 30, 60, 120, 180) }
-    val aspects = remember { listOf("9:16", "16:9", "1:1", "4:5") }
-    val allFeatures = remember {
-        listOf(
-            "Auto Lip-Sync VO",
-            "Beat-Sync BGM",
-            "Physics Chain & Gravity",
-            "Weather & Time-of-Day",
-            "3D Smart Props",
-            "260+ Spatial Foley SFX",
-            "3D Bokeh Rack Focus"
-        )
-    }
-
-    var selectedStyle by remember { mutableStateOf(styles.first()) }
-    var selectedDuration by remember { mutableIntStateOf(defaultDurationSec.coerceIn(5, 180)) }
-    var selectedAspect by remember { mutableStateOf(if (defaultAspect in aspects) defaultAspect else "9:16") }
-    var selectedFeatures by remember {
-        mutableStateOf(
-            setOf(
-                "Auto Lip-Sync VO",
-                "Beat-Sync BGM",
-                "Physics Chain & Gravity",
-                "260+ Spatial Foley SFX"
-            )
-        )
-    }
-    var customBrief by remember { mutableStateOf("") }
-
+    val p = LocalStudioPalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = bgDialog,
+        containerColor = p.surfaceTier1,
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("✨ Visual Prompt Wizard v4.0", color = txtPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
-                Text("Pilih Gaya, Durasi, Rasio & Fitur Director's Cut -> 1-Tap Salin Prompt", color = txtSecondary, fontSize = 11.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                StudioIcon(CraftIcon.WAND, tint = p.accent, size = 18.dp)
+                Column {
+                    Text("Prompt Wizard v5.0", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
+                    Text("Rakit spesifikasi video siap tempel ke AI eksternal", color = p.textSecondary, fontSize = 11.sp)
+                }
             }
         },
         text = {
             Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                    .heightIn(max = 460.dp)
+                    .verticalScroll(rememberScrollState())
             ) {
-                Text("1. Gaya Visual Utama", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    styles.forEach { st ->
-                        val active = st == selectedStyle
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) accentBlue else cardBg)
-                                .border(1.dp, if (active) accentBlue else borderCol, RoundedCornerShape(50))
-                                .clickable { selectedStyle = st }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) {
-                            Text(st, color = if (active) Color.White else txtPrimary, fontSize = 10.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
-                        }
-                    }
-                }
-
-                Text("2. Durasi & Aspect Ratio", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    durations.forEach { d ->
-                        val active = d == selectedDuration
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) accentBlue else cardBg)
-                                .border(1.dp, if (active) accentBlue else borderCol, RoundedCornerShape(50))
-                                .clickable { selectedDuration = d }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
-                        ) {
-                            Text("${d}s", color = if (active) Color.White else txtPrimary, fontSize = 10.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
-                        }
-                    }
-                }
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    aspects.forEach { asp ->
-                        val active = asp == selectedAspect
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (active) accentGreen else cardBg)
-                                .border(1.dp, if (active) accentGreen else borderCol, RoundedCornerShape(50))
-                                .clickable { selectedAspect = asp }
-                                .padding(horizontal = 11.dp, vertical = 5.dp)
-                        ) {
-                            Text(asp, color = if (active) Color.White else txtPrimary, fontSize = 10.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
-                        }
-                    }
-                }
-
-                Text("3. Fitur v4.0 Aktif (Klik untuk toggle)", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                    allFeatures.chunked(2).forEach { pair ->
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
-                            pair.forEach { feat ->
-                                val active = feat in selectedFeatures
-                                Box(
-                                    modifier = Modifier
-                                        .weight(1f)
-                                        .clip(RoundedCornerShape(12.dp))
-                                        .background(if (active) accentBlue.copy(alpha = 0.18f) else cardBg)
-                                        .border(1.dp, if (active) accentBlue else borderCol, RoundedCornerShape(12.dp))
-                                        .clickable {
-                                            selectedFeatures = if (active) selectedFeatures - feat else selectedFeatures + feat
-                                        }
-                                        .padding(horizontal = 9.dp, vertical = 7.dp)
-                                ) {
-                                    Text(
-                                        text = (if (active) "✓ " else "+ ") + feat,
-                                        color = if (active) accentBlue else txtPrimary,
-                                        fontSize = 10.sp,
-                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                            }
-                        }
-                    }
-                }
-
-                Text("4. Topik / Cerita Video (Opsional)", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
-                OutlinedTextField(
-                    value = customBrief,
-                    onValueChange = { customBrief = it.take(360) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(14.dp),
-                    placeholder = { Text("Misal: Kucing dan karakter chibi menjelaskan cara kerja fotosintesis tanaman Monstera...", fontSize = 10.5.sp, color = txtSecondary) },
-                    textStyle = TextStyle(color = txtPrimary, fontSize = 11.5.sp),
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = accentBlue,
-                        unfocusedBorderColor = borderCol,
-                        focusedContainerColor = cardBg,
-                        unfocusedContainerColor = cardBg
-                    )
+                VisualPromptWizardContent(
+                    activity = activity,
+                    defaultDurationSec = defaultDurationSec,
+                    defaultAspect = defaultAspect,
+                    onCopied = onDismiss
                 )
             }
         },
-        dismissButton = {
-            TextButton(onClick = onDismiss) {
-                Text("Batal", color = txtSecondary)
-            }
-        },
         confirmButton = {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
-                    .background(accentBlue)
-                    .clickable {
-                        val prompt = app.codetovideo.studio.ai.MasterPromptV40.buildWizardPrompt(
-                            style = selectedStyle,
-                            durationSec = selectedDuration,
-                            aspect = selectedAspect,
-                            features = selectedFeatures,
-                            customBrief = customBrief
-                        )
-                        clipboard.setText(AnnotatedString(prompt))
-                        Toast.makeText(activity, "Prompt Wizard v4.0 ($selectedStyle · ${selectedDuration}s) disalin!", Toast.LENGTH_LONG).show()
-                        onDismiss()
-                    }
-                    .padding(horizontal = 16.dp, vertical = 9.dp)
-                    .testTag("wizard_copy_prompt_button"),
-                contentAlignment = Alignment.Center
-            ) {
-                Text("✨ Salin Prompt v4.0", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            TextButton(onClick = onDismiss) {
+                Text("Tutup", color = p.textSecondary, fontWeight = FontWeight.Medium)
             }
         }
     )
 }
 
+/**
+ * Studio Hub Screen (replaces raw Markdown DocsScreen):
+ * 3 structured sub-tabs:
+ * 1. Fitur & Demo (Interactive capability cards with 1-tap "Buka Demo" and "Salin Snippet")
+ * 2. Prompt Wizard (Embedded Prompt Wizard v5.0 + Master Prompt 1-tap copy)
+ * 3. SKILL.md v5.0 (Native Compose Markdown Renderer with dark code blocks & copy buttons, zero raw ## or **)
+ */
+@Composable
+fun StudioHubScreen(
+    activity: MainActivity,
+    defaultDurationSec: Int,
+    defaultAspect: String,
+    onLoadDemo: (title: String, script: String) -> Unit,
+    onSaveDocs: () -> Unit
+) {
+    val p = LocalStudioPalette.current
+    val clipboard = LocalClipboardManager.current
+    var activeSubTab by remember { mutableIntStateOf(0) }
+    var searchQuery by remember { mutableStateOf("") }
+    val skillMarkdown = remember {
+        runCatching { activity.assets.open("docs/skill.md").bufferedReader().use { it.readText() } }
+            .getOrDefault("# SKILL.md v5.0\nDokumentasi tidak ditemukan.")
+    }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Studio Hub", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+            Text("Eksplorasi fitur v5.0, rakit prompt AI, dan baca referensi SKILL.md.", color = p.textSecondary, fontSize = 12.sp)
+        }
+
+        // 3 Segmented Sub-tabs
+        val tabs = listOf("Fitur & Demo", "Prompt Wizard", "SKILL.md v5.0")
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.surfaceTier2)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            tabs.forEachIndexed { idx, label ->
+                val sel = activeSubTab == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) p.surfaceTier1 else Color.Transparent)
+                        .border(if (sel) 1.dp else 0.dp, if (sel) p.hairlineBorder else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable { activeSubTab = idx }
+                        .padding(vertical = 8.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (sel) p.accent else p.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        when (activeSubTab) {
+            0 -> {
+                // Interactive Feature Explorer
+                MasterPromptV50.FEATURE_DEMOS.forEach { demo ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(p.surfaceTier1)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
+                            .padding(14.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .background(p.accentSoft)
+                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                            ) {
+                                Text(demo.category, color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            }
+                            Text(
+                                demo.apiTag,
+                                color = p.textMuted,
+                                fontSize = 10.sp,
+                                fontFamily = StudioMonoFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text(demo.title, color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                        Text(demo.purpose, color = p.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.codeBg)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(demo.snippet, color = p.codeInk, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, lineHeight = 15.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.accent)
+                                    .clickable { onLoadDemo(demo.title, demo.demoScript) }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StudioIcon(CraftIcon.PLAY, tint = p.onAccent, size = 13.dp)
+                                    Text("Buka Demo", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(p.surfaceTier2)
+                                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(demo.snippet))
+                                        Toast.makeText(activity, "Snippet '${demo.title}' disalin", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StudioIcon(CraftIcon.COPY, tint = p.textPrimary, size = 13.dp)
+                                    Text("Salin Snippet", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            1 -> {
+                // Embedded Prompt Wizard + 1-Tap Master Prompt v5.0
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.surfaceTier1)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Master Prompt v5.0", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            Text("Salin instruksi lengkap sekali ketuk untuk Gemini / Claude.", color = p.textSecondary, fontSize = 11.5.sp)
+                        }
+                        CraftActionChip(
+                            label = "Salin Master",
+                            icon = CraftIcon.COPY,
+                            filled = true,
+                            onClick = {
+                                clipboard.setText(AnnotatedString(MasterPromptV50.buildCopyablePrompt()))
+                                Toast.makeText(activity, "Master Prompt v5.0 disalin!", Toast.LENGTH_LONG).show()
+                            },
+                            modifier = Modifier.testTag("docs_copy_master_prompt_button")
+                        )
+                    }
+                    HorizontalDivider(color = p.hairlineBorder)
+                    VisualPromptWizardContent(
+                        activity = activity,
+                        defaultDurationSec = defaultDurationSec,
+                        defaultAspect = defaultAspect
+                    )
+                }
+            }
+
+            else -> {
+                // Native Compose Markdown Viewer for SKILL.md v5.0
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(p.surfaceTier1)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                        CraftActionChip(
+                            label = "Salin SKILL.md",
+                            icon = CraftIcon.COPY,
+                            filled = true,
+                            onClick = {
+                                clipboard.setText(AnnotatedString(skillMarkdown))
+                                Toast.makeText(activity, "SKILL.md v5.0 disalin", Toast.LENGTH_SHORT).show()
+                            },
+                            modifier = Modifier.weight(1f)
+                        )
+                        CraftActionChip(
+                            label = "Unduh .md",
+                            icon = CraftIcon.DOWNLOAD,
+                            filled = false,
+                            onClick = onSaveDocs,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it.take(40) },
+                        singleLine = true,
+                        placeholder = { Text("Cari API, transisi, atau SFX di SKILL.md...", fontSize = 11.5.sp, color = p.textMuted) },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(10.dp),
+                        textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = p.accent,
+                            unfocusedBorderColor = p.hairlineBorder,
+                            focusedContainerColor = p.surfaceTier2,
+                            unfocusedContainerColor = p.surfaceTier2
+                        )
+                    )
+                    NativeMarkdownRenderer(
+                        markdown = skillMarkdown,
+                        filterQuery = searchQuery,
+                        onCopyCode = { code ->
+                            clipboard.setText(AnnotatedString(code))
+                            Toast.makeText(activity, "Blok kode disalin", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+private sealed class MdBlock {
+    data class Heading(val level: Int, val text: String) : MdBlock()
+    data class Paragraph(val text: String) : MdBlock()
+    data class Bullet(val text: String) : MdBlock()
+    data class CodeBlock(val lang: String, val code: String) : MdBlock()
+    data object Divider : MdBlock()
+}
+
+private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
+    val blocks = mutableListOf<MdBlock>()
+    val lines = raw.replace("\r\n", "\n").lines()
+    var i = 0
+    while (i < lines.size) {
+        val line = lines[i]
+        val trimmed = line.trim()
+        when {
+            trimmed.startsWith("```") -> {
+                val lang = trimmed.removePrefix("```").trim()
+                val sb = StringBuilder()
+                i++
+                while (i < lines.size && !lines[i].trim().startsWith("```")) {
+                    if (sb.isNotEmpty()) sb.append('\n')
+                    sb.append(lines[i])
+                    i++
+                }
+                blocks.add(MdBlock.CodeBlock(lang, sb.toString()))
+                i++
+            }
+            trimmed.isEmpty() -> i++
+            trimmed == "---" || trimmed == "***" -> {
+                blocks.add(MdBlock.Divider)
+                i++
+            }
+            trimmed.startsWith("### ") -> {
+                blocks.add(MdBlock.Heading(3, trimmed.removePrefix("### ").trim()))
+                i++
+            }
+            trimmed.startsWith("## ") -> {
+                blocks.add(MdBlock.Heading(2, trimmed.removePrefix("## ").trim()))
+                i++
+            }
+            trimmed.startsWith("# ") -> {
+                blocks.add(MdBlock.Heading(1, trimmed.removePrefix("# ").trim()))
+                i++
+            }
+            trimmed.startsWith("- ") || trimmed.startsWith("* ") -> {
+                blocks.add(MdBlock.Bullet(trimmed.drop(2).trim()))
+                i++
+            }
+            Regex("^\\d+\\.\\s+.*").matches(trimmed) -> {
+                blocks.add(MdBlock.Bullet(trimmed))
+                i++
+            }
+            else -> {
+                val sb = StringBuilder(trimmed)
+                i++
+                while (i < lines.size) {
+                    val nxt = lines[i].trim()
+                    if (nxt.isEmpty() || nxt.startsWith("#") || nxt.startsWith("```") || nxt.startsWith("- ") || nxt.startsWith("* ") || nxt == "---") break
+                    sb.append(' ').append(nxt)
+                    i++
+                }
+                blocks.add(MdBlock.Paragraph(sb.toString()))
+            }
+        }
+    }
+    return blocks
+}
+
+private fun formatInlineMarkdown(text: String, p: StudioPalette): AnnotatedString = buildAnnotatedString {
+    var i = 0
+    while (i < text.length) {
+        if (i + 1 < text.length && text[i] == '*' && text[i + 1] == '*') {
+            val end = text.indexOf("**", i + 2)
+            if (end > i + 2) {
+                withStyle(SpanStyle(fontWeight = FontWeight.Bold, color = p.textPrimary)) {
+                    append(text.substring(i + 2, end))
+                }
+                i = end + 2
+                continue
+            }
+        }
+        if (text[i] == '`') {
+            val end = text.indexOf('`', i + 1)
+            if (end > i + 1) {
+                withStyle(SpanStyle(fontFamily = StudioMonoFamily, color = p.accent, background = p.accentSoft)) {
+                    append(" ${text.substring(i + 1, end)} ")
+                }
+                i = end + 1
+                continue
+            }
+        }
+        append(text[i])
+        i++
+    }
+}
+
+@Composable
+private fun NativeMarkdownRenderer(
+    markdown: String,
+    filterQuery: String,
+    onCopyCode: (String) -> Unit
+) {
+    val p = LocalStudioPalette.current
+    val blocks = remember(markdown) { parseMarkdownBlocks(markdown) }
+    val q = filterQuery.trim().lowercase()
+    val visibleBlocks = remember(blocks, q) {
+        if (q.isEmpty()) blocks
+        else blocks.filter { b ->
+            when (b) {
+                is MdBlock.Heading -> b.text.lowercase().contains(q)
+                is MdBlock.Paragraph -> b.text.lowercase().contains(q)
+                is MdBlock.Bullet -> b.text.lowercase().contains(q)
+                is MdBlock.CodeBlock -> b.code.lowercase().contains(q) || b.lang.lowercase().contains(q)
+                MdBlock.Divider -> false
+            }
+        }
+    }
+
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        if (visibleBlocks.isEmpty()) {
+            Text("Tidak ada bagian yang cocok dengan \"$filterQuery\".", color = p.textMuted, fontSize = 12.sp)
+        }
+        visibleBlocks.forEach { block ->
+            when (block) {
+                is MdBlock.Heading -> {
+                    val sz = when (block.level) {
+                        1 -> 16.sp
+                        2 -> 14.sp
+                        else -> 12.5.sp
+                    }
+                    Text(
+                        text = formatInlineMarkdown(block.text, p),
+                        color = if (block.level == 1) p.textPrimary else p.accent,
+                        fontSize = sz,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioSansFamily,
+                        modifier = Modifier.padding(top = if (block.level <= 2) 6.dp else 2.dp)
+                    )
+                }
+                is MdBlock.Paragraph -> {
+                    Text(
+                        text = formatInlineMarkdown(block.text, p),
+                        color = p.textSecondary,
+                        fontSize = 12.sp,
+                        lineHeight = 18.sp,
+                        fontFamily = StudioInterFamily
+                    )
+                }
+                is MdBlock.Bullet -> {
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                        Box(
+                            modifier = Modifier
+                                .padding(top = 7.dp)
+                                .size(5.dp)
+                                .clip(CircleShape)
+                                .background(p.accent)
+                        )
+                        Text(
+                            text = formatInlineMarkdown(block.text, p),
+                            color = p.textSecondary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            fontFamily = StudioInterFamily,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is MdBlock.CodeBlock -> {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.codeBg)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .background(Color(0x18FFFFFF))
+                                .padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = block.lang.ifBlank { "code" }.uppercase(),
+                                color = p.textMuted,
+                                fontSize = 9.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = StudioMonoFamily
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(6.dp))
+                                    .clickable { onCopyCode(block.code) }
+                                    .padding(horizontal = 6.dp, vertical = 2.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                StudioIcon(CraftIcon.COPY, tint = p.accent, size = 12.dp)
+                                Text("Salin", color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+                            }
+                        }
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .horizontalScroll(rememberScrollState())
+                                .padding(10.dp)
+                        ) {
+                            Text(
+                                text = block.code,
+                                color = p.codeInk,
+                                fontSize = 10.5.sp,
+                                fontFamily = StudioMonoFamily,
+                                lineHeight = 15.sp
+                            )
+                        }
+                    }
+                }
+                MdBlock.Divider -> HorizontalDivider(color = p.hairlineBorder)
+            }
+        }
+    }
+}
+
+/**
+ * 3-Step Onboarding Mini-Guide Dialog shown once on first v5.0 launch (and re-openable via Top Bar "?").
+ */
+@Composable
+fun OnboardingGuideDialog(onDismiss: () -> Unit) {
+    val p = LocalStudioPalette.current
+    val steps = remember {
+        listOf(
+            Triple("01", "Pilih Mode Kreator atau Pro", "Mode Kreator memudahkan pembuatan video dengan AI tanpa koding. Mode Pro membuka SOURCE.JS, Validator Kesehatan Skrip, Snippet, dan Props penuh."),
+            Triple("02", "Preview Real-Time + 4-Track Audio", "Uji animasi 2D/3D di Live Preview, atur Timeline Drag-and-Drop, VO Auto Lip-Sync, Beat-Sync BGM, dan 300+ Studio SFX."),
+            Triple("03", "Export MP4, Draft Kilat, atau Cover HD", "Render langsung ke Galeri sebagai MP4 (hingga 4K 60fps), Draft Kilat 480p, Batch 9:16 + 16:9, atau Cover PNG 1080p.")
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surfaceTier1,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("Selamat Datang di Studio Craft v5.0", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
+                Text("Panduan ringkas 3 langkah untuk langsung berkarya", color = p.textSecondary, fontSize = 11.5.sp)
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                steps.forEach { (num, title, desc) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.surfaceTier2)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                            .padding(11.dp),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.Top
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(28.dp)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(p.accentSoft),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(num, color = p.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily)
+                        }
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                            Text(title, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            Text(desc, color = p.textSecondary, fontSize = 11.sp, lineHeight = 16.sp)
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.accent)
+                    .clickable(onClick = onDismiss)
+                    .padding(horizontal = 18.dp, vertical = 9.dp)
+            ) {
+                Text("Mulai Berkarya", color = p.onAccent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}

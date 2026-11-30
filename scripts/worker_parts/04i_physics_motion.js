@@ -834,16 +834,134 @@ function makePhysics3DApi(tSec = 0) {
       const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
       return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
     },
+    followSpring: (fromPos, toPos, dtOrU, opts = {}) => {
+      const a = Array.isArray(fromPos) ? fromPos : [0, 0, 0];
+      const b = Array.isArray(toPos) ? toPos : [0, 0, 0];
+      const u = clamp(Number(dtOrU !== undefined ? dtOrU : tSec), 0, 1);
+      const stiffness = Number(opts.stiffness ?? 8.5);
+      const damping = Number(opts.damping ?? 0.68);
+      const k = 1 - Math.exp(-stiffness * u) * Math.cos(Math.sqrt(Math.max(0.1, stiffness * 1.6)) * u * (1.25 - damping));
+      return [
+        a[0] + (b[0] - a[0]) * k,
+        a[1] + (b[1] - a[1]) * k,
+        a[2] + (b[2] - a[2]) * k
+      ];
+    },
+    orbit: (center, radius = 2.0, speed = 1.0, opts = {}) => {
+      const c = Array.isArray(center) ? center : [0, 0, 0];
+      const phase = Number(opts.phase ?? 0);
+      const tilt = Number(opts.tilt ?? 0);
+      const time = Number(opts.t !== undefined ? opts.t : tSec);
+      const ang = time * speed + phase;
+      const ox = Math.cos(ang) * radius;
+      const oz = Math.sin(ang) * radius;
+      const oy = Math.sin(ang) * Math.sin(tilt) * radius;
+      return [c[0] + ox, c[1] + oy, c[2] + oz];
+    },
+    gravityArc: (startPos, velocity, timeVal, gravity = 9.8) => {
+      const s = Array.isArray(startPos) ? startPos : [0, 0, 0];
+      const v = Array.isArray(velocity) ? velocity : [0, 5, 0];
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      return [
+        s[0] + v[0] * dt,
+        s[1] + v[1] * dt - 0.5 * gravity * dt * dt,
+        s[2] + v[2] * dt
+      ];
+    },
+    turbulence: (seedOrIndex = 1, amp = 0.15, freq = 1.8) => {
+      const s = Number(seedOrIndex) || 1;
+      const tt = tSec * freq + s * 1.73;
+      return [
+        (Math.sin(tt * 1.1) + Math.cos(tt * 2.3) * 0.5) * amp,
+        (Math.cos(tt * 1.3 + 0.8) + Math.sin(tt * 2.7) * 0.5) * amp,
+        (Math.sin(tt * 0.9 + 1.9) + Math.cos(tt * 2.1) * 0.5) * amp
+      ];
+    },
+    jiggle: (meshOrActor, tLocal, opts = {}) => {
+      const freq = Number(opts.freq ?? 12);
+      const decay = Number(opts.decay ?? 4.2);
+      const amp = Number(opts.amp ?? 0.25);
+      const dt = Math.max(0, Number(tLocal !== undefined ? tLocal : tSec) || 0);
+      const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
+      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+    },
   };
 }
 
 function makePhysics2DApi(tSec = 0) {
   return {
     createChain: (opts = {}) => createDeterministicChain2D(opts, tSec),
+    chain: (opts = {}) => createDeterministicChain2D(opts, tSec),
     world: (opts = {}) => createDeterministicWorld2D(opts, tSec),
     squashStretch: (amount = 0, axis = 'y') => {
       const s = applySquashStretch3D(null, amount, axis);
       return { scaleX: s.x, scaleY: s.y };
+    },
+    bounceY: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const h0 = Math.max(1, Number(opts.height ?? 200));
+      const g = Math.max(10, Number(opts.gravity ?? 1400));
+      const e = clamp(Number(opts.restitution ?? 0.65), 0.05, 0.95);
+      const tFirst = Math.sqrt((2 * h0) / g);
+      if (dt <= tFirst) {
+        const y = Math.max(0, h0 - 0.5 * g * dt * dt);
+        return { y, vy: -g * dt, bounceCount: 0, impact: dt > tFirst - 0.03 };
+      }
+      let rem = dt - tFirst;
+      let vBounce = Math.sqrt(2 * g * h0) * e;
+      let bounces = 1;
+      while (bounces < 12 && vBounce > 18) {
+        const tArc = (2 * vBounce) / g;
+        if (rem <= tArc) {
+          const y = Math.max(0, vBounce * rem - 0.5 * g * rem * rem);
+          const vy = vBounce - g * rem;
+          return { y, vy, bounceCount: bounces, impact: rem < 0.03 || rem > tArc - 0.03 };
+        }
+        rem -= tArc;
+        vBounce *= e;
+        bounces++;
+      }
+      return { y: 0, vy: 0, bounceCount: bounces, impact: false };
+    },
+    pendulum: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const amp = Number(opts.amplitude ?? 0.55);
+      const freq = Number(opts.freq ?? 2.6);
+      const damping = Number(opts.damping ?? 0.12);
+      const len = Number(opts.length ?? 180);
+      const angle = amp * Math.exp(-damping * dt) * Math.cos(freq * dt);
+      return { angle, x: Math.sin(angle) * len, y: Math.cos(angle) * len };
+    },
+    projectile: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const vx = Number(opts.vx ?? 220);
+      const vy = Number(opts.vy ?? -460);
+      const g = Number(opts.gravity ?? 980);
+      return { x: vx * dt, y: vy * dt + 0.5 * g * dt * dt, vx, vy: vy + g * dt };
+    },
+    spring1D: (timeVal, opts = {}) => {
+      const dt = Math.max(0, Number(timeVal !== undefined ? timeVal : tSec) || 0);
+      const from = Number(opts.from ?? 0);
+      const to = Number(opts.to ?? 1);
+      const stiffness = Number(opts.stiffness ?? 120);
+      const damping = Number(opts.damping ?? 12);
+      const omega = Math.sqrt(Math.max(1, stiffness));
+      const zeta = damping / (2 * omega);
+      let progress;
+      if (zeta < 1) {
+        const wd = omega * Math.sqrt(1 - zeta * zeta);
+        progress = 1 - Math.exp(-zeta * omega * dt) * (Math.cos(wd * dt) + (zeta * omega / wd) * Math.sin(wd * dt));
+      } else {
+        progress = 1 - Math.exp(-omega * dt) * (1 + omega * dt);
+      }
+      return from + (to - from) * progress;
+    },
+    waveField: (xNorm, timeVal, opts = {}) => {
+      const tt = Number(timeVal !== undefined ? timeVal : tSec) || 0;
+      const amp = Number(opts.amplitude ?? 24);
+      const freq = Number(opts.freq ?? 4.0);
+      const speed = Number(opts.speed ?? 3.0);
+      return Math.sin(xNorm * freq + tt * speed) * amp * 0.65 + Math.cos(xNorm * freq * 1.7 - tt * speed * 0.7) * amp * 0.35;
     },
   };
 }

@@ -449,57 +449,109 @@ function parseRgbaTint(str) {
   return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 0.16];
 }
 
-function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
+function isFxGlOutputValid(gl, W, H) {
+  if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) return false;
+  if (typeof gl.getError === "function" && gl.getError() !== gl.NO_ERROR) return false;
+  try {
+    const px = new Uint8Array(4);
+    const pts = [
+      [Math.floor(W * 0.5), Math.floor(H * 0.5)],
+      [Math.floor(W * 0.25), Math.floor(H * 0.25)],
+      [Math.floor(W * 0.75), Math.floor(H * 0.25)],
+      [Math.floor(W * 0.25), Math.floor(H * 0.75)],
+      [Math.floor(W * 0.75), Math.floor(H * 0.75)]
+    ];
+    for (let i = 0; i < pts.length; i++) {
+      gl.readPixels(pts[i][0], pts[i][1], 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+      if (px[3] > 8 && (px[0] > 3 || px[1] > 3 || px[2] > 3)) return true;
+    }
+    return false;
+  } catch (_) {
+    return false;
+  }
+}
+
+function applyGrade2DSafe(targetCtx, W, H, base, intensity, vignette, warmth, ui) {
+  targetCtx.save();
+  targetCtx.setTransform(1, 0, 0, 1, 0, 0);
+  targetCtx.globalCompositeOperation = "source-over";
+  if (base && base.tintCss && base.tintCss !== "transparent") {
+    targetCtx.globalAlpha = clampNum(intensity, 0, 1);
+    targetCtx.fillStyle = base.tintCss;
+    targetCtx.fillRect(0, 0, W, H);
+  }
+  if (Math.abs(warmth) > 0.015) {
+    targetCtx.globalAlpha = clampNum(Math.abs(warmth) * 0.35, 0, 0.14);
+    targetCtx.fillStyle = warmth > 0 ? "#FFAA55" : "#4EA8DE";
+    targetCtx.fillRect(0, 0, W, H);
+  }
+  targetCtx.globalAlpha = 1;
+  if (vignette > 0.01 && ui && typeof ui.drawVignette === "function") {
+    ui.drawVignette(targetCtx, W, H, clampNum(vignette * 0.85, 0, 0.55), false);
+  }
+  targetCtx.restore();
+}
+
+function makeOpticalShaderApis(W, H, S, t, ui, isExportMode, allowWebGlGrade) {
   const lightPreview = shouldUseLightPreview(!!isExportMode);
+  const useWebGlGrading = allowWebGlGrade !== false;
   let gradeAppliedCount = 0;
 
   const glass = Object.freeze({
     refract(targetCtx, x, y, w, h, radius, opts) {
       const o = opts || {};
       const rad = Math.min(radius !== undefined ? radius : 32 * S, w * 0.5, h * 0.5);
-      const gl = ensureFxGl(W, H);
-      if (gl && __fxGlassProg) {
-        if (o.shadow !== false && !lightPreview) {
-          targetCtx.save();
-          targetCtx.shadowColor = "rgba(0,0,0,0.36)";
-          targetCtx.shadowBlur = 24 * S;
-          targetCtx.shadowOffsetY = 10 * S;
-          targetCtx.fillStyle = "rgba(255,255,255,0.02)";
-          ui.rrect(targetCtx, x, y, w, h, rad);
-          targetCtx.fill();
-          targetCtx.restore();
+      const gl = useWebGlGrading ? ensureFxGl(W, H) : null;
+      if (gl && __fxGlassProg && !(typeof gl.isContextLost === "function" && gl.isContextLost())) {
+        try {
+          if (o.shadow !== false && !lightPreview) {
+            targetCtx.save();
+            targetCtx.shadowColor = "rgba(0,0,0,0.36)";
+            targetCtx.shadowBlur = 24 * S;
+            targetCtx.shadowOffsetY = 10 * S;
+            targetCtx.fillStyle = "rgba(255,255,255,0.02)";
+            ui.rrect(targetCtx, x, y, w, h, rad);
+            targetCtx.fill();
+            targetCtx.restore();
+          }
+
+          gl.useProgram(__fxGlassProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+          const locPos = getGlAttrib(gl, __fxGlassProg, "aPos");
+          gl.enableVertexAttribArray(locPos);
+          gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+
+          gl.clearColor(0, 0, 0, 0);
+          gl.clear(gl.COLOR_BUFFER_BIT);
+          gl.uniform1i(getGlUniform(gl, __fxGlassProg, "uTex"), 0);
+          gl.uniform2f(getGlUniform(gl, __fxGlassProg, "uRes"), W, H);
+          gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uRect"), x, y, w, h);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRadius"), rad);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uIor"), o.ior !== undefined ? o.ior : 1.45);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uChroma"), o.chroma !== undefined ? o.chroma : 0.012);
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uBlur"), lightPreview ? Math.min(0.4, o.blur !== undefined ? o.blur : 0.4) : (o.blur !== undefined ? o.blur : 1.0));
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRimGlow"), clampNum(o.rimGlow !== undefined ? o.rimGlow : 0.45, 0, 1));
+          gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uSweep"), o.sweep !== undefined ? o.sweep : -1.0);
+          const tint = parseRgbaTint(o.tint || "rgba(15, 23, 42, 0.62)");
+          gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uTint"), tint[0], tint[1], tint[2], Math.max(tint[3], 0.45));
+
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          if (gl.getError() === gl.NO_ERROR) {
+            targetCtx.save();
+            targetCtx.globalCompositeOperation = "source-over";
+            targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+            targetCtx.restore();
+          } else {
+            ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
+          }
+        } catch (_) {
+          ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
         }
-
-        gl.useProgram(__fxGlassProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
-        const locPos = getGlAttrib(gl, __fxGlassProg, "aPos");
-        gl.enableVertexAttribArray(locPos);
-        gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
-
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
-
-        gl.clearColor(0, 0, 0, 0);
-        gl.clear(gl.COLOR_BUFFER_BIT);
-        gl.uniform1i(getGlUniform(gl, __fxGlassProg, "uTex"), 0);
-        gl.uniform2f(getGlUniform(gl, __fxGlassProg, "uRes"), W, H);
-        gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uRect"), x, y, w, h);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRadius"), rad);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uIor"), o.ior !== undefined ? o.ior : 1.45);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uChroma"), o.chroma !== undefined ? o.chroma : 0.012);
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uBlur"), lightPreview ? Math.min(0.4, o.blur !== undefined ? o.blur : 0.4) : (o.blur !== undefined ? o.blur : 1.0));
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRimGlow"), clampNum(o.rimGlow !== undefined ? o.rimGlow : 0.45, 0, 1));
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uSweep"), o.sweep !== undefined ? o.sweep : -1.0);
-        const tint = parseRgbaTint(o.tint || "rgba(15, 23, 42, 0.62)");
-        gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uTint"), tint[0], tint[1], tint[2], Math.max(tint[3], 0.45));
-
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        targetCtx.save();
-        targetCtx.globalCompositeOperation = "source-over";
-        targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
-        targetCtx.restore();
       } else {
         ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
       }
@@ -530,43 +582,47 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
       if (typeof __studioLayerState !== "undefined" && !o.allowAfterHud && !__studioLayerState.assertFxAllowed("fx.shader.postFx")) {
         return;
       }
-      if (lightPreview) {
+      if (lightPreview || !useWebGlGrading) {
         if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
         return;
       }
       const gl = ensureFxGl(W, H);
-      if (gl && __fxPostProg) {
-        gl.useProgram(__fxPostProg);
-        gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
-        const locPos = getGlAttrib(gl, __fxPostProg, "aPos");
-        gl.enableVertexAttribArray(locPos);
-        gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+      if (gl && __fxPostProg && !(typeof gl.isContextLost === "function" && gl.isContextLost())) {
+        try {
+          gl.useProgram(__fxPostProg);
+          gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+          const locPos = getGlAttrib(gl, __fxPostProg, "aPos");
+          gl.enableVertexAttribArray(locPos);
+          gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
 
-        gl.activeTexture(gl.TEXTURE0);
-        gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
-        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+          gl.activeTexture(gl.TEXTURE0);
+          gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+          gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
 
-        gl.uniform1i(getGlUniform(gl, __fxPostProg, "uTex"), 0);
-        gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRes"), W, H);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uTime"), t);
-        const cappedBloom = clampNum(o.bloom !== undefined ? o.bloom : 0.0, 0, STUDIO3D_CALIBRATION.BLOOM_MAX_STRENGTH);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uBloom"), cappedBloom);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uVignette"), clampNum(o.vignette !== undefined ? o.vignette : 0.22, 0, 0.65));
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uGrain"), clampNum(o.grain !== undefined ? o.grain : 0.015, 0, 0.06));
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uRipple"), o.ripple !== undefined ? o.ripple : 0.0);
-        const rc = o.rippleCenter || [0.5, 0.5];
-        gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRippleCenter"), rc[0], 1.0 - rc[1]);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uAberration"), clampNum(o.aberration !== undefined ? o.aberration : 0.0, 0, 0.012));
+          gl.uniform1i(getGlUniform(gl, __fxPostProg, "uTex"), 0);
+          gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRes"), W, H);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uTime"), t);
+          const cappedBloom = clampNum(o.bloom !== undefined ? o.bloom : 0.0, 0, STUDIO3D_CALIBRATION.BLOOM_MAX_STRENGTH);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uBloom"), cappedBloom);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uVignette"), clampNum(o.vignette !== undefined ? o.vignette : 0.22, 0, 0.65));
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uGrain"), clampNum(o.grain !== undefined ? o.grain : 0.015, 0, 0.06));
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uRipple"), o.ripple !== undefined ? o.ripple : 0.0);
+          const rc = o.rippleCenter || [0.5, 0.5];
+          gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRippleCenter"), rc[0], 1.0 - rc[1]);
+          gl.uniform1f(getGlUniform(gl, __fxPostProg, "uAberration"), clampNum(o.aberration !== undefined ? o.aberration : 0.0, 0, 0.012));
 
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-        targetCtx.save();
-        targetCtx.globalCompositeOperation = "copy";
-        targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
-        targetCtx.restore();
-      } else {
-        if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+          if (isFxGlOutputValid(gl, W, H)) {
+            targetCtx.save();
+            targetCtx.globalCompositeOperation = "copy";
+            targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+            targetCtx.restore();
+            return;
+          }
+        } catch (_) {}
       }
+      if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
     }
   });
 
@@ -600,49 +656,47 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
     const grain = (o.grain !== undefined ? o.grain : base.grain) * intensity;
     const vignette = (o.vignette !== undefined ? o.vignette : base.vignette) * intensity;
 
-    const gl = ensureFxGl(W, H);
-    if (gl && __fxGradeProg) {
-      gl.useProgram(__fxGradeProg);
-      gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
-      const locPos = getGlAttrib(gl, __fxGradeProg, "aPos");
-      gl.enableVertexAttribArray(locPos);
-      gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
+    // v5.0 Safe Canvas & 3D Auto-Isolation:
+    // For pure 2D scripts (allowWebGlGrade === false) or when WebGL context is unavailable/empty,
+    // NEVER blit with destructive globalCompositeOperation="copy" from WebGL. Use crisp 2D grading.
+    const gl = useWebGlGrading ? ensureFxGl(W, H) : null;
+    if (gl && __fxGradeProg && !(typeof gl.isContextLost === "function" && gl.isContextLost())) {
+      try {
+        gl.useProgram(__fxGradeProg);
+        gl.bindBuffer(gl.ARRAY_BUFFER, __fxQuadBuf);
+        const locPos = getGlAttrib(gl, __fxGradeProg, "aPos");
+        gl.enableVertexAttribArray(locPos);
+        gl.vertexAttribPointer(locPos, 2, gl.FLOAT, false, 0, 0);
 
-      gl.activeTexture(gl.TEXTURE0);
-      gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
-      gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, __fxSrcTex);
+        gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, targetCtx.canvas);
 
-      gl.uniform1i(getGlUniform(gl, __fxGradeProg, "uTex"), 0);
-      gl.uniform2f(getGlUniform(gl, __fxGradeProg, "uRes"), W, H);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uTime"), t);
-      gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uShadows"), sh[0] * intensity, sh[1] * intensity, sh[2] * intensity);
-      gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uHighlights"), hi[0] * intensity, hi[1] * intensity, hi[2] * intensity);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uExposure"), exposure);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uContrast"), contrast);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uSaturation"), saturation);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uWarmth"), warmth);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uHalation"), lightPreview ? halation * 0.5 : halation);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uGrain"), lightPreview ? 0.0 : grain);
-      gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uVignette"), vignette);
+        gl.uniform1i(getGlUniform(gl, __fxGradeProg, "uTex"), 0);
+        gl.uniform2f(getGlUniform(gl, __fxGradeProg, "uRes"), W, H);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uTime"), t);
+        gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uShadows"), sh[0] * intensity, sh[1] * intensity, sh[2] * intensity);
+        gl.uniform3f(getGlUniform(gl, __fxGradeProg, "uHighlights"), hi[0] * intensity, hi[1] * intensity, hi[2] * intensity);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uExposure"), exposure);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uContrast"), contrast);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uSaturation"), saturation);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uWarmth"), warmth);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uHalation"), lightPreview ? halation * 0.5 : halation);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uGrain"), lightPreview ? 0.0 : grain);
+        gl.uniform1f(getGlUniform(gl, __fxGradeProg, "uVignette"), vignette);
 
-      gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
-      targetCtx.save();
-      targetCtx.globalCompositeOperation = "copy";
-      targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
-      targetCtx.restore();
-    } else {
-      // 2D Canvas Fallback when WebGL is unavailable
-      targetCtx.save();
-      if (base.tintCss && base.tintCss !== "transparent") {
-        targetCtx.fillStyle = base.tintCss;
-        targetCtx.fillRect(0, 0, W, H);
-      }
-      if (vignette > 0.01) {
-        ui.drawVignette(targetCtx, W, H, vignette, false);
-      }
-      targetCtx.restore();
+        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        if (isFxGlOutputValid(gl, W, H)) {
+          targetCtx.save();
+          targetCtx.globalCompositeOperation = "copy";
+          targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
+          targetCtx.restore();
+          return;
+        }
+      } catch (_) {}
     }
+    applyGrade2DSafe(targetCtx, W, H, base, intensity, vignette, warmth, ui);
   }
 
   return {

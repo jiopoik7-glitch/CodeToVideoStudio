@@ -89,6 +89,8 @@ function shouldUseLightPreview(isExportMode) {
 
 const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerpNum = (a, b, u) => a + (b - a) * u;
+function clamp(v, lo, hi) { return clampNum(Number(v) || 0, lo, hi); }
+function lerp(a, b, u) { return lerpNum(a, b, u); }
 
 function bezier(x1, y1, x2, y2) {
   return (x) => {

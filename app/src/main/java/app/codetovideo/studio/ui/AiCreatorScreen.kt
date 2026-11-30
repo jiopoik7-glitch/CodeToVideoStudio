@@ -16,6 +16,8 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -26,7 +28,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
@@ -42,12 +43,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -60,276 +59,223 @@ import app.codetovideo.studio.ai.AiConfigStore
 import app.codetovideo.studio.ai.AiMode
 import app.codetovideo.studio.ai.AiVideoDirector
 import app.codetovideo.studio.ai.ByokProvider
+import app.codetovideo.studio.ai.MasterPromptV50
+import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.StudioProject
+import app.codetovideo.studio.ui.theme.LocalStudioPalette
+import app.codetovideo.studio.ui.theme.StudioInterFamily
+import app.codetovideo.studio.ui.theme.StudioMonoFamily
+import app.codetovideo.studio.ui.theme.StudioPalette
+import app.codetovideo.studio.ui.theme.StudioSansFamily
 import kotlinx.coroutines.launch
 
-private data class AiGlassColors(
-    val textPrimary: Color,
-    val textSecondary: Color,
-    val textMuted: Color,
-    val accent: Color,
-    val accentSoft: Color,
-    val gold: Color,
-    val cardTop: Color,
-    val cardMid: Color,
-    val cardBot: Color,
-    val borderTop: Color,
-    val borderBot: Color,
-    val wellBg: Color,
-    val sheetBg: Color,
-    val danger: Color
-)
-
-private fun aiColors(isLight: Boolean): AiGlassColors = if (isLight) {
-    AiGlassColors(
-        textPrimary = Color(0xFF0E141D),
-        textSecondary = Color(0xFF475569),
-        textMuted = Color(0xFF64748B),
-        accent = Color(0xFF0A84FF),
-        accentSoft = Color(0x1F0A84FF),
-        gold = Color(0xFFB7791F),
-        cardTop = Color(0xE0FFFFFF),
-        cardMid = Color(0xB8F5F8FC),
-        cardBot = Color(0xD2FFFFFF),
-        borderTop = Color(0xFFFFFFFF),
-        borderBot = Color(0x66A7C6EC),
-        wellBg = Color(0x160F172A),
-        sheetBg = Color(0xF5F4F7FC),
-        danger = Color(0xFFD92D20)
-    )
-} else {
-    AiGlassColors(
-        textPrimary = Color(0xFFF6F8FB),
-        textSecondary = Color(0xFFB3C0D1),
-        textMuted = Color(0xFF7B889B),
-        accent = Color(0xFF64E3B1),
-        accentSoft = Color(0x2664E3B1),
-        gold = Color(0xFFF3D38C),
-        cardTop = Color(0x26FFFFFF),
-        cardMid = Color(0x10FFFFFF),
-        cardBot = Color(0x1CFFFFFF),
-        borderTop = Color(0x66FFFFFF),
-        borderBot = Color(0x2692C5FF),
-        wellBg = Color(0x88070B12),
-        sheetBg = Color(0xF2121822),
-        danger = Color(0xFFFF7B72)
-    )
-}
-
 @Composable
-private fun LiquidGlassCard(
-    c: AiGlassColors,
+private fun CraftCard(
+    p: StudioPalette,
     modifier: Modifier = Modifier,
-    cornerRadius: Int = 24,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val shape = RoundedCornerShape(cornerRadius.dp)
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(c.cardTop, c.cardMid, c.cardBot)))
-            .border(
-                width = 1.dp,
-                brush = Brush.verticalGradient(listOf(c.borderTop, c.borderBot)),
-                shape = shape
-            )
-            .padding(16.dp),
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.surfaceTier1)
+            .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content
     )
 }
 
 @Composable
-private fun LiquidChip(
+private fun CraftChip(
     label: String,
     selected: Boolean,
-    c: AiGlassColors,
+    p: StudioPalette,
+    icon: CraftIcon? = null,
     onClick: () -> Unit
 ) {
     val inter = remember { MutableInteractionSource() }
     val pressed by inter.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.94f else 1f, spring(0.65f, 520f), label = "chip_sc")
-    val shape = CircleShape
-    Box(
+    val sc by animateFloatAsState(if (pressed) 0.96f else 1f, spring(0.7f, 520f), label = "chip_sc")
+    Row(
         modifier = Modifier
             .graphicsLayer { scaleX = sc; scaleY = sc }
-            .clip(shape)
-            .background(if (selected) c.accentSoft else c.wellBg)
-            .border(
-                1.dp,
-                if (selected) c.accent.copy(alpha = 0.72f) else c.borderBot.copy(alpha = 0.45f),
-                shape
-            )
+            .clip(RoundedCornerShape(8.dp))
+            .background(if (selected) p.accentSoft else p.surfaceTier2)
+            .border(1.dp, if (selected) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
             .clickable(interactionSource = inter, indication = null, onClick = onClick)
-            .padding(horizontal = 13.dp, vertical = 8.dp),
-        contentAlignment = Alignment.Center
+            .padding(horizontal = 10.dp, vertical = 7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
+        if (icon != null) {
+            StudioIcon(icon, tint = if (selected) p.accent else p.textSecondary, size = 13.dp)
+        }
         Text(
             text = label,
-            fontSize = 12.sp,
-            fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-            color = if (selected) c.textPrimary else c.textSecondary,
-            maxLines = 1
+            fontSize = 11.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+            color = if (selected) p.accent else p.textPrimary,
+            maxLines = 1,
+            softWrap = false
         )
     }
 }
 
 @Composable
-private fun LiquidPrimaryButton(
+private fun CraftPrimaryButton(
     text: String,
     loading: Boolean,
     enabled: Boolean,
-    c: AiGlassColors,
+    p: StudioPalette,
+    icon: CraftIcon? = null,
     onClick: () -> Unit
 ) {
     val inter = remember { MutableInteractionSource() }
     val pressed by inter.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed && enabled && !loading) 0.96f else 1f, spring(0.62f, 500f), label = "cta_sc")
-    val shape = RoundedCornerShape(18.dp)
+    val sc by animateFloatAsState(if (pressed && enabled && !loading) 0.97f else 1f, spring(0.65f, 500f), label = "cta_sc")
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .graphicsLayer { scaleX = sc; scaleY = sc; alpha = if (enabled) 1f else 0.55f }
-            .clip(shape)
-            .background(
-                Brush.horizontalGradient(
-                    listOf(Color(0xFF7CE3B0), Color(0xFFF3D38C))
-                )
-            )
-            .border(1.dp, Color(0xAAFFFFFF), shape)
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.accent)
             .clickable(enabled = enabled && !loading, interactionSource = inter, indication = null, onClick = onClick)
-            .padding(vertical = 14.dp, horizontal = 16.dp),
+            .padding(vertical = 12.dp, horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             if (loading) {
                 CircularProgressIndicator(
-                    modifier = Modifier.size(16.dp),
+                    modifier = Modifier.size(15.dp),
                     strokeWidth = 2.dp,
-                    color = Color(0xFF0D1D14)
+                    color = p.onAccent
                 )
-                Spacer(Modifier.width(10.dp))
+            } else if (icon != null) {
+                StudioIcon(icon, tint = p.onAccent, size = 15.dp)
             }
             Text(
                 text = text,
-                fontSize = 14.sp,
+                fontSize = 13.sp,
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF0D1D14)
+                fontFamily = StudioSansFamily,
+                color = p.onAccent,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
+/**
+ * Slim single-row Mode Switcher (Kreator | Pro) + Quick AI Revise & Undo when on Render tab.
+ */
 @Composable
-fun LiquidModeSwitcherBar(
+fun CraftModeSwitcherBar(
     creatorMode: Boolean,
-    isLight: Boolean,
     showQuickReviseBtn: Boolean,
     canUndo: Boolean,
     onModeChange: (Boolean) -> Unit,
-    onOpenAiSettings: () -> Unit,
     onQuickRevise: () -> Unit,
     onUndo: () -> Unit
 ) {
-    val c = remember(isLight) { aiColors(isLight) }
-    val pillShape = CircleShape
+    val p = LocalStudioPalette.current
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(horizontal = 16.dp, vertical = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
     ) {
-        // Segmented Liquid Glass Mode Pill: Kreator vs Pro
+        // Slim segmented Kreator | Pro control
         Row(
             modifier = Modifier
-                .clip(pillShape)
-                .background(Brush.verticalGradient(listOf(c.cardTop, c.cardBot)))
-                .border(1.dp, Brush.verticalGradient(listOf(c.borderTop, c.borderBot)), pillShape)
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.surfaceTier2)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                 .padding(3.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            listOf(true to "✨ Kreator", false to "</> Pro").forEach { (isCr, label) ->
+            listOf(
+                Triple(true, "Kreator", CraftIcon.WAND),
+                Triple(false, "Pro", CraftIcon.CODE)
+            ).forEach { (isCr, label, icon) ->
                 val active = creatorMode == isCr
-                Box(
+                Row(
                     modifier = Modifier
-                        .clip(pillShape)
-                        .background(if (active) c.accentSoft else Color.Transparent)
-                        .border(
-                            width = if (active) 1.dp else 0.dp,
-                            color = if (active) c.accent.copy(alpha = 0.65f) else Color.Transparent,
-                            shape = pillShape
-                        )
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (active) p.surfaceTier1 else Color.Transparent)
+                        .border(if (active) 1.dp else 0.dp, if (active) p.hairlineBorder else Color.Transparent, RoundedCornerShape(7.dp))
                         .clickable { onModeChange(isCr) }
-                        .padding(horizontal = 12.dp, vertical = 6.dp)
+                        .padding(horizontal = 11.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
+                    StudioIcon(icon, tint = if (active) p.accent else p.textMuted, size = 13.dp)
                     Text(
                         text = label,
-                        fontSize = 12.sp,
+                        fontSize = 11.5.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-                        color = if (active) c.textPrimary else c.textSecondary
+                        fontFamily = StudioSansFamily,
+                        color = if (active) p.textPrimary else p.textSecondary,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
         }
 
-        // Right quick actions (Revisi AI saat di layar Render + Undo + Pengaturan AI)
+        // Right contextual actions on Render screen
         Row(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             if (showQuickReviseBtn) {
-                Box(
-                    modifier = Modifier
-                        .clip(pillShape)
-                        .background(Brush.horizontalGradient(listOf(Color(0x387CE3B0), Color(0x38F3D38C))))
-                        .border(1.dp, c.gold.copy(alpha = 0.65f), pillShape)
-                        .clickable(onClick = onQuickRevise)
-                        .padding(horizontal = 11.dp, vertical = 6.dp)
-                ) {
-                    Text("✨ Revisi AI", fontSize = 11.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                }
+                CraftActionChip(
+                    label = "Revisi AI",
+                    icon = CraftIcon.WAND,
+                    filled = false,
+                    onClick = onQuickRevise
+                )
             }
             if (canUndo && showQuickReviseBtn) {
                 Box(
                     modifier = Modifier
-                        .clip(pillShape)
-                        .background(c.wellBg)
-                        .border(1.dp, c.borderBot, pillShape)
-                        .clickable(onClick = onUndo)
-                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                        .size(30.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.surfaceTier2)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onUndo),
+                    contentAlignment = Alignment.Center
                 ) {
-                    Text("↩", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                    StudioIcon(CraftIcon.UNDO, tint = p.textPrimary, size = 14.dp)
                 }
-            }
-            Box(
-                modifier = Modifier
-                    .clip(pillShape)
-                    .background(Brush.verticalGradient(listOf(c.cardTop, c.cardBot)))
-                    .border(1.dp, c.borderTop.copy(alpha = 0.6f), pillShape)
-                    .clickable(onClick = onOpenAiSettings)
-                    .padding(horizontal = 11.dp, vertical = 6.dp)
-            ) {
-                Text("⚙ AI", fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, color = c.textPrimary)
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiCreatorScreen(
     activity: MainActivity,
     project: StudioProject,
-    isLight: Boolean,
+    isLight: Boolean = false,
     canUndo: Boolean,
     onApplyGenerated: (StudioProject) -> Unit,
+    onProjectQuickChange: (StudioProject) -> Unit = onApplyGenerated,
+    onOpenTemplates: () -> Unit = {},
+    onPickVoiceover: () -> Unit = {},
+    onPickBgm: () -> Unit = {},
     onUndo: () -> Unit,
     onOpenSettings: () -> Unit,
     onSwitchToPro: () -> Unit,
     onGoRender: () -> Unit
 ) {
-    val c = remember(isLight) { aiColors(isLight) }
+    val p = LocalStudioPalette.current
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
 
@@ -338,13 +284,14 @@ fun AiCreatorScreen(
     var selectedAspect by remember { mutableStateOf(project.renderSettings.aspect) }
     var selectedDuration by remember { mutableIntStateOf(project.renderSettings.durationSeconds.coerceIn(1, 180)) }
     var manualDurationInput by remember(selectedDuration) { mutableStateOf(selectedDuration.toString()) }
-    var selectedStyle by remember { mutableStateOf("Remotion Kinetic Motion Graphics") }
+    var selectedStyle by remember { mutableStateOf(MasterPromptV50.WIZARD_STYLES.first().first) }
     var isBusy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
+    val parsedMeta = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull() }
     val cfg = AiConfigStore.load(activity)
-    val modeLabel = if (cfg.mode == AiMode.INSTANT_PROXY) "⚡ Mode Instan" else "🔑 Kunci Sendiri (${if (cfg.provider == ByokProvider.GEMINI) "Gemini" else "OpenRouter"})"
+    val modeLabel = if (cfg.mode == AiMode.INSTANT_PROXY) "Proxy Instan" else if (cfg.provider == ByokProvider.GEMINI) "Gemini" else "OpenRouter"
 
     val importScript = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -353,7 +300,7 @@ fun AiCreatorScreen(
                     ?: throw IllegalStateException("File naskah tidak dapat dibaca.")
             }.onSuccess { text ->
                 storyPrompt = text.take(10_000)
-                statusMsg = "Naskah berhasil dimuat (${storyPrompt.length} karakter). Langsung ketuk Buat Video!"
+                statusMsg = "Naskah dimuat (${storyPrompt.length} karakter). Ketuk Buat Video untuk memulai."
                 isError = false
             }.onFailure { err ->
                 statusMsg = err.message ?: "Gagal membaca file naskah."
@@ -366,197 +313,156 @@ fun AiCreatorScreen(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scroll)
-            .padding(horizontal = 16.dp, vertical = 6.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Card 1: Ceritakan / Tempel Naskah Video
-        LiquidGlassCard(c = c) {
+        // Card 1: AI Story Director v5.0
+        CraftCard(p = p) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Video Studio v3.0", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                    Text(
-                        "Cukup jelaskan ceritanya (hingga 3 menit / 180 detik) — tanpa perlu nulis kode.",
-                        fontSize = 12.sp,
-                        color = c.textSecondary
-                    )
+                    Text("AI Video Director v5.0", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+                    Text("Tulis cerita (1s - 180s) tanpa menulis kode.", fontSize = 11.5.sp, color = p.textSecondary)
                 }
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(c.accentSoft)
-                        .border(1.dp, c.accent.copy(alpha = 0.55f), CircleShape)
-                        .clickable(onClick = onOpenSettings)
-                        .padding(horizontal = 10.dp, vertical = 5.dp)
-                ) {
-                    Text(modeLabel, fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary, maxLines = 1)
-                }
+                CraftActionChip(
+                    label = modeLabel,
+                    icon = CraftIcon.SETTINGS,
+                    filled = false,
+                    onClick = onOpenSettings
+                )
             }
 
-            Spacer(Modifier.height(12.dp))
-
-            // Text Input Area
-            val boxShape = RoundedCornerShape(16.dp)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .heightIn(min = 112.dp, max = 210.dp)
-                    .clip(boxShape)
-                    .background(c.wellBg)
-                    .border(1.dp, c.borderBot.copy(alpha = 0.55f), boxShape)
+                    .heightIn(min = 108.dp, max = 196.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surfaceTier2)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                     .padding(12.dp)
             ) {
                 if (storyPrompt.isEmpty()) {
                     Text(
-                        "Contoh: Buat video 90 detik multi-adegan tentang kebun pintar 3D PBR. Mulai dari benih di tanah gelap, proses tumbuh dengan cahaya volumetrik, statistik efisiensi air, sampai panen...",
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp,
-                        color = c.textMuted
+                        "Contoh: Buat video explainer 30 detik gaya Swiss Editorial tentang cara kerja panel surya dengan transisi rm.fx dan narasi singkat...",
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = p.textMuted
                     )
                 }
                 BasicTextField(
                     value = storyPrompt,
                     onValueChange = { storyPrompt = it },
-                    textStyle = TextStyle(
-                        color = c.textPrimary,
-                        fontSize = 13.5.sp,
-                        lineHeight = 20.sp
-                    ),
-                    cursorBrush = SolidColor(c.accent),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = StudioInterFamily),
+                    cursorBrush = SolidColor(p.accent),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
-
-            // Impor Naskah & Contoh Ide 1-Tap
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                LiquidChip("📄 Impor .txt/.md", false, c) {
+                CraftChip("Impor .txt/.md", false, p, icon = CraftIcon.UPLOAD) {
                     importScript.launch(arrayOf("text/plain", "text/markdown", "text/*"))
                 }
-                LiquidChip("🎬 3D Pixar Diorama", false, c) {
-                    storyPrompt = "Buat video 3D Pixar Diorama PBR 30 detik dengan pencahayaan golden_hour & volumetric beam, karakter 3D yang melambai di samping rumah kayu & tanaman hijau, lalu kamera orbit sinematik."
+                CraftChip("Swiss Editorial", false, p) {
+                    storyPrompt = "Buat video Swiss Editorial 20 detik menjelaskan 3 prinsip desain antarmuka presisi dengan tipografi bersih, safe-zone otomatis, dan transisi kineticSplit."
                 }
-                LiquidChip("🌱 Cerita Botani 3D", false, c) {
-                    storyPrompt = "Buat video storytelling 45 detik tentang sebuah kehidupan yang dimulai dari benih di tanah gelap, disiram air pagi, tumbuh menjadi tanaman 3D rimbun dengan partikel fireflies dan color grading botanical_rich."
+                CraftChip("3D Toon Story", false, p) {
+                    storyPrompt = "Buat video 3D Toon 30 detik tentang karakter kucing dan chibi yang menjelaskan cara hemat energi dengan proyeksi HUD komik dan efek foley ceria."
                 }
-                LiquidChip("⚡ Remotion Kinetic", false, c) {
-                    storyPrompt = "Buat video motion graphics Remotion 15 detik menjelaskan 3 keunggulan energi masa depan dengan tipografi kinetik word_stagger, kurva SVG evolvePath, dan warna OKLab."
+                CraftChip("Botanical Cutaway", false, p) {
+                    storyPrompt = "Buat video edukasi cutaway 30 detik tentang pertumbuhan benih di bawah tanah hingga mekar dengan foley alam dan diagram persentase."
                 }
                 if (storyPrompt.isNotEmpty()) {
-                    LiquidChip("✕ Bersihkan", false, c) { storyPrompt = "" }
+                    CraftChip("Bersihkan", false, p, icon = CraftIcon.CLOSE) { storyPrompt = "" }
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-            Text("RASIO ASPEK", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.8.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Aspect + Duration
+            Text("RASIO ASPEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf("9:16", "16:9", "1:1", "4:5").forEach { a ->
-                    LiquidChip(a, selectedAspect == a, c) { selectedAspect = a }
+                    CraftChip(a, selectedAspect == a, p) { selectedAspect = a }
                 }
             }
 
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "DURASI VIDEO (${selectedDuration}s • ${app.codetovideo.studio.core.ProjectMetadataParser.formatDurationMmSs(selectedDuration)} / Maks 180s)",
-                fontSize = 10.5.sp,
-                fontWeight = FontWeight.Bold,
-                color = c.textMuted,
-                letterSpacing = 0.8.sp
-            )
-            Spacer(Modifier.height(6.dp))
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
+                Text("DURASI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                Text(
+                    "${selectedDuration}s (${ProjectMetadataParser.formatDurationMmSs(selectedDuration)})",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = StudioMonoFamily,
+                    color = p.accent
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(5, 10, 15, 30, 45, 60, 90, 120, 150, 180).forEach { d ->
-                    LiquidChip("${d}s", selectedDuration == d, c) {
+                listOf(5, 10, 15, 30, 45, 60, 90, 120, 180).forEach { d ->
+                    CraftChip("${d}s", selectedDuration == d, p) {
                         selectedDuration = d
                         manualDurationInput = d.toString()
                     }
                 }
             }
-            Spacer(Modifier.height(8.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surfaceTier2)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(c.wellBg)
-                        .border(1.dp, c.borderBot.copy(alpha = 0.55f), RoundedCornerShape(12.dp))
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
-                ) {
-                    if (manualDurationInput.isEmpty()) {
-                        Text("Ketik detik (1-180) atau mm:ss (mis. 01:45)", fontSize = 12.sp, color = c.textMuted)
-                    }
-                    BasicTextField(
-                        value = manualDurationInput,
-                        onValueChange = { raw ->
-                            manualDurationInput = raw
-                            app.codetovideo.studio.core.ProjectMetadataParser.parseFlexibleDurationSeconds(raw)?.let { parsed ->
-                                selectedDuration = parsed
-                            }
-                        },
-                        singleLine = true,
-                        textStyle = TextStyle(color = c.textPrimary, fontSize = 12.5.sp, fontFamily = FontFamily.Monospace),
-                        cursorBrush = SolidColor(c.accent),
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                if (manualDurationInput.isEmpty()) {
+                    Text("Ketik detik (1-180) atau mm:ss (mis. 01:30)", fontSize = 11.5.sp, color = p.textMuted)
                 }
-                Text(
-                    text = "Maks 03:00",
-                    fontSize = 11.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = c.textSecondary
+                BasicTextField(
+                    value = manualDurationInput,
+                    onValueChange = { raw ->
+                        manualDurationInput = raw.take(8)
+                        ProjectMetadataParser.parseFlexibleDurationSeconds(raw)?.let { parsed ->
+                            selectedDuration = parsed
+                        }
+                    },
+                    singleLine = true,
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp, fontFamily = StudioMonoFamily),
+                    cursorBrush = SolidColor(p.accent),
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            Text("GAYA VISUAL v3.0", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted, letterSpacing = 0.8.sp)
-            Spacer(Modifier.height(6.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            Text("GAYA VISUAL v5.0", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(
-                    "Remotion Kinetic Motion Graphics",
-                    "3D Pixar/Diorama PBR",
-                    "Botanical/Nature 3D Story",
-                    "Liquid Glass & Color Grading",
-                    "Cinematic Storytelling",
-                    "Swiss Archival Blueprint"
-                ).forEach { style ->
-                    LiquidChip(style, selectedStyle == style, c) { selectedStyle = style }
+                MasterPromptV50.WIZARD_STYLES.forEach { (styleName, _) ->
+                    CraftChip(styleName, selectedStyle == styleName, p) { selectedStyle = styleName }
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            LiquidPrimaryButton(
-                text = if (isBusy) statusMsg.ifBlank { "Sedang meracik video…" } else "✨ Buat Video & Preview",
+            CraftPrimaryButton(
+                text = if (isBusy) statusMsg.ifBlank { "Meracik skrip video..." } else "Buat Video & Preview",
                 loading = isBusy,
                 enabled = !isBusy,
-                c = c,
+                p = p,
+                icon = CraftIcon.WAND,
                 onClick = {
                     scope.launch {
                         isBusy = true
                         isError = false
-                        statusMsg = "Menghubungi AI Director…"
+                        statusMsg = "Menghubungi AI Director v5.0..."
                         runCatching {
                             AiVideoDirector.generateNew(
                                 context = activity,
@@ -569,8 +475,8 @@ fun AiCreatorScreen(
                             )
                         }.onSuccess { updated ->
                             isBusy = false
-                            statusMsg = "Video berhasil dibuat! Membuka Live Preview…"
-                            Toast.makeText(activity, "Video siap diputar & dirender!", Toast.LENGTH_SHORT).show()
+                            statusMsg = "Video berhasil dibuat. Membuka Live Preview..."
+                            Toast.makeText(activity, "Video siap diputar & dirender", Toast.LENGTH_SHORT).show()
                             onApplyGenerated(updated)
                         }.onFailure { err ->
                             isBusy = false
@@ -582,48 +488,106 @@ fun AiCreatorScreen(
             )
 
             if (statusMsg.isNotBlank()) {
-                Spacer(Modifier.height(10.dp))
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isError) c.danger.copy(alpha = 0.14f) else c.accentSoft)
-                        .border(1.dp, (if (isError) c.danger else c.accent).copy(alpha = 0.45f), RoundedCornerShape(14.dp))
-                        .padding(11.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (isError) p.errorRed.copy(alpha = 0.12f) else p.accentSoft)
+                        .border(1.dp, (if (isError) p.errorRed else p.accent).copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(10.dp)
                 ) {
                     Text(
                         text = statusMsg,
-                        fontSize = 12.sp,
-                        lineHeight = 17.sp,
-                        color = if (isError) c.danger else c.textPrimary
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.sp,
+                        color = if (isError) p.errorRed else p.textPrimary
                     )
                 }
             }
         }
 
-        // Card 2: Revisi Langsung Video Aktif
-        LiquidGlassCard(c = c) {
+        // Card 2: Quick Non-Coder Controls (Template, Audio VO/BGM, Active Props, Render shortcut)
+        CraftCard(p = p) {
+            Text("Kontrol Cepat Proyek Aktif", fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+            Text(
+                "${project.name} - ${project.renderSettings.aspect} - ${project.renderSettings.durationSeconds}s",
+                fontSize = 11.5.sp,
+                color = p.textSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                CraftChip("Pilih Template", false, p, icon = CraftIcon.LAYERS, onClick = onOpenTemplates)
+                CraftChip(
+                    if (project.renderSettings.voiceoverUri.isNotBlank()) "VO Aktif" else "Tambah VO",
+                    project.renderSettings.voiceoverUri.isNotBlank(),
+                    p,
+                    icon = CraftIcon.AUDIO_WAVE,
+                    onClick = onPickVoiceover
+                )
+                CraftChip(
+                    if (project.renderSettings.bgmUri.isNotBlank()) "BGM Kustom" else "Tambah BGM",
+                    project.renderSettings.bgmUri.isNotBlank(),
+                    p,
+                    icon = CraftIcon.SLIDERS,
+                    onClick = onPickBgm
+                )
+                CraftChip("Buka Preview & Render", true, p, icon = CraftIcon.FILM, onClick = onGoRender)
+                CraftChip("Lihat Kode Pro", false, p, icon = CraftIcon.CODE, onClick = onSwitchToPro)
+            }
+
+            // Quick inline text Props editor for non-coders
+            val textProps = parsedMeta?.props?.filter { it.type == app.codetovideo.studio.core.PropType.TEXT }.orEmpty().take(3)
+            if (textProps.isNotEmpty()) {
+                Text("UBAH TEKS PROYEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                textProps.forEach { prop ->
+                    val currentVal = project.propsValues[prop.key] ?: prop.defaultValue
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Text(prop.label, fontSize = 11.sp, fontWeight = FontWeight.Medium, color = p.textSecondary)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            BasicTextField(
+                                value = currentVal,
+                                onValueChange = { next ->
+                                    onProjectQuickChange(project.copy(propsValues = project.propsValues + (prop.key to next.take(256))))
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp),
+                                cursorBrush = SolidColor(p.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // Card 3: Revisi Langsung Video Aktif
+        CraftCard(p = p) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("Revisi Video Aktif", fontSize = 15.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                    Text(
-                        "Proyek aktif: ${project.name}",
-                        fontSize = 11.5.sp,
-                        color = c.textSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
+                    Text("Revisi Video dengan AI", fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+                    Text("Ubah gaya, teks, warna, atau pacing tanpa merusak adegan yang sudah pas.", fontSize = 11.sp, color = p.textSecondary)
                 }
                 if (canUndo) {
-                    LiquidChip("↩ Undo", false, c, onClick = onUndo)
+                    CraftChip("Undo", false, p, icon = CraftIcon.UNDO, onClick = onUndo)
                 }
             }
 
-            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -632,33 +596,32 @@ fun AiCreatorScreen(
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(c.wellBg)
-                        .border(1.dp, c.borderBot.copy(alpha = 0.55f), RoundedCornerShape(14.dp))
-                        .padding(horizontal = 12.dp, vertical = 11.dp)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.surfaceTier2)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                        .padding(horizontal = 11.dp, vertical = 10.dp)
                 ) {
                     if (revisionPrompt.isEmpty()) {
-                        Text("Misal: perbesar teks, warna lebih hangat…", fontSize = 12.5.sp, color = c.textMuted, maxLines = 1)
+                        Text("Misal: perbesar judul, ubah latar lebih terang...", fontSize = 12.sp, color = p.textMuted, maxLines = 1)
                     }
                     BasicTextField(
                         value = revisionPrompt,
                         onValueChange = { revisionPrompt = it },
                         singleLine = true,
-                        textStyle = TextStyle(color = c.textPrimary, fontSize = 13.sp),
-                        cursorBrush = SolidColor(c.accent),
+                        textStyle = TextStyle(color = p.textPrimary, fontSize = 12.5.sp),
+                        cursorBrush = SolidColor(p.accent),
                         modifier = Modifier.fillMaxWidth()
                     )
                 }
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(c.accentSoft)
-                        .border(1.dp, c.accent.copy(alpha = 0.65f), RoundedCornerShape(14.dp))
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.accent)
                         .clickable(enabled = !isBusy) {
                             scope.launch {
                                 isBusy = true
                                 isError = false
-                                statusMsg = "Menerapkan revisi…"
+                                statusMsg = "Menerapkan revisi AI..."
                                 runCatching {
                                     AiVideoDirector.reviseExisting(
                                         context = activity,
@@ -669,8 +632,8 @@ fun AiCreatorScreen(
                                 }.onSuccess { updated ->
                                     isBusy = false
                                     revisionPrompt = ""
-                                    statusMsg = "Revisi selesai! Membuka Live Preview…"
-                                    Toast.makeText(activity, "Revisi diterapkan!", Toast.LENGTH_SHORT).show()
+                                    statusMsg = "Revisi diterapkan. Preview diperbarui."
+                                    Toast.makeText(activity, "Revisi diterapkan", Toast.LENGTH_SHORT).show()
                                     onApplyGenerated(updated)
                                 }.onFailure { err ->
                                     isBusy = false
@@ -679,24 +642,12 @@ fun AiCreatorScreen(
                                 }
                             }
                         }
-                        .padding(horizontal = 14.dp, vertical = 11.dp)
+                        .padding(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Text("Kirim", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
+                    Text("Kirim", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = p.onAccent)
                 }
             }
-
-            Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                LiquidChip("🎬 Buka Preview & Render", false, c, onClick = onGoRender)
-                LiquidChip("</> Lihat Kode Pro", false, c, onClick = onSwitchToPro)
-            }
         }
-
-        // Ruang aman agar tidak tertutup Floating Liquid Glass Dock di bawah
-        Spacer(Modifier.height(108.dp))
     }
 }
 
@@ -704,12 +655,12 @@ fun AiCreatorScreen(
 fun AiQuickReviseOverlay(
     activity: MainActivity,
     project: StudioProject,
-    isLight: Boolean,
+    isLight: Boolean = false,
     onDismiss: () -> Unit,
     onOpenSettings: () -> Unit,
     onRevised: (StudioProject) -> Unit
 ) {
-    val c = remember(isLight) { aiColors(isLight) }
+    val p = LocalStudioPalette.current
     val scope = rememberCoroutineScope()
     var revText by remember { mutableStateOf("") }
     var busy by remember { mutableStateOf(false) }
@@ -727,64 +678,76 @@ fun AiQuickReviseOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 18.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(c.sheetBg)
-                .border(1.dp, Brush.verticalGradient(listOf(c.borderTop, c.borderBot)), RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(p.surfaceTier1)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(18.dp))
                 .clickable(enabled = false) {}
-                .padding(18.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("✨ Revisi Langsung Video", fontSize = 16.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LiquidChip("⚙ AI", false, c, onClick = onOpenSettings)
-                    LiquidChip("✕", false, c) { if (!busy) onDismiss() }
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioIcon(CraftIcon.WAND, tint = p.accent, size = 17.dp)
+                    Text("Revisi Langsung AI", fontSize = 15.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    CraftChip("AI", false, p, icon = CraftIcon.SETTINGS, onClick = onOpenSettings)
+                    Box(
+                        modifier = Modifier
+                            .size(32.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(p.surfaceTier2)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
+                            .clickable { if (!busy) onDismiss() },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        StudioIcon(CraftIcon.CLOSE, tint = p.textPrimary, size = 14.dp)
+                    }
                 }
             }
 
-            Spacer(Modifier.height(8.dp))
             Text(
-                "Jelaskan bagian yang masih aneh atau ingin kamu ubah. Adegan yang sudah bagus akan tetap dipertahankan.",
+                "Jelaskan bagian yang ingin diubah atau diperbaiki. Adegan lain yang sudah pas akan dipertahankan.",
                 fontSize = 12.sp,
-                color = c.textSecondary
+                color = p.textSecondary
             )
 
-            Spacer(Modifier.height(10.dp))
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 84.dp, max = 160.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(c.wellBg)
-                    .border(1.dp, c.borderBot.copy(alpha = 0.6f), RoundedCornerShape(16.dp))
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surfaceTier2)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                     .padding(12.dp)
             ) {
                 if (revText.isEmpty()) {
-                    Text("Contoh: gerakan tangannya rapikan, font subtitle diperbesar, tambah kilau cahaya pagi…", fontSize = 12.5.sp, color = c.textMuted)
+                    Text("Contoh: rapikan posisi teks ke area aman, perhalus transisi, tambah warna hangat...", fontSize = 12.sp, color = p.textMuted)
                 }
                 BasicTextField(
                     value = revText,
                     onValueChange = { revText = it },
-                    textStyle = TextStyle(color = c.textPrimary, fontSize = 13.sp, lineHeight = 19.sp),
-                    cursorBrush = SolidColor(c.accent),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 12.5.sp, lineHeight = 18.sp),
+                    cursorBrush = SolidColor(p.accent),
                     modifier = Modifier.fillMaxWidth()
                 )
             }
 
-            Spacer(Modifier.height(12.dp))
-            LiquidPrimaryButton(
-                text = if (busy) status.ifBlank { "Menerapkan revisi…" } else "✨ Terapkan Revisi & Muat Ulang Preview",
+            CraftPrimaryButton(
+                text = if (busy) status.ifBlank { "Menerapkan revisi..." } else "Terapkan Revisi & Muat Ulang Preview",
                 loading = busy,
                 enabled = !busy,
-                c = c,
+                p = p,
+                icon = CraftIcon.CHECK,
                 onClick = {
                     scope.launch {
                         busy = true
                         isErr = false
-                        status = "Mengirim instruksi revisi…"
+                        status = "Mengirim instruksi revisi..."
                         runCatching {
                             AiVideoDirector.reviseExisting(
                                 context = activity,
@@ -794,7 +757,7 @@ fun AiQuickReviseOverlay(
                             )
                         }.onSuccess { updated ->
                             busy = false
-                            Toast.makeText(activity, "Revisi selesai! Preview diperbarui.", Toast.LENGTH_SHORT).show()
+                            Toast.makeText(activity, "Revisi selesai. Preview diperbarui.", Toast.LENGTH_SHORT).show()
                             onRevised(updated)
                         }.onFailure { err ->
                             busy = false
@@ -806,27 +769,31 @@ fun AiQuickReviseOverlay(
             )
 
             if (status.isNotBlank()) {
-                Spacer(Modifier.height(8.dp))
-                Text(status, fontSize = 12.sp, color = if (isErr) c.danger else c.accent)
+                Text(status, fontSize = 11.5.sp, color = if (isErr) p.errorRed else p.accent)
             }
         }
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun AiSettingsOverlay(
     activity: MainActivity,
-    isLight: Boolean,
+    isLight: Boolean = false,
     onDismiss: () -> Unit
 ) {
-    val c = remember(isLight) { aiColors(isLight) }
+    val p = LocalStudioPalette.current
     val initial = remember { AiConfigStore.load(activity) }
 
     var mode by remember { mutableStateOf(initial.mode) }
     var proxyUrl by remember { mutableStateOf(initial.proxyUrl) }
     var provider by remember { mutableStateOf(initial.provider) }
     var geminiKey by remember { mutableStateOf(initial.geminiKey) }
-    var geminiModel by remember { mutableStateOf(initial.geminiModel) }
+    var geminiModel by remember {
+        mutableStateOf(
+            if (initial.geminiModel.contains("2.0")) "gemini-2.5-flash" else initial.geminiModel
+        )
+    }
     var orKey by remember { mutableStateOf(initial.openRouterKey) }
     var orModel by remember { mutableStateOf(initial.openRouterModel) }
     var showSecret by remember { mutableStateOf(false) }
@@ -842,202 +809,177 @@ fun AiSettingsOverlay(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 14.dp, vertical = 16.dp)
-                .clip(RoundedCornerShape(28.dp))
-                .background(c.sheetBg)
-                .border(1.dp, Brush.verticalGradient(listOf(c.borderTop, c.borderBot)), RoundedCornerShape(28.dp))
+                .clip(RoundedCornerShape(18.dp))
+                .background(p.surfaceTier1)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(18.dp))
                 .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
-                .padding(18.dp)
+                .padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column {
-                    Text("Pengaturan Otak AI", fontSize = 17.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                    Text("Pilih cara koneksi yang paling nyaman buatmu", fontSize = 12.sp, color = c.textSecondary)
+                Column(Modifier.weight(1f)) {
+                    Text("Pengaturan AI Director", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+                    Text("Pilih koneksi proxy atau API key sendiri (disimpan lokal)", fontSize = 11.5.sp, color = p.textSecondary)
                 }
-                LiquidChip("✕", false, c, onClick = onDismiss)
+                Box(
+                    modifier = Modifier
+                        .size(32.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(p.surfaceTier2)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
+                        .clickable(onClick = onDismiss),
+                    contentAlignment = Alignment.Center
+                ) {
+                    StudioIcon(CraftIcon.CLOSE, tint = p.textPrimary, size = 14.dp)
+                }
             }
 
-            Spacer(Modifier.height(14.dp))
-
-            // Dual Architecture Selector Cards (User Friendly)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 val pActive = mode == AiMode.INSTANT_PROXY
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (pActive) c.accentSoft else c.wellBg)
-                        .border(1.2.dp, if (pActive) c.accent else c.borderBot.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (pActive) p.accentSoft else p.surfaceTier2)
+                        .border(1.dp, if (pActive) p.accent else p.hairlineBorder, RoundedCornerShape(12.dp))
                         .clickable { mode = AiMode.INSTANT_PROXY }
-                        .padding(12.dp)
+                        .padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("⚡ Mode Instan", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Pakai server proxy tanpa daftar akun AI. Praktis tinggal pakai.",
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = c.textSecondary
-                    )
+                    Text("Mode Instan", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (pActive) p.accent else p.textPrimary)
+                    Text("Pakai server proxy Worker tanpa API key di perangkat.", fontSize = 11.sp, lineHeight = 15.sp, color = p.textSecondary)
                 }
 
                 val bActive = mode == AiMode.BYOK
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(18.dp))
-                        .background(if (bActive) c.accentSoft else c.wellBg)
-                        .border(1.2.dp, if (bActive) c.accent else c.borderBot.copy(alpha = 0.45f), RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (bActive) p.accentSoft else p.surfaceTier2)
+                        .border(1.dp, if (bActive) p.accent else p.hairlineBorder, RoundedCornerShape(12.dp))
                         .clickable { mode = AiMode.BYOK }
-                        .padding(12.dp)
+                        .padding(11.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text("🔑 Kunci Sendiri", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = c.textPrimary)
-                    Spacer(Modifier.height(4.dp))
-                    Text(
-                        "Pakai API Key gratis Google AI Studio / OpenRouter. Kuota lega & privat.",
-                        fontSize = 11.sp,
-                        lineHeight = 15.sp,
-                        color = c.textSecondary
-                    )
+                    Text("Kunci Sendiri (BYOK)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (bActive) p.accent else p.textPrimary)
+                    Text("API Key Google Gemini atau OpenRouter secara langsung.", fontSize = 11.sp, lineHeight = 15.sp, color = p.textSecondary)
                 }
             }
 
-            Spacer(Modifier.height(14.dp))
-
             if (mode == AiMode.INSTANT_PROXY) {
-                Text("ALAMAT SERVER PROXY (CLOUDFLARE WORKER)", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                Spacer(Modifier.height(6.dp))
+                Text("ALAMAT SERVER PROXY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                 AiInputField(
                     value = proxyUrl,
                     onValueChange = { proxyUrl = it },
                     placeholder = "https://ctv-ai-proxy.namamu.workers.dev/generate",
-                    c = c
+                    p = p
                 )
-                Spacer(Modifier.height(10.dp))
-                Box(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(Color(0x1A64B5F6))
-                        .border(1.dp, Color(0x4564B5F6), RoundedCornerShape(14.dp))
-                        .padding(11.dp)
-                ) {
-                    Text(
-                        "Tips: Kalau kamu belum punya server proxy sendiri, langsung pindah ke '🔑 Kunci Sendiri' — gratis pakai API Key Gemini dalam 30 detik.",
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.sp,
-                        color = c.textSecondary
-                    )
-                }
+                Text(
+                    "Belum punya server proxy? Pilih 'Kunci Sendiri (BYOK)' untuk langsung menggunakan Google Gemini API Key.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = p.textSecondary
+                )
             } else {
-                Text("PENYEDIA AI", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                Spacer(Modifier.height(6.dp))
+                Text("PENYEDIA AI", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    LiquidChip("Google Gemini (Gratis)", provider == ByokProvider.GEMINI, c) { provider = ByokProvider.GEMINI }
-                    LiquidChip("OpenRouter", provider == ByokProvider.OPENROUTER, c) { provider = ByokProvider.OPENROUTER }
+                    CraftChip("Google Gemini", provider == ByokProvider.GEMINI, p) { provider = ByokProvider.GEMINI }
+                    CraftChip("OpenRouter", provider == ByokProvider.OPENROUTER, p) { provider = ByokProvider.OPENROUTER }
                 }
 
-                Spacer(Modifier.height(12.dp))
                 if (provider == ByokProvider.GEMINI) {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("GEMINI API KEY", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                        Text("GEMINI API KEY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                         Text(
                             if (showSecret) "Sembunyikan" else "Lihat",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = c.accent,
+                            color = p.accent,
                             modifier = Modifier.clickable { showSecret = !showSecret }
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
                     AiInputField(
                         value = geminiKey,
                         onValueChange = { geminiKey = it },
                         placeholder = "Tempel API Key (AIzaSy...)",
                         secret = !showSecret,
-                        c = c
+                        p = p
                     )
 
-                    Spacer(Modifier.height(10.dp))
-                    Text("MODEL GEMINI", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                    Spacer(Modifier.height(6.dp))
-                    Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("gemini-2.5-flash", "gemini-2.5-pro", "gemini-2.0-flash").forEach { m ->
-                            LiquidChip(m, geminiModel == m, c) { geminiModel = m }
+                    Text("MODEL GEMINI (PILIH ATAU KETIK KUSTOM)", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        listOf("gemini-2.5-flash", "gemini-2.5-pro").forEach { m ->
+                            CraftChip(m, geminiModel == m, p) { geminiModel = m }
                         }
                     }
+                    AiInputField(
+                        value = geminiModel,
+                        onValueChange = { geminiModel = it.trim() },
+                        placeholder = "Model kustom (mis. gemini-2.5-flash)",
+                        p = p
+                    )
 
-                    Spacer(Modifier.height(10.dp))
-                    Box(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(Color(0x1A64B5F6))
-                            .border(1.dp, Color(0x4564B5F6), RoundedCornerShape(14.dp))
-                            .padding(11.dp)
-                    ) {
-                        Text(
-                            "Cara dapat API Key gratis (30 detik):\n1. Buka aistudio.google.com/apikey di browser.\n2. Login Google → ketuk Create API Key.\n3. Salin & tempel di kolom atas (hanya disimpan lokal di HP-mu).",
-                            fontSize = 11.5.sp,
-                            lineHeight = 16.5.sp,
-                            color = c.textSecondary
-                        )
-                    }
+                    Text(
+                        "Dapatkan API Key di aistudio.google.com/apikey. Kunci hanya disimpan di perangkat lokal Anda.",
+                        fontSize = 11.sp,
+                        lineHeight = 16.sp,
+                        color = p.textSecondary
+                    )
                 } else {
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("OPENROUTER API KEY", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
+                        Text("OPENROUTER API KEY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                         Text(
                             if (showSecret) "Sembunyikan" else "Lihat",
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = c.accent,
+                            color = p.accent,
                             modifier = Modifier.clickable { showSecret = !showSecret }
                         )
                     }
-                    Spacer(Modifier.height(6.dp))
                     AiInputField(
                         value = orKey,
                         onValueChange = { orKey = it },
-                        placeholder = "Tempel API Key (sk-or-...)",
+                        placeholder = "Tempel API Key (sk-or-v1-...)",
                         secret = !showSecret,
-                        c = c
+                        p = p
                     )
-                    Spacer(Modifier.height(10.dp))
-                    Text("NAMA MODEL OPENROUTER", fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = c.textMuted)
-                    Spacer(Modifier.height(6.dp))
+                    Text("MODEL OPENROUTER", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                     AiInputField(
                         value = orModel,
-                        onValueChange = { orModel = it },
+                        onValueChange = { orModel = it.trim() },
                         placeholder = "google/gemini-2.5-flash",
-                        c = c
+                        p = p
                     )
                 }
             }
 
-            Spacer(Modifier.height(16.dp))
-            LiquidPrimaryButton(
-                text = "✓ Simpan Pengaturan AI",
+            CraftPrimaryButton(
+                text = "Simpan Pengaturan AI",
                 loading = false,
                 enabled = true,
-                c = c,
+                p = p,
+                icon = CraftIcon.CHECK,
                 onClick = {
+                    val safeGeminiModel = geminiModel.trim().ifBlank { "gemini-2.5-flash" }
+                    val safeOrModel = orModel.trim().ifBlank { "google/gemini-2.5-flash" }
                     AiConfigStore.save(
                         activity,
                         AiConfig(
                             mode = mode,
-                            proxyUrl = proxyUrl,
+                            proxyUrl = proxyUrl.trim(),
                             provider = provider,
-                            geminiKey = geminiKey,
-                            geminiModel = geminiModel,
-                            openRouterKey = orKey,
-                            openRouterModel = orModel
+                            geminiKey = geminiKey.trim(),
+                            geminiModel = safeGeminiModel,
+                            openRouterKey = orKey.trim(),
+                            openRouterModel = safeOrModel
                         )
                     )
-                    Toast.makeText(activity, "Pengaturan AI tersimpan", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(activity, "Pengaturan AI disimpan", Toast.LENGTH_SHORT).show()
                     onDismiss()
                 }
             )
@@ -1050,27 +992,27 @@ private fun AiInputField(
     value: String,
     onValueChange: (String) -> Unit,
     placeholder: String,
-    c: AiGlassColors,
+    p: StudioPalette,
     secret: Boolean = false
 ) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(c.wellBg)
-            .border(1.dp, c.borderBot.copy(alpha = 0.6f), RoundedCornerShape(14.dp))
-            .padding(horizontal = 12.dp, vertical = 11.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.surfaceTier2)
+            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 10.dp)
     ) {
         if (value.isEmpty()) {
-            Text(placeholder, fontSize = 12.5.sp, color = c.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(placeholder, fontSize = 12.sp, color = p.textMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
         BasicTextField(
             value = value,
             onValueChange = onValueChange,
             singleLine = true,
             visualTransformation = if (secret) PasswordVisualTransformation() else VisualTransformation.None,
-            textStyle = TextStyle(color = c.textPrimary, fontSize = 13.sp, fontFamily = FontFamily.Monospace),
-            cursorBrush = SolidColor(c.accent),
+            textStyle = TextStyle(color = p.textPrimary, fontSize = 12.5.sp, fontFamily = StudioMonoFamily),
+            cursorBrush = SolidColor(p.accent),
             modifier = Modifier.fillMaxWidth()
         )
     }

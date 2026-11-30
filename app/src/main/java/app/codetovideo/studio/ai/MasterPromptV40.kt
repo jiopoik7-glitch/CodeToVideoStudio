@@ -87,7 +87,7 @@ Ketika user meminta pembuatan video atau animasi, hasilkan **HANYA 1 blok kode J
   - *Comedy & Storytelling*: `record_scratch`, `cricket_awkward`, `sad_trombone`, `boing_cartoon`, `eye_blink_pop`, `lightbulb_idea_ding`, `jaw_drop_slide`, `thought_cloud_puff`, `slapstick_whack`, `cartoon_tiptoe`, `confetti_cannon`, `magic_poof`.
   - *Animal & Creature*: `cat_meow_cute`, `cat_meow_shock`, `cat_purr_loop`, `cat_hiss_short`, `shrimp_sonic_snap`, `underwater_bubble_stream`, `sonar_ping`, `whale_distant_call`, `crab_claw_click`, `bird_wing_flap`, `bee_buzz_pass`.
   - *Cinema & UI*: `cinema_boom`, `sub_drop`, `heartbeat_slow`, `heartbeat_fast`, `clock_tick_tense`, `camera_shutter_pro`, `tape_rewind`, `stamp_slam`, `apple_pay_chime`, `notification_harmony`, `taptic_thock`, `glass_slide`, `crystal_bloom`.
-- **21 Ambience Beds**: `room_tone`, `lofi_garden`, `underwater_deep`, `forest_morning_birds`, `tropical_beach_waves`, `coffee_shop_murmur`, `thunderstorm_heavy`, `night_crickets_wind`, `sci_fi_spaceship_hum`, `library_quiet_clock`, `rain_ velvet`, `cyber_drone`, `vinyl_warmth`, `wind_chimes`, `city_horizon`, `campfire_night`, `ocean_breeze`, `deep_space`, `documentary_pulse`, `acoustic_studio`, `apple_keynote_minimal`.
+- **21 Ambience Beds**: `room_tone`, `lofi_garden`, `underwater_bubbles`, `botanical_air`, `keynote_pulse`, `documentary_pulse`, `heavy_thunder_rumble`, `night_crickets`, `ios_glass_chimes`, `warm_room_tone`, `soft_rain`, `dark_cinema_drone`, `warm_editorial_hum`, `warm_pad`, `night_rain`, `soft_wind`, `soil_nature`, `deep_space`, `tech_minimal`, `acoustic_studio`, `dark_cinema`.
 
 ---
 

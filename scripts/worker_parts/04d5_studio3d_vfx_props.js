@@ -7,9 +7,7 @@
 //   - applyStudio3DDepthOfFieldPost (True 3D Bokeh / Rack Focus isolated to 3D Canvas layer)
 // ---------------------------------------------------------------------------
 
-function clamp(v, lo, hi) {
-  return Math.max(lo, Math.min(hi, Number(v) || 0));
-}
+// Uses canonical clamp() from 01_math_core.js
 
 function makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, isExportMode) {
   const THREE = globalThis.THREE;

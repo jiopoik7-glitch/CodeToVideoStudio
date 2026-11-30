@@ -1,12 +1,9 @@
 package app.codetovideo.studio.ui
 
+import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
-import androidx.compose.foundation.Image
-import androidx.compose.ui.graphics.asImageBitmap
-import androidx.compose.ui.layout.ContentScale
 import android.net.Uri
-import android.os.Build
 import android.provider.OpenableColumns
 import android.widget.MediaController
 import android.widget.Toast
@@ -17,20 +14,19 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.foundation.interaction.collectIsPressedAsState
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -51,7 +47,6 @@ import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -59,6 +54,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
@@ -67,9 +63,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -78,371 +74,239 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.asComposeRenderEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
-import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import app.codetovideo.studio.MainActivity
-import app.codetovideo.studio.ai.MasterPromptV21
-import app.codetovideo.studio.ai.MasterPromptV30
+import app.codetovideo.studio.core.HealthSeverity
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.PropType
+import app.codetovideo.studio.core.ScriptHealthValidator
 import app.codetovideo.studio.core.StudioMetadata
 import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.core.StudioSubtitleConfig
+import app.codetovideo.studio.core.StudioTemplates
 import app.codetovideo.studio.core.StudioTemplatesV21
 import app.codetovideo.studio.core.StudioTemplatesV30
 import app.codetovideo.studio.render.AudioAuditionPlayer
 import app.codetovideo.studio.render.ProceduralAudioEngine
 import app.codetovideo.studio.render.RuntimeErrorInfo
+import app.codetovideo.studio.render.SfxCatalog
 import app.codetovideo.studio.render.WebCanvasRuntime
 import app.codetovideo.studio.storage.GalleryRepository
 import app.codetovideo.studio.storage.GalleryVideo
+import app.codetovideo.studio.ui.theme.LocalStudioPalette
+import app.codetovideo.studio.ui.theme.StudioInterFamily
+import app.codetovideo.studio.ui.theme.StudioMonoFamily
+import app.codetovideo.studio.ui.theme.StudioPalette
+import app.codetovideo.studio.ui.theme.StudioSansFamily
+import app.codetovideo.studio.ui.theme.StudioTheme
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import kotlin.math.abs
+import java.util.Locale
 import kotlin.math.roundToInt
 
-private enum class StudioTab(val label: String) {
-    EDITOR("Editor"),
-    RENDER("Render"),
-    GALLERY("Galeri"),
-    PROJECTS("Simpan"),
-    DOCS("Docs")
+private enum class StudioTab(val label: String, val icon: CraftIcon) {
+    EDITOR("Editor", CraftIcon.CODE),
+    RENDER("Render", CraftIcon.FILM),
+    GALLERY("Galeri", CraftIcon.GALLERY),
+    PROJECTS("Simpan", CraftIcon.FOLDER),
+    HUB("Hub", CraftIcon.BOOK)
 }
 
-private data class GlassPalette(
-    val isLight: Boolean,
-    val textPrimary: Color,
-    val textSecondary: Color,
-    val textMuted: Color,
-    val accent: Color,
-    val iosBlue: Color,
-    val iosGreen: Color,
-    val panelTop: Color,
-    val panelMid: Color,
-    val panelBot: Color,
-    val borderTop: Color,
-    val borderMid: Color,
-    val borderBot: Color,
-    val wellBg: Color,
-    val dockTop: Color,
-    val dockBot: Color,
-    val dialogBg: Color
-)
+private enum class RenderSubTab(val label: String, val icon: CraftIcon) {
+    TIMELINE("Timeline", CraftIcon.TIMELINE),
+    AUDIO("Audio", CraftIcon.AUDIO_WAVE),
+    DISPLAY("Tampilan", CraftIcon.SLIDERS),
+    EXPORT("Export", CraftIcon.EXPORT)
+}
 
-private fun glassPalette(light: Boolean): GlassPalette = if (light) {
-    GlassPalette(
-        isLight = true,
-        textPrimary = Color(0xFF0E141D),
-        textSecondary = Color(0xFF475569),
-        textMuted = Color(0xFF748296),
-        accent = Color(0xFF0A84FF),
-        iosBlue = Color(0xFF007AFF),
-        iosGreen = Color(0xFF34C759),
-        panelTop = Color(0xDCFFFFFF),
-        panelMid = Color(0xB8F7FAFF),
-        panelBot = Color(0xCEFFFFFF),
-        borderTop = Color(0xFFFFFFFF),
-        borderMid = Color(0x381D3557),
-        borderBot = Color(0xE0FFFFFF),
-        wellBg = Color(0xADFFFFFF),
-        dockTop = Color(0xE6F8FBFF),
-        dockBot = Color(0xF0EAF1F9),
-        dialogBg = Color(0xFFF4F7FC)
-    )
-} else {
-    GlassPalette(
-        isLight = false,
-        textPrimary = Color(0xFFF6F8FB),
-        textSecondary = Color(0xFFA7B3C4),
-        textMuted = Color(0xFF727F92),
-        accent = Color(0xFFE9EFF6),
-        iosBlue = Color(0xFF4AA3FF),
-        iosGreen = Color(0xFF32D74B),
-        panelTop = Color(0x28FFFFFF),
-        panelMid = Color(0x11FFFFFF),
-        panelBot = Color(0x1AFFFFFF),
-        borderTop = Color(0x70FFFFFF),
-        borderMid = Color(0x2892C5FF),
-        borderBot = Color(0x42FFFFFF),
-        wellBg = Color(0x8805070C),
-        dockTop = Color(0xDC1A212E),
-        dockBot = Color(0xEE0D1119),
-        dialogBg = Color(0xFF151B26)
+private fun queryDisplayName(activity: MainActivity, uri: Uri): String {
+    return runCatching {
+        activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+            if (c.moveToFirst()) c.getString(0) else null
+        }
+    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Audio Track"
+}
+
+private fun parseComposeHexColor(hex: String, fallback: Color = Color(0xFF3B82F6)): Color {
+    val clean = hex.trim().removePrefix("#")
+    return runCatching {
+        when (clean.length) {
+            6 -> Color(("FF$clean").toLong(16))
+            8 -> Color(clean.toLong(16))
+            3 -> {
+                val r = clean[0]; val g = clean[1]; val b = clean[2]
+                Color(("FF$r$r$g$g$b$b").toLong(16))
+            }
+            else -> fallback
+        }
+    }.getOrDefault(fallback)
+}
+
+@Composable
+private fun CraftPanel(
+    modifier: Modifier = Modifier,
+    content: @Composable ColumnScope.() -> Unit
+) {
+    val p = LocalStudioPalette.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(p.surfaceTier1)
+            .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
+            .padding(14.dp),
+        verticalArrangement = Arrangement.spacedBy(11.dp),
+        content = content
     )
 }
 
 @Composable
-private fun LiquidGlassBackdrop(light: Boolean) {
-    val modifier = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-        Modifier
-            .fillMaxSize()
-            .graphicsLayer {
-                renderEffect = android.graphics.RenderEffect
-                    .createBlurEffect(28f, 28f, android.graphics.Shader.TileMode.CLAMP)
-                    .asComposeRenderEffect()
+private fun CraftPrimaryCta(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    icon: CraftIcon? = null,
+    enabled: Boolean = true
+) {
+    val p = LocalStudioPalette.current
+    Box(
+        modifier = modifier
+            .height(44.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(if (enabled) p.accent else p.surfaceTier2)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+            if (icon != null) {
+                StudioIcon(icon, tint = if (enabled) p.onAccent else p.textMuted, size = 15.dp)
             }
-    } else {
-        Modifier.fillMaxSize()
-    }
-    Canvas(modifier = modifier) {
-        if (light) {
-            drawRect(Brush.verticalGradient(listOf(Color(0xFFEEF3FA), Color(0xFFE4ECF6), Color(0xFFEEF2F8))))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(Color(0x70A4D0FF), Color(0x26CBE4FF), Color.Transparent),
-                    center = Offset(size.width * 0.85f, size.height * 0.14f),
-                    radius = size.minDimension * 0.88f
-                ),
-                radius = size.minDimension * 0.88f,
-                center = Offset(size.width * 0.85f, size.height * 0.14f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(Color(0x55D4C2F8), Color(0x1AEAE4FB), Color.Transparent),
-                    center = Offset(size.width * 0.12f, size.height * 0.78f),
-                    radius = size.minDimension * 0.85f
-                ),
-                radius = size.minDimension * 0.85f,
-                center = Offset(size.width * 0.12f, size.height * 0.78f)
-            )
-        } else {
-            drawRect(Brush.verticalGradient(listOf(Color(0xFF090C12), Color(0xFF0E141F), Color(0xFF06080D))))
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(Color(0x42D5E4F7), Color(0x147AA4D6), Color.Transparent),
-                    center = Offset(size.width * 0.86f, size.height * 0.12f),
-                    radius = size.minDimension * 0.86f
-                ),
-                radius = size.minDimension * 0.86f,
-                center = Offset(size.width * 0.86f, size.height * 0.12f)
-            )
-            drawCircle(
-                brush = Brush.radialGradient(
-                    listOf(Color(0x327BA6D8), Color(0x0E4A6588), Color.Transparent),
-                    center = Offset(size.width * 0.12f, size.height * 0.82f),
-                    radius = size.minDimension * 0.82f
-                ),
-                radius = size.minDimension * 0.82f,
-                center = Offset(size.width * 0.12f, size.height * 0.82f)
+            Text(
+                text = text,
+                color = if (enabled) p.onAccent else p.textMuted,
+                fontWeight = FontWeight.Bold,
+                fontFamily = StudioSansFamily,
+                fontSize = 12.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
         }
     }
 }
 
 @Composable
-private fun GlassPanel(
-    pal: GlassPalette,
+private fun CraftSecondaryCta(
+    text: String,
+    onClick: () -> Unit,
     modifier: Modifier = Modifier,
-    cornerRadius: Int = 26,
-    content: @Composable ColumnScope.() -> Unit
+    icon: CraftIcon? = null,
+    enabled: Boolean = true
 ) {
-    val shape = RoundedCornerShape(cornerRadius.dp)
+    val p = LocalStudioPalette.current
     Box(
         modifier = modifier
-            .fillMaxWidth()
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelMid, pal.panelBot)))
-            .border(
-                width = 1.dp,
-                brush = Brush.linearGradient(listOf(pal.borderTop, pal.borderMid, pal.borderBot)),
-                shape = shape
+            .height(42.dp)
+            .clip(RoundedCornerShape(10.dp))
+            .background(p.surfaceTier2)
+            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 12.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            if (icon != null) {
+                StudioIcon(icon, tint = if (enabled) p.textPrimary else p.textMuted, size = 14.dp)
+            }
+            Text(
+                text = text,
+                color = if (enabled) p.textPrimary else p.textMuted,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = StudioSansFamily,
+                fontSize = 12.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
-    ) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-            content = content
-        )
+        }
     }
 }
 
 @Composable
-private fun GlassPrimaryButton(
-    text: String,
-    pal: GlassPalette,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.96f else 1f, spring(0.65f, 520f), label = "btn_sc")
-    val shape = RoundedCornerShape(50)
-    val bg = when {
-        !enabled -> Brush.verticalGradient(listOf(Color(0x30888888), Color(0x20888888)))
-        pal.isLight -> Brush.verticalGradient(listOf(Color(0xFF1F2733), Color(0xFF0C1016)))
-        else -> Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFD6DEE8)))
-    }
-    Box(
-        modifier = modifier
-            .height(46.dp)
-            .scale(sc)
-            .clip(shape)
-            .background(bg)
-            .border(1.dp, if (pal.isLight) Color(0x44FFFFFF) else Color(0xAAFFFFFF), shape)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = when {
-                !enabled -> pal.textMuted
-                pal.isLight -> Color.White
-                else -> Color(0xFF0B0F15)
-            },
-            fontWeight = FontWeight.SemiBold,
-            fontSize = 13.sp
-        )
-    }
-}
-
-@Composable
-private fun GlassSecondaryButton(
-    text: String,
-    pal: GlassPalette,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true
-) {
-    val interaction = remember { MutableInteractionSource() }
-    val pressed by interaction.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.96f else 1f, spring(0.65f, 520f), label = "sec_sc")
-    val shape = RoundedCornerShape(50)
-    Box(
-        modifier = modifier
-            .height(44.dp)
-            .scale(sc)
-            .clip(shape)
-            .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelMid, pal.panelBot)))
-            .border(1.dp, Brush.linearGradient(listOf(pal.borderTop, pal.borderMid, pal.borderBot)), shape)
-            .clickable(interactionSource = interaction, indication = null, enabled = enabled, onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(
-            text = text,
-            color = if (enabled) pal.textPrimary else pal.textMuted,
-            fontWeight = FontWeight.Medium,
-            fontSize = 12.sp
-        )
-    }
-}
-
-@Composable
-private fun GlassMiniPill(label: String, pal: GlassPalette, onClick: () -> Unit) {
-    val shape = RoundedCornerShape(50)
-    Box(
-        modifier = Modifier
-            .clip(shape)
-            .background(if (pal.isLight) Color(0xD8FFFFFF) else Color(0x24FFFFFF))
-            .border(1.dp, if (pal.isLight) Color(0x401D3557) else Color(0x42FFFFFF), shape)
-            .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 6.dp),
-        contentAlignment = Alignment.Center
-    ) {
-        Text(label, color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-    }
-}
-
-@Composable
-private fun LiquidGlassSwitch(
+private fun CraftSwitch(
     checked: Boolean,
-    pal: GlassPalette,
     onCheckedChange: (Boolean) -> Unit
 ) {
+    val p = LocalStudioPalette.current
     val haptic = LocalHapticFeedback.current
-    var pressed by remember { mutableStateOf(false) }
     val trackCol by animateColorAsState(
-        targetValue = if (checked) pal.iosGreen else (if (pal.isLight) Color(0x2A101828) else Color(0x32FFFFFF)),
-        animationSpec = tween(220),
+        targetValue = if (checked) p.accent else p.surfaceTier2,
+        animationSpec = tween(180),
         label = "sw_track"
     )
     val thumbOffset by animateDpAsState(
-        targetValue = if (checked) 24.dp else 2.dp,
-        animationSpec = spring(dampingRatio = 0.68f, stiffness = 460f),
+        targetValue = if (checked) 20.dp else 2.dp,
+        animationSpec = spring(dampingRatio = 0.75f, stiffness = 500f),
         label = "sw_pos"
     )
-    val thumbW by animateDpAsState(if (pressed) 34.dp else 28.dp, spring(0.65f, 520f), label = "sw_w")
-    val thumbH by animateDpAsState(if (pressed) 28.dp else 24.dp, spring(0.65f, 520f), label = "sw_h")
-    val shape = RoundedCornerShape(50)
-
     Box(
         modifier = Modifier
-            .width(56.dp)
-            .height(30.dp)
-            .clip(shape)
+            .width(44.dp)
+            .height(24.dp)
+            .clip(CircleShape)
             .background(trackCol)
-            .border(1.dp, if (checked) Color(0x66FFFFFF) else pal.borderMid, shape)
-            .pointerInput(checked) {
-                detectTapGestures(
-                    onPress = { pressed = true; tryAwaitRelease(); pressed = false },
-                    onTap = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onCheckedChange(!checked) }
-                )
+            .border(1.dp, if (checked) p.accent else p.hairlineBorder, CircleShape)
+            .clickable {
+                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                onCheckedChange(!checked)
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        val adjX = if (pressed && checked) (thumbOffset - 6.dp).coerceAtLeast(2.dp) else thumbOffset
         Box(
             modifier = Modifier
-                .offset(x = adjX)
-                .width(thumbW)
-                .height(thumbH)
-                .clip(shape)
-                .background(
-                    if (pressed) Brush.verticalGradient(listOf(Color(0x99FFFFFF), Color(0x40FFFFFF), Color(0x78FFFFFF)))
-                    else Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xFFE8EEF5)))
-                )
-                .border(1.dp, Brush.linearGradient(listOf(Color(0xEEFFFFFF), Color(0x55A4D4FF), Color(0xBBFFFFFF))), shape)
+                .offset(x = thumbOffset)
+                .size(20.dp)
+                .clip(CircleShape)
+                .background(Color.White)
         )
     }
 }
 
 @Composable
-private fun LiquidGlassSlider(
+private fun CraftSlider(
     value: Float,
     onValueChange: (Float) -> Unit,
     valueRange: ClosedFloatingPointRange<Float>,
-    pal: GlassPalette,
     modifier: Modifier = Modifier
 ) {
+    val p = LocalStudioPalette.current
     val latestOnChange by rememberUpdatedState(onValueChange)
     val span = (valueRange.endInclusive - valueRange.start).coerceAtLeast(0.0001f)
     val frac = ((value - valueRange.start) / span).coerceIn(0f, 1f)
-    var dragging by remember { mutableStateOf(false) }
-
-    val thumbW by animateDpAsState(if (dragging) 38.dp else 30.dp, spring(0.65f, 460f), label = "sl_w")
-    val thumbH by animateDpAsState(if (dragging) 24.dp else 20.dp, spring(0.65f, 460f), label = "sl_h")
 
     BoxWithConstraints(
         modifier = modifier
             .fillMaxWidth()
-            .height(34.dp)
+            .height(30.dp)
             .pointerInput(valueRange) {
                 detectTapGestures { pos ->
                     val u = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -452,12 +316,9 @@ private fun LiquidGlassSlider(
             .pointerInput(valueRange) {
                 detectHorizontalDragGestures(
                     onDragStart = { pos ->
-                        dragging = true
                         val u = (pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
                         latestOnChange(valueRange.start + u * span)
                     },
-                    onDragEnd = { dragging = false },
-                    onDragCancel = { dragging = false },
                     onHorizontalDrag = { change, _ ->
                         change.consume()
                         val u = (change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
@@ -467,120 +328,77 @@ private fun LiquidGlassSlider(
             },
         contentAlignment = Alignment.CenterStart
     ) {
-        val trackShape = RoundedCornerShape(50)
         Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(6.dp)
-                .clip(trackShape)
-                .background(if (pal.isLight) Color(0x28101828) else Color(0x2EFFFFFF))
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(p.surfaceTier2)
+                .border(0.5.dp, p.hairlineBorder, CircleShape)
         )
         Box(
             modifier = Modifier
                 .fillMaxWidth(frac.coerceAtLeast(0.02f))
-                .height(6.dp)
-                .clip(trackShape)
-                .background(if (pal.isLight) pal.iosBlue else Color.White)
+                .height(4.dp)
+                .clip(CircleShape)
+                .background(p.accent)
         )
-        val travel = (maxWidth - thumbW).coerceAtLeast(0.dp)
-        val xPos = travel * frac
+        val thumbSize = 18.dp
+        val travel = (maxWidth - thumbSize).coerceAtLeast(0.dp)
         Box(
             modifier = Modifier
-                .offset(x = xPos)
-                .width(thumbW)
-                .height(thumbH)
-                .clip(trackShape)
-                .background(
-                    if (dragging) Brush.verticalGradient(listOf(Color(0x90FFFFFF), Color(0x36FFFFFF), Color(0x70FFFFFF)))
-                    else Brush.verticalGradient(listOf(Color(0xF5FFFFFF), Color(0xD8E7EEF7)))
-                )
-                .border(1.dp, Brush.linearGradient(listOf(Color(0xFFFFFFFF), Color(0x6692CCFF), Color(0xCCFFFFFF))), trackShape)
+                .offset(x = travel * frac)
+                .size(thumbSize)
+                .clip(CircleShape)
+                .background(Color.White)
+                .border(2.dp, p.accent, CircleShape)
         )
     }
 }
 
 @Composable
-private fun GlassSegmentBar(
+private fun CraftSegmentBar(
     title: String,
     options: List<String>,
     selected: String,
-    pal: GlassPalette,
     onSelect: (String) -> Unit
 ) {
+    val p = LocalStudioPalette.current
     val haptic = LocalHapticFeedback.current
-    val latestSelect by rememberUpdatedState(onSelect)
-    val selectedIdx = options.indexOf(selected).coerceAtLeast(0)
-    var dragging by remember { mutableStateOf(false) }
-
-    Column(verticalArrangement = Arrangement.spacedBy(7.dp)) {
-        Text(title, color = pal.textSecondary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
-        val trackShape = RoundedCornerShape(50)
-        BoxWithConstraints(
+    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+        Text(title, color = p.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(40.dp)
-                .clip(trackShape)
-                .background(if (pal.isLight) Color(0x1E15243A) else pal.wellBg)
-                .border(1.dp, pal.borderMid, trackShape)
-                .padding(3.dp)
-                .pointerInput(options) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { dragging = true },
-                        onDragEnd = { dragging = false },
-                        onDragCancel = { dragging = false },
-                        onHorizontalDrag = { change, _ ->
-                            change.consume()
-                            val idx = ((change.position.x / size.width.coerceAtLeast(1)) * options.size)
-                                .toInt().coerceIn(0, options.lastIndex)
-                            if (options[idx] != selected) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestSelect(options[idx])
-                            }
-                        }
-                    )
-                }
+                .clip(RoundedCornerShape(9.dp))
+                .background(p.surfaceTier2)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(9.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            val itemW = maxWidth / options.size.coerceAtLeast(1)
-            val indicatorX by animateDpAsState(itemW * selectedIdx, spring(0.72f, 430f), label = "seg_x")
-            val lensScale by animateFloatAsState(if (dragging) 1.04f else 1f, spring(0.6f, 420f), label = "seg_sc")
-            val pillShape = RoundedCornerShape(50)
-
-            Box(
-                modifier = Modifier
-                    .offset(x = indicatorX)
-                    .width(itemW)
-                    .fillMaxHeight()
-                    .scale(lensScale)
-                    .clip(pillShape)
-                    .background(
-                        if (pal.isLight) Brush.verticalGradient(listOf(Color(0xFFFFFFFF), Color(0xF2F3F7FC)))
-                        else Brush.verticalGradient(listOf(Color(0x64FFFFFF), Color(0x28FFFFFF), Color(0x46FFFFFF)))
+            options.forEach { opt ->
+                val isSel = opt == selected
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(if (isSel) p.surfaceTier1 else Color.Transparent)
+                        .border(if (isSel) 1.dp else 0.dp, if (isSel) p.hairlineBorder else Color.Transparent, RoundedCornerShape(7.dp))
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(opt)
+                        }
+                        .padding(vertical = 7.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = opt,
+                        color = if (isSel) p.accent else p.textSecondary,
+                        fontSize = 11.sp,
+                        fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
                     )
-                    .border(1.dp, Brush.linearGradient(listOf(Color(0xDDFFFFFF), Color(0x4891C8FF), Color(0x99FFFFFF))), pillShape)
-            )
-            Row(modifier = Modifier.fillMaxSize()) {
-                options.forEachIndexed { idx, opt ->
-                    val isSel = idx == selectedIdx
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(opt) }
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = opt,
-                            color = if (isSel) pal.textPrimary else pal.textSecondary,
-                            fontSize = 11.sp,
-                            fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
                 }
             }
         }
@@ -588,272 +406,179 @@ private fun GlassSegmentBar(
 }
 
 @Composable
-private fun AppBrandLogo(modifier: Modifier = Modifier) {
-    val shape = RoundedCornerShape(12.dp)
-    Box(
-        modifier = modifier
-            .size(38.dp)
-            .clip(shape)
-            .background(Brush.linearGradient(listOf(Color(0xFFECEFF3), Color(0xFFA7B0BA), Color(0xFF4F5762))))
-            .border(1.dp, Color(0xBBFFFFFF), shape),
-        contentAlignment = Alignment.Center
-    ) {
-        Canvas(modifier = Modifier.size(26.dp)) {
-            val w = size.width; val h = size.height
-            val leaf = Path().apply {
-                moveTo(w * 0.52f, h * 0.24f)
-                cubicTo(w * 0.51f, h * 0.12f, w * 0.62f, h * 0.04f, w * 0.72f, h * 0.04f)
-                cubicTo(w * 0.73f, h * 0.15f, w * 0.63f, h * 0.24f, w * 0.52f, h * 0.24f)
-                close()
-            }
-            drawPath(leaf, color = Color.White)
-            val apple = Path().apply {
-                moveTo(w * 0.76f, h * 0.55f)
-                cubicTo(w * 0.76f, h * 0.44f, w * 0.85f, h * 0.39f, w * 0.86f, h * 0.38f)
-                cubicTo(w * 0.80f, h * 0.30f, w * 0.71f, h * 0.29f, w * 0.68f, h * 0.29f)
-                cubicTo(w * 0.60f, h * 0.28f, w * 0.53f, h * 0.33f, w * 0.50f, h * 0.33f)
-                cubicTo(w * 0.46f, h * 0.33f, w * 0.41f, h * 0.29f, w * 0.35f, h * 0.29f)
-                cubicTo(w * 0.27f, h * 0.29f, w * 0.20f, h * 0.34f, w * 0.16f, h * 0.41f)
-                cubicTo(w * 0.08f, h * 0.55f, w * 0.14f, h * 0.76f, w * 0.22f, h * 0.87f)
-                cubicTo(w * 0.26f, h * 0.93f, w * 0.31f, h * 0.98f, w * 0.37f, h * 0.98f)
-                cubicTo(w * 0.43f, h * 0.98f, w * 0.45f, h * 0.94f, w * 0.52f, h * 0.94f)
-                cubicTo(w * 0.59f, h * 0.94f, w * 0.61f, h * 0.98f, w * 0.68f, h * 0.98f)
-                cubicTo(w * 0.74f, h * 0.98f, w * 0.79f, h * 0.92f, w * 0.83f, h * 0.87f)
-                cubicTo(w * 0.88f, h * 0.80f, w * 0.90f, h * 0.74f, w * 0.90f, h * 0.73f)
-                cubicTo(w * 0.90f, h * 0.73f, w * 0.76f, h * 0.68f, w * 0.76f, h * 0.55f)
-                close()
-            }
-            drawPath(apple, brush = Brush.verticalGradient(listOf(Color.White, Color(0xFFD5DCE4))))
-            val play = Path().apply {
-                moveTo(w * 0.45f, h * 0.54f); lineTo(w * 0.61f, h * 0.63f); lineTo(w * 0.45f, h * 0.72f); close()
-            }
-            drawPath(play, color = Color(0xFF47505C))
-        }
-    }
-}
-
-@Composable
-private fun IosTabIcon(tab: StudioTab, active: Boolean, pal: GlassPalette) {
-    val tint = if (active) (if (pal.isLight) pal.iosBlue else Color.White) else pal.textSecondary
-    val iconScale by animateFloatAsState(if (active) 1.12f else 0.96f, spring(0.55f, 420f), label = "ic_sc")
-    Canvas(modifier = Modifier.size(20.dp).scale(iconScale)) {
-        val w = size.width; val h = size.height
-        val sw = if (active) 2.15.dp.toPx() else 1.65.dp.toPx()
-        val stroke = Stroke(width = sw, cap = StrokeCap.Round, join = StrokeJoin.Round)
-        when (tab) {
-            StudioTab.EDITOR -> {
-                val left = Path().apply { moveTo(w * 0.36f, h * 0.24f); lineTo(w * 0.14f, h * 0.50f); lineTo(w * 0.36f, h * 0.76f) }
-                val right = Path().apply { moveTo(w * 0.64f, h * 0.24f); lineTo(w * 0.86f, h * 0.50f); lineTo(w * 0.64f, h * 0.76f) }
-                drawPath(left, tint, style = stroke); drawPath(right, tint, style = stroke)
-                drawLine(tint, Offset(w * 0.56f, h * 0.20f), Offset(w * 0.44f, h * 0.80f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-            StudioTab.RENDER -> {
-                drawCircle(tint, radius = w * 0.42f, style = stroke)
-                val tri = Path().apply { moveTo(w * 0.42f, h * 0.34f); lineTo(w * 0.68f, h * 0.50f); lineTo(w * 0.42f, h * 0.66f); close() }
-                drawPath(tri, tint)
-            }
-            StudioTab.GALLERY -> {
-                val r = CornerRadius(3.5.dp.toPx())
-                drawRoundRect(tint, Offset(w * 0.12f, h * 0.14f), Size(w * 0.76f, h * 0.72f), r, style = stroke)
-                val hill = Path().apply {
-                    moveTo(w * 0.18f, h * 0.72f); lineTo(w * 0.42f, h * 0.46f); lineTo(w * 0.60f, h * 0.64f)
-                    lineTo(w * 0.72f, h * 0.52f); lineTo(w * 0.84f, h * 0.72f)
-                }
-                drawPath(hill, tint, style = stroke)
-                drawCircle(tint, radius = w * 0.06f, center = Offset(w * 0.68f, h * 0.34f))
-            }
-            StudioTab.PROJECTS -> {
-                val folder = Path().apply {
-                    moveTo(w * 0.12f, h * 0.26f); lineTo(w * 0.40f, h * 0.26f); lineTo(w * 0.50f, h * 0.36f)
-                    lineTo(w * 0.88f, h * 0.36f); lineTo(w * 0.88f, h * 0.78f); lineTo(w * 0.12f, h * 0.78f); close()
-                }
-                drawPath(folder, tint, style = stroke)
-            }
-            StudioTab.DOCS -> {
-                val r = CornerRadius(3.dp.toPx())
-                drawRoundRect(tint, Offset(w * 0.18f, h * 0.12f), Size(w * 0.64f, h * 0.76f), r, style = stroke)
-                drawLine(tint, Offset(w * 0.32f, h * 0.36f), Offset(w * 0.68f, h * 0.36f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.32f, h * 0.54f), Offset(w * 0.68f, h * 0.54f), strokeWidth = sw, cap = StrokeCap.Round)
-                drawLine(tint, Offset(w * 0.32f, h * 0.72f), Offset(w * 0.56f, h * 0.72f), strokeWidth = sw, cap = StrokeCap.Round)
-            }
-        }
-    }
-}
-
-@Composable
-private fun FloatingLiquidGlassDockRow(
-    selectedTab: StudioTab,
-    pal: GlassPalette,
-    onSelect: (StudioTab) -> Unit,
-    onOrbClick: () -> Unit,
-    modifier: Modifier = Modifier
+private fun CraftTopBar(
+    projectName: String,
+    webReady: Boolean,
+    isDark: Boolean,
+    onToggleTheme: () -> Unit,
+    onOpenAiSettings: () -> Unit,
+    onOpenGuide: () -> Unit
 ) {
-    val tabs = StudioTab.entries
-    val selectedIdx = tabs.indexOf(selectedTab).coerceAtLeast(0)
-    val haptic = LocalHapticFeedback.current
-    val density = LocalDensity.current
-    val latestSelect by rememberUpdatedState(onSelect)
-
-    var isDragging by remember { mutableStateOf(false) }
-    var dragFrac by remember { mutableFloatStateOf(selectedIdx.toFloat()) }
-    var dragVel by remember { mutableFloatStateOf(0f) }
-
-    val animatedFrac by animateFloatAsState(
-        targetValue = if (isDragging) dragFrac else selectedIdx.toFloat(),
-        animationSpec = if (isDragging) spring(0.85f, 900f) else spring(0.64f, 350f),
-        label = "dock_frac"
-    )
-    val lensInflate by animateFloatAsState(if (isDragging) 1.12f else 1.0f, spring(0.58f, 400f), label = "dock_inflate")
-    val stretchX by animateFloatAsState(if (isDragging) (1f + (abs(dragVel) * 0.008f).coerceAtMost(0.16f)) else 1f, spring(0.62f, 460f), label = "dock_stretch")
-    val dockShape = RoundedCornerShape(34.dp)
-
+    val p = LocalStudioPalette.current
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 12.dp, vertical = 10.dp),
-        horizontalArrangement = Arrangement.spacedBy(10.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        BoxWithConstraints(
-            modifier = Modifier
-                .weight(1f)
-                .height(64.dp)
-                .clip(dockShape)
-                .background(Brush.verticalGradient(listOf(pal.dockTop, pal.dockBot)))
-                .border(1.dp, Brush.linearGradient(listOf(pal.borderTop, pal.borderMid, pal.borderBot)), dockShape)
-                .padding(5.dp)
-                .pointerInput(tabs.size) {
-                    detectHorizontalDragGestures(
-                        onDragStart = { pos ->
-                            isDragging = true
-                            val raw = ((pos.x / size.width.coerceAtLeast(1)) * tabs.size - 0.5f).coerceIn(0f, (tabs.size - 1).toFloat())
-                            dragFrac = raw
-                            val nearest = raw.roundToInt().coerceIn(0, tabs.lastIndex)
-                            if (tabs[nearest] != selectedTab) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestSelect(tabs[nearest])
-                            }
-                        },
-                        onDragEnd = {
-                            isDragging = false; dragVel = 0f
-                            latestSelect(tabs[dragFrac.roundToInt().coerceIn(0, tabs.lastIndex)])
-                        },
-                        onDragCancel = { isDragging = false; dragVel = 0f },
-                        onHorizontalDrag = { change, dragAmount ->
-                            change.consume(); dragVel = dragAmount
-                            val raw = ((change.position.x / size.width.coerceAtLeast(1)) * tabs.size - 0.5f).coerceIn(0f, (tabs.size - 1).toFloat())
-                            dragFrac = raw
-                            val nearest = raw.roundToInt().coerceIn(0, tabs.lastIndex)
-                            if (tabs[nearest] != selectedTab) {
-                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                latestSelect(tabs[nearest])
-                            }
-                        }
-                    )
-                }
-        ) {
-            val tabWidth = maxWidth / tabs.size
-            val xOffsetDp = with(density) { (tabWidth.toPx() * animatedFrac).toDp() }
-            val pillShape = RoundedCornerShape(28.dp)
-
-            Box(
-                modifier = Modifier
-                    .offset(x = xOffsetDp)
-                    .width(tabWidth)
-                    .fillMaxHeight()
-                    .graphicsLayer {
-                        scaleX = lensInflate * stretchX
-                        scaleY = lensInflate / (1f + (stretchX - 1f) * 0.45f)
-                    }
-                    .clip(pillShape)
-                    .background(
-                        if (pal.isLight) Brush.verticalGradient(listOf(Color(0xF8FFFFFF), Color(0xCEF0F6FD), Color(0xF0FFFFFF)))
-                        else Brush.verticalGradient(listOf(Color(0x66FFFFFF), Color(0x20FFFFFF), Color(0x46FFFFFF)))
-                    )
-                    .border(
-                        width = if (isDragging) 1.5.dp else 1.dp,
-                        brush = Brush.linearGradient(listOf(Color(0xF0FFFFFF), Color(0x7882C6FF), Color(0x44FFB8DC), Color(0xBBFFFFFF))),
-                        shape = pillShape
-                    )
-            )
-
-            Row(modifier = Modifier.fillMaxSize()) {
-                tabs.forEachIndexed { idx, tab ->
-                    val isNear = abs(animatedFrac - idx) < 0.5f
-                    val magScale = if (isDragging && isNear) 1.12f else if (tab == selectedTab) 1.03f else 0.95f
-                    Column(
-                        modifier = Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .scale(magScale)
-                            .clickable(
-                                interactionSource = remember { MutableInteractionSource() },
-                                indication = null,
-                                onClick = { haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove); onSelect(tab) }
-                            ),
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        verticalArrangement = Arrangement.Center
-                    ) {
-                        IosTabIcon(tab = tab, active = isNear, pal = pal)
-                        Spacer(Modifier.height(2.dp))
-                        Text(
-                            text = tab.label,
-                            color = if (isNear) (if (pal.isLight) pal.iosBlue else Color.White) else pal.textSecondary,
-                            fontSize = 9.5.sp,
-                            fontWeight = if (isNear) FontWeight.SemiBold else FontWeight.Normal,
-                            maxLines = 1
-                        )
-                    }
-                }
-            }
-        }
-
-        val orbInteraction = remember { MutableInteractionSource() }
-        val orbPressed by orbInteraction.collectIsPressedAsState()
-        val orbScale by animateFloatAsState(if (orbPressed) 0.88f else 1f, spring(0.55f, 480f), label = "orb_sc")
+        // Minimalist Pro Studio App Badge
         Box(
             modifier = Modifier
-                .size(58.dp)
-                .scale(orbScale)
-                .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(pal.dockTop, pal.dockBot)))
-                .border(1.2.dp, Brush.linearGradient(listOf(Color(0xEEFFFFFF), Color(0x668CC6FF), Color(0x99FFFFFF))), CircleShape)
-                .clickable(interactionSource = orbInteraction, indication = null) {
-                    haptic.performHapticFeedback(HapticFeedbackType.LongPress); onOrbClick()
-                },
+                .size(34.dp)
+                .clip(RoundedCornerShape(9.dp))
+                .background(p.accent),
             contentAlignment = Alignment.Center
         ) {
-            Canvas(modifier = Modifier.size(22.dp)) {
-                val w = size.width; val h = size.height
-                val tint = if (pal.isLight) pal.iosBlue else Color.White
-                if (selectedTab == StudioTab.RENDER) {
-                    drawArc(tint, -60f, 290f, false, style = Stroke(2.2.dp.toPx(), cap = StrokeCap.Round))
-                    val tip = Path().apply { moveTo(w * 0.78f, h * 0.14f); lineTo(w * 0.92f, h * 0.34f); lineTo(w * 0.66f, h * 0.34f); close() }
-                    drawPath(tip, tint)
-                } else {
-                    val tri = Path().apply { moveTo(w * 0.30f, h * 0.18f); lineTo(w * 0.84f, h * 0.50f); lineTo(w * 0.30f, h * 0.82f); close() }
-                    drawPath(tri, tint)
+            StudioIcon(CraftIcon.FILM, tint = p.onAccent, size = 18.dp)
+        }
+
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    text = projectName.ifBlank { "Studio Craft Project" },
+                    color = p.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = StudioSansFamily,
+                    fontSize = 14.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false)
+                )
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(5.dp))
+                        .background(p.accentSoft)
+                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        text = "v5.0",
+                        color = p.accent,
+                        fontSize = 9.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioMonoFamily,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (webReady) p.readyGreen else p.warningAmber)
+                )
+                Text(
+                    text = if (webReady) "Render Video Code - Siap" else "Menyiapkan Engine...",
+                    color = p.textMuted,
+                    fontSize = 10.5.sp,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+
+        // Compact icon action cluster: Theme, AI Settings, Help Guide
+        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+            TopIconButton(icon = if (isDark) CraftIcon.SUN else CraftIcon.MOON, onClick = onToggleTheme)
+            TopIconButton(icon = CraftIcon.SETTINGS, onClick = onOpenAiSettings)
+            TopIconButton(icon = CraftIcon.HELP, onClick = onOpenGuide)
+        }
+    }
+}
+
+@Composable
+private fun TopIconButton(icon: CraftIcon, onClick: () -> Unit) {
+    val p = LocalStudioPalette.current
+    Box(
+        modifier = Modifier
+            .size(34.dp)
+            .clip(RoundedCornerShape(9.dp))
+            .background(p.surfaceTier1)
+            .border(1.dp, p.hairlineBorder, RoundedCornerShape(9.dp))
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        StudioIcon(icon, tint = p.textPrimary, size = 16.dp)
+    }
+}
+
+@Composable
+private fun CraftBottomNavBar(
+    selectedTab: StudioTab,
+    onSelect: (StudioTab) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalStudioPalette.current
+    val haptic = LocalHapticFeedback.current
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .background(p.dockFill)
+    ) {
+        HorizontalDivider(color = p.hairlineBorder)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 8.dp),
+            horizontalArrangement = Arrangement.SpaceEvenly,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            StudioTab.entries.forEach { tab ->
+                val active = tab == selectedTab
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(if (active) p.dockSelectedFill else Color.Transparent)
+                        .clickable {
+                            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                            onSelect(tab)
+                        }
+                        .padding(vertical = 6.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(3.dp)
+                ) {
+                    StudioIcon(tab.icon, tint = if (active) p.accent else p.textMuted, size = 18.dp)
+                    Text(
+                        text = tab.label,
+                        color = if (active) p.accent else p.textSecondary,
+                        fontSize = 10.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        fontFamily = StudioSansFamily,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
             }
         }
     }
 }
 
-private fun queryDisplayName(activity: MainActivity, uri: Uri): String {
-    return runCatching {
-        activity.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-            if (c.moveToFirst()) c.getString(0) else null
-        }
-    }.getOrNull() ?: uri.lastPathSegment?.substringAfterLast('/') ?: "Voiceover Audio"
+@Composable
+private fun PageColumn(
+    scrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
+    content: @Composable ColumnScope.() -> Unit
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .verticalScroll(scrollState)
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+        content = content
+    )
 }
 
 @Composable
 fun StudioApp(activity: MainActivity) {
     val repository = activity.projects
+    val prefs = remember { activity.getSharedPreferences("ctv_studio_prefs", Context.MODE_PRIVATE) }
+
     var project by remember { mutableStateOf(repository.loadOrCreate()) }
     var selectedTab by remember { mutableStateOf(StudioTab.EDITOR) }
-    var isLightGlass by remember { mutableStateOf(false) }
-    var savedLabel by remember { mutableStateOf("Tersimpan") }
+    var isLightTheme by remember { mutableStateOf(false) }
     var renderReady by remember { mutableStateOf(false) }
     var exportSupported by remember { mutableStateOf(false) }
     var isRendering by remember { mutableStateOf(false) }
@@ -866,22 +591,68 @@ fun StudioApp(activity: MainActivity) {
     var refreshGallery by remember { mutableIntStateOf(0) }
     var previewTick by remember { mutableIntStateOf(0) }
     var creatorMode by remember { mutableStateOf(false) }
+
     var showAiSettings by remember { mutableStateOf(false) }
     var showQuickRevise by remember { mutableStateOf(false) }
     var showMediaManager by remember { mutableStateOf(false) }
     var showPromptWizard by remember { mutableStateOf(false) }
-    var runtimeError by remember { mutableStateOf<RuntimeErrorInfo?>(null) }
-    var lastRenderMs by remember { mutableStateOf(0.0) }
-    var threeLoaded by remember { mutableStateOf(false) }
-    var fontsPreloaded by remember { mutableStateOf(false) }
-    var engineInitializing by remember { mutableStateOf(true) }
-    var initStageMessage by remember { mutableStateOf("Menyiapkan Engine 3D…") }
-    var isSoftwareGpu by remember { mutableStateOf(false) }
-    var previewScale by remember { mutableStateOf(0.5f) }
-    val aiHistory = remember { androidx.compose.runtime.mutableStateListOf<StudioProject>() }
+    var showTemplatesModal by remember { mutableStateOf(false) }
+    var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("ctv_v50_onboarding_seen", false)) }
 
-    val pal = remember(isLightGlass) { glassPalette(isLightGlass) }
-    val clipboard = LocalClipboardManager.current
+    var runtimeError by remember { mutableStateOf<RuntimeErrorInfo?>(null) }
+    var blankFrameWarning by remember { mutableStateOf<String?>(null) }
+    var lastUses3d by remember { mutableStateOf(false) }
+    var lastRenderMs by remember { mutableStateOf(0.0) }
+    var engineInitializing by remember { mutableStateOf(true) }
+    var initStageMessage by remember { mutableStateOf("Menyiapkan Engine Preview...") }
+
+    val aiHistory = remember { mutableStateListOf<StudioProject>() }
+    val codeUndoStack = remember { mutableStateListOf<String>() }
+    val codeRedoStack = remember { mutableStateListOf<String>() }
+
+    // Synchronize project title & metadata fields automatically whenever source code changes
+    fun applySourceUpdate(
+        newSource: String,
+        syncMetaFields: Boolean = false,
+        pushUndo: Boolean = true,
+        explicitName: String? = null
+    ) {
+        val trimmed = newSource.take(ProjectMetadataParser.MAX_SOURCE_CHARS)
+        if (pushUndo && trimmed != project.sourceBody) {
+            codeUndoStack.add(project.sourceBody)
+            if (codeUndoStack.size > 25) codeUndoStack.removeAt(0)
+            codeRedoStack.clear()
+        }
+        val syncedName = explicitName?.takeIf { it.isNotBlank() }
+            ?: ProjectMetadataParser.resolveSyncedTitle(trimmed, project.name)
+        if (syncMetaFields) {
+            val meta = runCatching { ProjectMetadataParser.parse(trimmed) }.getOrNull()
+            val nextDur = meta?.defaultDurationSeconds ?: project.renderSettings.durationSeconds
+            val nextGrade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: "none"
+            val nextBgm = meta?.audio?.bgmPreset ?: "none"
+            project = project.copy(
+                name = syncedName,
+                sourceBody = trimmed,
+                propsValues = emptyMap(),
+                audioCueOverrides = null,
+                subtitleConfig = StudioSubtitleConfig(),
+                renderSettings = project.renderSettings.copy(
+                    durationSeconds = nextDur,
+                    colorGradePreset = nextGrade,
+                    bgmPreset = nextBgm
+                )
+            )
+            activity.canvasRuntime.clearError()
+            runtimeError = null
+            blankFrameWarning = null
+            previewTick++
+        } else {
+            project = project.copy(
+                name = syncedName,
+                sourceBody = trimmed
+            )
+        }
+    }
 
     LaunchedEffect(
         project.projectId,
@@ -892,30 +663,30 @@ fun StudioApp(activity: MainActivity) {
         project.audioCueOverrides,
         project.subtitleConfig
     ) {
-        delay(650)
+        delay(600)
         runCatching { repository.save(project) }
-            .onSuccess { savedLabel = "Tersimpan lokal"; refreshProjects++ }
-            .onFailure { savedLabel = "Gagal menyimpan" }
+            .onSuccess { refreshProjects++ }
     }
+
     LaunchedEffect(Unit) {
         while (true) {
             renderReady = activity.canvasRuntime.ready
             exportSupported = activity.canvasRuntime.exportSupported
             runtimeError = activity.canvasRuntime.lastError
+            blankFrameWarning = activity.canvasRuntime.blankFrameWarning
+            lastUses3d = activity.canvasRuntime.lastUses3d
             lastRenderMs = activity.canvasRuntime.lastRenderMs
-            threeLoaded = activity.canvasRuntime.threeLoaded
-            fontsPreloaded = activity.canvasRuntime.fontsPreloaded
             engineInitializing = activity.canvasRuntime.engineInitializing
             initStageMessage = activity.canvasRuntime.initStageMessage
-            isSoftwareGpu = activity.canvasRuntime.isSoftwareGpu
-            previewScale = activity.canvasRuntime.lastPreviewScale
-            delay(300)
+            delay(280)
         }
     }
 
     val importProject = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
         if (uri != null) runCatching {
-            project = repository.importFrom(activity.contentResolver, uri)
+            val loaded = repository.importFrom(activity.contentResolver, uri)
+            val syncedName = ProjectMetadataParser.resolveSyncedTitle(loaded.sourceBody, loaded.name)
+            project = loaded.copy(name = syncedName)
             selectedTab = StudioTab.EDITOR
             Toast.makeText(activity, "Proyek berhasil diimpor", Toast.LENGTH_SHORT).show()
         }.onFailure { Toast.makeText(activity, it.message ?: "Import gagal", Toast.LENGTH_LONG).show() }
@@ -938,7 +709,7 @@ fun StudioApp(activity: MainActivity) {
             runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = queryDisplayName(activity, uri).take(60)
             project = project.copy(renderSettings = project.renderSettings.copy(bgmUri = uri.toString(), bgmName = name, includeAudio = true))
-            Toast.makeText(activity, "Track 2 (BGM Kustom) dipilih: $name", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "Track 2 (BGM) dipilih: $name", Toast.LENGTH_SHORT).show()
         }
     }
     val saveDocs = rememberLauncherForActivityResult(CreateDocument("text/markdown")) { uri: Uri? ->
@@ -947,34 +718,41 @@ fun StudioApp(activity: MainActivity) {
                 activity.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
                     ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
             }
-        }.onSuccess { Toast.makeText(activity, "Dokumentasi v4.0 disimpan", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan Docs", Toast.LENGTH_LONG).show() }
+        }.onSuccess { Toast.makeText(activity, "SKILL.md v5.0 disimpan", Toast.LENGTH_SHORT).show() }
+            .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan SKILL.md", Toast.LENGTH_LONG).show() }
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
-        LiquidGlassBackdrop(light = isLightGlass)
-
-        Box(modifier = Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing)) {
-            Column(modifier = Modifier.fillMaxSize()) {
-                TopGlassHeader(
+    StudioTheme(darkTheme = !isLightTheme) {
+        val p = LocalStudioPalette.current
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(p.bgBase)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
+            ) {
+                CraftTopBar(
                     projectName = project.name,
-                    status = savedLabel,
                     webReady = renderReady,
-                    pal = pal,
-                    onToggleTheme = { isLightGlass = !isLightGlass }
+                    isDark = !isLightTheme,
+                    onToggleTheme = { isLightTheme = !isLightTheme },
+                    onOpenAiSettings = { showAiSettings = true },
+                    onOpenGuide = { showOnboarding = true }
                 )
-                LiquidModeSwitcherBar(
+
+                CraftModeSwitcherBar(
                     creatorMode = creatorMode,
-                    isLight = isLightGlass,
-                    showQuickReviseBtn = (selectedTab == StudioTab.RENDER && !isRendering),
+                    showQuickReviseBtn = selectedTab == StudioTab.RENDER,
                     canUndo = aiHistory.isNotEmpty(),
-                    onModeChange = { isCreator ->
-                        creatorMode = isCreator
-                        if (isCreator && selectedTab != StudioTab.EDITOR && selectedTab != StudioTab.RENDER) {
-                            selectedTab = StudioTab.EDITOR
+                    onModeChange = { nextCreator ->
+                        creatorMode = nextCreator
+                        if (nextCreator && selectedTab == StudioTab.EDITOR) {
+                            // stays on EDITOR slot which renders AiCreatorScreen
                         }
                     },
-                    onOpenAiSettings = { showAiSettings = true },
                     onQuickRevise = { showQuickRevise = true },
                     onUndo = {
                         if (aiHistory.isNotEmpty()) {
@@ -984,129 +762,118 @@ fun StudioApp(activity: MainActivity) {
                         }
                     }
                 )
-                if (selectedTab == StudioTab.EDITOR) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 16.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    Brush.horizontalGradient(
-                                        listOf(pal.iosBlue.copy(alpha = 0.22f), pal.iosGreen.copy(alpha = 0.18f))
-                                    )
-                                )
-                                .border(1.dp, pal.iosBlue.copy(alpha = 0.5f), RoundedCornerShape(50))
-                                .clickable {
-                                    clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
-                                    Toast.makeText(activity, "Master Prompt v4.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
-                                }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                                .testTag("copy_master_prompt_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "✨ Salin Master Prompt v4.0",
-                                color = pal.textPrimary,
-                                fontSize = 10.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelBot)))
-                                .border(1.dp, pal.iosGreen.copy(alpha = 0.55f), RoundedCornerShape(50))
-                                .clickable { showPromptWizard = true }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                                .testTag("open_prompt_wizard_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("🪄 Wizard", color = pal.iosGreen, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelBot)))
-                                .border(1.dp, pal.borderMid, RoundedCornerShape(50))
-                                .clickable { showMediaManager = true }
-                                .padding(horizontal = 11.dp, vertical = 7.dp)
-                                .testTag("open_media_manager_button"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text("🖼 Media", color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                    }
-                }
+
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     AnimatedContent(
-                        targetState = selectedTab,
-                        transitionSpec = { fadeIn(tween(180, delayMillis = 60)) togetherWith fadeOut(tween(110)) },
+                        targetState = Pair(selectedTab, creatorMode),
+                        transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
                         label = "tab_content"
-                    ) { tab ->
+                    ) { (tab, isCreator) ->
                         when (tab) {
-                            StudioTab.EDITOR -> if (creatorMode) {
+                            StudioTab.EDITOR -> if (isCreator) {
                                 AiCreatorScreen(
                                     activity = activity,
                                     project = project,
-                                    isLight = isLightGlass,
                                     canUndo = aiHistory.isNotEmpty(),
-                                    onApplyGenerated = { newProject ->
+                                    onApplyGenerated = { updated ->
                                         aiHistory.add(project)
                                         if (aiHistory.size > 10) aiHistory.removeAt(0)
-                                        project = newProject
+                                        val synced = updated.copy(name = ProjectMetadataParser.resolveSyncedTitle(updated.sourceBody, updated.name))
+                                        project = synced
                                         selectedTab = StudioTab.RENDER
                                         previewTick++
                                     },
+                                    onProjectQuickChange = { project = it },
+                                    onOpenTemplates = { showTemplatesModal = true },
+                                    onPickVoiceover = { pickVoiceover.launch(arrayOf("audio/*")) },
+                                    onPickBgm = { pickBgm.launch(arrayOf("audio/*")) },
                                     onUndo = {
                                         if (aiHistory.isNotEmpty()) {
                                             project = aiHistory.removeAt(aiHistory.lastIndex)
                                             previewTick++
-                                            Toast.makeText(activity, "Kembali ke versi sebelumnya", Toast.LENGTH_SHORT).show()
                                         }
                                     },
                                     onOpenSettings = { showAiSettings = true },
                                     onSwitchToPro = { creatorMode = false },
-                                    onGoRender = { selectedTab = StudioTab.RENDER; previewTick++ }
+                                    onGoRender = { selectedTab = StudioTab.RENDER }
                                 )
                             } else {
                                 EditorScreen(
                                     activity = activity,
                                     project = project,
-                                    pal = pal,
                                     runtimeError = runtimeError,
-                                    onDismissRuntimeError = { activity.canvasRuntime.clearError(); runtimeError = null },
+                                    blankFrameWarning = blankFrameWarning,
+                                    canUndo = codeUndoStack.isNotEmpty(),
+                                    canRedo = codeRedoStack.isNotEmpty(),
+                                    onUndo = {
+                                        if (codeUndoStack.isNotEmpty()) {
+                                            codeRedoStack.add(project.sourceBody)
+                                            val prev = codeUndoStack.removeAt(codeUndoStack.lastIndex)
+                                            applySourceUpdate(prev, syncMetaFields = false, pushUndo = false)
+                                        }
+                                    },
+                                    onRedo = {
+                                        if (codeRedoStack.isNotEmpty()) {
+                                            codeUndoStack.add(project.sourceBody)
+                                            val next = codeRedoStack.removeAt(codeRedoStack.lastIndex)
+                                            applySourceUpdate(next, syncMetaFields = false, pushUndo = false)
+                                        }
+                                    },
+                                    onDismissRuntimeError = {
+                                        activity.canvasRuntime.clearError()
+                                        runtimeError = null
+                                        blankFrameWarning = null
+                                    },
+                                    onAutoFix = {
+                                        if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
+                                            project = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
+                                            activity.canvasRuntime.clearError()
+                                            blankFrameWarning = null
+                                            previewTick++
+                                            Toast.makeText(activity, "Color Grade diatur ke 'none' untuk pemulihan kanvas 2D", Toast.LENGTH_SHORT).show()
+                                        } else {
+                                            showQuickRevise = true
+                                        }
+                                    },
+                                    onOpenTemplates = { showTemplatesModal = true },
                                     onOpenMedia = { showMediaManager = true },
                                     onOpenWizard = { showPromptWizard = true },
+                                    onSourceEdited = { newSrc, syncMeta -> applySourceUpdate(newSrc, syncMetaFields = syncMeta) },
                                     onProjectChange = { project = it },
                                     onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                     onExport = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
                                 )
                             }
+
                             StudioTab.RENDER -> RenderScreen(
                                 activity = activity,
                                 project = project,
-                                pal = pal,
                                 onProjectChange = { project = it },
                                 runtime = activity.canvasRuntime,
                                 ready = renderReady,
                                 engineInitializing = engineInitializing,
                                 initStageMessage = initStageMessage,
                                 exportSupported = exportSupported,
-                                threeLoaded = threeLoaded,
-                                fontsPreloaded = fontsPreloaded,
-                                isSoftwareGpu = isSoftwareGpu,
-                                previewScale = previewScale,
+                                lastUses3d = lastUses3d,
                                 lastRenderMs = lastRenderMs,
                                 runtimeError = runtimeError,
-                                onDismissRuntimeError = { activity.canvasRuntime.clearError(); runtimeError = null },
+                                blankFrameWarning = blankFrameWarning,
+                                onDismissRuntimeError = {
+                                    activity.canvasRuntime.clearError()
+                                    runtimeError = null
+                                    blankFrameWarning = null
+                                },
+                                onAutoFix = {
+                                    if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
+                                        project = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
+                                        activity.canvasRuntime.clearError()
+                                        blankFrameWarning = null
+                                        previewTick++
+                                        Toast.makeText(activity, "Color Grade dinonaktifkan & preview dimuat ulang", Toast.LENGTH_SHORT).show()
+                                    } else {
+                                        showQuickRevise = true
+                                    }
+                                },
                                 isRendering = isRendering,
                                 renderDone = renderDone,
                                 renderTotal = renderTotal,
@@ -1118,7 +885,7 @@ fun StudioApp(activity: MainActivity) {
                                 onPickBgm = { pickBgm.launch(arrayOf("audio/*")) },
                                 onPreview = { activity.canvasRuntime.preview(project, it) },
                                 onRender = {
-                                    renderMessage = "Memuat 269 Studio SFX, Procedural BGM & Three.js, menyiapkan encoder MP4…"
+                                    renderMessage = "Menyiapkan Studio Craft v5.0 (${SfxCatalog.ALL.size} audio & encoder MP4)..."
                                     isRendering = true
                                     renderDone = 0
                                     renderTotal = project.renderSettings.totalFrames()
@@ -1136,11 +903,11 @@ fun StudioApp(activity: MainActivity) {
                                             isRendering = false
                                             liveRenderBitmap = null
                                             result.onSuccess {
-                                                renderMessage = "MP4 selesai divalidasi & disimpan ke Movies/CodeToVideoStudio"
+                                                renderMessage = "MP4 selesai disimpan ke Movies/CodeToVideoStudio"
                                                 refreshGallery++
                                                 Toast.makeText(activity, "Video tersimpan di Galeri", Toast.LENGTH_LONG).show()
                                             }.onFailure { error ->
-                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "${error::class.java.simpleName}: Render gagal."
+                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Render gagal."
                                                 Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
                                             }
                                         }
@@ -1151,7 +918,7 @@ fun StudioApp(activity: MainActivity) {
                                         name = "${project.name}_Draft480p",
                                         renderSettings = project.renderSettings.copy(longEdge = 480, quality = "medium", motionBlurSamples = 1)
                                     )
-                                    renderMessage = "Draft Kilat 480p: menyiapkan encoder cepat…"
+                                    renderMessage = "Draft Kilat 480p: menyiapkan encoder..."
                                     isRendering = true
                                     renderDone = 0
                                     renderTotal = draftProject.renderSettings.totalFrames()
@@ -1169,7 +936,7 @@ fun StudioApp(activity: MainActivity) {
                                             isRendering = false
                                             liveRenderBitmap = null
                                             result.onSuccess {
-                                                renderMessage = "Draft Kilat 480p selesai & disimpan ke Galeri!"
+                                                renderMessage = "Draft Kilat 480p tersimpan ke Galeri"
                                                 refreshGallery++
                                                 Toast.makeText(activity, "Draft Kilat 480p tersimpan di Galeri", Toast.LENGTH_LONG).show()
                                             }.onFailure { error ->
@@ -1181,7 +948,7 @@ fun StudioApp(activity: MainActivity) {
                                 },
                                 onBatchRender = {
                                     val batchAspects = listOf("9:16", "16:9")
-                                    renderMessage = "Batch Auto-Reframe (9:16 + 16:9): menyiapkan antrean render…"
+                                    renderMessage = "Batch Auto-Reframe (9:16 + 16:9): menyiapkan antrean..."
                                     isRendering = true
                                     renderDone = 0
                                     renderTotal = project.renderSettings.totalFrames()
@@ -1193,16 +960,16 @@ fun StudioApp(activity: MainActivity) {
                                         onBatchProgress = { idx, totalB, aspect, done, total ->
                                             renderDone = done
                                             renderTotal = total
-                                            renderMessage = "Batch [$idx/$totalB · $aspect]: frame $done dari $total"
+                                            renderMessage = "Batch [$idx/$totalB - $aspect]: frame $done / $total"
                                         },
                                         onLiveFrame = { bmp -> liveRenderBitmap = bmp },
                                         onComplete = { result ->
                                             isRendering = false
                                             liveRenderBitmap = null
                                             result.onSuccess { uris ->
-                                                renderMessage = "Batch Export (${uris.size} video: 9:16 & 16:9) selesai disimpan ke Galeri!"
+                                                renderMessage = "Batch Export (${uris.size} video: 9:16 & 16:9) tersimpan ke Galeri"
                                                 refreshGallery++
-                                                Toast.makeText(activity, "Batch 9:16 + 16:9 tersimpan di Galeri!", Toast.LENGTH_LONG).show()
+                                                Toast.makeText(activity, "Batch 9:16 + 16:9 tersimpan di Galeri", Toast.LENGTH_LONG).show()
                                             }.onFailure { error ->
                                                 renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Batch Render gagal."
                                                 Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
@@ -1210,11 +977,15 @@ fun StudioApp(activity: MainActivity) {
                                         }
                                     )
                                 },
-                                onCancel = { activity.renderController.cancel(); liveRenderBitmap = null; renderMessage = "Permintaan pembatalan dikirim." }
+                                onCancel = {
+                                    activity.renderController.cancel()
+                                    liveRenderBitmap = null
+                                    renderMessage = "Permintaan pembatalan dikirim."
+                                }
                             )
+
                             StudioTab.GALLERY -> GalleryScreen(
                                 activity = activity,
-                                pal = pal,
                                 keyRefresh = refreshGallery,
                                 onShare = { video ->
                                     val intent = Intent(Intent.ACTION_SEND).apply {
@@ -1236,13 +1007,20 @@ fun StudioApp(activity: MainActivity) {
                                         .onFailure { Toast.makeText(activity, it.message ?: "Hapus gagal", Toast.LENGTH_LONG).show() }
                                 }
                             )
+
                             StudioTab.PROJECTS -> ProjectsScreen(
                                 activity = activity,
-                                pal = pal,
                                 keyRefresh = refreshProjects,
                                 currentProjectId = project.projectId,
-                                onOpen = { opened -> project = opened; selectedTab = StudioTab.EDITOR },
-                                onNew = { project = repository.save(StudioProject(name = "Director's Cut Studio v4.0")); selectedTab = StudioTab.EDITOR },
+                                onOpen = { opened ->
+                                    project = opened.copy(name = ProjectMetadataParser.resolveSyncedTitle(opened.sourceBody, opened.name))
+                                    selectedTab = StudioTab.EDITOR
+                                },
+                                onNew = {
+                                    val fresh = StudioProject(name = "Proyek Studio Craft v5.0")
+                                    project = repository.save(fresh)
+                                    selectedTab = StudioTab.EDITOR
+                                },
                                 onDuplicate = { item -> repository.duplicate(item); refreshProjects++ },
                                 onRename = { item, name ->
                                     val updated = repository.save(item.copy(name = name.take(80)))
@@ -1257,39 +1035,63 @@ fun StudioApp(activity: MainActivity) {
                                 onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                 onExportCurrent = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
                             )
-                            StudioTab.DOCS -> DocsScreen(
+
+                            StudioTab.HUB -> StudioHubScreen(
                                 activity = activity,
-                                pal = pal,
-                                onOpenWizard = { showPromptWizard = true },
-                                onSave = { saveDocs.launch("render-video-code-skill-v4.0.md") }
+                                defaultDurationSec = project.renderSettings.durationSeconds,
+                                defaultAspect = project.renderSettings.aspect,
+                                onLoadDemo = { demoTitle, demoScript ->
+                                    applySourceUpdate(demoScript, syncMetaFields = true, explicitName = demoTitle)
+                                    selectedTab = StudioTab.RENDER
+                                    Toast.makeText(activity, "Demo '$demoTitle' dimuat ke Live Preview", Toast.LENGTH_SHORT).show()
+                                },
+                                onSaveDocs = { saveDocs.launch("render-video-code-skill-v5.0.md") }
                             )
                         }
                     }
                 }
             }
 
-            FloatingLiquidGlassDockRow(
+            CraftBottomNavBar(
                 selectedTab = selectedTab,
-                pal = pal,
                 onSelect = { selectedTab = it },
-                onOrbClick = {
-                    if (selectedTab != StudioTab.RENDER) selectedTab = StudioTab.RENDER
-                    else if (!isRendering) previewTick++
-                },
-                modifier = Modifier.align(Alignment.BottomCenter)
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .windowInsetsPadding(WindowInsets.safeDrawing)
             )
+
+            // Modals & Overlays
+            if (showTemplatesModal) {
+                TemplatesPickerDialog(
+                    onPick = { title, code, dur, grade, bgm ->
+                        applySourceUpdate(code, syncMetaFields = true, explicitName = title)
+                        project = project.copy(
+                            renderSettings = project.renderSettings.copy(
+                                durationSeconds = dur,
+                                colorGradePreset = grade,
+                                bgmPreset = bgm
+                            )
+                        )
+                        showTemplatesModal = false
+                        Toast.makeText(activity, "Template '$title' dimuat", Toast.LENGTH_SHORT).show()
+                    },
+                    onDismiss = { showTemplatesModal = false }
+                )
+            }
 
             if (showQuickRevise) {
                 AiQuickReviseOverlay(
                     activity = activity,
                     project = project,
-                    isLight = isLightGlass,
                     onDismiss = { showQuickRevise = false },
                     onOpenSettings = { showQuickRevise = false; showAiSettings = true },
                     onRevised = { updated ->
                         aiHistory.add(project)
                         if (aiHistory.size > 10) aiHistory.removeAt(0)
-                        project = updated
+                        project = updated.copy(name = ProjectMetadataParser.resolveSyncedTitle(updated.sourceBody, updated.name))
+                        activity.canvasRuntime.clearError()
+                        runtimeError = null
+                        blankFrameWarning = null
                         previewTick++
                         showQuickRevise = false
                     }
@@ -1298,14 +1100,12 @@ fun StudioApp(activity: MainActivity) {
             if (showAiSettings) {
                 AiSettingsOverlay(
                     activity = activity,
-                    isLight = isLightGlass,
                     onDismiss = { showAiSettings = false }
                 )
             }
             if (showMediaManager) {
                 MediaAssetManagerDialog(
                     activity = activity,
-                    isLight = isLightGlass,
                     onAssetsChanged = { previewTick++ },
                     onDismiss = { showMediaManager = false }
                 )
@@ -1313,214 +1113,290 @@ fun StudioApp(activity: MainActivity) {
             if (showPromptWizard) {
                 VisualPromptWizardDialog(
                     activity = activity,
-                    isLight = isLightGlass,
                     defaultDurationSec = project.renderSettings.durationSeconds,
                     defaultAspect = project.renderSettings.aspect,
                     onDismiss = { showPromptWizard = false }
                 )
             }
-        }
-    }
-}
-
-@Composable
-private fun TopGlassHeader(
-    projectName: String,
-    status: String,
-    webReady: Boolean,
-    pal: GlassPalette,
-    onToggleTheme: () -> Unit
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        AppBrandLogo()
-        Spacer(Modifier.width(11.dp))
-        Column(Modifier.weight(1f)) {
-            Text("Render Video Code", color = pal.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, letterSpacing = (-0.2).sp)
-            Text(projectName, color = pal.textSecondary, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        }
-        Box(
-            modifier = Modifier
-                .size(34.dp)
-                .clip(CircleShape)
-                .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelBot)))
-                .border(1.dp, pal.borderTop, CircleShape)
-                .clickable(onClick = onToggleTheme),
-            contentAlignment = Alignment.Center
-        ) {
-            Canvas(modifier = Modifier.size(16.dp)) {
-                val c = pal.textPrimary
-                if (pal.isLight) {
-                    drawCircle(c, radius = size.minDimension * 0.40f)
-                    drawCircle(pal.panelTop, radius = size.minDimension * 0.32f, center = Offset(size.width * 0.66f, size.height * 0.34f))
-                } else {
-                    drawCircle(c, radius = size.minDimension * 0.24f)
-                    for (i in 0 until 8) {
-                        val a = i * (Math.PI / 4.0)
-                        val sx = center.x + (kotlin.math.cos(a) * size.minDimension * 0.34f).toFloat()
-                        val sy = center.y + (kotlin.math.sin(a) * size.minDimension * 0.34f).toFloat()
-                        val ex = center.x + (kotlin.math.cos(a) * size.minDimension * 0.46f).toFloat()
-                        val ey = center.y + (kotlin.math.sin(a) * size.minDimension * 0.46f).toFloat()
-                        drawLine(c, Offset(sx, sy), Offset(ex, ey), strokeWidth = 1.6.dp.toPx(), cap = StrokeCap.Round)
+            if (showOnboarding) {
+                OnboardingGuideDialog(
+                    onDismiss = {
+                        prefs.edit().putBoolean("ctv_v50_onboarding_seen", true).apply()
+                        showOnboarding = false
                     }
-                }
+                )
             }
-        }
-        Spacer(Modifier.width(8.dp))
-        val pillShape = RoundedCornerShape(50)
-        Column(horizontalAlignment = Alignment.End) {
-            Row(
-                modifier = Modifier
-                    .clip(pillShape)
-                    .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelBot)))
-                    .border(1.dp, pal.borderMid, pillShape)
-                    .padding(horizontal = 9.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Box(Modifier.size(6.dp).background(if (webReady) pal.iosGreen else Color(0xFFFFC966), CircleShape))
-                Spacer(Modifier.width(5.dp))
-                Text("v4.0.0", color = pal.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-            }
-            Text(status, color = pal.textMuted, fontSize = 8.5.sp)
         }
     }
 }
 
-@Composable
-private fun PageColumn(
-    scrollState: androidx.compose.foundation.ScrollState = rememberScrollState(),
-    content: @Composable ColumnScope.() -> Unit
-) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 4.dp, bottom = 96.dp),
-        verticalArrangement = Arrangement.spacedBy(14.dp),
-        content = content
-    )
-}
-
-@Composable
-private fun SectionHeader(title: String, subtitle: String, pal: GlassPalette) {
-    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        Text(title, color = pal.textPrimary, fontSize = 24.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
-        Text(subtitle, color = pal.textSecondary, fontSize = 12.sp)
-    }
-}
-
-@Composable
-private fun SfxAuditionDialog(
-    activity: MainActivity,
-    pal: GlassPalette,
-    onDismiss: () -> Unit
-) {
-    SfxStudioManagerDialog(activity = activity, isLight = pal.isLight, onDismiss = onDismiss)
-}
-
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun EditorScreen(
     activity: MainActivity,
     project: StudioProject,
-    pal: GlassPalette,
     runtimeError: RuntimeErrorInfo?,
+    blankFrameWarning: String?,
+    canUndo: Boolean,
+    canRedo: Boolean,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
     onDismissRuntimeError: () -> Unit,
+    onAutoFix: () -> Unit,
+    onOpenTemplates: () -> Unit,
     onOpenMedia: () -> Unit,
     onOpenWizard: () -> Unit,
+    onSourceEdited: (String, Boolean) -> Unit,
     onProjectChange: (StudioProject) -> Unit,
     onImport: () -> Unit,
     onExport: () -> Unit
 ) {
-    val parsed = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) } }
+    val p = LocalStudioPalette.current
     val clipboard = LocalClipboardManager.current
-    var showTemplates by remember { mutableStateOf(false) }
+    val parsed = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) } }
+    val health = remember(project.sourceBody) { ScriptHealthValidator.validate(project.sourceBody) }
+
     var showAudition by remember { mutableStateOf(false) }
+    var showHealthDialog by remember { mutableStateOf(false) }
+    var showFindBar by remember { mutableStateOf(false) }
+    var findQuery by remember { mutableStateOf("") }
+    var showSnippetBar by remember { mutableStateOf(false) }
+
+    val lineCount = remember(project.sourceBody) { project.sourceBody.count { it == '\n' } + 1 }
+    val matchLines = remember(project.sourceBody, findQuery) {
+        val q = findQuery.trim()
+        if (q.isEmpty()) emptyList()
+        else project.sourceBody.lines().mapIndexedNotNull { idx, line ->
+            val lnNum = idx + 1
+            val asLineNum = q.toIntOrNull()
+            if (asLineNum != null && lnNum == asLineNum) lnNum to line.trim()
+            else if (line.contains(q, ignoreCase = true)) lnNum to line.trim()
+            else null
+        }.take(6)
+    }
+
+    val snippets = remember {
+        listOf(
+            "ui.safeRect" to "\nconst safe = ui.safeRect(W, H);\n",
+            "rm.fx" to "\nrm.transitionSeries([\n  { durationInSeconds: 3, transition: \"kineticSplit\", transitionFrames: 14, render: (sc) => { ctx.fillStyle = \"#0B0D11\"; ctx.fillRect(0, 0, W, H); } },\n  { durationInSeconds: 3, render: (sc) => { ctx.fillStyle = \"#F6F7F9\"; ctx.fillRect(0, 0, W, H); } }\n]);\n",
+            "cam2D" to "\nconst camState = cam2D.follow(W * 0.5, H * 0.5, 1.25, 0.85);\nctx.save();\ncam2D.apply(ctx, camState);\n// Gambar objek di sini\nctx.restore();\n",
+            "studio3D" to "\nconst sc = studio3D.createScene({ mode: \"toon\", lightingPreset: \"toon_day\", shadows: true });\nsc.renderTo(ctx);\n",
+            "audio.react" to "\nconst vo = audio.react.vo(frame);\nconst bgm = audio.react.bgm(frame);\nconst beat = rm.beatSpring(frame, { base: 1, intensity: 0.16 });\n",
+            "assets" to "\nassets.drawImage(ctx, \"logo\", safe.x, safe.y, 260 * S, 260 * S, { radius: 20 * S, fit: \"cover\" });\n"
+        )
+    }
 
     PageColumn {
-        SectionHeader("Editor Pro v4.0", "Director's Cut OS · Auto Lip-Sync · Verlet Physics · 269 SFX + Procedural BGM · Smart Props 3D.", pal)
-        GlassPanel(pal) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text("SOURCE.JS", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
-                    Text("${project.sourceBody.length} / 524.288 karakter (512 KB)", color = pal.textMuted, fontSize = 10.sp)
+        CraftPanel {
+            // Header Row 1: Single-line SOURCE.JS (never wraps into SOURC\nE.JS) + Live Script Health Badge
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    modifier = Modifier.weight(1f)
+                ) {
+                    StudioIcon(CraftIcon.CODE, tint = p.accent, size = 16.dp)
+                    Text(
+                        text = "SOURCE.JS",
+                        color = p.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioMonoFamily,
+                        fontSize = 12.5.sp,
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-                GlassMiniPill("Templates v4.0", pal) { showTemplates = true }
-                GlassMiniPill("🪄 Wizard", pal) { onOpenWizard() }
-                GlassMiniPill("Reset", pal) {
-                    onProjectChange(
-                        project.copy(
-                            sourceBody = app.codetovideo.studio.core.DEFAULT_SOURCE,
-                            propsValues = emptyMap(),
-                            audioCueOverrides = null,
-                            subtitleConfig = StudioSubtitleConfig()
-                        )
+
+                // Live Script Health Badge
+                val healthColor = when {
+                    health.hasErrors -> p.errorRed
+                    health.hasWarnings -> p.warningAmber
+                    else -> p.readyGreen
+                }
+                val healthLabel = when {
+                    health.hasErrors -> "${health.issues.count { it.severity == HealthSeverity.ERROR }} Error"
+                    health.hasWarnings -> "${health.issues.size} Info"
+                    else -> "Sehat - ${if (health.uses3d) "3D" else "2D"}"
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(healthColor.copy(alpha = 0.14f))
+                        .border(1.dp, healthColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .clickable { showHealthDialog = true }
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    StudioIcon(
+                        icon = if (health.isHealthy) CraftIcon.SHIELD_OK else CraftIcon.WARNING,
+                        tint = healthColor,
+                        size = 12.dp
+                    )
+                    Text(
+                        text = healthLabel,
+                        color = healthColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioMonoFamily,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
             }
-            // Bar aksi cepat Tempel / Salin / Media / Hapus
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                GlassMiniPill("Tempel", pal) {
+
+            // Header Row 2: Char & Line Counter + Undo / Redo / Cari / Snippet
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Text(
+                    text = "${String.format(Locale.US, "%,d", project.sourceBody.length)} / 524,288 · $lineCount baris",
+                    color = p.textMuted,
+                    fontSize = 10.5.sp,
+                    fontFamily = StudioMonoFamily,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f)
+                )
+                EditorMiniIconBtn(CraftIcon.UNDO, enabled = canUndo, onClick = onUndo)
+                EditorMiniIconBtn(CraftIcon.REDO, enabled = canRedo, onClick = onRedo)
+                EditorMiniIconBtn(CraftIcon.SEARCH, active = showFindBar, onClick = { showFindBar = !showFindBar })
+                EditorMiniIconBtn(CraftIcon.PLUS, active = showSnippetBar, onClick = { showSnippetBar = !showSnippetBar })
+            }
+
+            // Single Clean Action Row (ZERO duplicated Wizard or Media buttons!)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                CraftActionChip("Templates", icon = CraftIcon.LAYERS, onClick = onOpenTemplates)
+                CraftActionChip("Wizard", icon = CraftIcon.WAND, onClick = onOpenWizard)
+                CraftActionChip("Media", icon = CraftIcon.IMAGE, onClick = onOpenMedia)
+                CraftActionChip("Tempel", icon = CraftIcon.PASTE, onClick = {
                     val clip = clipboard.getText()?.text.orEmpty()
                     if (clip.isNotBlank()) {
-                        val trimmed = clip.take(ProjectMetadataParser.MAX_SOURCE_CHARS)
-                        val meta = runCatching { ProjectMetadataParser.parse(trimmed) }.getOrNull()
-                        val nextDur = meta?.defaultDurationSeconds ?: project.renderSettings.durationSeconds
-                        val nextGrade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: project.renderSettings.colorGradePreset
-                        val nextBgm = meta?.audio?.bgmPreset?.takeIf { it != "none" } ?: project.renderSettings.bgmPreset
-                        onProjectChange(
-                            project.copy(
-                                sourceBody = trimmed,
-                                audioCueOverrides = null,
-                                renderSettings = project.renderSettings.copy(
-                                    durationSeconds = nextDur,
-                                    colorGradePreset = nextGrade,
-                                    bgmPreset = nextBgm
-                                )
-                            )
-                        )
-                        Toast.makeText(activity, "Kode ditempel (${trimmed.length} karakter)", Toast.LENGTH_SHORT).show()
+                        onSourceEdited(clip, true)
+                        Toast.makeText(activity, "Kode ditempel & judul proyek disinkronkan", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(activity, "Clipboard kosong", Toast.LENGTH_SHORT).show()
                     }
-                }
-                GlassMiniPill("Salin", pal) {
+                })
+                CraftActionChip("Salin", icon = CraftIcon.COPY, onClick = {
                     clipboard.setText(AnnotatedString(project.sourceBody))
                     Toast.makeText(activity, "SOURCE.JS disalin", Toast.LENGTH_SHORT).show()
-                }
-                GlassMiniPill("Media", pal) { onOpenMedia() }
-                GlassMiniPill("Hapus", pal) {
-                    onProjectChange(project.copy(sourceBody = ""))
+                })
+                CraftActionChip("Reset", icon = CraftIcon.REFRESH, onClick = {
+                    onSourceEdited(app.codetovideo.studio.core.DEFAULT_SOURCE, true)
+                    Toast.makeText(activity, "Skrip dikembalikan ke default", Toast.LENGTH_SHORT).show()
+                })
+            }
+
+            // Optional Find / Go-to-Line bar
+            if (showFindBar) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.surfaceTier2)
+                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    BasicTextField(
+                        value = findQuery,
+                        onValueChange = { findQuery = it.take(40) },
+                        singleLine = true,
+                        textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp, fontFamily = StudioMonoFamily),
+                        cursorBrush = SolidColor(p.accent),
+                        modifier = Modifier.fillMaxWidth(),
+                        decorationBox = { inner ->
+                            if (findQuery.isEmpty()) Text("Cari kata atau nomor baris (mis. 42 atau studio3D)...", color = p.textMuted, fontSize = 11.sp)
+                            inner()
+                        }
+                    )
+                    if (matchLines.isNotEmpty()) {
+                        matchLines.forEach { (ln, preview) ->
+                            Text(
+                                text = "L$ln: $preview",
+                                color = p.textSecondary,
+                                fontSize = 10.sp,
+                                fontFamily = StudioMonoFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    } else if (findQuery.isNotBlank()) {
+                        Text("Tidak ditemukan kecocokan.", color = p.textMuted, fontSize = 10.sp)
+                    }
                 }
             }
+
+            // Optional Smart Snippet Inserter bar
+            if (showSnippetBar) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    snippets.forEach { (label, code) ->
+                        CraftActionChip(
+                            label = "+ $label",
+                            onClick = {
+                                onSourceEdited(project.sourceBody + code, false)
+                                Toast.makeText(activity, "Snippet '$label' disisipkan di akhir skrip", Toast.LENGTH_SHORT).show()
+                            }
+                        )
+                    }
+                }
+            }
+
+            // Monospace Code Editor Well
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(310.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(pal.wellBg)
-                    .border(1.dp, pal.borderMid, RoundedCornerShape(16.dp))
-                    .padding(14.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.codeBg)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .padding(12.dp)
             ) {
                 BasicTextField(
                     value = project.sourceBody,
-                    onValueChange = { value -> if (value.length <= ProjectMetadataParser.MAX_SOURCE_CHARS) onProjectChange(project.copy(sourceBody = value)) },
+                    onValueChange = { value ->
+                        if (value.length <= ProjectMetadataParser.MAX_SOURCE_CHARS) {
+                            onSourceEdited(value, false)
+                        }
+                    },
                     modifier = Modifier.fillMaxSize().testTag("source_code_editor"),
-                    textStyle = TextStyle(color = pal.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 16.sp),
-                    cursorBrush = SolidColor(pal.iosBlue)
+                    textStyle = TextStyle(
+                        color = p.codeInk,
+                        fontFamily = StudioMonoFamily,
+                        fontSize = 11.5.sp,
+                        lineHeight = 16.5.sp
+                    ),
+                    cursorBrush = SolidColor(p.accent)
                 )
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                GlassSecondaryButton("Import JSON", pal, onClick = onImport, modifier = Modifier.weight(1f))
-                GlassSecondaryButton("Export JSON", pal, onClick = onExport, modifier = Modifier.weight(1f))
+
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CraftSecondaryCta("Import JSON", onClick = onImport, icon = CraftIcon.UPLOAD, modifier = Modifier.weight(1f))
+                CraftSecondaryCta("Export JSON", onClick = onExport, icon = CraftIcon.DOWNLOAD, modifier = Modifier.weight(1f))
             }
         }
-        if (runtimeError != null) {
-            CompactErrorPill(
+
+        // Slim diagnostic banner for runtime / blank frame / metadata parse issues
+        if (runtimeError != null || !blankFrameWarning.isNullOrBlank()) {
+            ErrorDiagnosticBanner(
                 activity = activity,
                 error = runtimeError,
-                isLight = pal.isLight,
+                blankFrameWarning = blankFrameWarning,
+                onAutoFix = onAutoFix,
                 onDismiss = onDismissRuntimeError
             )
         }
@@ -1533,334 +1409,256 @@ private fun EditorScreen(
                     sourceBody = project.sourceBody
                 )
             }
-            CompactErrorPill(
+            ErrorDiagnosticBanner(
                 activity = activity,
                 error = metaError,
-                isLight = pal.isLight,
+                blankFrameWarning = null,
                 onDismiss = {}
             )
         } else {
             val metadata = parsed.getOrThrow()
             val effectiveAudio = project.effectiveAudioConfig(metadata)
-            if (effectiveAudio.cues.isNotEmpty() || effectiveAudio.ambience != "none" || effectiveAudio.bgmPreset != "none") {
-                GlassPanel(pal) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(8.dp).background(pal.iosGreen, CircleShape))
-                        Spacer(Modifier.width(8.dp))
-                        Text("STUDIO SOUND ENGINE v4.0 READY", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
-                        Spacer(Modifier.weight(1f))
-                        GlassMiniPill("▶ 269 SFX", pal) { showAudition = true }
+            CraftPanel {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioIcon(CraftIcon.AUDIO_WAVE, tint = p.readyGreen, size = 16.dp)
+                    Column(Modifier.weight(1f)) {
+                        Text("Studio Sound Engine v5.0", color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, fontFamily = StudioSansFamily)
+                        Text(
+                            "${effectiveAudio.cues.size} cue SFX - BGM: ${effectiveAudio.bgmPreset} - Bed: ${effectiveAudio.ambience}",
+                            color = p.textSecondary,
+                            fontSize = 11.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
                     }
-                    Text(
-                        "Bed: ${effectiveAudio.ambience} · BGM: ${effectiveAudio.bgmPreset} · ${effectiveAudio.cues.size} cues aktif · 4-Track Sidechain Auto-Ducking siap ke MP4.",
-                        color = pal.textSecondary, fontSize = 12.sp
-                    )
+                    CraftActionChip("${SfxCatalog.ALL.size} SFX", icon = CraftIcon.PLAY, onClick = { showAudition = true })
                 }
             }
-            PropsPanel(metadata = metadata, values = project.propsValues, pal = pal, onChange = { onProjectChange(project.copy(propsValues = it)) })
+            PropsPanel(metadata = metadata, values = project.propsValues, onChange = { onProjectChange(project.copy(propsValues = it)) })
         }
     }
 
-    if (showAudition) SfxAuditionDialog(activity = activity, pal = pal, onDismiss = { showAudition = false })
+    if (showAudition) {
+        SfxStudioManagerDialog(activity = activity, onDismiss = { showAudition = false })
+    }
 
-    if (showTemplates) {
+    if (showHealthDialog) {
         AlertDialog(
-            onDismissRequest = { showTemplates = false },
-            containerColor = pal.dialogBg,
-            title = { Text("Template Showcase v4.0, v3.1, v2.1 & v1.1", color = pal.textPrimary, fontWeight = FontWeight.Bold) },
-            text = {
-                Column(
-                    modifier = Modifier.verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text("SHOWCASE v4.0 — DIRECTOR'S CUT OS (NEW!)", color = Color(0xFFFF9F0A), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
-                    GlassSecondaryButton("★ 1. v4.0 Director's Cut: Lip-Sync & Physics Toon 3D (15s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "v4.0 Director's Cut: Lip-Sync & Physics Toon 3D",
-                                sourceBody = StudioTemplatesV30.V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 15, colorGradePreset = "none", bgmPreset = "playful_toon_plucks")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("★ 2. v4.0 Beat-Sync Liquid Glass & 3D Device Showcase (12s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "v4.0 Beat-Sync Liquid Glass & 3D Device Showcase",
-                                sourceBody = StudioTemplatesV30.V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "apple_clean", bgmPreset = "upbeat_explainer_marimba")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("★ 3. v4.0 Botanical Cutaway & ASMR Foley (12s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "v4.0 Botanical Cutaway & ASMR Foley",
-                                sourceBody = StudioTemplatesV30.V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "botanical_rich", bgmPreset = "lofi_warm_piano")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-
-                    Spacer(Modifier.height(4.dp))
-                    Text("SHOWCASE v3.1 — TOON CINEMA PRO & REMOTION", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
-                    GlassSecondaryButton("Toon 3D Story Showcase · Cel-Shade + Actors + Comic HUD (15s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "Toon 3D Story Showcase",
-                                sourceBody = StudioTemplatesV30.TOON_3D_STORY_SHOWCASE,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 15, colorGradePreset = "none")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("1. Remotion Kinetic Motion Graphics · rm.spring + OKLab (10s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "Remotion Kinetic Motion Graphics",
-                                sourceBody = StudioTemplatesV30.REMOTION_KINETIC_MGA,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 10, colorGradePreset = "apple_clean")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("2. 3D Pixar/Diorama PBR + Volumetric Light (12s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "3D Pixar/Diorama PBR",
-                                sourceBody = StudioTemplatesV30.PIXAR_DIORAMA_PBR_3D,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "pixar_vibrant")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3. Botanical/Nature 3D Story · Simplex Wind + Moss PBR (12s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "Botanical/Nature 3D Story",
-                                sourceBody = StudioTemplatesV30.BOTANICAL_NATURE_3D,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "botanical_rich")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("4. Liquid Glass & Color Grading Showcase · IOR + LUT (10s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "Liquid Glass & Color Grading",
-                                sourceBody = StudioTemplatesV30.LIQUID_GLASS_COLOR_GRADE,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 10, colorGradePreset = "cinema_teal_orange")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("5. Long-Form 90s Multi-Scene Explainer · 6 Adegan + Jump Bar (90s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "Long-Form 90s Multi-Scene Explainer",
-                                sourceBody = StudioTemplatesV30.LONG_FORM_90S_EXPLAINER,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 90, colorGradePreset = "kodak_2383")
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-
-                    Spacer(Modifier.height(6.dp))
-                    Text("SHOWCASE v2.1 — CINEMA ENGINE PRO", color = pal.iosBlue, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
-                    GlassSecondaryButton("2D Explainer & Produk · rig2D + Magnifier + Karaoke (8s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "2D Explainer & Produk Pro",
-                                sourceBody = StudioTemplatesV21.EXPLAINER_2D_PRODUCT,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 8)
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("2D Cutaway & Swarm · world2D + Ant Colony (10s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "2D Cutaway & Ant Swarm",
-                                sourceBody = StudioTemplatesV21.CUTAWAY_2D_SWARM,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 10)
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3D Diorama Arsitektur · Three.js Villa + Pool (10s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "3D Diorama Arsitektur",
-                                sourceBody = StudioTemplatesV21.DIORAMA_3D_ARCHITECTURE,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 10)
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("Liquid Glass Refraction · WebGL2 Shader + Editorial (6s)", pal, onClick = {
-                        onProjectChange(
-                            project.copy(
-                                name = "Liquid Glass Refraction",
-                                sourceBody = StudioTemplatesV21.LIQUID_GLASS_REFRACTION,
-                                propsValues = emptyMap(),
-                                audioCueOverrides = null,
-                                subtitleConfig = StudioSubtitleConfig(),
-                                renderSettings = project.renderSettings.copy(durationSeconds = 6)
-                            )
-                        )
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-
-                    Spacer(Modifier.height(6.dp))
-                    Text("TEMPLATE KLASIK v1.1 (KOMPATIBEL 100%)", color = pal.textMuted, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.8.sp)
-                    GlassSecondaryButton("3D Pixar Garden Story · g3d Bloom + DoF (15s)", pal, onClick = {
-                        onProjectChange(project.copy(name = "3D Pixar Garden Story", sourceBody = app.codetovideo.studio.core.StudioTemplates.PIXAR_GARDEN_3D, propsValues = emptyMap(), audioCueOverrides = null, renderSettings = project.renderSettings.copy(durationSeconds = 15)))
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3D Anime Cel-Shaded · Toon + Outline (10s)", pal, onClick = {
-                        onProjectChange(project.copy(name = "3D Anime Cel-Shaded", sourceBody = app.codetovideo.studio.core.StudioTemplates.ANIME_CEL_3D, propsValues = emptyMap(), audioCueOverrides = null, renderSettings = project.renderSettings.copy(durationSeconds = 10)))
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3D Plant vs Pest · Creatures + AR Pins (15s)", pal, onClick = {
-                        onProjectChange(project.copy(name = "3D Plant vs Pest Story", sourceBody = app.codetovideo.studio.core.StudioTemplates.PLANT_VS_PEST_3D, propsValues = emptyMap(), audioCueOverrides = null, renderSettings = project.renderSettings.copy(durationSeconds = 15)))
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3D Apple Hardware · Live 2D→3D Screen (10s)", pal, onClick = {
-                        onProjectChange(project.copy(name = "3D Apple Hardware", sourceBody = app.codetovideo.studio.core.StudioTemplates.APPLE_HARDWARE_3D, propsValues = emptyMap(), audioCueOverrides = null, renderSettings = project.renderSettings.copy(durationSeconds = 10)))
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
-                    GlassSecondaryButton("3D Liquid Glass · GPU Raymarch Shader (10s)", pal, onClick = {
-                        onProjectChange(project.copy(name = "3D Liquid Glass Shader", sourceBody = app.codetovideo.studio.core.StudioTemplates.LIQUID_GLASS_SHADER, propsValues = emptyMap(), audioCueOverrides = null, renderSettings = project.renderSettings.copy(durationSeconds = 10)))
-                        showTemplates = false
-                    }, modifier = Modifier.fillMaxWidth())
+            onDismissRequest = { showHealthDialog = false },
+            containerColor = p.surfaceTier1,
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    StudioIcon(
+                        if (health.isHealthy) CraftIcon.SHIELD_OK else CraftIcon.WARNING,
+                        tint = if (health.hasErrors) p.errorRed else if (health.hasWarnings) p.warningAmber else p.readyGreen,
+                        size = 18.dp
+                    )
+                    Text("Script Health Validator v5.0", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, fontFamily = StudioSansFamily)
                 }
             },
-            confirmButton = { TextButton(onClick = { showTemplates = false }) { Text("Tutup", color = pal.iosBlue) } }
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        "Pipeline terdeteksi: ${if (health.uses3d) "3D WebGL2 + 2D HUD" else "2D Murni (Auto-Isolated)"}",
+                        color = p.textSecondary,
+                        fontSize = 11.5.sp
+                    )
+                    if (health.issues.isEmpty()) {
+                        Text("Semua pemeriksaan lulus: struktur tanda kurung seimbang, tidak ada API terblokir, dan kode siap dirender.", color = p.readyGreen, fontSize = 12.sp)
+                    } else {
+                        health.issues.forEach { issue ->
+                            val col = if (issue.severity == HealthSeverity.ERROR) p.errorRed else p.warningAmber
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(9.dp))
+                                    .background(p.surfaceTier2)
+                                    .border(1.dp, col.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
+                                    .padding(9.dp),
+                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                Text(
+                                    text = (if (issue.lineNumber != null) "Baris ${issue.lineNumber} - " else "") + issue.title,
+                                    color = col,
+                                    fontSize = 11.5.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(issue.detail, color = p.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showHealthDialog = false }) {
+                    Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold)
+                }
+            }
         )
     }
 }
 
-private fun parseComposeHexColor(hex: String, fallback: Color = Color(0xFF38BDF8)): Color {
-    val clean = hex.trim().removePrefix("#")
-    return runCatching {
-        when (clean.length) {
-            6 -> Color(("FF$clean").toLong(16))
-            8 -> Color(clean.toLong(16))
-            3 -> {
-                val r = clean[0]; val g = clean[1]; val b = clean[2]
-                Color(("FF$r$r$g$g$b$b").toLong(16))
+@Composable
+private fun EditorMiniIconBtn(
+    icon: CraftIcon,
+    enabled: Boolean = true,
+    active: Boolean = false,
+    onClick: () -> Unit
+) {
+    val p = LocalStudioPalette.current
+    Box(
+        modifier = Modifier
+            .size(28.dp)
+            .clip(RoundedCornerShape(7.dp))
+            .background(if (active) p.accentSoft else p.surfaceTier2)
+            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(7.dp))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        StudioIcon(icon, tint = if (!enabled) p.textMuted.copy(alpha = 0.45f) else if (active) p.accent else p.textPrimary, size = 13.dp)
+    }
+}
+
+@Composable
+private fun TemplatesPickerDialog(
+    onPick: (title: String, code: String, duration: Int, colorGrade: String, bgm: String) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = LocalStudioPalette.current
+    data class TplEntry(val group: String, val title: String, val code: String, val dur: Int, val grade: String, val bgm: String)
+    val items = remember {
+        listOf(
+            TplEntry("SHOWCASE v4.0 / v5.0", "Director's Cut: Lip-Sync & Physics Toon 3D (15s)", StudioTemplatesV30.V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D, 15, "none", "playful_toon_plucks"),
+            TplEntry("SHOWCASE v4.0 / v5.0", "Beat-Sync Liquid Glass & 3D Device Showcase (12s)", StudioTemplatesV30.V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D, 12, "apple_clean", "upbeat_explainer_marimba"),
+            TplEntry("SHOWCASE v4.0 / v5.0", "Botanical Cutaway & ASMR Foley (12s)", StudioTemplatesV30.V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D, 12, "botanical_rich", "lofi_warm_piano"),
+            TplEntry("TOON & REMOTION", "Toon 3D Story Showcase (15s)", StudioTemplatesV30.TOON_3D_STORY_SHOWCASE, 15, "none", "none"),
+            TplEntry("TOON & REMOTION", "Remotion Kinetic Motion Graphics (10s)", StudioTemplatesV30.REMOTION_KINETIC_MGA, 10, "none", "none"),
+            TplEntry("TOON & REMOTION", "3D Pixar/Diorama PBR + Volumetric Light (12s)", StudioTemplatesV30.PIXAR_DIORAMA_PBR_3D, 12, "pixar_vibrant", "none"),
+            TplEntry("TOON & REMOTION", "Botanical/Nature 3D Story (12s)", StudioTemplatesV30.BOTANICAL_NATURE_3D, 12, "botanical_rich", "none"),
+            TplEntry("TOON & REMOTION", "Liquid Glass & Color Grading Showcase (10s)", StudioTemplatesV30.LIQUID_GLASS_COLOR_GRADE, 10, "cinema_teal_orange", "none"),
+            TplEntry("TOON & REMOTION", "Long-Form 90s Multi-Scene Explainer (90s)", StudioTemplatesV30.LONG_FORM_90S_EXPLAINER, 90, "kodak_2383", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "2D Explainer & Produk Pro (8s)", StudioTemplatesV21.EXPLAINER_2D_PRODUCT, 8, "none", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "2D Cutaway & Ant Swarm (10s)", StudioTemplatesV21.CUTAWAY_2D_SWARM, 10, "none", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "3D Diorama Arsitektur (10s)", StudioTemplatesV21.DIORAMA_3D_ARCHITECTURE, 10, "none", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "Liquid Glass Refraction (6s)", StudioTemplatesV21.LIQUID_GLASS_REFRACTION, 6, "none", "none"),
+            TplEntry("KLASIK", "3D Pixar Garden Story (15s)", StudioTemplates.PIXAR_GARDEN_3D, 15, "none", "none"),
+            TplEntry("KLASIK", "3D Anime Cel-Shaded (10s)", StudioTemplates.ANIME_CEL_3D, 10, "none", "none"),
+            TplEntry("KLASIK", "3D Apple Hardware (10s)", StudioTemplates.APPLE_HARDWARE_3D, 10, "none", "none")
+        )
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.surfaceTier1,
+        title = {
+            Text("Pilih Template Studio", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, fontFamily = StudioSansFamily)
+        },
+        text = {
+            Column(
+                modifier = Modifier.height(380.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(7.dp)
+            ) {
+                var lastGroup = ""
+                items.forEach { tpl ->
+                    if (tpl.group != lastGroup) {
+                        lastGroup = tpl.group
+                        Text(
+                            text = tpl.group,
+                            color = p.accent,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioMonoFamily,
+                            modifier = Modifier.padding(top = 6.dp)
+                        )
+                    }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.surfaceTier2)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                            .clickable { onPick(tpl.title, tpl.code, tpl.dur, tpl.grade, tpl.bgm) }
+                            .padding(horizontal = 11.dp, vertical = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(tpl.title, color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
+                        StudioIcon(CraftIcon.CHEVRON_RIGHT, tint = p.textMuted, size = 14.dp)
+                    }
+                }
             }
-            else -> fallback
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold) }
         }
-    }.getOrDefault(fallback)
+    )
 }
 
 @Composable
 private fun PropsPanel(
     metadata: StudioMetadata,
     values: Map<String, String>,
-    pal: GlassPalette,
     onChange: (Map<String, String>) -> Unit
 ) {
+    val p = LocalStudioPalette.current
     val colorSwatches = remember {
-        listOf("#38BDF8", "#FF3B5C", "#F59E0B", "#38A169", "#818CF8", "#F4845F", "#FFD166", "#22D3EE", "#F8FAFC", "#0F172A")
+        listOf("#3B82F6", "#EF4444", "#F59E0B", "#22C55E", "#8B5CF6", "#06B6D4", "#F97316", "#F8FAFC", "#0F172A")
     }
-    GlassPanel(pal) {
+    CraftPanel {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("PROPS", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp, fontSize = 11.sp)
+            Text("PROPS PROYEK", color = p.textPrimary, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, fontSize = 11.sp)
             Spacer(Modifier.weight(1f))
-            Text("${metadata.props.size} controls", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text("${metadata.props.size} kontrol", color = p.accent, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
         }
         if (metadata.props.isEmpty()) {
-            Text("Tambahkan blok studio-meta atau gunakan variabel P.<nama> di skrip untuk membuat kontrol Props otomatis.", color = pal.textSecondary, fontSize = 12.sp)
+            Text("Tambahkan blok /*<studio-meta>*/ dengan array props untuk membuat kontrol parameter otomatis.", color = p.textSecondary, fontSize = 11.5.sp)
         }
         metadata.props.forEach { prop ->
             val value = values[prop.key] ?: prop.defaultValue
             Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text("${prop.label} (P.${prop.key})", color = pal.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                Text("${prop.label} (P.${prop.key})", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                 when (prop.type) {
                     PropType.TEXT -> OutlinedTextField(
                         value = value,
                         onValueChange = { next -> onChange(values + (prop.key to next.take(256))) },
                         modifier = Modifier.fillMaxWidth(),
                         singleLine = true,
-                        shape = RoundedCornerShape(14.dp),
+                        shape = RoundedCornerShape(10.dp),
                         colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = pal.iosBlue,
-                            unfocusedBorderColor = pal.borderMid,
-                            focusedTextColor = pal.textPrimary,
-                            unfocusedTextColor = pal.textPrimary,
-                            focusedContainerColor = pal.wellBg,
-                            unfocusedContainerColor = pal.wellBg
+                            focusedBorderColor = p.accent,
+                            unfocusedBorderColor = p.hairlineBorder,
+                            focusedTextColor = p.textPrimary,
+                            unfocusedTextColor = p.textPrimary,
+                            focusedContainerColor = p.surfaceTier2,
+                            unfocusedContainerColor = p.surfaceTier2
                         ),
-                        textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                        label = { Text("Teks", fontSize = 10.sp, color = pal.textSecondary) }
+                        textStyle = TextStyle(fontSize = 12.sp, fontFamily = StudioMonoFamily)
                     )
                     PropType.COLOR -> {
                         val previewCol = parseComposeHexColor(value)
-                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
-                                    .clip(RoundedCornerShape(12.dp))
+                                    .size(36.dp)
+                                    .clip(RoundedCornerShape(8.dp))
                                     .background(previewCol)
-                                    .border(1.5.dp, Color.White.copy(alpha = 0.7f), RoundedCornerShape(12.dp))
+                                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
                             )
                             OutlinedTextField(
                                 value = value,
                                 onValueChange = { next -> onChange(values + (prop.key to next.take(32))) },
                                 modifier = Modifier.weight(1f),
                                 singleLine = true,
-                                shape = RoundedCornerShape(14.dp),
+                                shape = RoundedCornerShape(10.dp),
                                 colors = OutlinedTextFieldDefaults.colors(
-                                    focusedBorderColor = pal.iosBlue,
-                                    unfocusedBorderColor = pal.borderMid,
-                                    focusedTextColor = pal.textPrimary,
-                                    unfocusedTextColor = pal.textPrimary,
-                                    focusedContainerColor = pal.wellBg,
-                                    unfocusedContainerColor = pal.wellBg
+                                    focusedBorderColor = p.accent,
+                                    unfocusedBorderColor = p.hairlineBorder,
+                                    focusedTextColor = p.textPrimary,
+                                    unfocusedTextColor = p.textPrimary,
+                                    focusedContainerColor = p.surfaceTier2,
+                                    unfocusedContainerColor = p.surfaceTier2
                                 ),
-                                textStyle = TextStyle(fontSize = 12.sp, fontFamily = FontFamily.Monospace),
-                                label = { Text("Warna HEX", fontSize = 10.sp, color = pal.textSecondary) }
+                                textStyle = TextStyle(fontSize = 12.sp, fontFamily = StudioMonoFamily)
                             )
                         }
                         Row(
@@ -1872,14 +1670,10 @@ private fun PropsPanel(
                                 val isSel = value.equals(swHex, ignoreCase = true)
                                 Box(
                                     modifier = Modifier
-                                        .size(26.dp)
+                                        .size(24.dp)
                                         .clip(CircleShape)
                                         .background(swCol)
-                                        .border(
-                                            width = if (isSel) 2.5.dp else 1.dp,
-                                            color = if (isSel) pal.iosBlue else Color.White.copy(alpha = 0.45f),
-                                            shape = CircleShape
-                                        )
+                                        .border(if (isSel) 2.5.dp else 1.dp, if (isSel) p.accent else p.hairlineBorder, CircleShape)
                                         .clickable { onChange(values + (prop.key to swHex)) }
                                 )
                             }
@@ -1888,38 +1682,21 @@ private fun PropsPanel(
                     PropType.RANGE -> {
                         val number = value.toFloatOrNull()?.coerceIn(prop.min, prop.max) ?: prop.min
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                            LiquidGlassSlider(
+                            CraftSlider(
                                 value = number,
                                 onValueChange = { next ->
-                                    val formatted = if (prop.step >= 1f) next.roundToInt().toString() else "%.2f".format(java.util.Locale.US, next)
+                                    val formatted = if (prop.step >= 1f) next.roundToInt().toString() else "%.2f".format(Locale.US, next)
                                     onChange(values + (prop.key to formatted))
                                 },
                                 valueRange = prop.min..prop.max,
-                                pal = pal,
                                 modifier = Modifier.weight(1f)
                             )
-                            Box(
-                                modifier = Modifier
-                                    .width(64.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(pal.wellBg)
-                                    .border(1.dp, pal.borderMid, RoundedCornerShape(10.dp))
-                                    .padding(horizontal = 8.dp, vertical = 6.dp)
-                            ) {
-                                BasicTextField(
-                                    value = value,
-                                    onValueChange = { raw -> onChange(values + (prop.key to raw.take(12))) },
-                                    singleLine = true,
-                                    textStyle = TextStyle(color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace),
-                                    cursorBrush = SolidColor(pal.iosBlue),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
-                            }
+                            Text(value, color = p.textPrimary, fontSize = 11.sp, fontFamily = StudioMonoFamily, modifier = Modifier.width(48.dp))
                         }
                     }
                     PropType.BOOLEAN -> Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(if (value.equals("true", true)) "Aktif (true)" else "Nonaktif (false)", color = pal.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
-                        LiquidGlassSwitch(checked = value.equals("true", true), pal = pal) { onChange(values + (prop.key to it.toString())) }
+                        Text(if (value.equals("true", true)) "Aktif (true)" else "Nonaktif (false)", color = p.textSecondary, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                        CraftSwitch(checked = value.equals("true", true)) { onChange(values + (prop.key to it.toString())) }
                     }
                 }
             }
@@ -1927,24 +1704,23 @@ private fun PropsPanel(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun RenderScreen(
     activity: MainActivity,
     project: StudioProject,
-    pal: GlassPalette,
     onProjectChange: (StudioProject) -> Unit,
-    runtime: app.codetovideo.studio.render.WebCanvasRuntime,
+    runtime: WebCanvasRuntime,
     ready: Boolean,
     engineInitializing: Boolean,
     initStageMessage: String,
     exportSupported: Boolean,
-    threeLoaded: Boolean,
-    fontsPreloaded: Boolean,
-    isSoftwareGpu: Boolean,
-    previewScale: Float,
+    lastUses3d: Boolean,
     lastRenderMs: Double,
     runtimeError: RuntimeErrorInfo?,
+    blankFrameWarning: String?,
     onDismissRuntimeError: () -> Unit,
+    onAutoFix: () -> Unit,
     isRendering: Boolean,
     renderDone: Int,
     renderTotal: Int,
@@ -1960,31 +1736,64 @@ private fun RenderScreen(
     onBatchRender: () -> Unit,
     onCancel: () -> Unit
 ) {
+    val p = LocalStudioPalette.current
     var previewFrame by remember(project.projectId) {
         mutableIntStateOf(project.renderSettings.fps.coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0)))
     }
     var isPlayingPreview by remember { mutableStateOf(false) }
     var previewHalfSpeed by remember { mutableStateOf(false) }
     var capturingCover by remember { mutableStateOf(false) }
-    val renderScroll = rememberScrollState()
-    LaunchedEffect(isRendering) {
-        if (isRendering) { isPlayingPreview = false; renderScroll.animateScrollTo(0) }
-        else if (ready) onPreview(previewFrame)
-    }
     var previewExpanded by remember { mutableStateOf(false) }
     var showAudition by remember { mutableStateOf(false) }
-    val previewHeight by animateDpAsState(if (previewExpanded) 480.dp else 270.dp, spring(0.75f, 380f), label = "prev_h")
+    var activeSubTab by remember { mutableStateOf(RenderSubTab.TIMELINE) }
+
+    val renderScroll = rememberScrollState()
+    val coroutineScope = rememberCoroutineScope()
+    val previewHeight by animateDpAsState(if (previewExpanded) 460.dp else 258.dp, spring(0.78f, 400f), label = "prev_h")
 
     val parsedMeta = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull() }
     val effectiveAudio = remember(project.audioCueOverrides, parsedMeta) { project.effectiveAudioConfig(parsedMeta) }
     val effectiveSubtitles = remember(project.subtitleConfig, parsedMeta) { project.effectiveSubtitles(parsedMeta) }
-    val cueCount = effectiveAudio.cues.size
-    val ambienceName = effectiveAudio.ambience
     val activeBgmPreset = if (project.renderSettings.bgmPreset != "none") project.renderSettings.bgmPreset else effectiveAudio.bgmPreset
     val hasVoiceover = project.renderSettings.voiceoverUri.isNotBlank()
     val hasCustomBgm = project.renderSettings.bgmUri.isNotBlank()
-    val hasAudioInCode = cueCount > 0 || ambienceName != "none" || activeBgmPreset != "none" || hasVoiceover || hasCustomBgm
 
+    // Real audio duration & waveform previews for VO and BGM
+    var voDurationSec by remember(project.renderSettings.voiceoverUri) { mutableStateOf<Int?>(null) }
+    var bgmDurationSec by remember(project.renderSettings.bgmUri) { mutableStateOf<Int?>(null) }
+    var realVoWaveform by remember(project.renderSettings.voiceoverUri) { mutableStateOf<List<Float>?>(null) }
+    var realBgmWaveform by remember(project.renderSettings.bgmUri) { mutableStateOf<List<Float>?>(null) }
+
+    LaunchedEffect(project.renderSettings.voiceoverUri) {
+        val uri = project.renderSettings.voiceoverUri
+        if (uri.isNotBlank()) {
+            voDurationSec = withContext(Dispatchers.IO) { ProceduralAudioEngine.getAudioDurationSeconds(activity, uri) }
+            realVoWaveform = withContext(Dispatchers.IO) { ProceduralAudioEngine.computeAudioWaveform(activity, uri, 54) }
+        } else {
+            voDurationSec = null
+            realVoWaveform = null
+        }
+    }
+    LaunchedEffect(project.renderSettings.bgmUri) {
+        val uri = project.renderSettings.bgmUri
+        if (uri.isNotBlank()) {
+            bgmDurationSec = withContext(Dispatchers.IO) { ProceduralAudioEngine.getAudioDurationSeconds(activity, uri) }
+            realBgmWaveform = withContext(Dispatchers.IO) { ProceduralAudioEngine.computeAudioWaveform(activity, uri, 54) }
+        } else {
+            bgmDurationSec = null
+            realBgmWaveform = null
+        }
+    }
+
+    LaunchedEffect(isRendering) {
+        if (isRendering) {
+            isPlayingPreview = false
+            activeSubTab = RenderSubTab.EXPORT
+            renderScroll.animateScrollTo(0)
+        } else if (ready) {
+            onPreview(previewFrame)
+        }
+    }
     LaunchedEffect(project.renderSettings.totalFrames()) {
         previewFrame = previewFrame.coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0))
     }
@@ -2011,83 +1820,144 @@ private fun RenderScreen(
         }
     }
 
-    // Telemetry kalkulasi live FPS & ETA selama rendering
     val pct = if (renderTotal > 0) ((renderDone * 100) / renderTotal).coerceIn(0, 100) else 0
     val elapsedSec = if (isRendering && renderStartMs > 0L) ((System.currentTimeMillis() - renderStartMs).coerceAtLeast(100L) / 1000.0) else 0.0
     val speedFps = if (isRendering && renderDone > 1 && elapsedSec > 0.2) (renderDone / elapsedSec) else 0.0
     val etaSec = if (speedFps > 0.1 && renderTotal > renderDone) ((renderTotal - renderDone) / speedFps).roundToInt() else 0
     val currentPlayheadSec = previewFrame.toDouble() / project.renderSettings.fps.coerceAtLeast(1).toDouble()
-    val coroutineScope = rememberCoroutineScope()
     var manualDurationText by remember(project.renderSettings.durationSeconds) {
         mutableStateOf(project.renderSettings.durationSeconds.toString())
     }
 
-    PageColumn(scrollState = renderScroll) {
-        SectionHeader("Render Studio v4.0", "Director's Cut Mini-NLE · 4-Track Audio Mixer · Auto Lip-Sync · Physics · 269 SFX", pal)
+    fun syncDurationToAudio() {
+        val targetUri = project.renderSettings.voiceoverUri.ifBlank { project.renderSettings.bgmUri }
+        if (targetUri.isBlank()) {
+            Toast.makeText(activity, "Impor file Voiceover atau BGM terlebih dahulu.", Toast.LENGTH_SHORT).show()
+            return
+        }
+        coroutineScope.launch {
+            val audioSec = withContext(Dispatchers.IO) { ProceduralAudioEngine.getAudioDurationSeconds(activity, targetUri) }
+            if (audioSec != null) {
+                manualDurationText = audioSec.toString()
+                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = audioSec)))
+                Toast.makeText(activity, "Durasi disamakan dengan Audio: ${audioSec}s", Toast.LENGTH_SHORT).show()
+            } else {
+                Toast.makeText(activity, "Gagal membaca durasi file audio.", Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
 
-        GlassPanel(pal) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    PageColumn(scrollState = renderScroll) {
+        // 1. LIVE PREVIEW STAGE CARD
+        CraftPanel {
+            // Header Row 1: Single-line horizontal LIVE PREVIEW + READY badge (NEVER wraps vertically!)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
                 Text(
-                    if (isRendering) "LIVE RENDER MONITOR" else "LIVE CANVAS PREVIEW",
-                    color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp
+                    text = if (isRendering) "LIVE RENDER" else "LIVE PREVIEW",
+                    color = p.textPrimary,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = StudioMonoFamily,
+                    maxLines = 1,
+                    softWrap = false
                 )
-                Spacer(Modifier.weight(1f))
-                // 1-Tap HD Cover/Thumbnail Snapshot button
-                GlassMiniPill(if (capturingCover) "Saving…" else "📸 Cover HD", pal) {
-                    if (!capturingCover && !isRendering && ready) {
-                        capturingCover = true
-                        activity.renderController.captureFrameToGallery(project, previewFrame) { res ->
-                            capturingCover = false
-                            res.onSuccess {
-                                Toast.makeText(activity, "Cover Full HD (1080p PNG) disimpan ke Galeri Pictures!", Toast.LENGTH_LONG).show()
-                            }.onFailure { err ->
-                                Toast.makeText(activity, err.message ?: "Gagal menyimpan Cover HD", Toast.LENGTH_LONG).show()
+
+                val statusColor = when {
+                    !ready || engineInitializing -> p.accent
+                    runtimeError != null -> p.errorRed
+                    !blankFrameWarning.isNullOrBlank() -> p.warningAmber
+                    else -> p.readyGreen
+                }
+                val statusLabel = when {
+                    !ready -> "LOADING"
+                    engineInitializing -> "INIT"
+                    runtimeError != null -> "ERROR"
+                    else -> buildString {
+                        append("READY")
+                        if (lastRenderMs > 0.1) append(" - ${lastRenderMs.roundToInt()}ms")
+                        append(if (lastUses3d) " - 3D" else " - 2D")
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(7.dp))
+                        .background(statusColor.copy(alpha = 0.14f))
+                        .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(7.dp))
+                        .padding(horizontal = 8.dp, vertical = 3.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+                    Text(
+                        text = statusLabel,
+                        color = statusColor,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioMonoFamily,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+
+            // Header Row 2: Compact action chips (Cover HD, Safe Zone icon-chip, Expand, Refresh)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                CraftActionChip(
+                    label = if (capturingCover) "Menyimpan..." else "Cover HD",
+                    icon = CraftIcon.CAMERA,
+                    onClick = {
+                        if (!capturingCover && !isRendering && ready) {
+                            capturingCover = true
+                            activity.renderController.captureFrameToGallery(project, previewFrame) { res ->
+                                capturingCover = false
+                                res.onSuccess {
+                                    Toast.makeText(activity, "Cover 1080p PNG disimpan ke Galeri Pictures", Toast.LENGTH_LONG).show()
+                                }.onFailure { err ->
+                                    Toast.makeText(activity, err.message ?: "Gagal menyimpan Cover HD", Toast.LENGTH_LONG).show()
+                                }
                             }
                         }
                     }
-                }
-                Box(
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(50))
-                        .background(if (project.renderSettings.showSafeZone) Color(0xCCFF3B5C) else pal.wellBg)
-                        .border(1.dp, if (project.renderSettings.showSafeZone) Color(0xFFFF6B7A) else pal.borderMid, RoundedCornerShape(50))
-                        .clickable {
-                            onProjectChange(
-                                project.copy(renderSettings = project.renderSettings.copy(showSafeZone = !project.renderSettings.showSafeZone))
-                            )
-                        }
-                        .padding(horizontal = 9.dp, vertical = 4.dp)
-                        .testTag("safe_zone_toggle")
-                ) {
-                    Text(
-                        "Safe Zone",
-                        color = if (project.renderSettings.showSafeZone) Color.White else pal.textSecondary,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold
-                    )
-                }
-                GlassMiniPill(if (previewExpanded) "Perkecil" else "Perbesar", pal) { previewExpanded = !previewExpanded }
-                Text(
-                    text = when {
-                        !ready -> "LOADING"
-                        engineInitializing -> "INIT 3D"
-                        else -> "READY"
+                )
+                CraftActionChip(
+                    label = "Safe Zone",
+                    icon = CraftIcon.SAFE_ZONE,
+                    filled = project.renderSettings.showSafeZone,
+                    onClick = {
+                        onProjectChange(
+                            project.copy(renderSettings = project.renderSettings.copy(showSafeZone = !project.renderSettings.showSafeZone))
+                        )
                     },
-                    color = when {
-                        !ready || engineInitializing -> Color(0xFF60B8FF)
-                        else -> pal.iosGreen
-                    },
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold
+                    modifier = Modifier.testTag("safe_zone_toggle")
+                )
+                CraftActionChip(
+                    label = if (previewExpanded) "Perkecil" else "Perbesar",
+                    icon = if (previewExpanded) CraftIcon.COLLAPSE else CraftIcon.EXPAND,
+                    onClick = { previewExpanded = !previewExpanded }
+                )
+                CraftActionChip(
+                    label = "Refresh",
+                    icon = CraftIcon.REFRESH,
+                    onClick = { if (!isRendering && ready) { isPlayingPreview = false; onPreview(previewFrame) } }
                 )
             }
+
+            // Preview Canvas Container
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(previewHeight)
-                    .clip(RoundedCornerShape(18.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(Color(0xFF06080D))
-                    .border(1.dp, pal.borderMid, RoundedCornerShape(18.dp)),
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 AndroidView(
@@ -2107,619 +1977,616 @@ private fun RenderScreen(
                     TikTokSafeZoneOverlay(modifier = Modifier.fillMaxSize())
                 }
                 if (!isRendering && (!ready || engineInitializing)) {
-                    PreviewInitLoadingPill(
-                        stageMessage = if (!ready) "Memuat Canvas…" else initStageMessage
-                    )
+                    PreviewInitLoadingPill(stageMessage = if (!ready) "Memuat Canvas..." else initStageMessage)
                 }
-
-                // LIVE TELEMETRY HUD melayang di atas preview!
                 if (isRendering) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.TopStart)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xCC0A0F18))
-                            .border(1.dp, Color(0x55FFFFFF), RoundedCornerShape(50))
-                            .padding(horizontal = 11.dp, vertical = 5.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Box(Modifier.size(7.dp).background(Color(0xFFFF453A), CircleShape))
-                        Spacer(Modifier.width(6.dp))
-                        val fpsTxt = String.format(java.util.Locale.US, "%.1f", speedFps)
-                        val hudTxt = if (speedFps > 0.1) "LIVE · $pct% · $fpsTxt fps · ETA ${etaSec}s" else "LIVE · $pct%"
-                        Text(hudTxt, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
-                    }
-                    Box(
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(10.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xB80A0F18))
-                            .border(1.dp, Color(0x40FFFFFF), RoundedCornerShape(50))
-                            .padding(horizontal = 10.dp, vertical = 4.dp)
-                    ) {
-                        Text("F $renderDone / $renderTotal", color = Color(0xFFE4ECF7), fontSize = 10.sp, fontFamily = FontFamily.Monospace)
-                    }
-                } else if (ready && !engineInitializing) {
-                    Row(
-                        modifier = Modifier
-                            .align(Alignment.TopStart)
                             .padding(8.dp)
-                            .clip(RoundedCornerShape(50))
-                            .background(Color(0xB80A0F18))
-                            .border(1.dp, Color(0x38FFFFFF), RoundedCornerShape(50))
+                            .clip(RoundedCornerShape(7.dp))
+                            .background(Color(0xCC0B0D11))
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(7.dp))
                             .padding(horizontal = 9.dp, vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Box(Modifier.size(6.dp).background(pal.iosGreen, CircleShape))
-                        val scaleLabel = String.format(java.util.Locale.US, "%.1f×", previewScale.coerceIn(0.2f, 1.0f))
-                        val tags = buildString {
-                            append("PREVIEW $scaleLabel")
-                            if (lastRenderMs > 0.1) append(" · ${lastRenderMs.roundToInt()}ms")
-                            if (isSoftwareGpu) append(" · FAST")
-                            if (threeLoaded) append(" · 3D")
-                            if (fontsPreloaded && !isSoftwareGpu) append(" · FONT")
-                        }
-                        Text(tags, color = Color(0xFFE4ECF7), fontSize = 9.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace)
+                        Box(Modifier.size(7.dp).clip(CircleShape).background(p.errorRed))
+                        val fpsTxt = String.format(Locale.US, "%.1f", speedFps)
+                        val hudTxt = if (speedFps > 0.1) "LIVE $pct% - $fpsTxt fps - ETA ${etaSec}s" else "LIVE $pct%"
+                        Text(hudTxt, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily)
                     }
                 }
             }
+
+            // Scrubber + Frame readout
             val displayFrame = if (isRendering) renderDone else (previewFrame + 1)
             val totalF = project.renderSettings.totalFrames()
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Frame $displayFrame / $totalF", color = pal.textSecondary, fontSize = 11.sp)
+                Text("Frame $displayFrame / $totalF", color = p.textSecondary, fontSize = 11.sp, fontFamily = StudioMonoFamily)
                 Spacer(Modifier.weight(1f))
-                Text("%.2fs".format((displayFrame - 1).coerceAtLeast(0).toFloat() / project.renderSettings.fps.coerceAtLeast(1)), color = pal.textMuted, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
+                Text(
+                    "%.2fs / %ds".format(Locale.US, (displayFrame - 1).coerceAtLeast(0).toFloat() / project.renderSettings.fps.coerceAtLeast(1), project.renderSettings.durationSeconds),
+                    color = p.textMuted,
+                    fontSize = 11.sp,
+                    fontFamily = StudioMonoFamily
+                )
             }
-            LiquidGlassSlider(
+            CraftSlider(
                 value = if (isRendering) renderDone.toFloat() else previewFrame.toFloat(),
                 onValueChange = { if (!isRendering) previewFrame = it.roundToInt() },
-                valueRange = 0f..(totalF - 1).coerceAtLeast(1).toFloat(),
-                pal = pal
+                valueRange = 0f..(totalF - 1).coerceAtLeast(1).toFloat()
             )
 
-            // SCENE JUMP BAR v4.0 (Multi-Scene Preview Scrubber)
+            // Scene Jump Chips
             val scenesList = parsedMeta?.scenes.orEmpty()
             if (scenesList.isNotEmpty()) {
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("SCENE:", color = pal.textMuted, fontSize = 9.5.sp, fontWeight = FontWeight.Bold)
                     scenesList.forEach { scene ->
                         val isActiveScene = currentPlayheadSec >= scene.startSeconds && currentPlayheadSec < scene.endSeconds
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (isActiveScene) pal.iosBlue else pal.wellBg)
-                                .border(1.dp, if (isActiveScene) Color.White.copy(alpha = 0.6f) else pal.borderMid, RoundedCornerShape(50))
+                                .clip(RoundedCornerShape(7.dp))
+                                .background(if (isActiveScene) p.accent else p.surfaceTier2)
+                                .border(1.dp, if (isActiveScene) p.accent else p.hairlineBorder, RoundedCornerShape(7.dp))
                                 .clickable(enabled = !isRendering) {
                                     isPlayingPreview = false
-                                    val targetFrame = (scene.startSeconds * project.renderSettings.fps).roundToInt()
+                                    previewFrame = (scene.startSeconds * project.renderSettings.fps).roundToInt()
                                         .coerceIn(0, (totalF - 1).coerceAtLeast(0))
-                                    previewFrame = targetFrame
                                 }
-                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
                         ) {
                             Text(
                                 text = "${scene.label} (${scene.startSeconds.roundToInt()}s)",
-                                color = if (isActiveScene) Color.White else pal.textPrimary,
-                                fontSize = 9.5.sp,
-                                fontWeight = if (isActiveScene) FontWeight.Bold else FontWeight.Medium
+                                color = if (isActiveScene) p.onAccent else p.textPrimary,
+                                fontSize = 10.sp,
+                                fontWeight = if (isActiveScene) FontWeight.Bold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false
                             )
                         }
                     }
                 }
             }
 
+            // Transport buttons
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                GlassPrimaryButton(
-                    text = if (isPlayingPreview) "⏸ Jeda" else "▶ Putar",
-                    pal = pal,
+                CraftPrimaryCta(
+                    text = if (isPlayingPreview) "Jeda" else "Putar",
+                    icon = if (isPlayingPreview) CraftIcon.PAUSE else CraftIcon.PLAY,
                     onClick = { isPlayingPreview = !isPlayingPreview },
                     enabled = ready && !isRendering,
-                    modifier = Modifier.weight(1.3f)
+                    modifier = Modifier.weight(1.4f)
                 )
-                GlassSecondaryButton(
-                    text = if (previewHalfSpeed) "0.5×" else "1×",
-                    pal = pal,
+                CraftSecondaryCta(
+                    text = if (previewHalfSpeed) "0.5x" else "1.0x",
                     onClick = { previewHalfSpeed = !previewHalfSpeed },
                     enabled = ready && !isRendering,
                     modifier = Modifier.weight(0.7f)
                 )
-                GlassSecondaryButton(
-                    text = "Refresh",
-                    pal = pal,
-                    onClick = { isPlayingPreview = false; onPreview(previewFrame) },
-                    enabled = ready && !isRendering,
-                    modifier = Modifier.weight(1f)
+                CraftSecondaryCta(
+                    text = "Export",
+                    icon = CraftIcon.EXPORT,
+                    onClick = { activeSubTab = RenderSubTab.EXPORT },
+                    enabled = !isRendering,
+                    modifier = Modifier.weight(0.9f)
                 )
             }
         }
 
-        if (runtimeError != null) {
-            CompactErrorPill(
+        // Slim diagnostic banner (runtime error OR blank frame guard)
+        if (runtimeError != null || !blankFrameWarning.isNullOrBlank()) {
+            ErrorDiagnosticBanner(
                 activity = activity,
                 error = runtimeError,
-                isLight = pal.isLight,
+                blankFrameWarning = blankFrameWarning,
+                onAutoFix = onAutoFix,
                 onDismiss = onDismissRuntimeError
             )
         }
 
-        // KARTU 4-TRACK AUDIO MIXER v4.0 + SIDECHAIN AUTO-DUCKING + MINI-NLE TIMELINE
-        GlassPanel(pal) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("4-TRACK STUDIO SOUND ENGINE v4.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+        // 2. SEGMENTED SUB-TABS (Anti-Infinite-Scroll: Timeline | Audio | Tampilan | Export)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.surfaceTier2)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(3.dp)
+        ) {
+            RenderSubTab.entries.forEach { tab ->
+                val sel = activeSubTab == tab
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (sel) p.surfaceTier1 else Color.Transparent)
+                        .border(if (sel) 1.dp else 0.dp, if (sel) p.hairlineBorder else Color.Transparent, RoundedCornerShape(8.dp))
+                        .clickable { activeSubTab = tab }
+                        .padding(vertical = 8.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
                     Text(
-                        if (hasAudioInCode) "$cueCount SFX · BGM: $activeBgmPreset · Bed: $ambienceName" else "248 SFX + 21 Ambience + 6 Procedural BGM + VO",
-                        color = if (hasAudioInCode) pal.iosGreen else pal.textMuted, fontSize = 10.sp
+                        text = tab.label,
+                        color = if (sel) p.accent else p.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
                     )
                 }
-                GlassMiniPill("▶ 269 SFX", pal) { showAudition = true }
-                Spacer(Modifier.width(8.dp))
-                LiquidGlassSwitch(
-                    checked = project.renderSettings.includeAudio,
-                    pal = pal,
-                    onCheckedChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(includeAudio = it))) }
-                )
             }
+        }
 
-            if (project.renderSettings.includeAudio) {
-                // TRACK 1: VOICEOVER (VO) + OFFSET + VOLUME
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(pal.wellBg)
-                        .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 11.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // 3. ACTIVE SUB-TAB CONTENT
+        when (activeSubTab) {
+            RenderSubTab.TIMELINE -> {
+                CraftPanel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
                         Column(Modifier.weight(1f)) {
-                            Text("Track 1 · Voiceover (VO & Auto Lip-Sync)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (hasVoiceover) "${project.renderSettings.voiceoverName} (Offset +${"%.1f".format(java.util.Locale.US, project.renderSettings.voiceoverOffsetSec)}s)"
-                                else "Sinergi `audio.react.vo(frame)` & `actor.enableAutoLipSync(true)`",
-                                color = if (hasVoiceover) pal.iosBlue else pal.textMuted,
-                                fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
+                            Text("Mini-NLE Timeline", color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            Text("Geser pin SFX, atur Pan/Pitch/Reverb, atau lompat antar adegan.", color = p.textSecondary, fontSize = 11.sp)
                         }
-                        GlassMiniPill(if (hasVoiceover) "Ganti VO" else "Impor VO", pal) { onPickVoiceover() }
-                        if (hasVoiceover) {
-                            GlassMiniPill("Hapus", pal) {
-                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = "", voiceoverName = "", voiceoverOffsetSec = 0f)))
+                        CraftActionChip("${SfxCatalog.ALL.size} SFX", icon = CraftIcon.AUDIO_WAVE, onClick = { showAudition = true })
+                    }
+
+                    AudioCueTimelineStrip(
+                        activity = activity,
+                        audioConfig = effectiveAudio,
+                        durationSeconds = project.renderSettings.durationSeconds,
+                        currentPlayheadSec = currentPlayheadSec,
+                        hasUnsyncedOverrides = project.audioCueOverrides != null,
+                        onCuesChanged = { newCues ->
+                            onProjectChange(project.copy(audioCueOverrides = newCues))
+                        },
+                        onWriteBackToCode = {
+                            val updatedSource = ProjectMetadataParser.writeBackMetadata(
+                                source = project.sourceBody,
+                                cues = effectiveAudio.cues
+                            )
+                            onProjectChange(project.copy(sourceBody = updatedSource, audioCueOverrides = null))
+                            Toast.makeText(activity, "Pin SFX ditulis ke /*<studio-meta>*/", Toast.LENGTH_SHORT).show()
+                        },
+                        scenes = parsedMeta?.scenes.orEmpty(),
+                        subtitles = effectiveSubtitles,
+                        bgmPreset = activeBgmPreset,
+                        realVoWaveform = realVoWaveform,
+                        realBgmWaveform = realBgmWaveform,
+                        onSeekSeconds = { targetSec ->
+                            if (!isRendering) {
+                                isPlayingPreview = false
+                                previewFrame = (targetSec * project.renderSettings.fps).roundToInt()
+                                    .coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0))
                             }
                         }
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Vol VO ${(project.renderSettings.voiceoverVolume * 100).roundToInt()}%", color = pal.textSecondary, fontSize = 10.sp, modifier = Modifier.width(68.dp))
-                        LiquidGlassSlider(
-                            value = project.renderSettings.voiceoverVolume,
-                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverVolume = it))) },
-                            valueRange = 0f..1.5f,
-                            pal = pal,
-                            modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+
+            RenderSubTab.AUDIO -> {
+                CraftPanel {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("4-Track Audio Mixer", color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            Text("${SfxCatalog.SFX_ONLY.size} SFX - ${SfxCatalog.AMBIENCE_ONLY.size} Ambience - 6 Procedural BGM - VO", color = p.textSecondary, fontSize = 11.sp)
+                        }
+                        CraftSwitch(
+                            checked = project.renderSettings.includeAudio,
+                            onCheckedChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(includeAudio = it))) }
                         )
-                        GlassMiniPill("Offset +0.5s", pal) {
-                            val nextOff = ((project.renderSettings.voiceoverOffsetSec + 0.5f) % 5.0f)
-                            onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverOffsetSec = nextOff)))
+                    }
+
+                    if (project.renderSettings.includeAudio) {
+                        // Track 1: Voiceover
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Track 1 - Voiceover (Auto Lip-Sync)", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (hasVoiceover) "${project.renderSettings.voiceoverName} (${voDurationSec ?: "?"}s, +${"%.1f".format(Locale.US, project.renderSettings.voiceoverOffsetSec)}s)"
+                                        else "Belum ada VO. Impor WAV/MP3/M4A.",
+                                        color = if (hasVoiceover) p.accent else p.textMuted,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                CraftActionChip(if (hasVoiceover) "Ganti" else "Impor VO", icon = CraftIcon.UPLOAD, onClick = onPickVoiceover)
+                                if (hasVoiceover) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(p.errorRed.copy(alpha = 0.14f))
+                                            .clickable {
+                                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = "", voiceoverName = "", voiceoverOffsetSec = 0f)))
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        StudioIcon(CraftIcon.TRASH, tint = p.errorRed, size = 13.dp)
+                                    }
+                                }
+                            }
+                            if (realVoWaveform != null) {
+                                MiniAudioWaveformStrip(bars = realVoWaveform!!, barColor = p.accent)
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Vol ${(project.renderSettings.voiceoverVolume * 100).roundToInt()}%", color = p.textSecondary, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, modifier = Modifier.width(62.dp))
+                                CraftSlider(
+                                    value = project.renderSettings.voiceoverVolume,
+                                    onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverVolume = it))) },
+                                    valueRange = 0f..1.5f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                CraftActionChip("Offset +0.5s", onClick = {
+                                    val nextOff = ((project.renderSettings.voiceoverOffsetSec + 0.5f) % 5.0f)
+                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverOffsetSec = nextOff)))
+                                })
+                                if (hasVoiceover || hasCustomBgm) {
+                                    CraftActionChip("Ikuti Audio VO/BGM", filled = false, onClick = { syncDurationToAudio() })
+                                }
+                            }
+                        }
+
+                        // Track 2: BGM
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                Column(Modifier.weight(1f)) {
+                                    Text("Track 2 - BGM & Beat-Sync", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text(
+                                        if (hasCustomBgm) "${project.renderSettings.bgmName} (${bgmDurationSec ?: "?"}s)"
+                                        else "Preset: $activeBgmPreset",
+                                        color = if (hasCustomBgm || activeBgmPreset != "none") p.readyGreen else p.textMuted,
+                                        fontSize = 10.5.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                if (activeBgmPreset != "none" && !hasCustomBgm) {
+                                    CraftActionChip("Tes BGM", icon = CraftIcon.PLAY, onClick = { AudioAuditionPlayer.playBgmPreset(activeBgmPreset) })
+                                }
+                                CraftActionChip(if (hasCustomBgm) "Ganti" else "Impor MP3", icon = CraftIcon.UPLOAD, onClick = onPickBgm)
+                                if (hasCustomBgm) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(30.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(p.errorRed.copy(alpha = 0.14f))
+                                            .clickable {
+                                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmUri = "", bgmName = "")))
+                                            },
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        StudioIcon(CraftIcon.TRASH, tint = p.errorRed, size = 13.dp)
+                                    }
+                                }
+                            }
+                            if (realBgmWaveform != null) {
+                                MiniAudioWaveformStrip(bars = realBgmWaveform!!, barColor = p.readyGreen)
+                            }
+                            Row(
+                                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            ) {
+                                val allBgm = listOf("none" to "Off") + SfxCatalog.BGM_PRESETS.map { it.id to it.id }
+                                allBgm.forEach { (presetId, label) ->
+                                    val isSel = activeBgmPreset == presetId && !hasCustomBgm
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(7.dp))
+                                            .background(if (isSel) p.accent else p.surfaceTier1)
+                                            .border(1.dp, if (isSel) p.accent else p.hairlineBorder, RoundedCornerShape(7.dp))
+                                            .clickable {
+                                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmPreset = presetId, bgmUri = "", bgmName = "")))
+                                                if (presetId != "none") AudioAuditionPlayer.playBgmPreset(presetId) else AudioAuditionPlayer.stop()
+                                            }
+                                            .padding(horizontal = 9.dp, vertical = 5.dp)
+                                    ) {
+                                        Text(label, color = if (isSel) p.onAccent else p.textPrimary, fontSize = 10.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium, maxLines = 1, softWrap = false)
+                                    }
+                                }
+                            }
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Text("Vol ${(project.renderSettings.bgmVolume * 100).roundToInt()}%", color = p.textSecondary, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, modifier = Modifier.width(62.dp))
+                                CraftSlider(
+                                    value = project.renderSettings.bgmVolume,
+                                    onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmVolume = it))) },
+                                    valueRange = 0f..1.5f,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+
+                        // Track 3: Studio SFX & Track 4: Ambience
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text("Track 3 - SFX (${(project.renderSettings.sfxVolume * 100).roundToInt()}%)", color = p.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            CraftActionChip("Katalog ${SfxCatalog.ALL.size} SFX", icon = CraftIcon.PLAY, onClick = { showAudition = true })
+                        }
+                        CraftSlider(
+                            value = project.renderSettings.sfxVolume,
+                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(sfxVolume = it))) },
+                            valueRange = 0f..1.5f
+                        )
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text("Track 4 - Ambience (${effectiveAudio.ambience})", color = p.textSecondary, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                            Text("${(project.renderSettings.ambienceVolume * 100).roundToInt()}%", color = p.textPrimary, fontSize = 11.sp, fontFamily = StudioMonoFamily)
+                        }
+                        CraftSlider(
+                            value = project.renderSettings.ambienceVolume,
+                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(ambienceVolume = it))) },
+                            valueRange = 0f..1.5f
+                        )
+
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Sidechain Auto-Ducking", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Medium)
+                                Text("Turunkan BGM otomatis saat VO atau Impact SFX berbunyi", color = p.textMuted, fontSize = 10.5.sp)
+                            }
+                            CraftSwitch(
+                                checked = project.renderSettings.autoDucking,
+                                onCheckedChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(autoDucking = it))) }
+                            )
                         }
                     }
                 }
+            }
 
-                // TRACK 2: BGM / MUSIK (PROCEDURAL `music.bed` PRESETS OR CUSTOM MP3/WAV)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(pal.wellBg)
-                        .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 11.dp, vertical = 9.dp),
-                    verticalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Track 2 · BGM / Musik (`music.bed` & Beat-Sync)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (hasCustomBgm) "Kustom: ${project.renderSettings.bgmName}"
-                                else "Preset Aktif: $activeBgmPreset · `audio.react.bgm(frame)`",
-                                color = if (hasCustomBgm || activeBgmPreset != "none") pal.iosGreen else pal.textMuted,
-                                fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                            )
-                        }
-                        if (activeBgmPreset != "none" && !hasCustomBgm) {
-                            GlassMiniPill("▶ Tes BGM", pal) {
-                                app.codetovideo.studio.render.AudioAuditionPlayer.playBgmPreset(activeBgmPreset)
-                            }
-                        }
-                        GlassMiniPill(if (hasCustomBgm) "Ganti MP3" else "Impor MP3", pal) { onPickBgm() }
-                        if (hasCustomBgm) {
-                            GlassMiniPill("Hapus", pal) {
-                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmUri = "", bgmName = "")))
-                            }
-                        }
+            RenderSubTab.DISPLAY -> {
+                CraftPanel {
+                    Text("Pengaturan Tampilan & Durasi", color = p.textPrimary, fontSize = 13.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                    CraftSegmentBar("Aspect Ratio", listOf("9:16", "16:9", "1:1", "4:5"), project.renderSettings.aspect) {
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(aspect = it)))
+                    }
+                    CraftSegmentBar("Resolusi (Sisi Pendek)", listOf("480", "720", "1080", "1440", "2160"), project.renderSettings.longEdge.toString()) {
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(longEdge = it.toInt())))
+                    }
+                    CraftSegmentBar("Frame Rate (FPS)", listOf("24", "30", "60"), project.renderSettings.fps.toString()) {
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(fps = it.toInt())))
+                    }
+                    val blurSelected = when (project.renderSettings.motionBlurSamples) {
+                        4 -> "4x"
+                        2 -> "2x"
+                        else -> "Off"
+                    }
+                    CraftSegmentBar("Motion Blur", listOf("Off", "2x", "4x"), blurSelected) { pick ->
+                        val samples = when (pick) { "4x" -> 4; "2x" -> 2; else -> 1 }
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(motionBlurSamples = samples)))
+                    }
+                    CraftSegmentBar("Kualitas Bitrate", listOf("low", "medium", "high", "ultra"), project.renderSettings.quality) {
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(quality = it)))
+                    }
+                    CraftSegmentBar("Overlay Export Mode", StudioProject.OVERLAY_EXPORT_MODES, project.renderSettings.overlayExportMode) { mode ->
+                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(overlayExportMode = mode)))
                     }
 
-                    // Horizontal Procedural BGM Selector
+                    // Color Grading
+                    Text("Color Grading (fx.grade)", color = p.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
                     Row(
                         modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        val allBgmChoices = listOf("none" to "Off") + app.codetovideo.studio.render.SfxCatalog.BGM_PRESETS.map { it.id to it.id }
-                        allBgmChoices.forEach { (presetId, label) ->
-                            val isSel = activeBgmPreset == presetId && !hasCustomBgm
+                        StudioProject.COLOR_GRADE_PRESETS.forEach { preset ->
+                            val isSel = project.renderSettings.colorGradePreset == preset
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(50))
-                                    .background(if (isSel) pal.iosBlue else Color.Transparent)
-                                    .border(1.dp, if (isSel) pal.iosBlue else pal.borderMid, RoundedCornerShape(50))
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSel) p.accent else p.surfaceTier2)
+                                    .border(1.dp, if (isSel) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
                                     .clickable {
-                                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmPreset = presetId, bgmUri = "", bgmName = "")))
-                                        if (presetId != "none") {
-                                            app.codetovideo.studio.render.AudioAuditionPlayer.playBgmPreset(presetId)
-                                        } else {
-                                            app.codetovideo.studio.render.AudioAuditionPlayer.stop()
-                                        }
+                                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = preset)))
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
                             ) {
-                                Text(label, color = if (isSel) Color.White else pal.textPrimary, fontSize = 9.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium)
+                                Text(preset, color = if (isSel) p.onAccent else p.textPrimary, fontSize = 10.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium)
                             }
                         }
                     }
 
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Vol BGM ${(project.renderSettings.bgmVolume * 100).roundToInt()}%", color = pal.textSecondary, fontSize = 10.sp, modifier = Modifier.width(68.dp))
-                        LiquidGlassSlider(
-                            value = project.renderSettings.bgmVolume,
-                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmVolume = it))) },
-                            valueRange = 0f..1.5f,
-                            pal = pal,
-                            modifier = Modifier.weight(1f)
+                    // Duration picker
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text("Durasi Video (1s - 180s)", color = p.textSecondary, fontSize = 11.5.sp, modifier = Modifier.weight(1f))
+                        Text(
+                            "${project.renderSettings.durationSeconds}s (${ProjectMetadataParser.formatDurationMmSs(project.renderSettings.durationSeconds)})",
+                            color = p.accent,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioMonoFamily
                         )
                     }
-                }
-
-                // TRACK 3 & 4: STUDIO SFX (265+) & AMBIENCE BED SLIDERS
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row {
-                        Text("Track 3 · Volume Studio SFX & Spatial Foley", color = pal.textSecondary, fontSize = 11.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("${(project.renderSettings.sfxVolume * 100).roundToInt()}%", color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                    }
-                    LiquidGlassSlider(
-                        value = project.renderSettings.sfxVolume,
-                        onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(sfxVolume = it))) },
-                        valueRange = 0f..1.5f,
-                        pal = pal
-                    )
-                }
-
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                    Row {
-                        Text("Track 4 · Volume Ambience Bed ($ambienceName)", color = pal.textSecondary, fontSize = 11.sp)
-                        Spacer(Modifier.weight(1f))
-                        Text("${(project.renderSettings.ambienceVolume * 100).roundToInt()}%", color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                    }
-                    LiquidGlassSlider(
-                        value = project.renderSettings.ambienceVolume,
-                        onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(ambienceVolume = it))) },
-                        valueRange = 0f..1.5f,
-                        pal = pal
-                    )
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("True Sidechain Auto-Ducking (VO + Impact SFX)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        Text("Turunkan volume BGM & Ambience otomatis dengan smooth attack/release saat VO berbicara", color = pal.textMuted, fontSize = 9.5.sp)
-                    }
-                    LiquidGlassSwitch(
-                        checked = project.renderSettings.autoDucking,
-                        pal = pal,
-                        onCheckedChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(autoDucking = it))) }
-                    )
-                }
-
-                AudioCueTimelineStrip(
-                    activity = activity,
-                    audioConfig = effectiveAudio,
-                    durationSeconds = project.renderSettings.durationSeconds,
-                    currentPlayheadSec = currentPlayheadSec,
-                    hasUnsyncedOverrides = project.audioCueOverrides != null,
-                    isLight = pal.isLight,
-                    onCuesChanged = { newCues ->
-                        onProjectChange(project.copy(audioCueOverrides = newCues))
-                    },
-                    onWriteBackToCode = {
-                        val updatedSource = ProjectMetadataParser.writeBackMetadata(
-                            source = project.sourceBody,
-                            cues = effectiveAudio.cues
-                        )
-                        onProjectChange(project.copy(sourceBody = updatedSource, audioCueOverrides = null))
-                        Toast.makeText(activity, "Pin SFX ditulis ke /*<studio-meta>*/!", Toast.LENGTH_SHORT).show()
-                    },
-                    scenes = parsedMeta?.scenes.orEmpty(),
-                    subtitles = effectiveSubtitles,
-                    bgmPreset = activeBgmPreset,
-                    onSeekSeconds = { targetSec ->
-                        if (!isRendering) {
-                            isPlayingPreview = false
-                            previewFrame = (targetSec * project.renderSettings.fps).roundToInt()
-                                .coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0))
-                        }
-                    }
-                )
-            }
-        }
-
-        // KARTU VIRAL SUBTITLE / KARAOKE ENGINE
-        GlassPanel(pal) {
-            ViralSubtitlePanel(
-                config = effectiveSubtitles,
-                isLight = pal.isLight,
-                onConfigChange = { nextSub ->
-                    onProjectChange(project.copy(subtitleConfig = nextSub))
-                },
-                onWriteBackToCode = {
-                    val updatedSource = ProjectMetadataParser.writeBackMetadata(
-                        source = project.sourceBody,
-                        subtitles = effectiveSubtitles
-                    )
-                    onProjectChange(project.copy(sourceBody = updatedSource, subtitleConfig = StudioSubtitleConfig()))
-                    Toast.makeText(activity, "Subtitle ditulis ke /*<studio-meta>*/!", Toast.LENGTH_SHORT).show()
-                }
-            )
-        }
-
-        GlassPanel(pal) {
-            Text("OUTPUT SETTINGS v4.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
-            GlassSegmentBar("Standar Resolusi (Sisi Pendek)", listOf("480", "720", "1080", "1440", "2160"), project.renderSettings.longEdge.toString(), pal) {
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(longEdge = it.toInt())))
-            }
-            GlassSegmentBar("Aspect ratio", listOf("9:16", "16:9", "1:1", "4:5"), project.renderSettings.aspect, pal) {
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(aspect = it)))
-            }
-            GlassSegmentBar("Frame rate (FPS)", listOf("24", "30", "60"), project.renderSettings.fps.toString(), pal) {
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(fps = it.toInt())))
-            }
-            val blurSelected = when (project.renderSettings.motionBlurSamples) {
-                4 -> "4x"
-                2 -> "2x"
-                else -> "Off"
-            }
-            GlassSegmentBar("Sub-Frame Motion Blur (Cinema Shutter)", listOf("Off", "2x", "4x"), blurSelected, pal) { pick ->
-                val samples = when (pick) {
-                    "4x" -> 4
-                    "2x" -> 2
-                    else -> 1
-                }
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(motionBlurSamples = samples)))
-            }
-            GlassSegmentBar("Quality (H.264 Bitrate)", listOf("low", "medium", "high", "ultra"), project.renderSettings.quality, pal) {
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(quality = it)))
-            }
-            GlassSegmentBar(
-                "Overlay Export Mode (CapCut / Alight Motion Blend)",
-                StudioProject.OVERLAY_EXPORT_MODES,
-                project.renderSettings.overlayExportMode,
-                pal
-            ) { mode ->
-                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(overlayExportMode = mode)))
-            }
-
-            // CINEMA COLOR GRADING PRESET SELECTOR (fx.grade)
-            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Text("Cinema Color Grading & Film Finish (fx.grade)", color = pal.textSecondary, fontSize = 11.sp)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    StudioProject.COLOR_GRADE_PRESETS.forEach { preset ->
-                        val isSel = project.renderSettings.colorGradePreset == preset
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (isSel) pal.iosBlue else pal.wellBg)
-                                .border(1.dp, if (isSel) Color.White.copy(alpha = 0.6f) else pal.borderMid, RoundedCornerShape(50))
-                                .clickable {
-                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = preset)))
-                                }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = preset,
-                                color = if (isSel) Color.White else pal.textPrimary,
-                                fontSize = 10.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-            }
-
-            // CUSTOM DURATION PICKER v4.0 (1s - 180s / 03:00 + Presets + Manual Input + Quick Sync)
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        "Durasi Video (1s – 180s / 3 Menit)",
-                        color = pal.textSecondary,
-                        fontSize = 11.sp
-                    )
-                    Spacer(Modifier.weight(1f))
-                    Text(
-                        "${project.renderSettings.durationSeconds}s (${ProjectMetadataParser.formatDurationMmSs(project.renderSettings.durationSeconds)})",
-                        color = pal.iosBlue,
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = FontFamily.Monospace
-                    )
-                }
-
-                val durationPresets = listOf(5, 10, 15, 30, 45, 60, 90, 120, 150, 180)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
-                    durationPresets.forEach { sec ->
-                        val isSel = project.renderSettings.durationSeconds == sec
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(if (isSel) pal.iosBlue else pal.wellBg)
-                                .border(1.dp, if (isSel) Color.White.copy(alpha = 0.6f) else pal.borderMid, RoundedCornerShape(50))
-                                .clickable {
-                                    manualDurationText = sec.toString()
-                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = sec)))
-                                }
-                                .padding(horizontal = 11.dp, vertical = 6.dp)
-                        ) {
-                            Text(
-                                text = "${sec}s",
-                                color = if (isSel) Color.White else pal.textPrimary,
-                                fontSize = 10.5.sp,
-                                fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium
-                            )
-                        }
-                    }
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .weight(1.1f)
-                            .clip(RoundedCornerShape(12.dp))
-                            .background(pal.wellBg)
-                            .border(1.dp, pal.borderMid, RoundedCornerShape(12.dp))
-                            .padding(horizontal = 10.dp, vertical = 8.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        BasicTextField(
-                            value = manualDurationText,
-                            onValueChange = { raw ->
-                                manualDurationText = raw.take(8)
-                                val parsed = ProjectMetadataParser.parseFlexibleDurationSeconds(manualDurationText)
-                                if (parsed != null) {
-                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = parsed)))
-                                }
-                            },
-                            singleLine = true,
-                            textStyle = TextStyle(color = pal.textPrimary, fontSize = 11.5.sp, fontFamily = FontFamily.Monospace),
-                            cursorBrush = SolidColor(pal.iosBlue),
-                            modifier = Modifier.fillMaxWidth(),
-                            decorationBox = { inner ->
-                                Box {
-                                    if (manualDurationText.isEmpty()) {
-                                        Text("Detik / mm:ss (mis. 01:45)", color = pal.textMuted, fontSize = 10.5.sp)
+                        listOf(5, 10, 15, 30, 45, 60, 90, 120, 150, 180).forEach { sec ->
+                            val isSel = project.renderSettings.durationSeconds == sec
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (isSel) p.accent else p.surfaceTier2)
+                                    .border(1.dp, if (isSel) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                                    .clickable {
+                                        manualDurationText = sec.toString()
+                                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = sec)))
                                     }
-                                    inner()
-                                }
-                            }
-                        )
-                    }
-
-                    GlassMiniPill("Ikuti Skrip", pal) {
-                        val scriptSec = (parsedMeta?.defaultDurationSeconds ?: 10).coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS)
-                        manualDurationText = scriptSec.toString()
-                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = scriptSec)))
-                        Toast.makeText(activity, "Durasi disamakan dengan skrip: ${scriptSec}s", Toast.LENGTH_SHORT).show()
-                    }
-
-                    GlassMiniPill("Ikuti Audio VO/BGM", pal) {
-                        val targetUri = project.renderSettings.voiceoverUri.ifBlank { project.renderSettings.bgmUri }
-                        if (targetUri.isBlank()) {
-                            Toast.makeText(activity, "Pilih file Voiceover / BGM terlebih dahulu di panel Audio Mixer.", Toast.LENGTH_SHORT).show()
-                        } else {
-                            coroutineScope.launch {
-                                val audioSec = withContext(Dispatchers.IO) {
-                                    ProceduralAudioEngine.getAudioDurationSeconds(activity, targetUri)
-                                }
-                                if (audioSec != null) {
-                                    manualDurationText = audioSec.toString()
-                                    onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = audioSec)))
-                                    Toast.makeText(activity, "Durasi disamakan dengan Audio VO/BGM: ${audioSec}s", Toast.LENGTH_SHORT).show()
-                                } else {
-                                    Toast.makeText(activity, "Gagal membaca durasi file audio.", Toast.LENGTH_SHORT).show()
-                                }
+                                    .padding(horizontal = 10.dp, vertical = 6.dp)
+                            ) {
+                                Text("${sec}s", color = if (isSel) p.onAccent else p.textPrimary, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, fontWeight = FontWeight.SemiBold)
                             }
                         }
                     }
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(9.dp))
+                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                        ) {
+                            BasicTextField(
+                                value = manualDurationText,
+                                onValueChange = { raw ->
+                                    manualDurationText = raw.take(8)
+                                    ProjectMetadataParser.parseFlexibleDurationSeconds(manualDurationText)?.let { parsed ->
+                                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = parsed)))
+                                    }
+                                },
+                                singleLine = true,
+                                textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp, fontFamily = StudioMonoFamily),
+                                cursorBrush = SolidColor(p.accent),
+                                modifier = Modifier.fillMaxWidth()
+                            )
+                        }
+                        CraftActionChip("Ikuti Skrip", onClick = {
+                            val scriptSec = (parsedMeta?.defaultDurationSeconds ?: 10).coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS)
+                            manualDurationText = scriptSec.toString()
+                            onProjectChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = scriptSec)))
+                            Toast.makeText(activity, "Durasi disamakan dengan skrip: ${scriptSec}s", Toast.LENGTH_SHORT).show()
+                        })
+                        CraftActionChip("Ikuti Audio", onClick = { syncDurationToAudio() })
+                    }
+                }
+
+                // Viral Subtitle Card inside Tampilan
+                CraftPanel {
+                    ViralSubtitlePanel(
+                        config = effectiveSubtitles,
+                        durationSeconds = project.renderSettings.durationSeconds,
+                        onConfigChange = { nextSub ->
+                            onProjectChange(project.copy(subtitleConfig = nextSub))
+                        },
+                        onWriteBackToCode = {
+                            val updatedSource = ProjectMetadataParser.writeBackMetadata(
+                                source = project.sourceBody,
+                                subtitles = effectiveSubtitles
+                            )
+                            onProjectChange(project.copy(sourceBody = updatedSource, subtitleConfig = StudioSubtitleConfig()))
+                            Toast.makeText(activity, "Subtitle ditulis ke /*<studio-meta>*/", Toast.LENGTH_SHORT).show()
+                        }
+                    )
                 }
             }
 
-            val (w, h) = project.renderSettings.dimensions()
-            val codecLabel = if (project.renderSettings.includeAudio && hasAudioInCode) "H.264 + AAC / MP4" else "H.264 / MP4"
-            val blurTag = if (project.renderSettings.motionBlurSamples > 1) " · Blur ${project.renderSettings.motionBlurSamples}x" else ""
-            val gradeTag = if (project.renderSettings.colorGradePreset != "none") " · Grade ${project.renderSettings.colorGradePreset}" else ""
-            val overlayTag = if (project.renderSettings.overlayExportMode != "normal") " · Overlay ${project.renderSettings.overlayExportMode}" else ""
-            Text("Output: ${w}×${h} px · ${project.renderSettings.totalFrames()} frames$blurTag$gradeTag$overlayTag · $codecLabel", color = pal.textMuted, fontSize = 10.sp)
-        }
+            RenderSubTab.EXPORT -> {
+                CraftPanel {
+                    val (w, h) = project.renderSettings.dimensions()
+                    Text("Export Video MP4", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                    Text(
+                        "${w}x${h} px - ${project.renderSettings.fps} FPS - ${project.renderSettings.totalFrames()} frames - ${if (project.renderSettings.includeAudio) "H.264 + AAC" else "H.264"}",
+                        color = p.textSecondary,
+                        fontSize = 11.5.sp,
+                        fontFamily = StudioMonoFamily
+                    )
 
-        GlassPanel(pal) {
-            Text("EXPORT & BATCH AUTO-REFRAME QUEUE v4.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
-            if (isRendering) {
-                LinearProgressIndicator(
-                    progress = { if (renderTotal > 0) renderDone.toFloat() / renderTotal else 0f },
-                    modifier = Modifier.fillMaxWidth().height(7.dp).clip(RoundedCornerShape(50)),
-                    color = pal.iosBlue,
-                    trackColor = pal.wellBg
-                )
-                Text(renderMessage, color = pal.textSecondary, fontSize = 11.sp)
-                GlassSecondaryButton("Batal Render", pal, onClick = onCancel, modifier = Modifier.fillMaxWidth())
-            } else {
-                GlassPrimaryButton(
-                    "Render MP4 (${project.renderSettings.dimensions().first}×${project.renderSettings.dimensions().second})",
-                    pal,
-                    onClick = onRender,
-                    enabled = ready && exportSupported,
-                    modifier = Modifier.fillMaxWidth().testTag("render_mp4_button")
-                )
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
-                    GlassSecondaryButton(
-                        "⚡ Draft Kilat (480p)",
-                        pal,
-                        onClick = onDraftRender,
-                        enabled = ready && exportSupported,
-                        modifier = Modifier.weight(1f).testTag("render_draft_480p_button")
-                    )
-                    GlassSecondaryButton(
-                        "📦 Batch (9:16 + 16:9)",
-                        pal,
-                        onClick = onBatchRender,
-                        enabled = ready && exportSupported,
-                        modifier = Modifier.weight(1f).testTag("render_batch_button")
-                    )
+                    if (isRendering) {
+                        LinearProgressIndicator(
+                            progress = { if (renderTotal > 0) renderDone.toFloat() / renderTotal else 0f },
+                            modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                            color = p.accent,
+                            trackColor = p.surfaceTier2
+                        )
+                        Text(renderMessage, color = p.textSecondary, fontSize = 11.5.sp)
+                        CraftSecondaryCta("Batal Render", icon = CraftIcon.STOP, onClick = onCancel, modifier = Modifier.fillMaxWidth())
+                    } else {
+                        CraftPrimaryCta(
+                            text = "Render MP4 (${w}x${h})",
+                            icon = CraftIcon.EXPORT,
+                            onClick = onRender,
+                            enabled = ready && exportSupported,
+                            modifier = Modifier.fillMaxWidth().testTag("render_mp4_button")
+                        )
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            CraftSecondaryCta(
+                                text = "Draft Kilat 480p",
+                                icon = CraftIcon.FILM,
+                                onClick = onDraftRender,
+                                enabled = ready && exportSupported,
+                                modifier = Modifier.weight(1f).testTag("render_draft_480p_button")
+                            )
+                            CraftSecondaryCta(
+                                text = "Batch 9:16 + 16:9",
+                                icon = CraftIcon.LAYERS,
+                                onClick = onBatchRender,
+                                enabled = ready && exportSupported,
+                                modifier = Modifier.weight(1f).testTag("render_batch_button")
+                            )
+                        }
+                        if (renderMessage.isNotBlank()) {
+                            Text(renderMessage, color = p.textSecondary, fontSize = 11.5.sp)
+                        }
+                    }
                 }
-                if (renderMessage.isNotBlank()) Text(renderMessage, color = pal.textSecondary, fontSize = 11.sp)
             }
         }
     }
 
-    if (showAudition) SfxAuditionDialog(activity = activity, pal = pal, onDismiss = { showAudition = false })
+    if (showAudition) {
+        SfxStudioManagerDialog(activity = activity, onDismiss = { showAudition = false })
+    }
+}
+
+@Composable
+private fun MiniAudioWaveformStrip(bars: List<Float>, barColor: Color) {
+    val p = LocalStudioPalette.current
+    Canvas(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(26.dp)
+            .clip(RoundedCornerShape(6.dp))
+            .background(p.codeBg)
+            .padding(horizontal = 6.dp, vertical = 4.dp)
+    ) {
+        val n = bars.size.coerceAtLeast(1)
+        val step = size.width / n
+        val barW = (step * 0.56f).coerceAtLeast(2f)
+        for (i in 0 until n) {
+            val amp = bars[i].coerceIn(0.08f, 1f)
+            val h = amp * size.height
+            val y = (size.height - h) * 0.5f
+            drawRoundRect(
+                color = barColor.copy(alpha = 0.45f + amp * 0.50f),
+                topLeft = Offset(i * step + (step - barW) * 0.5f, y),
+                size = Size(barW, h),
+                cornerRadius = CornerRadius(barW * 0.4f, barW * 0.4f)
+            )
+        }
+    }
 }
 
 @Composable
 private fun GalleryScreen(
     activity: MainActivity,
-    pal: GlassPalette,
     keyRefresh: Int,
     onShare: (GalleryVideo) -> Unit,
     onRename: (GalleryVideo, String) -> Unit,
     onDelete: (GalleryVideo) -> Unit
 ) {
+    val p = LocalStudioPalette.current
     var videos by remember { mutableStateOf<List<GalleryVideo>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var selectedVideo by remember { mutableStateOf<GalleryVideo?>(null) }
@@ -2733,15 +2600,18 @@ private fun GalleryScreen(
     }
 
     PageColumn {
-        SectionHeader("Galeri Pro v4.0", "Hasil render MP4 di Movies/CodeToVideoStudio", pal)
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Galeri Video", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+            Text("Hasil render MP4 di Movies/CodeToVideoStudio", color = p.textSecondary, fontSize = 12.sp)
+        }
         if (loading) {
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                CircularProgressIndicator(color = pal.iosBlue, strokeWidth = 2.dp)
+                CircularProgressIndicator(color = p.accent, strokeWidth = 2.dp)
             }
         } else if (videos.isEmpty()) {
-            GlassPanel(pal) {
-                Text("Belum ada video", color = pal.textPrimary, fontWeight = FontWeight.SemiBold)
-                Text("Hasil render MP4 akan muncul di sini setelah divalidasi.", color = pal.textSecondary, fontSize = 12.sp)
+            CraftPanel {
+                Text("Belum ada video", color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+                Text("Render proyek Anda di tab Render agar hasil MP4 muncul di sini.", color = p.textSecondary, fontSize = 12.sp)
             }
         }
         videos.forEach { video ->
@@ -2751,14 +2621,14 @@ private fun GalleryScreen(
                     GalleryRepository(activity).loadThumbnail(video.uri, video.durationMs)
                 }
             }
-            GlassPanel(pal) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+            CraftPanel {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Box(
                         modifier = Modifier
-                            .size(56.dp)
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(pal.wellBg)
-                            .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp))
+                            .size(58.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.codeBg)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
                             .clickable { selectedVideo = video },
                         contentAlignment = Alignment.Center
                     ) {
@@ -2770,39 +2640,37 @@ private fun GalleryScreen(
                                 contentScale = ContentScale.Crop,
                                 modifier = Modifier.fillMaxSize()
                             )
-                            Box(
-                                modifier = Modifier
-                                    .size(22.dp)
-                                    .clip(CircleShape)
-                                    .background(Color(0x99000000)),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                Text("▶", color = Color.White, fontSize = 10.sp)
-                            }
-                        } else {
-                            Text("▶", color = pal.textPrimary, fontSize = 16.sp)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .size(24.dp)
+                                .clip(CircleShape)
+                                .background(Color(0xAA0B0D11)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            StudioIcon(CraftIcon.PLAY, tint = Color.White, size = 12.dp)
                         }
                     }
-                    Spacer(Modifier.width(12.dp))
-                    Column(Modifier.weight(1f)) {
-                        Text(video.name, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(video.name, color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            "${video.resolutionLabel()} · ${video.durationLabel()} · ${GalleryRepository(activity).sizeLabel(video.sizeBytes)}",
-                            color = pal.iosBlue,
-                            fontSize = 10.sp,
+                            "${video.resolutionLabel()} - ${video.durationLabel()} - ${GalleryRepository(activity).sizeLabel(video.sizeBytes)}",
+                            color = p.accent,
+                            fontSize = 10.5.sp,
+                            fontFamily = StudioMonoFamily,
                             fontWeight = FontWeight.SemiBold
                         )
-                        Text(video.dateLabel(), color = pal.textMuted, fontSize = 9.sp)
+                        Text(video.dateLabel(), color = p.textMuted, fontSize = 10.sp)
                     }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    GlassPrimaryButton("Putar", pal, onClick = { selectedVideo = video }, modifier = Modifier.weight(1f))
-                    GlassSecondaryButton("Bagikan", pal, onClick = { onShare(video) }, modifier = Modifier.weight(1f))
-                    GlassMiniPill("Rename", pal) {
+                    CraftPrimaryCta("Putar", icon = CraftIcon.PLAY, onClick = { selectedVideo = video }, modifier = Modifier.weight(1f))
+                    CraftSecondaryCta("Bagikan", icon = CraftIcon.SHARE, onClick = { onShare(video) }, modifier = Modifier.weight(1f))
+                    EditorMiniIconBtn(CraftIcon.EDIT, onClick = {
                         renameTarget = video
                         renameValue = video.name.removeSuffix(".mp4")
-                    }
-                    GlassMiniPill("Hapus", pal) { onDelete(video) }
+                    })
+                    EditorMiniIconBtn(CraftIcon.TRASH, onClick = { onDelete(video) })
                 }
             }
         }
@@ -2811,14 +2679,14 @@ private fun GalleryScreen(
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            containerColor = pal.dialogBg,
-            title = { Text("Ubah Nama Video MP4", color = pal.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            containerColor = p.surfaceTier1,
+            title = { Text("Ubah Nama Video MP4", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
                     value = renameValue,
                     onValueChange = { renameValue = it.take(80) },
                     singleLine = true,
-                    shape = RoundedCornerShape(14.dp),
+                    shape = RoundedCornerShape(10.dp),
                     label = { Text("Nama file (.mp4)") }
                 )
             },
@@ -2826,14 +2694,10 @@ private fun GalleryScreen(
                 TextButton(onClick = {
                     if (renameValue.isNotBlank()) onRename(target, renameValue.trim())
                     renameTarget = null
-                }) {
-                    Text("Simpan", color = pal.iosBlue)
-                }
+                }) { Text("Simpan", color = p.accent, fontWeight = FontWeight.Bold) }
             },
             dismissButton = {
-                TextButton(onClick = { renameTarget = null }) {
-                    Text("Batal", color = pal.textSecondary)
-                }
+                TextButton(onClick = { renameTarget = null }) { Text("Batal", color = p.textSecondary) }
             }
         )
     }
@@ -2841,8 +2705,8 @@ private fun GalleryScreen(
     selectedVideo?.let { video ->
         AlertDialog(
             onDismissRequest = { selectedVideo = null },
-            containerColor = pal.dialogBg,
-            title = { Text(video.name, color = pal.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) },
+            containerColor = p.surfaceTier1,
+            title = { Text(video.name, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) },
             text = {
                 AndroidView(
                     factory = { ctx ->
@@ -2852,10 +2716,10 @@ private fun GalleryScreen(
                             setOnPreparedListener { player -> player.isLooping = false; start() }
                         }
                     },
-                    modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(14.dp))
+                    modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(10.dp))
                 )
             },
-            confirmButton = { TextButton(onClick = { selectedVideo = null }) { Text("Tutup", color = pal.iosBlue) } }
+            confirmButton = { TextButton(onClick = { selectedVideo = null }) { Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold) } }
         )
     }
 }
@@ -2863,7 +2727,6 @@ private fun GalleryScreen(
 @Composable
 private fun ProjectsScreen(
     activity: MainActivity,
-    pal: GlassPalette,
     keyRefresh: Int,
     currentProjectId: String,
     onOpen: (StudioProject) -> Unit,
@@ -2874,36 +2737,46 @@ private fun ProjectsScreen(
     onImport: () -> Unit,
     onExportCurrent: () -> Unit
 ) {
+    val p = LocalStudioPalette.current
     var projects by remember { mutableStateOf<List<StudioProject>>(emptyList()) }
     var renameTarget by remember { mutableStateOf<StudioProject?>(null) }
     var renameValue by remember { mutableStateOf("") }
     LaunchedEffect(keyRefresh) { projects = withContext(Dispatchers.IO) { activity.projects.list() } }
 
     PageColumn {
-        SectionHeader("Simpan", "Proyek JSON tersimpan lokal di perangkat.", pal)
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassPrimaryButton("+ New Project", pal, onClick = onNew, modifier = Modifier.weight(1f))
-            GlassSecondaryButton("Import JSON", pal, onClick = onImport, modifier = Modifier.weight(1f))
+        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Text("Simpan Proyek", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+            Text("Proyek tersimpan lokal di perangkat & ekspor JSON.", color = p.textSecondary, fontSize = 12.sp)
         }
-        GlassSecondaryButton("Export proyek aktif sebagai JSON", pal, onClick = onExportCurrent, modifier = Modifier.fillMaxWidth())
-        if (projects.isEmpty()) GlassPanel(pal) { Text("Belum ada proyek tersimpan.", color = pal.textSecondary, fontSize = 12.sp) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            CraftPrimaryCta("Proyek Baru", icon = CraftIcon.PLUS, onClick = onNew, modifier = Modifier.weight(1f))
+            CraftSecondaryCta("Import JSON", icon = CraftIcon.UPLOAD, onClick = onImport, modifier = Modifier.weight(1f))
+        }
+        CraftSecondaryCta("Export Proyek Aktif (.json)", icon = CraftIcon.DOWNLOAD, onClick = onExportCurrent, modifier = Modifier.fillMaxWidth())
+
+        if (projects.isEmpty()) {
+            CraftPanel { Text("Belum ada proyek tersimpan.", color = p.textSecondary, fontSize = 12.sp) }
+        }
         projects.forEach { item ->
-            GlassPanel(pal) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(item.name, color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
+            val isCurrent = item.projectId == currentProjectId
+            CraftPanel {
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(item.name, color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 13.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
-                            if (item.projectId == currentProjectId) "PROYEK AKTIF" else "${item.renderSettings.aspect} · ${item.renderSettings.fps} FPS · ${item.renderSettings.durationSeconds}s",
-                            color = if (item.projectId == currentProjectId) pal.iosGreen else pal.textMuted,
-                            fontSize = 10.sp
+                            if (isCurrent) "PROYEK AKTIF - ${item.renderSettings.aspect} - ${item.renderSettings.durationSeconds}s"
+                            else "${item.renderSettings.aspect} - ${item.renderSettings.fps} FPS - ${item.renderSettings.durationSeconds}s",
+                            color = if (isCurrent) p.readyGreen else p.textMuted,
+                            fontSize = 10.5.sp,
+                            fontFamily = StudioMonoFamily
                         )
                     }
-                    GlassMiniPill("Open", pal) { onOpen(item) }
+                    CraftActionChip(if (isCurrent) "Aktif" else "Buka", filled = !isCurrent, onClick = { onOpen(item) })
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    GlassMiniPill("Duplicate", pal) { onDuplicate(item) }
-                    GlassMiniPill("Rename", pal) { renameTarget = item; renameValue = item.name }
-                    GlassMiniPill("Delete", pal) { onDelete(item) }
+                    CraftActionChip("Duplikat", icon = CraftIcon.COPY, onClick = { onDuplicate(item) })
+                    CraftActionChip("Ubah Nama", icon = CraftIcon.EDIT, onClick = { renameTarget = item; renameValue = item.name })
+                    CraftActionChip("Hapus", icon = CraftIcon.TRASH, onClick = { onDelete(item) })
                 }
             }
         }
@@ -2912,57 +2785,25 @@ private fun ProjectsScreen(
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            containerColor = pal.dialogBg,
-            title = { Text("Rename Project", color = pal.textPrimary) },
-            text = { OutlinedTextField(value = renameValue, onValueChange = { renameValue = it.take(80) }, singleLine = true, shape = RoundedCornerShape(14.dp)) },
-            confirmButton = {
-                TextButton(onClick = { if (renameValue.isNotBlank()) onRename(target, renameValue.trim()); renameTarget = null }) {
-                    Text("Save", color = pal.iosBlue)
-                }
+            containerColor = p.surfaceTier1,
+            title = { Text("Ubah Nama Proyek", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
+            text = {
+                OutlinedTextField(
+                    value = renameValue,
+                    onValueChange = { renameValue = it.take(80) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(10.dp)
+                )
             },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel", color = pal.textSecondary) } }
+            confirmButton = {
+                TextButton(onClick = {
+                    if (renameValue.isNotBlank()) onRename(target, renameValue.trim())
+                    renameTarget = null
+                }) { Text("Simpan", color = p.accent, fontWeight = FontWeight.Bold) }
+            },
+            dismissButton = {
+                TextButton(onClick = { renameTarget = null }) { Text("Batal", color = p.textSecondary) }
+            }
         )
     }
 }
-
-@Composable
-private fun DocsScreen(
-    activity: MainActivity,
-    pal: GlassPalette,
-    onOpenWizard: () -> Unit,
-    onSave: () -> Unit
-) {
-    val content = remember { activity.assets.open("docs/skill.md").bufferedReader().use { it.readText() } }
-    val clipboard = LocalClipboardManager.current
-    PageColumn {
-        SectionHeader("Docs v4.0", "Director's Cut OS · audio.react, Auto Lip-Sync, phys2D/3D, 269 SFX, music.bed & Smart Props 3D.", pal)
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            GlassPrimaryButton(
-                text = "✨ Salin Master Prompt v4.0",
-                pal = pal,
-                onClick = {
-                    clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
-                    Toast.makeText(activity, "Master Prompt v4.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
-                },
-                modifier = Modifier.weight(1.3f).testTag("docs_copy_master_prompt_button")
-            )
-            GlassSecondaryButton(
-                text = "🪄 Prompt Wizard",
-                pal = pal,
-                onClick = onOpenWizard,
-                modifier = Modifier.weight(1f).testTag("docs_open_wizard_button")
-            )
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            GlassSecondaryButton("Salin Docs Lengkap", pal, onClick = {
-                clipboard.setText(AnnotatedString(content))
-                Toast.makeText(activity, "Docs v4.0 disalin", Toast.LENGTH_SHORT).show()
-            }, modifier = Modifier.weight(1f))
-            GlassSecondaryButton("Unduh .md", pal, onClick = onSave, modifier = Modifier.weight(1f))
-        }
-        GlassPanel(pal) {
-            Text(content, color = pal.textPrimary, fontFamily = FontFamily.Monospace, fontSize = 10.sp, lineHeight = 15.sp)
-        }
-    }
-}
-
