@@ -25,104 +25,104 @@ const COLOR_GRADE_PRESET_TABLE = Object.freeze({
     tintCss: "transparent"
   },
   cinema_teal_orange: {
-    shadows: [-0.08, 0.03, 0.11],
-    highlights: [0.12, 0.04, -0.09],
-    exposure: 1.04,
-    contrast: 1.15,
-    saturation: 1.12,
-    warmth: 0.05,
-    halation: 0.24,
-    grain: 0.022,
-    vignette: 0.28,
-    tintCss: "rgba(255, 140, 66, 0.06)"
+    shadows: [-0.05, 0.02, 0.07],
+    highlights: [0.05, 0.02, -0.04],
+    exposure: 0.99,
+    contrast: 1.07,
+    saturation: 1.08,
+    warmth: 0.03,
+    halation: 0.10,
+    grain: 0.018,
+    vignette: 0.22,
+    tintCss: "rgba(255, 140, 66, 0.04)"
   },
   kodak_2383: {
-    shadows: [-0.03, -0.01, 0.06],
-    highlights: [0.11, 0.08, -0.06],
-    exposure: 1.03,
-    contrast: 1.18,
-    saturation: 1.08,
-    warmth: 0.07,
-    halation: 0.30,
-    grain: 0.028,
-    vignette: 0.32,
-    tintCss: "rgba(255, 195, 120, 0.07)"
+    shadows: [-0.02, -0.01, 0.04],
+    highlights: [0.05, 0.04, -0.03],
+    exposure: 0.98,
+    contrast: 1.09,
+    saturation: 1.05,
+    warmth: 0.04,
+    halation: 0.12,
+    grain: 0.022,
+    vignette: 0.26,
+    tintCss: "rgba(255, 195, 120, 0.04)"
   },
   fuji_warm_film: {
-    shadows: [0.02, 0.04, 0.01],
-    highlights: [0.10, 0.07, -0.04],
-    exposure: 1.06,
-    contrast: 1.07,
-    saturation: 1.06,
-    warmth: 0.09,
-    halation: 0.22,
-    grain: 0.025,
-    vignette: 0.22,
-    tintCss: "rgba(255, 210, 150, 0.07)"
+    shadows: [0.01, 0.02, 0.01],
+    highlights: [0.04, 0.03, -0.02],
+    exposure: 1.00,
+    contrast: 1.04,
+    saturation: 1.04,
+    warmth: 0.05,
+    halation: 0.09,
+    grain: 0.020,
+    vignette: 0.18,
+    tintCss: "rgba(255, 210, 150, 0.04)"
   },
   pixar_vibrant: {
-    shadows: [-0.02, 0.0, 0.05],
-    highlights: [0.08, 0.05, 0.0],
-    exposure: 1.07,
-    contrast: 1.12,
-    saturation: 1.24,
-    warmth: 0.04,
-    halation: 0.18,
-    grain: 0.008,
-    vignette: 0.16,
-    tintCss: "rgba(255, 180, 120, 0.04)"
+    shadows: [-0.01, 0.0, 0.03],
+    highlights: [0.04, 0.02, 0.0],
+    exposure: 1.00,
+    contrast: 1.06,
+    saturation: 1.12,
+    warmth: 0.02,
+    halation: 0.06,
+    grain: 0.006,
+    vignette: 0.14,
+    tintCss: "rgba(255, 180, 120, 0.03)"
   },
   kinfolk_editorial: {
-    shadows: [0.04, 0.03, 0.02],
-    highlights: [0.07, 0.05, 0.02],
-    exposure: 1.04,
+    shadows: [0.02, 0.02, 0.01],
+    highlights: [0.03, 0.02, 0.01],
+    exposure: 0.99,
     contrast: 0.96,
-    saturation: 0.84,
-    warmth: 0.06,
-    halation: 0.15,
-    grain: 0.030,
-    vignette: 0.24,
-    tintCss: "rgba(235, 210, 180, 0.08)"
+    saturation: 0.88,
+    warmth: 0.04,
+    halation: 0.06,
+    grain: 0.024,
+    vignette: 0.20,
+    tintCss: "rgba(235, 210, 180, 0.05)"
   },
   apple_clean: {
-    shadows: [-0.01, 0.0, 0.02],
-    highlights: [0.03, 0.04, 0.06],
-    exposure: 1.05,
-    contrast: 1.10,
-    saturation: 1.05,
+    shadows: [-0.01, 0.0, 0.01],
+    highlights: [0.02, 0.02, 0.03],
+    exposure: 1.00,
+    contrast: 1.04,
+    saturation: 1.03,
     warmth: -0.01,
-    halation: 0.08,
-    grain: 0.005,
-    vignette: 0.14,
-    tintCss: "rgba(220, 240, 255, 0.04)"
+    halation: 0.03,
+    grain: 0.004,
+    vignette: 0.12,
+    tintCss: "rgba(220, 240, 255, 0.02)"
   },
   moonlight_blue: {
-    shadows: [-0.07, -0.01, 0.12],
-    highlights: [-0.03, 0.05, 0.14],
-    exposure: 0.97,
-    contrast: 1.14,
-    saturation: 0.92,
-    warmth: -0.10,
-    halation: 0.20,
-    grain: 0.020,
-    vignette: 0.34,
-    tintCss: "rgba(56, 189, 248, 0.08)"
+    shadows: [-0.05, -0.01, 0.08],
+    highlights: [-0.02, 0.03, 0.07],
+    exposure: 0.95,
+    contrast: 1.08,
+    saturation: 0.94,
+    warmth: -0.07,
+    halation: 0.08,
+    grain: 0.018,
+    vignette: 0.28,
+    tintCss: "rgba(56, 189, 248, 0.05)"
   },
   botanical_rich: {
-    shadows: [-0.04, 0.05, -0.01],
-    highlights: [0.08, 0.09, -0.03],
-    exposure: 1.05,
-    contrast: 1.12,
-    saturation: 1.18,
-    warmth: 0.04,
-    halation: 0.20,
-    grain: 0.016,
-    vignette: 0.24,
-    tintCss: "rgba(134, 239, 172, 0.05)"
+    shadows: [-0.02, 0.03, -0.01],
+    highlights: [0.03, 0.04, -0.01],
+    exposure: 0.98,
+    contrast: 1.05,
+    saturation: 1.10,
+    warmth: 0.02,
+    halation: 0.06,
+    grain: 0.012,
+    vignette: 0.18,
+    tintCss: "rgba(20, 83, 45, 0.04)"
   },
   noir_gold: {
     shadows: [-0.03, -0.03, -0.02],
-    highlights: [0.16, 0.10, -0.08],
+    highlights: [0.07, 0.05, -0.04],
     exposure: 0.99,
     contrast: 1.26,
     saturation: 0.58,
@@ -259,22 +259,22 @@ function ensureFxGl(W, H) {
           float bCh = sampleFrosted(clamp(refrUv - vec2(ca, 0.0), 0.002, 0.998), blurPx).b;
           vec3 glassCol = vec3(rCh, gCh, bCh);
 
-          glassCol = mix(glassCol, uTint.rgb, uTint.a);
-          float topSheen = smoothstep(0.6, -0.8, local.y / max(1.0, halfSize.y)) * 0.14;
+          glassCol = mix(glassCol, uTint.rgb, max(uTint.a, 0.42));
+          float topSheen = smoothstep(0.6, -0.8, local.y / max(1.0, halfSize.y)) * 0.05;
           glassCol += vec3(0.92, 0.96, 1.0) * topSheen;
 
           if (uSweep >= 0.0) {
             float sx = (local.x / max(1.0, halfSize.x) + local.y / max(1.0, halfSize.y) * 0.45);
             float swPos = mix(-1.8, 1.8, fract(uSweep));
-            float beam = exp(-pow((sx - swPos) * 3.8, 2.0)) * 0.24;
+            float beam = exp(-pow((sx - swPos) * 3.8, 2.0)) * 0.09;
             glassCol += vec3(0.86, 0.94, 1.0) * beam;
           }
 
-          float rimMask = smoothstep(-5.5, -0.6, d) * edgeAA;
-          vec3 rimTint = mix(vec3(1.0), vec3(0.65, 0.85, 1.0), clamp(n.x * 0.5 + 0.5, 0.0, 1.0));
-          glassCol += rimTint * rimMask * (0.48 * uRimGlow);
+          float rimMask = smoothstep(-4.0, -0.6, d) * edgeAA;
+          vec3 rimTint = mix(vec3(0.92), vec3(0.65, 0.85, 1.0), clamp(n.x * 0.5 + 0.5, 0.0, 1.0));
+          glassCol += rimTint * rimMask * (0.16 * uRimGlow);
 
-          gl_FragColor = vec4(glassCol, edgeAA);
+          gl_FragColor = vec4(clamp(glassCol, 0.0, 0.94), edgeAA);
         }
       `;
 
@@ -318,15 +318,15 @@ function ensureFxGl(W, H) {
           }
 
           if (uBloom > 0.005) {
-            vec2 px = vec2(6.0) / uRes;
+            vec2 px = vec2(5.5) / uRes;
             vec3 b = vec3(0.0);
-            b += max(texture2D(uTex, uv + vec2(px.x, 0.0)).rgb - 0.62, 0.0);
-            b += max(texture2D(uTex, uv - vec2(px.x, 0.0)).rgb - 0.62, 0.0);
-            b += max(texture2D(uTex, uv + vec2(0.0, px.y)).rgb - 0.62, 0.0);
-            b += max(texture2D(uTex, uv - vec2(0.0, px.y)).rgb - 0.62, 0.0);
-            b += max(texture2D(uTex, uv + vec2(px.x, px.y) * 1.4).rgb - 0.62, 0.0);
-            b += max(texture2D(uTex, uv - vec2(px.x, px.y) * 1.4).rgb - 0.62, 0.0);
-            col += b * (0.28 * uBloom);
+            b += max(texture2D(uTex, uv + vec2(px.x, 0.0)).rgb - 0.88, 0.0);
+            b += max(texture2D(uTex, uv - vec2(px.x, 0.0)).rgb - 0.88, 0.0);
+            b += max(texture2D(uTex, uv + vec2(0.0, px.y)).rgb - 0.88, 0.0);
+            b += max(texture2D(uTex, uv - vec2(0.0, px.y)).rgb - 0.88, 0.0);
+            b += max(texture2D(uTex, uv + vec2(px.x, px.y) * 1.4).rgb - 0.88, 0.0);
+            b += max(texture2D(uTex, uv - vec2(px.x, px.y) * 1.4).rgb - 0.88, 0.0);
+            col += b * (0.20 * min(uBloom, 0.35));
           }
 
           if (uVignette > 0.005) {
@@ -370,32 +370,32 @@ function ensureFxGl(W, H) {
           vec2 uv = vUv;
           vec3 col = texture2D(uTex, uv).rgb;
 
-          // 1. Halation (warm orange-red film bloom around bright highlights)
+          // 1. Halation (strictly high threshold >= 0.88 so midtones/whites never wash out)
           if (uHalation > 0.005) {
-            vec2 px = vec2(7.5) / uRes;
+            vec2 px = vec2(6.5) / uRes;
             vec3 hAcc = vec3(0.0);
-            hAcc += max(texture2D(uTex, uv + vec2(px.x, 0.0)).rgb - 0.64, 0.0);
-            hAcc += max(texture2D(uTex, uv - vec2(px.x, 0.0)).rgb - 0.64, 0.0);
-            hAcc += max(texture2D(uTex, uv + vec2(0.0, px.y)).rgb - 0.64, 0.0);
-            hAcc += max(texture2D(uTex, uv - vec2(0.0, px.y)).rgb - 0.64, 0.0);
-            hAcc += max(texture2D(uTex, uv + px * 1.35).rgb - 0.64, 0.0);
-            hAcc += max(texture2D(uTex, uv - px * 1.35).rgb - 0.64, 0.0);
+            hAcc += max(texture2D(uTex, uv + vec2(px.x, 0.0)).rgb - 0.88, 0.0);
+            hAcc += max(texture2D(uTex, uv - vec2(px.x, 0.0)).rgb - 0.88, 0.0);
+            hAcc += max(texture2D(uTex, uv + vec2(0.0, px.y)).rgb - 0.88, 0.0);
+            hAcc += max(texture2D(uTex, uv - vec2(0.0, px.y)).rgb - 0.88, 0.0);
+            hAcc += max(texture2D(uTex, uv + px * 1.35).rgb - 0.88, 0.0);
+            hAcc += max(texture2D(uTex, uv - px * 1.35).rgb - 0.88, 0.0);
             float hLum = dot(hAcc, vec3(0.299, 0.587, 0.114));
-            col += vec3(1.0, 0.42, 0.18) * (hLum * 0.22 * uHalation);
+            col += vec3(1.0, 0.45, 0.22) * (hLum * 0.12 * min(uHalation, 0.30));
           }
 
           // 2. Exposure & Warmth (White Balance shift)
-          col *= uExposure;
-          col.r += uWarmth * 0.18;
-          col.g += uWarmth * 0.05;
-          col.b -= uWarmth * 0.18;
+          col *= clamp(uExposure, 0.80, 1.08);
+          col.r += uWarmth * 0.14;
+          col.g += uWarmth * 0.04;
+          col.b -= uWarmth * 0.14;
 
-          // 3. Split-Toning (Lift / Shadows & Gain / Highlights)
+          // 3. Split-Toning (restrained highlights to prevent clipping)
           float luma = clamp(dot(col, vec3(0.2126, 0.7152, 0.0722)), 0.0, 1.0);
-          float shadowMask = pow(1.0 - luma, 1.55);
-          float highlightMask = pow(luma, 1.45);
-          col += uShadows * shadowMask * 0.55;
-          col += uHighlights * highlightMask * 0.55;
+          float shadowMask = pow(1.0 - luma, 1.65);
+          float highlightMask = pow(luma, 1.85) * (1.0 - smoothstep(0.88, 1.0, luma));
+          col += uShadows * shadowMask * 0.35;
+          col += uHighlights * highlightMask * 0.22;
 
           // 4. Filmic S-Curve Contrast
           col = (col - 0.5) * uContrast + 0.5;
@@ -490,18 +490,20 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
         gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uIor"), o.ior !== undefined ? o.ior : 1.45);
         gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uChroma"), o.chroma !== undefined ? o.chroma : 0.012);
         gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uBlur"), lightPreview ? Math.min(0.4, o.blur !== undefined ? o.blur : 0.4) : (o.blur !== undefined ? o.blur : 1.0));
-        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRimGlow"), o.rimGlow !== undefined ? o.rimGlow : 0.85);
+        gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uRimGlow"), clampNum(o.rimGlow !== undefined ? o.rimGlow : 0.45, 0, 1));
         gl.uniform1f(getGlUniform(gl, __fxGlassProg, "uSweep"), o.sweep !== undefined ? o.sweep : -1.0);
-        const tint = parseRgbaTint(o.tint);
-        gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uTint"), tint[0], tint[1], tint[2], tint[3]);
+        const tint = parseRgbaTint(o.tint || "rgba(15, 23, 42, 0.62)");
+        gl.uniform4f(getGlUniform(gl, __fxGlassProg, "uTint"), tint[0], tint[1], tint[2], Math.max(tint[3], 0.45));
 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         targetCtx.save();
+        targetCtx.globalCompositeOperation = "source-over";
         targetCtx.drawImage(__fxGlCanvas, 0, 0, W, H);
         targetCtx.restore();
       } else {
         ui.drawLiquidGlass(targetCtx, x, y, w, h, rad, o);
       }
+      if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
     },
     lens(targetCtx, cx, cy, r, opts) {
       this.refract(targetCtx, cx - r, cy - r, r * 2, r * 2, r, opts);
@@ -511,7 +513,8 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
       this.refract(targetCtx, x, y, w, h, h * 0.5, o);
       if (label) {
         targetCtx.save();
-        targetCtx.fillStyle = o.textColor || "#FFFFFF";
+        targetCtx.globalCompositeOperation = "source-over";
+        targetCtx.fillStyle = o.textColor || "#F8FAFC";
         targetCtx.font = "700 " + Math.round(o.fontSize || (h * 0.36)) + "px 'Plus Jakarta Sans', 'Inter', sans-serif";
         targetCtx.textAlign = "center";
         targetCtx.textBaseline = "middle";
@@ -524,6 +527,9 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
   const shader = Object.freeze({
     postFx(targetCtx, opts) {
       const o = opts || {};
+      if (typeof __studioLayerState !== "undefined" && !o.allowAfterHud && !__studioLayerState.assertFxAllowed("fx.shader.postFx")) {
+        return;
+      }
       if (lightPreview) {
         if (o.vignette) ui.drawVignette(targetCtx, W, H, o.vignette, false);
         return;
@@ -544,13 +550,14 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
         gl.uniform1i(getGlUniform(gl, __fxPostProg, "uTex"), 0);
         gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRes"), W, H);
         gl.uniform1f(getGlUniform(gl, __fxPostProg, "uTime"), t);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uBloom"), o.bloom !== undefined ? o.bloom : 0.0);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uVignette"), o.vignette !== undefined ? o.vignette : 0.25);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uGrain"), o.grain !== undefined ? o.grain : 0.02);
+        const cappedBloom = clampNum(o.bloom !== undefined ? o.bloom : 0.0, 0, STUDIO3D_CALIBRATION.BLOOM_MAX_STRENGTH);
+        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uBloom"), cappedBloom);
+        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uVignette"), clampNum(o.vignette !== undefined ? o.vignette : 0.22, 0, 0.65));
+        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uGrain"), clampNum(o.grain !== undefined ? o.grain : 0.015, 0, 0.06));
         gl.uniform1f(getGlUniform(gl, __fxPostProg, "uRipple"), o.ripple !== undefined ? o.ripple : 0.0);
         const rc = o.rippleCenter || [0.5, 0.5];
         gl.uniform2f(getGlUniform(gl, __fxPostProg, "uRippleCenter"), rc[0], 1.0 - rc[1]);
-        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uAberration"), o.aberration !== undefined ? o.aberration : 0.0);
+        gl.uniform1f(getGlUniform(gl, __fxPostProg, "uAberration"), clampNum(o.aberration !== undefined ? o.aberration : 0.0, 0, 0.012));
 
         gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
         targetCtx.save();
@@ -573,13 +580,16 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
       presetName = String(presetOrOpts.preset || "cinema_teal_orange").toLowerCase().trim();
       o = presetOrOpts;
     }
+    if (typeof __studioLayerState !== "undefined" && !o.allowAfterHud && !__studioLayerState.assertFxAllowed("fx.grade")) {
+      return;
+    }
     const base = COLOR_GRADE_PRESET_TABLE[presetName] || COLOR_GRADE_PRESET_TABLE.cinema_teal_orange;
     if (presetName === "none" && !o.exposure && !o.contrast && !o.saturation && !o.warmth && !o.halation && !o.grain && !o.vignette) {
       return;
     }
     gradeAppliedCount++;
 
-    const intensity = clampNum(o.intensity !== undefined ? o.intensity : 1.0, 0, 1.5);
+    const intensity = clampNum(o.intensity !== undefined ? o.intensity : 1.0, 0, 1.2);
     const sh = o.shadows || base.shadows;
     const hi = o.highlights || base.highlights;
     const exposure = lerpNum(1.0, o.exposure !== undefined ? o.exposure : base.exposure, intensity);

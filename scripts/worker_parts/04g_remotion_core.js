@@ -262,6 +262,37 @@ const RmEasing = Object.freeze({
   liquid: ease.liquid
 });
 
+// Alight Motion / Kinetic Mograph cubic-bezier standard curves (Addendum A)
+const RM_EZ = Object.freeze({
+  amTail: bezier(0.42, 0.0, 0.356, 1.0),
+  amMid: bezier(0.42, 0.0, 0.439, 1.0),
+  amSym: bezier(0.42, 0.0, 0.58, 1.0),
+  amSmooth: bezier(0.42, 0.0, 0.498, 1.0),
+  amOut: bezier(0.42, 0.0, 0.0, 1.0),
+  whip: bezier(0.68, 0.0, 0.28, 1.0)
+});
+
+let __rmMeasureCtx = null;
+function rmMeasureTextWidthCore(text, fontSpec) {
+  const s = String(text === undefined || text === null ? "" : text);
+  if (!s) return 0;
+  if (!__rmMeasureCtx && typeof makeCanvas === "function") {
+    try {
+      const c = makeCanvas(16, 16);
+      __rmMeasureCtx = c.getContext("2d");
+    } catch (_e) {
+      __rmMeasureCtx = null;
+    }
+  }
+  if (__rmMeasureCtx && typeof __rmMeasureCtx.measureText === "function") {
+    if (fontSpec) __rmMeasureCtx.font = String(fontSpec);
+    return __rmMeasureCtx.measureText(s).width;
+  }
+  const pxMatch = String(fontSpec || "").match(/(\d+(?:\.\d+)?)px/);
+  const px = pxMatch ? Number(pxMatch[1]) : 48;
+  return s.length * px * 0.56;
+}
+
 // =======================================================
 // SVG Path Parser & Sampler (`rm.evolvePath`, `rm.getPointAtLength`, `rm.getTangentAtLength`)
 // =======================================================
@@ -608,16 +639,17 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
       }
       case "zoomblur":
       case "zoom_blur": {
-        const sA = 1 + k * 0.42;
+        // Anti-black-flash crossfade: old scene A stays opaque while gently zooming out,
+        // new scene B fades in cleanly on top (zero background bleed / black dip).
+        const sA = 1 + k * 0.14;
         ctxToUse.save();
-        ctxToUse.globalAlpha *= (1 - k);
         ctxToUse.translate(W * 0.5, H * 0.5);
         ctxToUse.scale(sA, sA);
         ctxToUse.translate(-W * 0.5, -H * 0.5);
         if (typeof drawA === "function") drawA(k);
         ctxToUse.restore();
 
-        const sB = lerpNum(0.76, 1.0, k);
+        const sB = lerpNum(0.88, 1.0, k);
         ctxToUse.save();
         ctxToUse.globalAlpha *= k;
         ctxToUse.translate(W * 0.5, H * 0.5);
@@ -632,33 +664,30 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
       case "lightleak":
       case "light_leak": {
         ctxToUse.save();
-        if (k < 0.5) {
-          if (typeof drawA === "function") drawA(k);
-        } else {
-          if (typeof drawB === "function") drawB(k);
+        if (typeof drawA === "function") drawA(k);
+        if (k > 0.01) {
+          const bAlpha = clampNum((k - 0.15) / 0.7, 0, 1);
+          if (bAlpha > 0) {
+            ctxToUse.save();
+            ctxToUse.globalAlpha *= bAlpha;
+            if (typeof drawB === "function") drawB(k);
+            ctxToUse.restore();
+          }
         }
-        // Crossfade mid-window
-        if (k > 0.25 && k < 0.75) {
-          const bAlpha = clampNum((k - 0.25) / 0.5, 0, 1);
-          ctxToUse.save();
-          ctxToUse.globalAlpha *= bAlpha;
-          if (typeof drawB === "function") drawB(k);
-          ctxToUse.restore();
-        }
-        const flash = Math.pow(Math.sin(u * Math.PI), 1.35);
+        const flash = Math.pow(Math.sin(u * Math.PI), 1.45);
         if (flash > 0.01) {
           const isLeak = trType.indexOf("leak") !== -1;
-          const colCore = o.color || (isLeak ? "#FFB347" : "#FF5E36");
+          const colCore = o.color || (isLeak ? "#FFB347" : "#FF6E42");
           const colOuter = isLeak ? "#FF4E88" : "#FF9E00";
           ctxToUse.save();
-          ctxToUse.globalCompositeOperation = "screen";
+          ctxToUse.globalCompositeOperation = "source-over";
           const gx = W * (0.25 + 0.5 * u);
           const gy = H * (0.35 + 0.3 * Math.sin(u * Math.PI));
-          const rad = Math.max(W, H) * (0.65 + 0.35 * flash);
+          const rad = Math.max(W, H) * (0.60 + 0.30 * flash);
           const g = ctxToUse.createRadialGradient(gx, gy, 0, gx, gy, rad);
-          g.addColorStop(0, ui.rgba("#FFF8E7", flash * 0.92));
-          g.addColorStop(0.35, ui.rgba(colCore, flash * 0.78));
-          g.addColorStop(0.72, ui.rgba(colOuter, flash * 0.42));
+          g.addColorStop(0, ui.rgba("#FFF4DF", flash * 0.52));
+          g.addColorStop(0.38, ui.rgba(colCore, flash * 0.36));
+          g.addColorStop(0.74, ui.rgba(colOuter, flash * 0.18));
           g.addColorStop(1, "rgba(0,0,0,0)");
           ctxToUse.fillStyle = g;
           ctxToUse.fillRect(0, 0, W, H);
@@ -669,10 +698,16 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
       }
       case "fade":
       default: {
+        // Anti-black-flash crossfade (Addendum B): Scene A remains 100% opaque with subtle
+        // scale(1 + k * 0.04) while Scene B fades in over top.
+        const sA = 1 + k * 0.04;
         ctxToUse.save();
-        ctxToUse.globalAlpha *= (1 - k);
+        ctxToUse.translate(W * 0.5, H * 0.5);
+        ctxToUse.scale(sA, sA);
+        ctxToUse.translate(-W * 0.5, -H * 0.5);
         if (typeof drawA === "function") drawA(k);
         ctxToUse.restore();
+
         ctxToUse.save();
         ctxToUse.globalAlpha *= k;
         if (typeof drawB === "function") drawB(k);
@@ -734,6 +769,10 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     const lf = clampNum(localF, 0, Math.max(0, durF - 1));
     const prog = clampNum(lf / Math.max(1, durF - 1), 0, 1);
     return {
+      ctx: targetCtx,
+      W,
+      H,
+      S,
       index,
       id: sc.id || ("scene_" + (index + 1)),
       name: sc.name || sc.label || sc.title || ("Scene " + (index + 1)),
@@ -844,13 +883,44 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
   }
 
   // 6. SVG Paths & Shapes (`rm.evolvePath`, `rm.getPointAtLength`, `rm.getTangentAtLength`, shapes)
-  function rmEvolvePath(progressVal, svgPathData, drawCtxOrOpts, maybeOpts) {
+  function rmEvolvePath(arg0, arg1, arg2, arg3) {
+    // Support both (progress, svgPathData, ctx?, opts?) and (ctx, ptsOrSvgPath, progress, opts?)
+    let progressVal = arg0;
+    let svgPathData = arg1;
+    let drawCtxOrOpts = arg2;
+    let maybeOpts = arg3;
+    if (arg0 && typeof arg0.beginPath === "function") {
+      drawCtxOrOpts = arg0;
+      svgPathData = arg1;
+      progressVal = arg2;
+      maybeOpts = arg3;
+    }
     const pClamped = clampNum(progressVal, 0, 1);
-    const data = parseAndSampleSvgPath(svgPathData);
+    let data;
+    if (Array.isArray(svgPathData)) {
+      const pts = svgPathData.map((pt) => Array.isArray(pt) ? [Number(pt[0] || 0), Number(pt[1] || 0)] : [Number(pt.x || 0), Number(pt.y || 0)]);
+      const cum = [0];
+      let total = 0;
+      for (let i = 1; i < pts.length; i++) {
+        total += Math.hypot(pts[i][0] - pts[i - 1][0], pts[i][1] - pts[i - 1][1]);
+        cum.push(total);
+      }
+      data = { totalLength: total, points: pts.length ? pts : [[0, 0]], cumLengths: cum };
+    } else {
+      data = parseAndSampleSvgPath(svgPathData);
+    }
     const len = Math.max(0.001, data.totalLength);
     const drawn = len * pClamped;
     const dashArray = drawn + " " + (len + 16);
-    const tip = samplePointAndTangent(svgPathData, pClamped, true);
+    const tip = Array.isArray(svgPathData)
+      ? {
+          x: data.points[Math.min(data.points.length - 1, Math.floor(pClamped * (data.points.length - 1)))][0],
+          y: data.points[Math.min(data.points.length - 1, Math.floor(pClamped * (data.points.length - 1)))][1],
+          tx: 1,
+          ty: 0,
+          angle: 0
+        }
+      : samplePointAndTangent(svgPathData, pClamped, true);
 
     const drawFn = (c, opts) => {
       const ctxToUse = c || targetCtx;
@@ -876,13 +946,12 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
         ctxToUse.setLineDash([drawn, len + 20]);
         ctxToUse.stroke(p2d);
       } else {
-        ui.drawTrimPath(ctxToUse, pts, pClamped, { color: o.stroke || o.color || "#FFFFFF", width: o.lineWidth || (3.5 * S) });
+        ui.drawTrimPath(ctxToUse, pts, pClamped, { color: o.stroke || o.color || "#FFFFFF", width: o.lineWidth || o.width || (3.5 * S) });
       }
       ctxToUse.restore();
       return tip;
     };
 
-    // If user passed (progress, path, ctx, opts) directly, render immediately
     if (drawCtxOrOpts && typeof drawCtxOrOpts.beginPath === "function") {
       drawFn(drawCtxOrOpts, maybeOpts);
     }
@@ -934,9 +1003,10 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     ctxToUse.restore();
   }
 
-  function drawOrganicBlob(c, cx, cy, radius, opts) {
+  function drawOrganicBlob(c, cx, cy, radius, tOrOpts, maybeOpts) {
     const ctxToUse = c || targetCtx;
-    const o = opts || {};
+    const explicitTime = typeof tOrOpts === "number" ? tOrOpts : t;
+    const o = (typeof tOrOpts === "number" ? maybeOpts : tOrOpts) || {};
     const ptsCount = clampNum(o.points || 12, 6, 32);
     const amp = (o.irregularity !== undefined ? o.irregularity : 0.18) * radius;
     const speed = o.speed !== undefined ? o.speed : 0.65;
@@ -945,7 +1015,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     const pts = [];
     for (let i = 0; i < ptsCount; i++) {
       const ang = (i / ptsCount) * Math.PI * 2;
-      const n = simplex2D(perm, Math.cos(ang) * 1.3 + t * speed, Math.sin(ang) * 1.3 + t * speed);
+      const n = simplex2D(perm, Math.cos(ang) * 1.3 + explicitTime * speed, Math.sin(ang) * 1.3 + explicitTime * speed);
       const r = Math.max(2, radius + n * amp);
       pts.push([cx + Math.cos(ang) * r, cy + Math.sin(ang) * r]);
     }
@@ -1061,12 +1131,15 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     return lines;
   }
 
-  function rmDrawKineticText(c, text, x, y, maxW, opts) {
+  function rmDrawKineticText(c, text, x, y, maxWOrOpts, maybeOpts) {
     const ctxToUse = (c && typeof c.measureText === "function") ? c : targetCtx;
-    const o = opts || {};
+    const isFiveArg = maxWOrOpts && typeof maxWOrOpts === "object";
+    const o = (isFiveArg ? maxWOrOpts : maybeOpts) || {};
+    const maxW = isFiveArg ? (o.maxWidth || o.maxW || 0) : Number(maxWOrOpts || 0);
     const str = String(text || "").trim();
     if (!str) return 0;
 
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
     // Safe Zone guard: keep text inside horizontal & vertical safe bounds unless disabled
     const safePadX = o.safeZone !== false ? Math.min(W, H) * 0.055 : 0;
     const safeMaxW = Math.min(maxW || (W - safePadX * 2), W - safePadX * 2);
@@ -1080,6 +1153,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     const align = o.align || "left";
 
     ctxToUse.save();
+    ctxToUse.globalCompositeOperation = "source-over";
     ctxToUse.font = weight + " " + baseSize + "px " + family;
     const lines = ui.wrapText(ctxToUse, str, safeMaxW);
     const lineH = baseSize * (o.lineHeight || 1.2);
@@ -1177,6 +1251,220 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     return lines.length * lineH;
   }
 
+  // 9. Kinetic Mograph Master Engine (Addendum A & C)
+  // Additive overlapping physics (`rm.EZ`, `rm.add`, `rm.evalCamChain`) + precision HUD primitives
+  function rmAdd(fVal, startF, endF, delta, easingFn) {
+    const fn = typeof easingFn === "function"
+      ? easingFn
+      : (typeof easingFn === "string" && RM_EZ[easingFn] ? RM_EZ[easingFn] : RM_EZ.amMid);
+    const span = Math.max(0.0001, Number(endF) - Number(startF));
+    const u = clampNum((Number(fVal) - Number(startF)) / span, 0, 1);
+    return Number(delta || 0) * fn(u);
+  }
+
+  function rmEvalCamChain(fVal, moves, base) {
+    const b = base || {};
+    const list = Array.isArray(moves) ? moves : [];
+    const curF = fVal !== undefined ? Number(fVal) : frame;
+
+    const evalAt = (fv) => {
+      let x = Number(b.x || 0);
+      let y = Number(b.y || 0);
+      let z = b.z !== undefined ? Number(b.z) : 0;
+      let s = b.s !== undefined ? Number(b.s) : 1;
+      let r = Number(b.r || 0);
+      for (let i = 0; i < list.length; i++) {
+        const m = list[i];
+        if (!m) continue;
+        const start = m.s !== undefined ? m.s : (m.start || 0);
+        const end = m.e !== undefined ? m.e : (m.end !== undefined ? m.end : start + 1);
+        const ez = m.ez || RM_EZ.amMid;
+        if (m.dx) x += rmAdd(fv, start, end, m.dx, ez);
+        if (m.dy) y += rmAdd(fv, start, end, m.dy, ez);
+        if (m.dz) z += rmAdd(fv, start, end, m.dz, ez);
+        if (m.ds) s += rmAdd(fv, start, end, m.ds, ez);
+        if (m.dr) r += rmAdd(fv, start, end, m.dr, ez);
+      }
+      return { x, y, z, s, r };
+    };
+
+    const cur = evalAt(curF);
+    const df = 0.25;
+    const prev = evalAt(curF - df);
+    const next = evalAt(curF + df);
+    const vx = (next.x - prev.x) / (2 * df);
+    const vy = (next.y - prev.y) / (2 * df);
+    const vz = (next.z - prev.z) / (2 * df);
+    const speed = Math.hypot(vx, vy, vz);
+    return { x: cur.x, y: cur.y, z: cur.z, s: cur.s, r: cur.r, vx, vy, speed };
+  }
+
+  function rmMeasureTextWidth(text, fontSpec) {
+    return rmMeasureTextWidthCore(text, fontSpec);
+  }
+
+  function rmDrawKineticRow(c, wordsOrOpts, maybeOpts) {
+    const isCtx = c && typeof c.fillText === "function";
+    const ctxToUse = isCtx ? c : targetCtx;
+    const words = isCtx ? (Array.isArray(wordsOrOpts) ? wordsOrOpts : String(wordsOrOpts || "").split(/\s+/).filter(Boolean)) : (Array.isArray(c) ? c : []);
+    const o = (isCtx ? maybeOpts : wordsOrOpts) || {};
+    if (!words.length) return { x: W * 0.5, y: H * 0.5, w: 0, h: 0 };
+
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
+    const curF = o.frame !== undefined ? Number(o.frame) : (o.f !== undefined ? Number(o.f) : frame);
+    const startFrame = Number(o.startFrame || 0);
+    const stagger = Number(o.stagger !== undefined ? o.stagger : 7);
+    const dur = Math.max(1, Number(o.dur !== undefined ? o.dur : 16));
+    const y = o.y !== undefined ? Number(o.y) : H * 0.5;
+    const centerX = o.centerX !== undefined ? Number(o.centerX) : W * 0.5;
+    const maxWidth = o.maxWidth !== undefined ? Number(o.maxWidth) : W * 0.88;
+    const fontWeight = String(o.fontWeight || o.weight || 800);
+    const fontFamily = String(o.fontFamily || o.font || "'Plus Jakarta Sans', sans-serif");
+    let fontSize = Math.round(Number(o.fontSize || o.size || (68 * S)));
+    const gapBase = Number(o.gap !== undefined ? o.gap : (fontSize * 0.28));
+    const color = o.color || "#F2EFE6";
+    const accentColor = o.accentColor || null;
+    const accentIndices = Array.isArray(o.accentIndices) ? o.accentIndices : [];
+    const ez = typeof o.easing === "function" ? o.easing : RM_EZ.amOut;
+
+    // Auto-fit entire row inside maxWidth
+    let fontSpec = fontWeight + " " + fontSize + "px " + fontFamily;
+    let widths = words.map((w) => rmMeasureTextWidthCore(w, fontSpec));
+    let fullRowW = widths.reduce((a, b) => a + b, 0) + gapBase * Math.max(0, words.length - 1);
+    if (fullRowW > maxWidth && fullRowW > 1) {
+      const shrink = clampNum(maxWidth / fullRowW, 0.45, 1);
+      fontSize = Math.max(18, Math.floor(fontSize * shrink));
+      fontSpec = fontWeight + " " + fontSize + "px " + fontFamily;
+      widths = words.map((w) => rmMeasureTextWidthCore(w, fontSpec));
+    }
+    const gap = gapBase * (fontSize / Math.max(1, Number(o.fontSize || o.size || (68 * S))));
+
+    const progs = [];
+    let totalW = 0;
+    for (let i = 0; i < words.length; i++) {
+      const u = clampNum((curF - (startFrame + i * stagger)) / dur, 0, 1);
+      const pv = ez(u);
+      progs.push(pv);
+      if (pv > 0.001) {
+        totalW += widths[i] * pv + (i > 0 ? gap * pv : 0);
+      }
+    }
+
+    const startX = centerX - totalW * 0.5;
+    let cursorX = startX;
+    ctxToUse.save();
+    ctxToUse.globalCompositeOperation = "source-over";
+    ctxToUse.font = fontSpec;
+    ctxToUse.textBaseline = "middle";
+    ctxToUse.textAlign = "left";
+
+    for (let i = 0; i < words.length; i++) {
+      const pv = progs[i];
+      const wx = cursorX;
+      cursorX += widths[i] * pv + gap * pv;
+      if (pv <= 0.001) continue;
+      const ty = (1 - pv) * (18 * S);
+      const sc = 0.94 + 0.06 * pv;
+      const fillCol = (accentColor && accentIndices.indexOf(i) !== -1) ? accentColor : color;
+      ctxToUse.save();
+      ctxToUse.globalAlpha *= clampNum(pv, 0, 1);
+      ctxToUse.translate(wx, y + ty);
+      ctxToUse.scale(sc, sc);
+      if (o.strokeColor) {
+        ctxToUse.lineJoin = "round";
+        ctxToUse.miterLimit = 2;
+        ctxToUse.strokeStyle = o.strokeColor;
+        ctxToUse.lineWidth = Math.max(2, fontSize * (o.strokeRatio || 0.12));
+        ctxToUse.strokeText(words[i], 0, 0);
+      }
+      ctxToUse.fillStyle = fillCol;
+      ctxToUse.fillText(words[i], 0, 0);
+      ctxToUse.restore();
+    }
+    ctxToUse.restore();
+    return { x: startX, y: y - fontSize * 0.6, w: totalW, h: fontSize * 1.2 };
+  }
+
+  function rmDrawTile(c, x, y, w, h, opts) {
+    const ctxToUse = (c && typeof c.beginPath === "function") ? c : targetCtx;
+    const o = opts || {};
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
+    const radius = Math.min(o.radius !== undefined ? Number(o.radius) : (28 * S), w * 0.48, h * 0.48);
+    const bg = o.bg || o.fill || "#F2EFE6";
+    const borderColor = o.borderColor || "rgba(18, 22, 30, 0.12)";
+    const borderWidth = o.borderWidth !== undefined ? Number(o.borderWidth) : (1.5 * S);
+
+    ctxToUse.save();
+    ctxToUse.globalCompositeOperation = "source-over";
+    if (o.alpha !== undefined) ctxToUse.globalAlpha *= clampNum(o.alpha, 0, 1);
+
+    // Multi-layer physical depth shadow (zero ctx.filter)
+    const shadows = o.shadow !== false ? [
+      { dy: 24 * S, spread: 6 * S, alpha: 0.08 },
+      { dy: 12 * S, spread: 2 * S, alpha: 0.11 },
+      { dy: 4 * S, spread: 0, alpha: 0.08 }
+    ] : [];
+    for (let i = 0; i < shadows.length; i++) {
+      const sh = shadows[i];
+      drawSquircle(ctxToUse, x - sh.spread, y + sh.dy - sh.spread * 0.4, w + sh.spread * 2, h + sh.spread * 1.4, radius + sh.spread, {
+        fill: "rgba(10, 14, 22, " + sh.alpha + ")"
+      });
+    }
+
+    drawSquircle(ctxToUse, x, y, w, h, radius, {
+      fill: bg,
+      stroke: borderWidth > 0 ? borderColor : null,
+      lineWidth: borderWidth
+    });
+
+    if (typeof o.renderContent === "function") {
+      ctxToUse.save();
+      o.renderContent(ctxToUse, x, y, w, h);
+      ctxToUse.restore();
+    }
+    ctxToUse.restore();
+    return { x, y, w, h };
+  }
+
+  function rmDrawWaveform(c, fVal, rmsArray, opts) {
+    const isCtx = c && typeof c.beginPath === "function";
+    const ctxToUse = isCtx ? c : targetCtx;
+    const curF = isCtx ? Number(fVal !== undefined ? fVal : frame) : Number(c !== undefined ? c : frame);
+    const rms = isCtx ? (Array.isArray(rmsArray) ? rmsArray : []) : (Array.isArray(fVal) ? fVal : []);
+    const o = (isCtx ? opts : rmsArray) || {};
+
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
+    const w = Number(o.width || (360 * S));
+    const h = Number(o.height || (48 * S));
+    const cx = o.x !== undefined ? Number(o.x) : W * 0.5;
+    const cy = o.y !== undefined ? Number(o.y) : (H - (o.bottom !== undefined ? Number(o.bottom) : 84 * S));
+    const idx = rms.length ? clampNum(Math.round(curF), 0, rms.length - 1) : 0;
+    const amp = rms.length ? clampNum(Number(rms[idx] || 0), 0.04, 1) : (0.28 + 0.16 * Math.abs(Math.sin(curF * 0.18)));
+    const count = clampNum(Math.round(o.points || 44), 16, 96);
+    const strokeCol = o.color || (o.dark ? "rgba(242,239,230,0.90)" : "rgba(18,18,22,0.86)");
+
+    ctxToUse.save();
+    ctxToUse.globalCompositeOperation = "source-over";
+    ctxToUse.strokeStyle = strokeCol;
+    ctxToUse.lineWidth = Number(o.lineWidth || (2.8 * S));
+    ctxToUse.lineCap = "round";
+    ctxToUse.lineJoin = "round";
+    ctxToUse.beginPath();
+    const x0 = cx - w * 0.5;
+    for (let i = 0; i <= count; i++) {
+      const u = i / count;
+      const px = x0 + u * w;
+      const env = Math.sin(u * Math.PI);
+      const wave = Math.sin(i * 1.65 + curF * 0.65) * 0.6 + Math.cos(i * 2.9 - curF * 0.9) * 0.4;
+      const py = cy + wave * env * amp * (h * 0.44);
+      if (i === 0) ctxToUse.moveTo(px, py);
+      else ctxToUse.lineTo(px, py);
+    }
+    ctxToUse.stroke();
+    ctxToUse.restore();
+    return { x: x0, y: cy - h * 0.5, w, h };
+  }
+
   const pathsNamespace = Object.freeze({
     evolvePath: rmEvolvePath,
     getLength: rmGetLength,
@@ -1206,6 +1494,13 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
   return Object.freeze({
     SPRINGS: RM_SPRING_PRESETS,
     Easing: RmEasing,
+    EZ: RM_EZ,
+    add: rmAdd,
+    evalCamChain: rmEvalCamChain,
+    measureTextWidth: rmMeasureTextWidth,
+    drawKineticRow: rmDrawKineticRow,
+    drawTile: rmDrawTile,
+    drawWaveform: rmDrawWaveform,
     spring: rmSpring,
     interpolate: rmInterpolate,
     interpolateColors: rmInterpolateColors,

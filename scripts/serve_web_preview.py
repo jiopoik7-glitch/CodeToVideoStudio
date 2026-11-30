@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
 """
-Render Video Code / CodeToVideoStudio v3.0.0 — Port 3000 Interactive Web Preview & APK Server.
-Serves the real v3.0 WebGL2 + Remotion + Three.js engine from app/src/main/assets/
-along with an interactive Liquid Glass Studio UI and direct APK download.
+Render Video Code / CodeToVideoStudio v3.1.0 — Port 3000 Interactive Web Preview & APK Server.
+Serves the real v3.1 WebGL2 + Toon Cinema Pro + Remotion + Three.js engine from app/src/main/assets/
+along with an interactive Studio UI and direct APK download.
 """
 import http.server
 import json
@@ -23,11 +23,13 @@ def load_showcase_templates():
         content = open(TEMPLATES_KT, "r", encoding="utf-8").read()
         pattern = re.compile(r'const val ([A-Z0-9_]+)\s*=\s*"""([\s\S]*?)"""')
         titles = {
-            "REMOTION_KINETIC_MGA": "1. Remotion Kinetic MGA Showreel (12s)",
-            "PIXAR_DIORAMA_PBR_3D": "2. Pixar 3D PBR Character & Architecture (15s)",
-            "BOTANICAL_NATURE_3D": "3. Botanical & Organic Nature 3D (15s)",
+            "TOON_3D_STORY_SHOWCASE": "★ Toon 3D Story Showcase (15s · v3.1)",
+            "REMOTION_KINETIC_MGA": "1. Remotion Kinetic MGA Showreel (10s)",
+            "PIXAR_DIORAMA_PBR_3D": "2. Pixar 3D PBR Character & Architecture (12s)",
+            "BOTANICAL_NATURE_3D": "3. Botanical & Organic Nature 3D (12s · v3.1)",
             "LIQUID_GLASS_COLOR_GRADE": "4. Liquid Glass & Cinema Color Grading (10s)",
             "LONG_FORM_90S_EXPLAINER": "5. Long-Form 90s Multi-Scene Explainer (90s)",
+            "V31_API_SMOKE_TEST": "[DEV] v3.1 API Smoke Test (6s)",
         }
         for match in pattern.finditer(content):
             key, code = match.group(1), match.group(2)
@@ -44,7 +46,7 @@ INDEX_HTML = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Render Video Code v3.0.0 — Remotion & 3D Cinema Ultra</title>
+  <title>Render Video Code v3.1.0 — Toon Cinema Pro & Kinetic Mograph</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -175,10 +177,10 @@ INDEX_HTML = """<!doctype html>
   <header>
     <div class="brand">
       <strong>Render Video Code · CodeToVideoStudio</strong>
-      <span class="badge">v3.0.0 · Remotion & 3D Cinema Ultra</span>
+      <span class="badge">v3.1.0 · Toon Cinema Pro</span>
     </div>
     <div class="row">
-      <a class="apk-btn" href="/download/app-debug.apk">⬇ Unduh Android APK (v3.0.0)</a>
+      <a class="apk-btn" href="/download/app-debug.apk">⬇ Unduh Android APK (v3.1.0)</a>
     </div>
   </header>
   <main>
@@ -213,7 +215,7 @@ INDEX_HTML = """<!doctype html>
     </section>
     <section class="panel">
       <div class="row" style="justify-content: space-between;">
-        <span class="label">Showcase Templates v3.0 & SOURCE.JS (Maks 512 KB · Durasi s/d 180s)</span>
+        <span class="label">Showcase Templates v3.1 & SOURCE.JS (Maks 512 KB · Durasi s/d 180s)</span>
         <select id="templateSelect"></select>
       </div>
       <textarea id="codeEditor" spellcheck="false"></textarea>
@@ -322,8 +324,11 @@ INDEX_HTML = """<!doctype html>
         try {
           const out = await window.StudioEngine.renderPreviewToCanvas(canvas, {
             mode: 'preview',
-            width: 540,
-            height: 960,
+            W: canvas.width || 540,
+            H: canvas.height || 960,
+            D: durationSec,
+            width: canvas.width || 540,
+            height: canvas.height || 960,
             fullWidth: 1080,
             fullHeight: 1920,
             previewScale: 0.5,
@@ -425,7 +430,7 @@ class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
             size = os.path.getsize(APK_PATH)
             self.send_response(200)
             self.send_header("Content-Type", "application/vnd.android.package-archive")
-            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v3.0.0-debug.apk"')
+            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v3.1.0-debug.apk"')
             self.send_header("Content-Length", str(size))
             self.end_headers()
             with open(APK_PATH, "rb") as f:
@@ -461,5 +466,5 @@ class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = 3000
     with http.server.ThreadingHTTPServer(("0.0.0.0", port), StudioPreviewHandler) as httpd:
-        print(f"Render Video Code v3.0.0 preview server listening on http://0.0.0.0:{port}", flush=True)
+        print(f"Render Video Code v3.1.0 preview server listening on http://0.0.0.0:{port}", flush=True)
         httpd.serve_forever()

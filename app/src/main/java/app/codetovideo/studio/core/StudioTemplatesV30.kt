@@ -68,6 +68,7 @@ rm.drawOrganicBlob(ctx, W * 0.5, H * 0.42, Math.min(W, H) * 0.32, t * 0.85, {
   points: 12
 });
 ctx.restore();
+fx.grade(ctx, "apple_clean");
 
 // Top Brand Pill with Remotion Spring
 const pillPop = rm.spring({ frame, fps, config: rm.SPRINGS.snappy });
@@ -150,8 +151,6 @@ fx.glass.pill(ctx, pad, H * 0.76, innerW, 96 * S, "REMOTION ENGINE v3.0 • 100%
   tint: "rgba(56, 189, 248, 0.14)",
   sweep: (p * 1.6) % 1
 });
-
-fx.grade(ctx, "apple_clean");
 """
 
     const val PIXAR_DIORAMA_PBR_3D = """/*<studio-meta>
@@ -305,97 +304,106 @@ fx.grade(ctx, "pixar_vibrant");
 }
 </studio-meta>*/
 
-const leafCol = String(P.leafColor || "#38A169");
-const wind = Number(P.windStrength || 1.2);
-const pad = Math.min(W, H) * 0.07;
+const leafCol = String(P.leafColor || "#247345");
+const wind = Number(P.windStrength || 0.9);
+const pad = Math.min(W, H) * 0.065;
 const innerW = W - pad * 2;
 
 const sc = studio3D.createScene({
-  lightingPreset: "sunlit_botanical",
+  lightingPreset: "studio_soft",
   shadows: true
 });
 
-// Moss & Soil Island Base + Reflective Water Pool
-sc.addCylinder([0, -0.25, 0], 5.6, 5.2, 0.5, { material: "stone", color: "#475569" });
-sc.addCylinder([0, 0.06, 0], 4.5, 4.7, 0.18, { material: "moss", color: "#2F6B26" });
-sc.addPool({ pos: [0, 0.05, 2.2], width: 4.8, depth: 1.8, waterColor: "#38BDF8" });
+// Warm Wooden Botanical Table + Soft Contact Shadow (no glaring white water or additive beam)
+sc.addCylinder([0, -0.30, 0], 4.6, 4.4, 0.42, { material: "wood", color: "#7C5234", roughness: 0.80 });
+sc.addCylinder([0, -0.58, 0], 4.85, 4.85, 0.16, { material: "stone", color: "#36404A", roughness: 0.88 });
+sc.addBlobShadow([0, 0, -0.15], { radius: 1.55, opacity: 0.36, y: -0.075 });
 
-// Hero Growing 3D Botanical Plant
-const growthProg = rm.interpolate(p, [0.02, 0.65], [0.18, 1.0]);
+// Hero Organic Fenestrated Monstera Deliciosa in Matte Terracotta Pot
+const growthProg = rm.interpolate(p, [0.02, 0.58], [0.28, 1.0]);
 sc.addPlant3D({
-  pos: [0, 0.15, -0.2],
-  scale: 1.55,
-  leaves: 8,
-  stemHeight: 2.1,
+  pos: [0, -0.09, -0.15],
+  scale: 1.48,
+  leaves: 9,
+  stemHeight: 2.05,
   leafColor: leafCol,
-  potColor: "#C86D51",
+  potColor: "#B5603A",
+  soilColor: "#38261B",
   wind: wind,
-  growth: growthProg
+  growth: growthProg,
+  seed: 303
 });
 
-// Surrounding Saplings & Rocks
-sc.addPlant3D({ pos: [-2.1, 0.15, -1.1], scale: 0.95, pot: false, leafColor: "#48BB78", wind: wind * 1.1, growth: rm.interpolate(p, [0.12, 0.75], [0.1, 1]) });
-sc.addPlant3D({ pos: [2.2, 0.15, -0.9], scale: 1.05, pot: false, leafColor: "#2F855A", wind: wind * 0.9, growth: rm.interpolate(p, [0.18, 0.80], [0.1, 1]) });
+// Subtle Companion Saplings & Pebbles
+sc.addPlant3D({ pos: [-2.15, -0.09, -0.95], scale: 0.78, pot: true, leaves: 5, leafColor: "#2C7E4E", potColor: "#9E5333", wind: wind * 0.85, growth: rm.interpolate(p, [0.10, 0.70], [0.22, 1]), seed: 311 });
+sc.addPlant3D({ pos: [2.15, -0.09, -0.85], scale: 0.72, pot: true, leaves: 5, leafColor: "#1E5F3A", potColor: "#A85936", wind: wind * 0.80, growth: rm.interpolate(p, [0.16, 0.76], [0.22, 1]), seed: 319 });
 
-// 3D Organic Root / Vine Tube growing around the base
-const vinePts = [];
-for (let i = 0; i <= 16; i++) {
-  const u = i / 16;
-  const ang = u * Math.PI * 2.2;
-  const r = 1.4 + u * 1.2;
-  vinePts.push([Math.cos(ang) * r, 0.22 + Math.sin(u * Math.PI * 3) * 0.18, Math.sin(ang) * r - 0.2]);
-}
-sc.addTubePath(vinePts, {
-  radius: 0.08,
-  material: "wood",
-  color: "#6E4732",
-  progress: rm.interpolate(p, [0.10, 0.80], [0.05, 1])
-});
-
-// Sunlight Volumetric Rays & Floating Pollen/Petals
-sc.addVolumetricBeam({
-  from: [5.5, 12.0, 2.5],
-  to: [0, 0.5, 0],
-  topRadius: 0.8,
-  bottomRadius: 4.5,
-  color: "#FFF3B0",
-  opacity: 0.20
-});
+// Gentle Dust Motes (NormalBlending, soft warm cream — zero white washout)
 sc.addParticleField3D({
-  type: "petals",
-  count: 95,
-  area: [10, 7, 10],
-  center: [0, 3.0, 0],
-  color: "#E6FCEB",
-  speed: 0.28
+  type: "dust",
+  count: 65,
+  area: [9, 6, 9],
+  center: [0, 2.4, 0],
+  color: "#E8E2CE",
+  opacity: 0.38,
+  size: 0.065
 });
 
 sc.cam3D.splineDolly(p, [
-  [-5.5, 3.8, 8.8],
-  [0.0, 3.2, 7.6],
-  [4.8, 4.1, 8.4]
-], [0, 1.5, 0], { shake: 0.035 });
+  [-4.4, 2.8, 7.2],
+  [0.0, 2.5, 6.4],
+  [4.1, 3.0, 7.0]
+], [0, 1.45, -0.15], { shake: 0.018 });
 
+// Layer 1: 3D World Render + World-Only Subtle Botanical Grade (STRICTLY BEFORE HUD)
 sc.renderTo(ctx);
+fx.grade(ctx, "botanical_rich", { intensity: 0.55 });
 
-// Editorial Kinetic Overlay inside Safe Zone
-rm.drawKineticText(ctx, String(P.species || "MONSTERA VERDE 3D"), pad, H * 0.08, {
-  maxWidth: innerW,
-  fontSize: 56 * S,
-  mode: "word_stagger",
-  progress: rm.interpolate(p, [0.04, 0.30], [0, 1]),
-  color: "#F0FDF4",
-  accentColor: "#86EFAC",
-  highlightWord: 1
-});
+// Layer 2: Crisp Isolated 2D HUD (never touched by 3D lighting, bloom, or fx.grade)
+const titleProg = rm.interpolate(p, [0.03, 0.25], [0, 1]);
+ctx.save();
+ctx.globalCompositeOperation = "source-over";
+ctx.globalAlpha = titleProg;
+ctx.fillStyle = "rgba(11, 24, 18, 0.84)";
+ctx.beginPath();
+ctx.roundRect(pad, H * 0.065, innerW, 108 * S, 22 * S);
+ctx.fill();
+ctx.strokeStyle = "rgba(134, 239, 172, 0.55)";
+ctx.lineWidth = 2.5 * S;
+ctx.stroke();
 
-fx.glass.pill(ctx, pad, H * 0.80, innerW, 88 * S, String(P.subtitle || "Pertumbuhan Organik & Simplex Wind Field"), {
-  ior: 1.44,
-  blur: 0.9,
-  tint: "rgba(20, 83, 45, 0.24)"
-});
+ctx.fillStyle = "#86EFAC";
+ctx.font = "700 " + Math.round(22 * S) + "px 'JetBrains Mono', monospace";
+ctx.textAlign = "left";
+ctx.textBaseline = "middle";
+ctx.fillText("STUDIO SOFT PBR · FENESTRATED LEAF", pad + 26 * S, H * 0.065 + 32 * S, innerW - 52 * S);
 
-fx.grade(ctx, "botanical_rich");
+ctx.fillStyle = "#F2EFE6";
+ctx.font = "800 " + Math.round(42 * S) + "px 'Plus Jakarta Sans', sans-serif";
+ctx.fillText(String(P.species || "MONSTERA VERDE 3D"), pad + 26 * S, H * 0.065 + 74 * S, innerW - 52 * S);
+
+// High-contrast bottom botanical card (>= 10:1 contrast ratio, crisp readable white/mint on deep forest charcoal)
+const cardY = H * 0.82;
+const cardH = 104 * S;
+ctx.fillStyle = "rgba(10, 22, 16, 0.90)";
+ctx.beginPath();
+ctx.roundRect(pad, cardY, innerW, cardH, 22 * S);
+ctx.fill();
+ctx.strokeStyle = "#4ADE80";
+ctx.lineWidth = 2.5 * S;
+ctx.stroke();
+
+ctx.fillStyle = "#4ADE80";
+ctx.fillRect(pad + 22 * S, cardY + 22 * S, 7 * S, cardH - 44 * S);
+
+ctx.fillStyle = "#F2EFE6";
+ctx.font = "700 " + Math.round(30 * S) + "px 'Plus Jakarta Sans', sans-serif";
+ctx.fillText(String(P.subtitle || "Pertumbuhan Organik & Simplex Wind Field"), pad + 44 * S, cardY + 42 * S, innerW - 68 * S);
+
+ctx.fillStyle = "#A7F3D0";
+ctx.font = "600 " + Math.round(21 * S) + "px 'JetBrains Mono', monospace";
+ctx.fillText("GROWTH " + Math.round(growthProg * 100) + "%  ·  TERRACOTTA POT  ·  0% CLIPPING", pad + 44 * S, cardY + 76 * S, innerW - 68 * S);
+ctx.restore();
 """
 
     const val LIQUID_GLASS_COLOR_GRADE = """/*<studio-meta>
@@ -454,6 +462,7 @@ sc.addLathe([[0.0, 0.0], [0.65, 0.1], [0.42, 0.8], [0.75, 1.6], [0.55, 2.1]], {
 sc.addParticleField3D({ type: "dust", count: 90, color: "#BAE6FD" });
 sc.cam3D.orbit(p, [0, 1.3, 0], 8.8, 3.2, -0.5, 0.65);
 sc.renderTo(ctx);
+fx.grade(ctx, String(P.gradePreset || "cinema_teal_orange"));
 
 // Foreground WebGL2 Refractive Liquid Glass Card & Moving Optical Lens
 const cardW = innerW;
@@ -490,8 +499,6 @@ fx.glass.lens(ctx, lensX, lensY, 130 * S, {
   blur: 0.45,
   rimGlow: 1.0
 });
-
-fx.grade(ctx, String(P.gradePreset || "cinema_teal_orange"));
 """
 
     const val LONG_FORM_90S_EXPLAINER = """/*<studio-meta>
@@ -565,6 +572,7 @@ rm.transitionSeries([
       sc.addVolumetricBeam({ from: [6, 12, 4], to: [0, 0, 0], opacity: 0.20 });
       sc.cam3D.orbit(lp, [0, 1.5, 0], 12, 4.5, -0.6, 0.4, { shake: 0.03 });
       sc.renderTo(c);
+      fx.grade(c, "kodak_2383");
       renderChapterBanner(c, 1, String(P.topic || "ARSITEKTUR ENERGI MASA DEPAN"), "Bab 1: Transformasi Kota Berkelanjutan (00:00 - 00:15)", lp);
     }
   },
@@ -604,6 +612,7 @@ rm.transitionSeries([
       sc.addFloatingCard3D({ pos: [1.4, 2.4, -0.4], title: "REAKTOR BERSIH", value: "4.8 GW", subtitle: "Zero Emission Core", accentColor: accent, progress: lp });
       sc.cam3D.orbit(lp, [0, 1.4, 0], 10, 3.8, -0.4, 0.5);
       sc.renderTo(c);
+      fx.grade(c, "kodak_2383");
       renderChapterBanner(c, 3, "DESAIN MODULAR & MATERIAL PBR", "Bab 3: Simulasi Karakter & Reaktor Bersih (00:30 - 00:45)", lp);
     }
   },
@@ -618,6 +627,7 @@ rm.transitionSeries([
       sc.addParticleField3D({ type: "fireflies", count: 100 });
       sc.cam3D.orbit(lp, [0, 1.5, 0], 9.2, 3.5, -0.5, 0.6);
       sc.renderTo(c);
+      fx.grade(c, "kodak_2383");
       renderChapterBanner(c, 4, "HARMONI EKOSISTEM BOTANI 3D", "Bab 4: Integrasi Alam & Sensor Biometrik (00:45 - 01:00)", lp);
     }
   },
@@ -632,6 +642,7 @@ rm.transitionSeries([
       sc.addParticleField3D({ type: "dust", count: 140, color: "#93C5FD" });
       sc.cam3D.orbit(lp, [0, 1.6, 0], 8.5, 3.0, -0.7, 0.7);
       sc.renderTo(c);
+      fx.grade(c, "kodak_2383");
       renderChapterBanner(c, 5, "JARINGAN DISTRIBUSI GLOBAL", "Bab 5: Sinkronisasi Jaringan Lintas Benua (01:00 - 01:15)", lp);
     }
   },
@@ -643,19 +654,372 @@ rm.transitionSeries([
       sc.addVolumetricBeam({ from: [0, 11, 2], to: [0, 0, 0], color: "#FDE68A", opacity: 0.25 });
       sc.cam3D.orbit(lp, [0, 1.2, 0], 9.0, 3.2, -0.3, 0.5);
       sc.renderTo(c);
+      fx.grade(c, "kodak_2383");
       renderChapterBanner(c, 6, "SIAP MENUJU MASA DEPAN 2030", "Bab 6: Kesimpulan & Implementasi Penuh (01:15 - 01:30)", lp);
     }
   }
 ]);
+"""
 
-fx.grade(ctx, "kodak_2383");
+    const val TOON_3D_STORY_SHOWCASE = """/*<studio-meta>
+{
+  "schemaVersion": 31,
+  "title": "Toon 3D Story Showcase",
+  "defaultDurationSeconds": 15,
+  "seed": 311,
+  "colorGrade": "none",
+  "props": [
+    {"key":"badge","label":"Header Badge","type":"text","default":"FAKTA HEWAN DI LUAR NALAR"},
+    {"key":"stampText","label":"Stamp Penutup","type":"text","default":"DI LUAR NALAR"},
+    {"key":"catName","label":"Nama Kucing","type":"text","default":"Mochi"},
+    {"key":"shrimpPower","label":"Tekanan Jet (dB)","type":"text","default":"210 dB"}
+  ],
+  "scenes": [
+    {"id":"b1","label":"1. Wide Room","start":0,"end":3},
+    {"id":"b2","label":"2. Closeup Worry","start":3,"end":6},
+    {"id":"b3","label":"3. Cutaway Shrimp","start":6,"end":9},
+    {"id":"b4","label":"4. OTS Dossier","start":9,"end":12},
+    {"id":"b5","label":"5. Stamp & Replay","start":12,"end":15}
+  ],
+  "audio": {
+    "ambience": "room_tone",
+    "ambienceVolume": 0.14,
+    "cues": [
+      {"t": 0.15, "sfx": "bubble_pop", "gain": 0.55},
+      {"t": 3.05, "sfx": "comic_zip", "gain": 0.52},
+      {"t": 6.10, "sfx": "water_drop", "gain": 0.60},
+      {"t": 7.55, "sfx": "impact_thud", "gain": 0.72},
+      {"t": 9.10, "sfx": "paper_flip", "gain": 0.58},
+      {"t": 12.20, "sfx": "stamp_hit", "gain": 0.78},
+      {"t": 13.80, "sfx": "sparkle_chime", "gain": 0.60}
+    ]
+  }
+}
+</studio-meta>*/
+
+// 15s 9:16 30fps Toon Cinema Pro 5-Beat Storyboard
+const beat = t < 3 ? 1 : (t < 6 ? 2 : (t < 9 ? 3 : (t < 12 ? 4 : 5)));
+const catName = String(P.catName || "Mochi");
+const badgeTitle = String(P.badge || "FAKTA HEWAN DI LUAR NALAR");
+const stampLabel = String(P.stampText || "DI LUAR NALAR");
+const shrimpDb = String(P.shrimpPower || "210 dB");
+
+const cues = [
+  { start: 0.15, end: 2.90, text: "Kucing ini kira cuma udang kecil biasa!" },
+  { start: 3.10, end: 5.90, text: "Tunggu... kenapa air di akuarium bergetar?" },
+  { start: 6.10, end: 8.90, text: "Udang pistol menembak gelembung sonik 210 dB!" },
+  { start: 9.10, end: 11.90, text: "Suhunya sempat menyamai permukaan matahari!" },
+  { start: 12.10, end: 14.85, text: "Kecil-kecil, kekuatannya benar-benar di luar nalar!" }
+];
+
+// --- LAYER 1 & 2: 3D WORLD (STRICT SINGLE COLOR PATH) ---
+if (beat === 3) {
+  // BEAT 3 (6-9s): Underwater Cutaway + Pistol Shrimp IK Antenna + Snap Claw
+  const sc = studio3D.createScene({ mode: "toon", lightingPreset: "underwater_soft", shadows: true, fov: 44 });
+  sc.post.preset("toon_clean");
+
+  const sandTex = sc.tex.sandCaustics({ seed: 311, repeat: [2, 2] });
+  sandTex.update(t);
+
+  sc.kit.aquarium({ pos: [0, 0, 0], width: 5.2, height: 3.4, depth: 3.6, waterLevel: 0.85, seed: 311 });
+  sc.addCutawayBlock({ pos: [0, -0.45, 0], width: 4.8, height: 1.1, depth: 3.2, topTex: sandTex, sideTex: "soilCutaway", seed: 311 });
+
+  const targetPebble = sc.addSphere([1.15, 0.35, 0.35], 0.24, { material: "stone", color: "#5C6B73" });
+  sc.addBlobShadow(targetPebble, { radius: 0.34, opacity: 0.34 });
+
+  const local3 = t - 6.0;
+  const shrimp = sc.actor.addSeaCreature("shrimp", {
+    pos: [-0.85, 0.28, 0.15],
+    scale: 1.15,
+    color: "#D95D39",
+    accentColor: "#F2A65A",
+    rotY: 0.22,
+    t
+  });
+  shrimp.aimAntenna([1.15, 0.35 + Math.sin(local3 * 3.2) * 0.14, 0.35]);
+  const snapProg = clampNum((local3 - 1.35) / 0.55, 0, 1);
+  shrimp.snapClaw(snapProg);
+  sc.addBlobShadow(shrimp.root, { radius: 0.85, opacity: 0.36 });
+  sc.enableSceneOutlines({ pxWidth: 2.2, color: "#141820" });
+
+  // Low-angle hero shot with impact shake right at claw snap
+  sc.cam3D.shotPreset("low_angle", shrimp.root, { distance: 3.85, azimuth: 0.28, elevation: -0.06, fov: 44, t: local3 });
+  if (local3 > 1.40 && local3 < 2.35) {
+    sc.cam3D.shake({ amp: 0.14, freq: 2.4, decay: 2.8, t: local3 - 1.40 });
+  }
+  sc.renderTo(ctx);
+
+  // --- LAYER 3: PURE 2D COMIC HUD (ZERO FX/FILTER) ---
+  const antPt = sc.projectToScreen(shrimp.anchors.antennaTip);
+  const tgtPt = sc.projectToScreen(targetPebble);
+  if (antPt.visible) {
+    ui.comic.drawFloatingAlert(ctx, antPt.x, antPt.y, "signal", {
+      progress: clampNum(local3 / 0.32, 0, 1),
+      radius: 34 * S,
+      t
+    });
+  }
+  if (tgtPt.visible) {
+    ui.comic.drawCrosshairHud(ctx, tgtPt.x, tgtPt.y, {
+      progress: clampNum((local3 - 0.35) / 0.35, 0, 1),
+      radius: 46 * S,
+      label: snapProg > 0.2 ? ("SONIK " + shrimpDb) : "TARGET TERKUNCI",
+      t
+    });
+  }
+  ui.comic.drawNameTag(ctx, W * 0.5, H * 0.13, "Udang Pistol (Alpheidae)", {
+    subtitle: "Kecepatan jepitan 100 km/jam",
+    accent: "#E55934",
+    progress: clampNum(local3 / 0.35, 0, 1)
+  });
+} else {
+  // BEATS 1, 2, 4, 5: Warm Toon Room + Calico Cat
+  const sc = studio3D.createScene({ mode: "toon", lightingPreset: "warm_room", shadows: true, fov: 44 });
+  sc.post.preset("toon_clean");
+
+  sc.kit.room({ width: 7.4, height: 4.8, depth: 6.4, wallColor: "#E8DFC8", floorTex: "ceramicTile", seed: 311 });
+  sc.kit.cardboardBox({ pos: [-1.75, 0, -1.15], size: [1.35, 0.95, 1.15], openLid: true, rotY: 0.32, seed: 311 });
+  sc.kit.aquarium({ pos: [1.55, 0, -1.35], width: 1.9, height: 1.25, depth: 1.15, waterLevel: 0.82, seed: 311 });
+
+  let catMood = "happy";
+  let catTalk = 0;
+  let headYaw = Math.sin(t * 1.4) * 0.15;
+  let headPitch = 0;
+  if (beat === 2) {
+    catMood = "worry";
+    headYaw = 0.28 + Math.sin(t * 3.1) * 0.08;
+    headPitch = -0.06;
+  } else if (beat === 4) {
+    catMood = "shocked";
+    catTalk = 0.45 + 0.35 * Math.abs(Math.sin(t * 9.0));
+    headYaw = -0.16;
+  } else if (beat === 5) {
+    catMood = t < 13.45 ? "crying" : "happy";
+    headPitch = t < 13.45 ? -0.12 : 0.08;
+  }
+
+  const cat = sc.actor.addCat({
+    pos: [-0.15, 0, 0.15],
+    scale: 1.05,
+    fur: "calico",
+    mood: catMood,
+    talk: catTalk,
+    headYaw,
+    headPitch,
+    squash: beat === 5 && t >= 13.45 ? studio3D.anim.squashStretch(clampNum((t - 13.45) / 0.45, 0, 1), 0.18).sy : 1.0,
+    seed: 311,
+    t
+  });
+  sc.addBlobShadow(cat.root, { radius: 0.88, opacity: 0.34 });
+  sc.enableSceneOutlines({ pxWidth: 2.3, color: "#141820" });
+
+  // Story Camera Sequence with overlapping camera chain
+  sc.cam3D.sequence([
+    {
+      from: 0, to: 3, preset: "wide", target: cat.root, distance: 5.2, azimuth: 0.26, elevation: 0.22,
+      moves: [
+        { s: 0, e: 54, dx: -0.35, dz: -0.32, ez: "amTail" },
+        { s: 38, e: 90, dx: 0.28, dy: -0.08, ez: "amMid" }
+      ]
+    },
+    { from: 3, to: 6, preset: "closeup", target: cat.root, distance: 2.35, azimuth: 0.14, elevation: 0.12, blend: 0.45, ease: "amMid" },
+    { from: 6, to: 9, preset: "wide", target: cat.root, distance: 4.5 },
+    { from: 9, to: 12, preset: "ots", target: cat.root, distance: 3.15, azimuth: -0.58, elevation: 0.16, blend: 0.35 },
+    { from: 12, to: 15, preset: "closeup", target: cat.root, distance: 2.75, azimuth: 0.10, elevation: 0.14, blend: 0.40 }
+  ], t);
+  sc.renderTo(ctx);
+
+  // --- LAYER 3: PURE 2D COMIC HUD (ZERO FX/FILTER) ---
+  const headPt = sc.projectToScreen(cat.anchors.headTop);
+  if (beat === 1) {
+    ui.comic.drawBadgeHeader(ctx, badgeTitle, {
+      progress: clampNum(t / 0.40, 0, 1),
+      accent: "#F5B82E",
+      tag: true
+    });
+    ui.comic.drawNameTag(ctx, headPt.x, H * 0.66, catName + " si Kucing", {
+      subtitle: "Saksi mata kejadian",
+      accent: "#26A669",
+      progress: clampNum((t - 0.55) / 0.35, 0, 1)
+    });
+  } else if (beat === 2) {
+    const local2 = t - 3.0;
+    const alertKind = local2 < 1.5 ? "question" : "exclaim";
+    if (headPt.visible) {
+      ui.comic.drawFloatingAlert(ctx, headPt.x, headPt.y, alertKind, {
+        progress: clampNum((local2 % 1.5) / 0.28, 0, 1),
+        radius: 38 * S,
+        t
+      });
+    }
+    ui.comic.drawSpeechBubble(ctx, headPt.x, headPt.y - 44 * S, local2 < 1.5 ? "Suara apa barusan?" : "LHO, AIRNYA BERGETAR!", {
+      progress: clampNum((local2 - 0.25) / 0.30, 0, 1)
+    });
+  } else if (beat === 4) {
+    const local4 = t - 9.0;
+    ui.comic.drawDocumentCard(ctx, "LAPORAN SONIK UDANG PISTOL", [
+      "Suara ledakan mencapai " + shrimpDb + " (lebih keras dari konser).",
+      "Gelembung kavitasi kolaps menghasilkan kilatan panas 4.700°C.",
+      "Cukup untuk melumpuhkan mangsa tanpa menyentuhnya!"
+    ], {
+      y: H * 0.11,
+      highlightIndex: local4 > 1.1 ? 1 : 0,
+      progress: clampNum(local4 / 0.35, 0, 1)
+    });
+    ui.comic.drawComparisonMeter(ctx,
+      { label: "Konser Rock", value: 120, unit: " dB", color: "#2FA4D9" },
+      { label: "Udang Pistol", value: 210, unit: " dB", color: "#E53935" },
+      { y: H * 0.58, max: 230, mode: "bars", progress: clampNum((local4 - 0.45) / 0.38, 0, 1) }
+    );
+  } else if (beat === 5) {
+    const local5 = t - 12.0;
+    ui.comic.drawReplayBadge(ctx, "REPLAY 0.3x", {
+      progress: clampNum(local5 / 0.28, 0, 1),
+      t
+    });
+    ui.comic.drawStamp(ctx, stampLabel, {
+      y: H * 0.28,
+      progress: clampNum((local5 - 0.25) / 0.30, 0, 1),
+      color: "#C81E2B"
+    });
+    if (headPt.visible && t >= 13.45) {
+      ui.comic.drawFloatingAlert(ctx, headPt.x, headPt.y, "heart", {
+        progress: clampNum((t - 13.45) / 0.30, 0, 1),
+        radius: 34 * S,
+        t
+      });
+    }
+  }
+}
+
+// --- LAYER 4: TOON STROKE CAPTIONS (9:16 SAFE BOTTOM) ---
+ui.captions(ctx, cues, t, {
+  preset: beat === 5 ? "toon_stroke_yellow" : "toon_stroke",
+  size: 46 * S
+});
+"""
+
+    const val V31_API_SMOKE_TEST = """/*<studio-meta>
+{
+  "schemaVersion": 31,
+  "title": "v3.1 API Smoke Test (Dev)",
+  "defaultDurationSeconds": 6,
+  "seed": 3199,
+  "colorGrade": "none",
+  "props": []
+}
+</studio-meta>*/
+
+// Dev-only comprehensive smoke test exercising every v3.1 API >= 1x
+studio3D.tex.preload(["sandCaustics", "cardboard", "wireMesh", "ceramicTile", "woodPlank", "furPattern", "soilCutaway"], 3199);
+
+const sc = studio3D.createScene({ mode: "toon", lightingPreset: "toon_day", shadows: true, fov: 45 });
+sc.post.preset("toon_clean");
+
+// All 7 procedural story textures + cutaway + all 5 diorama kits
+const tSand = sc.tex.sandCaustics({ seed: 3199 });
+tSand.update(t);
+const tCard = sc.tex.cardboard({ seed: 3199 });
+const tWire = sc.tex.wireMesh({ type: "hex", seed: 3199 });
+const tTile = sc.tex.ceramicTile({ seed: 3199 });
+const tWood = sc.tex.woodPlank({ seed: 3199 });
+const tFur = sc.tex.furPattern({ kind: "calico", seed: 3199 });
+const tSoil = sc.tex.soilCutaway({ seed: 3199 });
+
+sc.kit.ground({ pos: [0, -0.05, 0], size: 12, tex: tWood, seed: 3199 });
+sc.kit.room({ pos: [0, 0, -2.5], width: 7, height: 4.5, depth: 6, floorTex: tTile, seed: 3199 });
+sc.kit.cardboardBox({ pos: [-2.1, 0, -0.6], size: [1.0, 0.8, 0.9], seed: 3199 });
+sc.kit.wireCage({ pos: [2.1, 0, -0.6], size: [1.1, 1.0, 1.0], meshType: "hex", seed: 3199 });
+sc.kit.aquarium({ pos: [0, 0, -1.6], width: 2.0, height: 1.2, depth: 1.2, seed: 3199 });
+sc.addCutawayBlock({ pos: [0, -0.5, 1.2], width: 2.0, height: 0.7, depth: 1.2, topTex: tSand, sideTex: tSoil, seed: 3199 });
+
+// All geo factories + toon mat + outlines + edge lines + blob shadow
+const toonMat = sc.mat.toon({ color: studio3D.safe.clampColor("#FFFFFF"), bands: 3, map: tCard });
+const gBox = new sc.THREE.Mesh(sc.geo.roundedBox(0.6, 0.6, 0.6, 0.1), toonMat);
+gBox.position.set(-1.1, 0.4, 0.6);
+sc.scene.add(gBox);
+sc.addOutline(gBox, { pxWidth: 2.2 });
+sc.addEdgeLines(gBox, "#141820", 28);
+sc.addBlobShadow(gBox, { radius: 0.5 });
+
+const gCap = new sc.THREE.Mesh(sc.geo.capsule(0.18, 0.38, 6, 12), sc.mat.toon({ color: "#38BDF8", map: tFur }));
+gCap.position.set(1.1, 0.45, 0.6);
+sc.scene.add(gCap);
+
+const gBean = new sc.THREE.Mesh(sc.geo.bean(0.24, 0.42), sc.mat.toon({ color: "#F5B82E", map: tWire }));
+gBean.position.set(0.0, 0.45, 0.9);
+sc.scene.add(gBean);
+
+const gLeaf = new sc.THREE.Mesh(sc.geo.monsteraLeaf({ length: 0.75, holes: 3, seed: 3199 }), sc.mat.toon({ color: "#2D7A4F" }));
+gLeaf.position.set(0.55, 0.8, 0.5);
+sc.scene.add(gLeaf);
+
+// All 3 expressive actor types
+const human = sc.actor.addChibiHuman({ pos: [-0.9, 0, 0.0], mood: "excited", talk: 0.4, seed: 3199, t });
+const cat = sc.actor.addCat({ pos: [0.0, 0, 0.1], fur: "calico", mood: "happy", seed: 3199, t });
+const shrimp = sc.actor.addSeaCreature("shrimp", { pos: [0.95, 0.3, 0.2], seed: 3199, t });
+shrimp.aimAntenna([0.0, 0.6, 0.1]);
+shrimp.snapClaw(clampNum(p * 1.4, 0, 1));
+sc.enableSceneOutlines({ pxWidth: 2.0 });
+
+// POV prop 2nd pass + Story Camera APIs
+const povProp = new sc.THREE.Mesh(sc.geo.roundedBox(0.22, 0.12, 0.34, 0.03), sc.mat.toon({ color: "#2E3A4D" }));
+sc.cam3D.attachPovProp(povProp, [0.34, -0.32, -0.82], { fov: 62 });
+
+const chain3 = sc.cam3D.evalCamChain(frame, [
+  { s: 0, e: 40, dx: 0.2, dz: -0.3, ez: "amTail" },
+  { s: 28, e: 70, dx: -0.2, dy: 0.1, ez: "amMid" }
+], { x: 0, y: 0, z: 0 });
+sc.cam3D.sequence([
+  { from: 0, to: 2, preset: "wide", target: cat.root, distance: 5.0 },
+  { from: 2, to: 4, preset: "closeup", target: cat.root, distance: 2.5, blend: 0.3 },
+  { from: 4, to: 6, preset: "ots", target: human.root, distance: 3.2, blend: 0.3 }
+], t);
+if (t > 5.2) sc.cam3D.follow(cat.root, [0, 1.8, 4.2]);
+sc.cam3D.shake({ amp: 0.03, freq: 1.8, decay: 1.2, t });
+sc.renderTo(ctx);
+
+// 3D->2D projection & bounding rect
+const ptHead = sc.projectToScreen(cat.anchors.headTop);
+const rectCat = sc.worldToScreenRect(cat.root);
+
+// Remotion Kinetic Mograph Addendum A/C APIs
+const cam2 = rm.evalCamChain(frame, [
+  { s: 0, e: 30, dx: 24, dy: -8, ds: 0.04, dr: 0.5, ez: rm.EZ.amTail },
+  { s: 21, e: 55, dx: -24, dy: 8, ds: -0.02, dr: -0.5, ez: rm.EZ.amMid }
+]);
+const measW = rm.measureTextWidth("SMOKE TEST", "800 32px 'Plus Jakarta Sans', sans-serif");
+rm.drawTile(ctx, W * 0.06, H * 0.72, Math.max(200 * S, measW), 72 * S, { bg: "#F2EFE6" });
+rm.drawKineticRow(ctx, ["TOON", "CINEMA", "PRO"], { frame, y: H * 0.67, fontSize: 38 * S, color: "#F2EFE6", strokeColor: "#141820" });
+rm.drawWaveform(ctx, frame, [0.2, 0.5, 0.8, 0.6, 0.4, 0.9, 0.5], { y: H * 0.93, dark: true });
+
+// All 9 ui.comic HUD primitives
+ui.comic.drawBadgeHeader(ctx, "V3.1 SMOKE TEST", { progress: studio3D.anim.easeOutBack(clampNum(p * 4, 0, 1)) });
+ui.comic.drawFloatingAlert(ctx, ptHead.x, ptHead.y, "warning", { progress: 1, t });
+ui.comic.drawDocumentCard(ctx, "API CHECK", ["Textures: " + sc.tex.stats().count, "CamSpeed: " + (chain3.speed + cam2.speed).toFixed(2)], { y: H * 0.14, width: W * 0.44, x: W * 0.05 });
+ui.comic.drawCrosshairHud(ctx, rectCat.cx, rectCat.cy, { radius: 42 * S, label: "CAT", t });
+ui.comic.drawComparisonMeter(ctx, { label: "A", value: 60 }, { label: "B", value: 90 }, { y: H * 0.48, mode: "tug", width: W * 0.44, x: W * 0.52 });
+ui.comic.drawStamp(ctx, "VERIFIED", { y: H * 0.34, x: W * 0.74, fontSize: 30 * S });
+ui.comic.drawReplayBadge(ctx, "REPLAY 0.3x", { x: W * 0.56, y: H * 0.08, t });
+ui.comic.drawSpeechBubble(ctx, ptHead.x, ptHead.y - 30 * S, "Semua API v3.1 aktif!");
+ui.comic.drawNameTag(ctx, W * 0.25, H * 0.62, "Mochi", { subtitle: "Calico Actor" });
+
+// toon_stroke & toon_stroke_yellow captions
+ui.captions(ctx, [{ start: 0, end: 6, text: "Verifikasi Toon Cinema Pro v3.1 berhasil!" }], t, {
+  preset: t < 3 ? "toon_stroke" : "toon_stroke_yellow"
+});
 """
 
     val ALL: List<Pair<String, String>> = listOf(
+        "Toon 3D Story Showcase (v3.1)" to TOON_3D_STORY_SHOWCASE,
         "Remotion Kinetic Motion Graphics (v3.0)" to REMOTION_KINETIC_MGA,
         "3D Pixar/Diorama PBR + Volumetric (v3.0)" to PIXAR_DIORAMA_PBR_3D,
-        "Botanical/Nature 3D Story (v3.0)" to BOTANICAL_NATURE_3D,
+        "Botanical/Nature 3D Story (v3.1)" to BOTANICAL_NATURE_3D,
         "Liquid Glass & Color Grading (v3.0)" to LIQUID_GLASS_COLOR_GRADE,
         "Long-Form 90s Multi-Scene Explainer (v3.0)" to LONG_FORM_90S_EXPLAINER
+    )
+
+    val DEV_TEMPLATES: List<Pair<String, String>> = listOf(
+        "v3.1 API Smoke Test (Dev)" to V31_API_SMOKE_TEST
     )
 }

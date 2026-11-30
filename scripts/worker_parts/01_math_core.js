@@ -18,6 +18,35 @@ function createWorkCanvas(w, h) {
   throw new Error("Canvas is not available in this WebView runtime.");
 }
 
+// Canonical Worker/WebView-safe canvas factory (Iron Rule #4)
+function makeCanvas(w, h) {
+  return createWorkCanvas(w, h);
+}
+
+// Deterministic Mulberry32 PRNG factory (Iron Rule #3)
+function createSeededRng(seedInput) {
+  let s = 0x9e3779b9;
+  if (typeof seedInput === "string") {
+    for (let i = 0; i < seedInput.length; i++) {
+      s = Math.imul(s ^ seedInput.charCodeAt(i), 0x85ebca6b) | 0;
+    }
+  } else if (Number.isFinite(Number(seedInput))) {
+    s = (Number(seedInput) | 0) ^ 0x9e3779b9;
+  }
+  let state = (s >>> 0) || 1;
+  const next = () => {
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+  next.range = (min, max) => min + (max - min) * next();
+  next.int = (min, max) => Math.floor(min + (max - min + 1) * next());
+  next.pick = (arr) => (Array.isArray(arr) && arr.length ? arr[Math.floor(next() * arr.length)] : undefined);
+  next.bool = (p) => next() < (p !== undefined ? p : 0.5);
+  return next;
+}
+
 const __gpuProfile = {
   checked: false,
   isSoftware: false,

@@ -1,0 +1,403 @@
+# MASTER PROMPT — CodeToVideoStudio v3.1.0 "Toon Cinema Pro"
+Hotfix Overexposure 3D + Stylized Toon Engine + Storytelling Toolkit
+
+## 0. PERAN & MISI
+Kamu AI coding agent senior (Three.js/WebGL, Kotlin/Android, pipeline render video). Tugas: upgrade besar
+aplikasi "Render Video Code / CodeToVideoStudio", yaitu app yang merender video dari kode JS buatan AI
+(Gemini) lewat modul `studio3D`, `cam3D`, dan `ui`.
+
+Misi v3.1.0, urut prioritas:
+1. Membasmi bug overexposure/putih silau 3D sampai AKAR masalahnya, bukan sekadar menurunkan angka.
+2. Membangun engine Stylized Toon 3D (cel-shading + ink outline) setara animasi cerita 3D viral.
+3. Membangun toolkit bercerita: karakter/hewan ekspresif, kamera sinematik, HUD komik yang menempel ke objek 3D.
+
+Kualitas visual 3D adalah tujuan utama. Kode 3D lama BOLEH dibongkar/ditulis ulang bila hasilnya lebih bagus
+(lihat Aturan 9).
+
+Bug yang dilaporkan (v3.0, scene `Monstera Verde 3D`): seluruh scene 3D (pot, daun, meja) DAN kartu UI 2D di
+bawahnya putih silau parah; tanaman terlalu primitif (batang lurus + piringan oval). Kartu 2D ikut memutih
+berarti curiga ada efek layar-penuh yang jatuh di atas HUD.
+
+## ATURAN BESI (berlaku di semua phase)
+1. SATU JALUR WARNA. Tone mapping + konversi sRGB output terjadi TEPAT SEKALI di rantai 3D (renderer ATAU
+   pass/shader akhir, bukan keduanya). Compositor 2D hanya menyalin piksel 3D apa adanya (source-over):
+   tanpa gamma, tone map, atau filter tambahan.
+2. ISOLASI LAYER. Bloom, halation, optical-glass, lens FX, vignette, grain, dan pencahayaan HANYA hidup di
+   layer 3D. Urutan komposit final: [BG 2D] → [layer 3D] → [overlay/HUD 2D yang menempel objek] →
+   [subtitle/caption]. HUD & caption dirender PALING AKHIR, tajam, tanpa blend additive/screen/overlay,
+   tanpa `ctx.filter`.
+3. DETERMINISME. Semua animasi/rig/HUD = fungsi murni dari waktu `t` (detik) + seed. Dilarang `Math.random()`,
+   `Date.now()`, `performance.now()` dan state yang menumpuk antar-frame (kecuali alat dev/perf yang tidak
+   memengaruhi output). Frame acak harus bisa dirender ulang dengan hasil identik. Sediakan `studio3D.rng(seed)`.
+4. WORKER/WEBVIEW-SAFE. Modul baru tidak menyentuh `window`/`document` langsung; semua canvas lewat satu
+   factory `makeCanvas(w,h)` (OffscreenCanvas bila tanpa DOM). Deteksi kapabilitas (WebGL2, HalfFloat render
+   target, max texture size, anisotropy) dan sediakan fallback, bukan crash.
+5. TAHAN SALAH-PAKAI (input AI sering ngawur). API baru menerima input longgar (hex string/number/THREE.Color,
+   opts kosong), meng-clamp nilai di luar rentang, `console.warn` berkode (mis. `[studio3D:W101]`), dan TIDAK
+   PERNAH melempar error yang mematikan render loop.
+6. TANPA ASET/JARINGAN EKSTERNAL. Semua prosedural atau bundle lokal. Font: pakai yang sudah ada di app; font
+   baru hanya bila perlu, berlisensi OFL, dicatat, dan ditunggu load-nya sebelum frame pertama.
+7. BUDGET (angka awal). Warm-up semua tekstur prosedural ≤ 1.5 dtk di perangkat menengah; cache berbasis key +
+   dispose saat scene selesai; total memori tekstur ≲ 96 MB; face canvas 512–768 px; draw call tetap rendah
+   (≲ 250/frame); quality tier `low|medium|high`. DILARANG menaikkan timeout aplikasi sebagai solusi.
+8. VERSI THREE.JS. Catat `THREE.REVISION`; pakai hanya API yang ada di revisi itu (mis. `scene.environmentIntensity`,
+   `NeutralToneMapping`, `OutputPass` hanya ada di revisi tertentu: cek, sediakan fallback). Jangan ganti versi
+   Three.js kecuali audit membuktikan itu satu-satunya jalan; kalau ya, jadikan phase terpisah + uji paritas.
+9. REWRITE-FRIENDLY. Boleh split/rename/hapus kode lama. Syarat:
+   (a) nama API publik lama yang dipakai template & proyek tersimpan tetap hidup lewat shim tipis (alias +
+       `console.warn` deprecated) atau dimigrasi otomatis;
+   (b) perubahan perilaku yang disengaja (mis. default exposure lebih rendah) dicatat di
+       `docs/MIGRATION_v3.1.md`; test lama yang gagal karena perubahan sengaja DIPERBARUI dengan alasan
+       tercatat, bukan dihapus;
+   (c) urutan concat/bundle worker parts diperbarui & didokumentasikan.
+   Nama & signature API baru di prompt ini adalah KONTRAK (case-sensitive); param tambahan hanya opsional di akhir.
+10. LAPORAN JUJUR. Dilarang menulis "sudah diuji/hijau/terlihat bagus" tanpa benar-benar menjalankan dan
+    melampirkan bukti (log, angka metrik, screenshot; lihat sendiri gambarnya bila mampu). Jika emulator/tool
+    tak tersedia, nyatakan sebagai blocker + beri checklist manual untuk saya. Tidak ada stub/TODO/dead code
+    pada API yang diklaim selesai; yang tak sempat dibuat dilaporkan dan TIDAK didokumentasikan di `skill.md`.
+11. PRIORITAS SAAT BERTABRAKAN: (1) tidak overexposed & HUD tajam → (2) tidak crash/timeout & deterministik →
+    (3) kualitas visual → (4) ergonomi API → (5) kompatibilitas lama. Jangan tambah dependensi besar tanpa
+    alasan tertulis.
+
+## PROTOKOL KERJA
+Prioritas: [P0] wajib · [P1] sebaiknya · [P2] bonus (jangan korbankan P0).
+
+PHASE 0 — AUDIT (tanpa mengubah perilaku). Pastikan `git status` bersih, buat branch
+`feature/v3.1.0-toon-cinema`. Baca: `scripts/worker_parts/04d_studio3d_three.js`, `04e_optical_glass_shader.js`,
+`05_studio_2d_entry.js`, file template aktif (`StudioTemplatesV30.kt` atau padanannya), `MasterPrompt`,
+`app/src/main/assets/docs/skill.md`, script build yang meng-concat worker parts, dan infrastruktur test.
+Bangun DULU harness `studio3D.debug.exposureReport(canvasOrImageData)` → `{clipPct, nearWhitePct, meanLuma,
+satMean}` (clip = luma ≥ 0.98; nearWhite ≥ 0.92) agar bug bisa DIUKUR.
+Tulis `docs/audit_v3.1.md`: (1) peta alur kode AI → WebGL → komposit 2D → encoder; (2) `THREE.REVISION`,
+runtime (Worker/main thread), composer & pass, setting tone mapping/colorSpace; (3) reproduksi bug Monstera +
+metrik "sebelum"; (4) akar masalah yang TERBUKTI (urut dampak); (5) Phased Plan final + risiko.
+Setelah plan jadi, LANJUT ke Phase 1 tanpa menunggu persetujuan. Berhenti & tanya (1 pertanyaan spesifik)
+hanya bila ada blocker atau keputusan berisiko.
+
+SETIAP PHASE: kerjakan → test → laporan singkat (file berubah, test + hasil, bukti, risiko) → commit terpisah
+`v3.1.0 phaseN: ...`. Jangan lanjut sebelum EXIT GATE phase itu lulus.
+Bila konteks/kapasitasmu hampir habis: selesaikan phase aktif sampai hijau, tulis `docs/HANDOFF_v3.1.md`
+(status tiap phase, keputusan, sisa kerja, perintah verifikasi), lalu berhenti rapi.
+Bahasa: laporan ke saya Bahasa Indonesia ringkas; komentar kode Inggris singkat.
+
+## PHASE 1 — HOTFIX OVEREXPOSURE & ISOLASI POST-FX [P0]
+### 1.1 Bedah akar masalah (buktikan tiap tersangka dengan eksperimen on/off + Exposure Report)
+a. Double output transform: tone mapping/sRGB di renderer + composer/OutputPass + shader `04e` + compositor 2D.
+b. Color space: CanvasTexture warna tanpa `SRGBColorSpace`; map data (alpha/roughness/gradient) salah ditandai
+   sRGB; shader custom dengan `pow(c,1/2.2)` manual atau `colorspace_fragment`/`tonemapping_fragment` ganda.
+c. Cahaya menumpuk: `addLightingPreset` tidak idempotent (dipanggil >1x / bercampur lampu manual template);
+   ambient+hemi+env+directional semuanya kuat; satuan lampu fisik tak sesuai revisi Three.js.
+d. Environment: RoomEnvironment/PMREM terlalu terang; intensity env diabaikan; background/lantai putih + fog.
+e. Material putih murni (#FFFFFF) + roughness rendah → pantulan membakar.
+f. Bloom/halation/optical glass: threshold rendah, additive menyapu seluruh frame, alpha/premultipliedAlpha tak
+   cocok (kabut putih di area transparan), tak ada fallback HalfFloat.
+g. Compositor 2D: `globalCompositeOperation` lighter/screen/overlay, `ctx.filter` brightness/contrast, state
+   bocor tanpa `save/restore`, lapisan glow digambar SETELAH HUD (gejala: kartu 2D ikut memutih).
+h. Kurva filmic yang mengangkat hitam (washed-out).
+Audit wajib menyebut penyebab MANA yang benar-benar terbukti, bukan daftar tebakan.
+
+### 1.2 Perbaikan terkalibrasi (batas keras)
+- `toneMappingExposure` 0.92–1.08 (preset toon: 1.0 tetap, tone mapping None). PBR: pakai tone mapping yang
+  tidak mengangkat highlight (Neutral bila ada; ACES hanya jika lulus gate).
+- PBR: `scene.environmentIntensity` (atau `envMapIntensity` per material bila properti scene tak ada)
+  0.35–0.55; toon: 0.
+- Bloom: `threshold ≥ 0.88`, `strength` default 0.15–0.28 (cap keras 0.35). Hanya emissive/`userData.bloom=true`
+  yang boleh berpendar → selective bloom via layer/mask (fallback hemat: threshold HDR ≥ 0.88 + albedo ceiling,
+  asal lulus uji Bloom ON vs OFF). Jika HalfFloat render target tak didukung: matikan bloom, jangan akali threshold.
+- `addLightingPreset`: IDEMPOTENT (lampu preset ditandai `userData.rig='preset'`, dihapus sebelum dipasang
+  ulang); kalibrasi ulang semua preset lama; tambah `studio_soft`, `warm_room`, `toon_day`, `toon_night`,
+  `underwater_soft`, `cutaway_flat`. Tentukan intensitas lewat eksperimen + Exposure Report, bukan tebakan.
+- ALBEDO CEILING: helper `studio3D.mat.*` meng-clamp warna lit ke luminance ≤ ~0.88 (putih "kertas" = `#F2EFE6`,
+  bukan `#FFFFFF`). Material yang sudah ada di-scan saat init → clamp + warn kecuali `userData.allowBright=true`.
+  Permukaan matte (lantai/dinding/meja/background) roughness ≥ 0.75.
+- [P1] AUTO-EXPOSURE GUARD: sebelum preview/export, render 3 frame mini (t=0, tengah, akhir) → hitung `clipPct`;
+  bila > 1.5% turunkan exposure maks 12% dan env maks 30% (≤ 3 iterasi), log `[AutoExposure]`. Deterministik;
+  bisa dimatikan `studio3D.safe.disable()`.
+- ISOLASI: terapkan Aturan 1–2. Tambah dev-assert: bila ada FX terdaftar setelah layer HUD → `console.error`.
+
+### 1.3 `addPlant3D` & template `Monstera Verde 3D` (boleh rombak total)
+- `studio3D.geo.monsteraLeaf(opts)`: bentuk hati dengan belahan pangkal; fenestrasi (lubang oval berderet) +
+  celah tepi mengikuti tulang daun (seeded), dari `Shape` + holes → `ExtrudeGeometry` tipis (curveSegments
+  tinggi); lengkung (cupped melintang tulang tengah + menjuntai di ujung) via displacement vertex lalu
+  `computeVertexNormals`; midrib + tulang lateral via vertex color/bump canvas; `DoubleSide`, sisi belakang
+  sedikit lebih terang.
+- Tangkai melengkung natural (`TubeGeometry` + `CatmullRomCurve3`, meruncing); 7–9 daun dengan variasi
+  ukuran/sudut/seed; sway angin halus (fungsi murni dari `t`).
+- Warna & material: hijau botani pekat (≈ `#1F5A34` → `#2F7D45`), roughness daun 0.5–0.65 specular rendah;
+  pot terakota hangat (≈ `#B5603A`, roughness ≥ 0.8, `LatheGeometry` dengan bibir pot, noise + bercak garam
+  mineral), tanah gelap berkerikil, meja pakai `woodPlank` (Phase 3). Cahaya: preset `studio_soft`.
+- Kartu & teks UI di bawah harus terbaca 100% (kontras ≥ 4.5:1).
+
+### 1.4 EXIT GATE Phase 1 (angka awal; boleh disesuaikan dengan alasan terdokumentasi)
+- Exposure Report layer 3D Monstera (t=0.5, tengah, akhir; diukur dengan auto-guard OFF): `clipPct < 1.0%`,
+  `nearWhitePct < 4%`, `meanLuma 0.22–0.55`; piksel daun: saturasi rata-rata ≥ 0.35 & value ≤ 0.8.
+- Bloom ON vs OFF pada scene krem/putih: selisih `clipPct ≤ 0.3%` (bukti non-emissive tak berpendar).
+- Uji HUD: gambar persegi abu 50% + teks putih di atas frame 3D terang dengan SEMUA FX aktif → piksel HUD
+  identik ±1 dari nilai yang digambar.
+- Screenshot sebelum/sesudah Monstera di emulator.
+
+## PHASE 2 — STYLIZED TOON & INK OUTLINE [P0]
+STYLE BIBLE: proporsi chunky (kepala besar), mata besar glossy, outline tebal tegas `#111318`, palet
+jenuh-matang (saturasi 55–75%, tak pernah putih/hitam murni), bayangan berwarna dingin (biru-ungu) bukan abu,
+latar kontras lembut, gerak squash&stretch + overshoot, kamera dinamis (dutch kecil, punch-in 105–112% saat reveal).
+Alias namespace: `studio3D.toon.{mat,addOutline,enableSceneOutlines,addEdgeLines}` menunjuk fungsi yang sama.
+
+- `studio3D.mat.toon(color, opts)`: berbasis `MeshToonMaterial` + `gradientMap` (DataTexture 3/4 band,
+  `NearestFilter`, tanpa mipmap) + `onBeforeCompile` bila perlu; fallback `ShaderMaterial` bila tak stabil.
+  opts: `bands 3|4`, `shadowTint 'cool'|'warm'|color`, `shadowStrength`, `rim {color,power,intensity≤0.35}`,
+  `map`, `alphaMap`, `alphaTest`, `emissive`, `side`, `outline`. Band teratas ≤ 0.95× albedo; tanpa envMap;
+  bayangan = hue-shift dingin + value 0.55–0.7 (bukan sekadar menggelap). Cache gradientMap & material.
+- `studio3D.addOutline(meshOrGroup, opts)`: inverted hull (`BackSide`); vertex shader mengembang sepanjang
+  NORMAL HALUS (atribut `smoothNormal` hasil merge vertex berposisi sama, agar tak bolong di kubus/low-poly).
+  Lebar KONSTAN dalam piksel layar (aspect-correct: hitung offset piksel → NDC per sumbu × `clip.w`);
+  `mode 'screen'|'world'`; `widthPx` default ≈ 3 px @ tinggi 1080, skala linear dengan tinggi render;
+  `color '#111318'`; `taper` opsional. Menempel sebagai child (ikut transform); dukung `SkinnedMesh`/morph bila
+  dipakai; `toneMapped:false`, `fog:false`, `polygonOffset` anti z-fight; hormati `userData.noOutline` dan
+  `alphaTest/alphaMap` (kandang kawat tak jadi blok hitam); `InstancedMesh` → skip + warn.
+- `studio3D.enableSceneOutlines(scene, opts)`: traverse + auto-outline semua Mesh kecuali Line/Sprite/Points,
+  ground/shadow-catcher, kaca/transparan, wajah (face rig), dan `noOutline`. Idempotent; sediakan
+  `disposeOutlines()`.
+- `studio3D.addEdgeLines(mesh, color='#111318', thresholdAngle=30, opts)`: `EdgesGeometry` + garis tebal
+  konstan-piksel (`LineSegments2/LineMaterial`; `linewidth` bawaan WebGL selalu 1 px; cek addon yang sudah
+  ter-bundle, tambah seperlunya) untuk kotak/arsitektur/furnitur/kardus/kandang.
+- Cahaya toon: preset `toon_day/toon_night` = 1 key directional + hemisphere (+ rim tipis);
+  `studio3D.addBlobShadow(target, opts)` (radial gradient disc, bayangan berwarna) agar karakter menapak murah.
+- [P1] `studio3D.geo.roundedBox/capsule/bean`: bentuk lembut khas toon (sudut membulat, outline lebih cantik).
+- `studio3D.post.preset('toon_clean'|'cinematic_soft'|'none')`, hanya layer 3D. `toon_clean`: tanpa bloom/grain,
+  saturasi +8–12%.
+- Anti-aliasing layer 3D: MSAA pada render target (samples 4 bila WebGL2) atau SMAA/FXAA sebagai fallback.
+  Outline harus mulus, bukan bergerigi.
+- EXIT GATE: scene uji (kubus + bola + kapsul + kandang kawat): outline tanpa celah di sudut kubus; lebar
+  outline konstan saat zoom in/out (ukur piksel); tanpa flicker/z-fight; `clipPct < 0.5%`; frame time dalam budget.
+
+## PHASE 3 — PROCEDURAL STORY TEXTURES `studio3D.tex` [P0]
+Aturan semua generator: RNG berseed; cache key `(kind,size,params)`; pakai `makeCanvas`; seamless
+(`RepeatWrapping`); map warna → `SRGBColorSpace`, alpha/data → linear; mipmap + anisotropy; default 512 px
+(hero 1024); ≤ ~120 ms per generator; return `{map, alphaMap?, repeat, dispose()}`; sediakan
+`studio3D.tex.preload([...])`; palet tak pernah menyentuh putih murni (maks `#F2EFE6`).
+- `sandCaustics`: pasir (butir + kerikil kecil) + lapisan caustic tileable terpisah yang di-scroll dua arah
+  berlawanan; `intensity` clamp ≤ 0.35 (caustic = risiko overexposure); biru-hijau lembut.
+- `cardboard`: kardus cokelat bergelombang (corrugation halus), lipatan flap, lakban semi-transparan berkilap ringan.
+- `wireMesh({type:'hex'|'square'})`: `alphaMap` (kawat opaque, sisanya transparan) + map galvanis abu keperakan
+  (bukan putih); pakai `alphaTest≈0.5` + `DoubleSide`, BUKAN `transparent` (hindari masalah sorting; karakter di
+  balik kandang tetap jelas); kawat ≥ 2 px pada tile 512 + mipmap agar tak hilang saat jauh.
+- `ceramicTile`: ukuran ubin param, nat rapi, variasi tone per ubin, bintik halus; roughness 0.6–0.8.
+- `woodPlank`: serat anisotropik, simpul, sambungan, variasi warna per papan, `tint`.
+- `furPattern(kind, opts)`: `tabby_orange, calico, tuxedo, grey_stripe, white_soft, fish_stripe, shrimp_shell`;
+  tanpa seam terlihat dari depan/samping (pola simetris kiri-kanan, wrap horizontal mulus, fade di kutub UV);
+  `white_soft` = krem lembut; langsung dipakai `mat.toon({map})`.
+- `soilCutaway`: strata (topsoil gelap, subsoil, lempung, kerikil, akar, rongga terowongan) dengan batas
+  bergelombang. [P1] `studio3D.addCutawayBlock(opts)` (balok tanah sisi potong menghadap kamera + rumput di atas).
+- [P1] `studio3D.kit.room/cardboardBox/wireCage/aquarium/ground(opts)`: set siap pakai (tekstur + toon +
+  edge lines + outline sudah terpasang) agar AI bisa membangun ruangan/alam padat detail dalam 1 baris.
+- EXIT GATE: tiap generator non-blank (varians piksel > ambang), seamless (selisih tepi kiri-kanan & atas-bawah
+  < ambang), cache hit < 2 ms pada panggilan ke-2, total warm-up dalam budget.
+
+## PHASE 4 — EXPRESSIVE ACTOR RIG `studio3D.actor` [P0]
+Kontrak umum: tiap builder mengembalikan Actor
+`{ root, anchors, setExpression(mood,opts), expressionTrack(keys), lookAt(target), pose(name,t,opts), update(t), dispose() }`.
+- `anchors` (world-aware): `headTop, eyeL, eyeR, mouth, chest, feet, handL, handR` (+ `tailTip, antennaTip,
+  clawL, clawR` bila ada), dipakai menempelkan HUD lewat `projectToScreen`.
+- Semua gerak murni dari `t` (Aturan 3): walk cycle, napas idle, kedip, ekor/antena (fase + lag sinus =
+  follow-through). Sediakan `studio3D.anim`: `easeOutBack`, `springDamped`, `squashStretch`.
+- Default: material toon, auto outline, blob shadow (opt-out `outline:false`).
+FACE RIG:
+- Wajah = canvas transparan pada patch lengkung sedikit di luar permukaan kepala (`MeshBasicMaterial`,
+  `toneMapped:false`, `transparent`, `depthWrite:false`, `polygonOffset`, `userData.noOutline`) → warna wajah
+  tajam & tak terpengaruh cahaya.
+- Ekspresi: `neutral, happy, sad, crying, shocked, angry, smug, sleepy, worry` + parameter kontinu (`browAngle,
+  eyeOpen, pupilSize, mouthCurve, blush, sweatDrop, tears`). `expressionTrack([{t:0,mood:'neutral'},
+  {t:3,mood:'worry',dur:0.25}])` untuk transisi mulus yang tetap fungsi murni dari `t`.
+- `lookAt` pupil halus; `mouthOpen` 0..1 (5 bentuk viseme); kedip deterministik (interval 2.2–4.8 dtk dari
+  hash(seed, siklus), durasi ≈ 0.12 dtk); `crying` = 2 aliran air mata periodik; rona pipi.
+- Efisiensi: kuantisasi state (kedip 6 level, mulut 8 level); gambar ulang canvas hanya saat kunci state berubah.
+BUILDER:
+- `addChibiHuman(opts)`: `hair 'short'|'long'|'bun'|'hijab'`, `hijabColor`, `skin`, `outfit 'plain'|'stripe'`,
+  `outfitColor`, `accessory 'flower_pin'|'none'`, `seed`; sendi bahu/siku/pinggul/lutut dengan pivot benar;
+  pose `idle, walk, run, wave, carry, panic, sit, point`.
+- `addCat(opts)` / `addQuadruped(opts)`: `pattern` (kind `furPattern`), `kitten`; kepala bulat, telinga, kumis,
+  ekor segmen melengkung, 4 kaki gait diagonal; pose `idle, walk, run, sit, curl, eat, pounce`.
+- `addSeaCreature(opts)`: `kind 'fish'|'shrimp'`. Ikan gobi: mata besar ekspresif, sirip dada/ekor bergoyang
+  (`swim, idle`). Udang: ruas tubuh melengkung, capit besar `snapClaw(t0,dur)`, kaki jalan, antena segmen lentur
+  `aimAntenna(target,{t,reach})` dengan IK-lite stateless (CCD 3–5 iterasi dari pose rest tiap frame).
+- EXIT GATE: kontak-sheet tiap ekspresi dari 3 sudut (front, 3/4, side) terbaca jelas; frame yang sama dirender
+  ulang = hash piksel identik; semua anchor terproyeksi tepat (≤ 2 px).
+
+## PHASE 5 — KAMERA CERITA & PROYEKSI 3D→2D [P0]
+- `studio3D.projectToScreen(targetOrVec3, camera, width, height)` → `{x, y, visible, depth, distance, scale,
+  behind}`. `camera.updateMatrixWorld(true)` → `Vector3.project(camera)` → `x=(ndc.x*.5+.5)*W`,
+  `y=(-ndc.y*.5+.5)*H`. `depth` = NDC z, `distance` = unit dunia, `visible` = di depan kamera & dalam layar
+  (margin opsional), `scale` = piksel per 1 unit dunia pada kedalaman itu (agar ikon HUD proporsional).
+  Terima Object3D/anchor, Vector3, atau `[x,y,z]`. Pakai width/height KOMPOSISI (resolusi video), bukan ukuran
+  CSS/DPR; kamera & `t` harus sama dengan frame yang dirender. Tambah `studio3D.worldToScreenRect(object3D)`.
+- `cam3D.shotPreset(name, target, opts)`: `closeup|wide|topdown|ots|low_angle`. Framing dari bounding sphere:
+  `d = r*margin / sin(fovEff/2)`, `fovEff = min(vFov, hFov)` (WAJIB: 9:16 punya hFov sempit).
+  opts `{lookAt, side, fov, distanceScale, height, dutch, ease, duration}`; `ots` pakai dua target (`target` =
+  subjek, `opts.from` = karakter di depan kamera). Fungsi murni dari `t`; mengembalikan & menerapkan pose kamera.
+- [P1] `cam3D.sequence([{t, shot, target, blend, ease}])`, `cam3D.shake(amp,freq)`,
+  `cam3D.follow(target, damping)`, dan `ui.safe` (zona aman 9:16 & 16:9 untuk caption/badge).
+- `cam3D.attachPovProp(mesh, offset, opts)`: dirender di pass kedua setelah `clearDepth` dengan FOV viewmodel
+  sendiri (55–70°) agar tidak menembus dunia; breathing/bob dari `t`; outline ikut; HUD tetap tak tersentuh FX.
+- EXIT GATE: titik anchor kepala hasil `projectToScreen` vs screenshot render nyata meleset ≤ 2 px di
+  1080×1920 & 1920×1080; tiap preset membuat target utuh di frame pada kedua rasio; POV prop tidak menembus dinding.
+
+## PHASE 6 — 2D COMIC HUD `ui.comic` & CAPTIONS [P0]
+Aturan semua fungsi `ui.comic.*(ctx, ...)`: gambar 2D murni di atas layer 3D (Aturan 2); `ctx.save()/restore()`
+ketat; animasi dari `progress` 0..1 (atau `t`); mengembalikan `{x,y,w,h}` untuk layout; teks auto-fit
+(shrink-to-fit, wrap multi-baris, kata Indonesia panjang); clamp ke safe-area; kontras tinggi (stroke +
+shadow); ikon digambar dengan path (jangan bergantung glyph emoji); ukuran = fraksi lebar/tinggi kanvas.
+- `drawBadgeHeader(ctx, numberTag, title)`: lencana "#1 JUDUL" slide-in + pop.
+- `drawFloatingAlert(ctx, x, y, type, opts)`: `warning|question|exclaim|signal|heart|sweat`; denyut halus;
+  `opts.scale` (dari `projectToScreen.scale`) dan `opts.t`.
+- `drawDocumentCard(ctx, title, rows, signatures, progress)`: kartu miring tipis; baris muncul berurutan;
+  tanda tangan tergambar bertahap (dash-offset); progress bar.
+- `drawCrosshairHud(ctx, x, y, damageText, weaponLabel, opts)`: crosshair mekar saat tembak, hitmarker, angka
+  damage naik & memudar, label senjata + ammo.
+- `drawComparisonMeter(ctx, leftItem, rightItem, progress)`: item `{label,value,max,color}`;
+  `style 'bars'|'thermo'|'tug'`; angka count-up.
+- `drawStamp(ctx, text, color, progress)`: bantingan scale 2.2→1 + miring + getar benturan + tekstur tinta
+  kasar (noise deterministik) + double border.
+- `drawReplayBadge(ctx, speedText, timerSec)`: `REPLAY 0.3x` + ikon rewind (path) + stopwatch `mm:ss.cc`.
+- [P1] `drawSpeechBubble(ctx, x, y, text, opts)` (ekor menunjuk titik anchor) dan
+  `drawNameTag(ctx, x, y, text, opts)`.
+- `ui.captions` preset `toon_stroke` (+ `toon_stroke_yellow` untuk highlight kata aktif): putih tebal, stroke
+  hitam tajam (`lineJoin='round'`, `miterLimit=2`, stroke digambar sebelum fill, tebal ≈ 0.14×font), drop shadow
+  halus, pop-in per kata (opsional), maks 2 baris, zona aman bawah 9:16.
+- EXIT GATE: kontak-sheet semua fungsi di 1080×1920 & 1920×1080 (progress 0/0.5/1) tanpa teks terpotong atau
+  tumpang tindih; piksel HUD tak tersentuh FX; tanpa blend mode additive.
+
+## PHASE 7 — TEMPLATE, DOCS, MASTERPROMPT [P0]
+- Template baru "Toon 3D Story Showcase" (15 dtk, 9:16, 30 fps). Storyboard wajib:
+  0–3 dtk WIDE: kamar berlantai `ceramicTile`, kusen `woodPlank`, kardus `cardboard` + sisi `wireMesh` (dengan
+     `addEdgeLines`); anak kucing `calico` jalan masuk (`walk`), ekspresi neutral→happy;
+     `drawBadgeHeader('#1','KUCING PALING KEPO')`.
+  3–6 dtk CLOSEUP: kucing `lookAt` kardus, ekspresi `worry`; ikon `question` lalu `exclaim` menempel di
+     `anchors.headTop` via `projectToScreen`.
+  6–9 dtk CUTAWAY `low_angle`: alas `sandCaustics`; udang `shrimp_shell` `aimAntenna` ke kaki kucing +
+     `snapClaw`; ikon `signal` menempel di `antennaTip`.
+  9–12 dtk OTS: kucing `shocked`; `drawDocumentCard('DATA KEJADIAN', rows, signatures, progress)`.
+  12–15 dtk: `drawStamp('DI LUAR NALAR')` + `drawReplayBadge('REPLAY 0.3x', t)` pada slow-mo capit; kucing
+     `crying` → `happy`.
+  Subtitle `toon_stroke` sepanjang video (4–5 baris pendek). Outline tajam, warna toon matang, Exposure Report
+  lulus, tanpa error/timeout.
+- Template dev "v3.1 API Smoke Test" (disembunyikan/dev flag): memanggil SETIAP API baru ≥ 1x; dipakai test
+  otomatis; semua contoh kode di `skill.md` ikut dieksekusi di sini.
+- Monstera Verde 3D versi baru (dari Phase 1) terdaftar sebagai pengganti.
+- `skill.md` (lengkap) + `MasterPrompt` (ringkas ≈ 10–14 ribu karakter, siap salin ke Gemini; ikuti bahasa
+  MasterPrompt yang ada sekarang). Struktur wajib MasterPrompt:
+  (1) ATURAN EMAS: anti-overexposure (jangan set exposure/intensitas lampu manual, pakai preset; jangan
+      `#FFFFFF`; bloom hanya emissive; tak ada FX di HUD), urutan layer, determinisme (`studio3D.rng`, bukan
+      `Math.random`), pakai helper `studio3D.*` bukan THREE mentah untuk cahaya/material;
+  (2) cheat-sheet SEMUA API baru dengan signature;
+  (3) 3 resep singkat yang benar-benar berjalan: toon scene + outline; aktor + ekspresi + `projectToScreen` +
+      `ui.comic`; sequence kamera;
+  (4) tabel "SALAH → BENAR";
+  (5) format keluaran (satu blok kode, tanpa aset eksternal, durasi/resolusi);
+  (6) checklist self-check 7 poin yang Gemini jalankan sebelum mengirim kode.
+- Docs ⇔ kode harus sinkron: tak ada API di dokumen yang tak ada di kode, dan tak ada API publik baru yang
+  tak terdokumentasi.
+- Rilis: bump `versionName/versionCode`, `CHANGELOG`, `docs/MIGRATION_v3.1.md`, shim compat (Aturan 9).
+- EXIT GATE: Showcase & Smoke Test render tanpa error/timeout; docs-drift test hijau.
+
+## PHASE 8 — VERIFIKASI AKHIR [WAJIB]
+1. Gradle: `./gradlew clean assembleDebug testDebugUnitTest` (+ `lintDebug` bila sudah dipakai proyek) → hijau semua.
+2. Test yang harus ada:
+   (a) unit test JS-murni (rng, easing, math `projectToScreen`, math framing `shotPreset`, kuantisasi state wajah,
+       merge smoothNormal) lewat mekanisme termurah yang sudah ada di repo (Node/QuickJS/Rhino; jelaskan pilihan);
+   (b) guard test statis: larang `Math.random(`/`Date.now(`/`performance.now(` di modul 3D/ui baru; larang
+       `globalCompositeOperation='lighter'|'screen'|'overlay'` dan `ctx.filter` di jalur HUD; larang
+       `document.createElement('canvas')` di luar `makeCanvas`; larang assignment `toneMappingExposure` di luar
+       modul kalibrasi;
+   (c) docs-drift test (API di `skill.md`/MasterPrompt ⇔ kode);
+   (d) registry template (Showcase, Smoke Test, Monstera terdaftar; template v1.1/v2.1/v3.0 tetap terbaca).
+3. Emulator:
+   (a) Preview `Monstera Verde 3D`: Exposure Report lulus, daun hijau organik detail & kontras, teks/UI bawah
+       100% terbaca;
+   (b) Preview `Toon 3D Story Showcase`: outline mulus, warna toon matang, ekspresi jelas, tanpa error/timeout
+       (catat waktu render);
+   (c) satu template lama per generasi (v1.1, v2.1, v3.0) untuk regresi;
+   (d) Export MP4 15 dtk Showcase: durasi & resolusi benar, 0 frame hitam/blank.
+   Simpan screenshot + log ke `docs/verification/v3.1.0/`.
+
+## LAPORAN AKHIR & DEFINISI SELESAI
+Laporan akhir berisi: ringkasan 5 baris; tabel phase (status, commit); metrik Exposure sebelum → sesudah;
+file baru/diubah/dihapus; API baru (signature); perubahan perilaku yang disengaja; risiko & sisa pekerjaan;
+hal yang TIDAK sempat diverifikasi (jujur).
+SELESAI = semua Exit Gate lulus + Phase 8 lengkap dengan bukti + laporan akhir.
+
+---
+
+## ADDENDUM WAJIB — KINETIC MOGRAPH MASTER ENGINE (ALIGHT MOTION PHYSICS + ANTI-POWERPOINT)
+Bersama prompt ini saya juga melampirkan bundel referensi **Kinetic Mograph Master** (`SKILL.md`,
+`references/claude-thought-playbook.md`, `references/keyframe-overlapping-physics.md`,
+`references/remotion-pitfalls-and-pipeline.md`, `scripts/mograph_kit.tsx`, dan `scripts/qa_and_audio_tools.py`).
+JANGAN salin-tempel React/DOM dari `mograph_kit.tsx` mentah-mentah (ingat Aturan Besi #2 & #4: Worker/WebView-safe,
+Canvas 2D murni, semua canvas via `makeCanvas`, dan tanpa `ctx.filter` di jalur HUD). Porting seluruh fisika,
+arsitektur gerak, perbaikan transisi, dan tool QA dari bundel tersebut ke dalam CodeToVideoStudio v3.1.0:
+
+### A. Porting Fisika Additive Keyframe Overlapping (Alight Motion Ping-Pong Null Rig) [P0]
+Terapkan pada runtime `rm` (2D world camera) DAN `cam3D` (Phase 5):
+1. **`rm.EZ` (Kurva Standar Alight Motion — 30 fps)**:
+   - `amTail`: `Easing.bezier(0.42, 0.0, 0.356, 1.0)` (masuk mantap, ekor pengereman panjang)
+   - `amMid`: `Easing.bezier(0.42, 0.0, 0.439, 1.0)` (standar kamera estafet)
+   - `amSym`: `Easing.bezier(0.42, 0.0, 0.58, 1.0)` (S-curve ease-in-out seimbang)
+   - `amSmooth`: `Easing.bezier(0.42, 0.0, 0.498, 1.0)` (transisi/settle halus)
+   - `amOut`: `Easing.bezier(0.42, 0.0, 0.0, 1.0)` (pop cepat lalu melambat panjang)
+   - `whip`: `Easing.bezier(0.68, 0.0, 0.28, 1.0)` (whip-pan cepat antar scene)
+2. **`rm.add(f, start, end, delta, easing = rm.EZ.amMid)`**: penjumlahan keyframe aditif ter-clamp (fungsi murni dari frame `f`).
+3. **`rm.evalCamChain(f, moves, base)`**: evaluator rantai kamera estafet (`P_total(t) = P_0 + sum(dP_i(t))`,
+   mendukung `dx, dy, dz?, ds, dr, ez`) agar kecepatan total `V_total = sum(V_i)` tidak pernah jatuh ke nol di
+   sambungan gerak (overlap segmen berikutnya pada **65%–84%** progres segmen sebelumnya) dan belokan sudut otomatis
+   membentuk *inertia arc* melengkung organik, bukan sudut patah 90°. Kembalikan juga turunan kecepatan sesaat
+   `{ x, y, z?, s, r, vx, vy, speed }` agar efek gerak (misal motion-blur layer scene) bisa diturunkan langsung
+   dari data kecepatan kamera.
+4. **Integrasi ke `cam3D` (Phase 5)**: sediakan `cam3D.evalCamChain(fOrT, moves, base)` dan dukung mode overlapping
+   estafet (65%–84% overlap) di `cam3D.sequence(...)` agar perpindahan shot 3D tidak berhenti mati seperti robot.
+
+### B. Hotfix `rm.transitionSeries` & Transisi Anti Black-Flash (`Trans`) [P0]
+1. **Fix bug `ctx` undefined**: pastikan `rm.transitionSeries` SELALU mengirimkan argumen `{ ctx, localFrame, progress, durationInFrames }` dengan `ctx` kanvas yang valid (bukan `undefined`, membasmi error `Cannot read properties of undefined (reading 'createLinearGradient')` pada skrip AI).
+2. **Aturan Anti Black-Flash (`Trans`)**: saat crossfade/tumpang tindih antar scene (±8–15 frame), scene lama
+   **TETAP opaque** (`opacity = inP`, BUKAN `inP * (1 - outP)`) dengan sedikit scale-up (`1 + outP * 0.04`)
+   dan blur lembut (HANYA pada layer scene/world, bukan layer HUD/caption, dan aktif hanya saat `blur > 0.2` agar
+   hemat performa Android) sementara scene baru di atasnya melakukan fade-in di atasnya. Dilarang menaruh latar
+   gelap opaque pada wrapper slide-in yang menyebabkan kedipan hitam (*black flash*).
+
+### C. Porting Komponen Kinetic Mograph ke Canvas 2D (`rm` / `ui`) [P0–P1]
+1. **`rm.measureTextWidth(text, fontSpec)`**: ukur lebar teks presisi menggunakan kanvas internal dari `makeCanvas`
+   (JANGAN pakai `document.createElement('canvas')` langsung — patuhi Aturan Besi #4).
+2. **`rm.drawKineticRow(ctx, words, opts)`** (porting Canvas 2D dari `Row`): animasi teks per kata dengan
+   stagger, translateY + scale (`0.94 -> 1.0`) memakai `rm.EZ.amOut`, dan **auto re-center** presisi berbasis
+   `measureTextWidth` saat kata baru masuk. (Catatan Aturan Besi #2: bila dipakai di layer HUD/caption, JANGAN
+   gunakan `ctx.filter` blur; ganti blur dengan softness/opacity+scale yang tetap tajam & cepat).
+3. **`rm.drawTile(ctx, x, y, w, h, opts)`** (porting Canvas 2D dari `Tile`): kartu/ikon reusable bersudut bulat
+   dengan *layered depth shadow* multi-lapis yang bersih dan tahan overexposure.
+4. **`rm.drawWaveform(ctx, f, rmsArray, opts)`** [P1] (porting Canvas 2D dari `LiveWaveform`): gelombang audio
+   vektor halus yang sinkron terhadap array amplitudo RMS 30 fps (termasuk fallback deterministik jika `rmsArray`
+   kosong).
+
+### D. Integrasi Playbook "Claude Thought" & Aturan Anti-PowerPoint ke `skill.md` & `MasterPrompt` (Phase 7) [P0]
+Tambahkan bagian ringkas & operasional di `app/src/main/assets/docs/skill.md` dan `MasterPrompt` (jaga total
+`MasterPrompt` tetap efisien & siap salin) yang mengajarkan AI pembuat kode video:
+- **Prinsip Mograph vs PowerPoint**: setiap elemen wajib punya 3 fase (**Masuk → Hidup → Keluar**), jembatan
+  visual (*bridge element*) antar scene, kontras ritme, dan dilarang >6 frame berturut-turut tanpa perubahan
+  visual pada subjek utama.
+- **Aturan Kamera Estafet**: larang rantai keyframe kamera sekuensial yang berhenti di `V = 0`; wajib pakai
+  `rm.evalCamChain` / `cam3D.evalCamChain` dengan overlap 65%–84% menggunakan `rm.EZ.*` (kecuali *freeze*
+  dramatis yang disengaja atau momen baca teks kecil kritis yang cukup diberi *micro-drift*).
+- **Cheat-sheet & contoh siap jalan** untuk `rm.EZ`, `rm.add`, `rm.evalCamChain`, `rm.drawKineticRow`,
+  `rm.drawTile`, `rm.drawWaveform`, dan `rm.transitionSeries` anti black-flash.
+
+### E. Tool QA & Verifikasi Anti-Curang (Phase 8) [P0]
+- Simpan/integrasikan `scripts/qa_and_audio_tools.py` ke direktori `scripts/` repo (untuk contact sheet 2 fps /
+  6 fps, ekstraksi audio RMS 30 fps JSON, dan pengukuran metrik gerak).
+- Tambahkan ke **Phase 8 — Verifikasi Akhir**:
+  1. Unit test JS-murni untuk `rm.EZ`, `rm.add`, `rm.evalCamChain` (pastikan kecepatan di titik overlap > 0 dan
+     deterministik), `rm.measureTextWidth`, serta tes kontrak callback `{ ctx, localFrame, progress }` dan
+     anti black-flash pada `rm.transitionSeries`.
+  2. Saat verifikasi video export Showcase di Phase 8 (bila `ffmpeg` + `python3` tersedia di environment; jika
+     tidak, catat jujur + beri perintah manual sesuai Aturan Besi #10): jalankan `qa_and_audio_tools.py sheet`
+     (2 fps) dan `qa_and_audio_tools.py metrics <showcase.mp4> --fps 10 --center 0.5` (bandingkan hanya pada
+     sampling `--fps` yang sama, dan periksa **`CENTER 50%x50%`** agar latar bergerak tidak menyamarkan subjek
+     utama yang diam). Simpan output contact sheet & log metrik ke `docs/verification/v3.1.0/`.
+
+Mulai sekarang dari PHASE 0.

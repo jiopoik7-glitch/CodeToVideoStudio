@@ -577,39 +577,73 @@ function drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts) {
   const preset = o.preset || "pill_highlight"; // pill_highlight | universe_bold | editorial_glass
   const fSize = Math.round(o.size || (preset === "universe_bold" ? 54 * S : preset === "editorial_glass" ? 38 * S : 46 * S));
   const maxW = o.maxW || (W * 0.84);
-  const cy = o.y !== undefined ? o.y : (H * (o.yRatio !== undefined ? o.yRatio : 0.82));
-  const accent = o.accent || (preset === "universe_bold" ? "#FFE600" : preset === "editorial_glass" ? "#7AC8FF" : "#FF3B5C");
+  const isToonStroke = preset === "toon_stroke" || preset === "toon_stroke_yellow";
+  const isPortrait = H > W;
+  const defaultYRatio = isToonStroke ? (isPortrait ? 0.795 : 0.83) : 0.82;
+  const cy = o.y !== undefined ? o.y : (H * (o.yRatio !== undefined ? o.yRatio : defaultYRatio));
+  const accent = o.accent || (
+    preset === "toon_stroke_yellow" ? "#FFD84D"
+      : preset === "toon_stroke" ? "#FFE15A"
+      : preset === "universe_bold" ? "#FFE600"
+      : preset === "editorial_glass" ? "#7AC8FF"
+      : "#FF3B5C"
+  );
   const inP = ease.snap(clampNum((curT - active.start) / 0.14, 0, 1));
   const outP = ease.snap(clampNum((active.end - curT) / 0.12, 0, 1));
   const vis = Math.min(inP, outP);
+  if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
 
   c.save();
-  const fontSpec = preset === "editorial_glass"
-    ? ("italic 700 " + fSize + "px 'Playfair Display', 'Plus Jakarta Sans', serif")
-    : ("800 " + fSize + "px 'Plus Jakarta Sans', 'Inter', sans-serif");
-  c.font = fontSpec;
-  const spW = c.measureText(" ").width;
-  const lines = [];
-  let ln = [], lw = 0;
-  for (let i = 0; i < words.length; i++) {
-    const ww = c.measureText(words[i]).width;
-    const add = ln.length ? spW + ww : ww;
-    if (ln.length && lw + add > maxW) {
-      lines.push({ items: ln, w: lw });
-      ln = [{ t: words[i], w: ww, idx: i }];
-      lw = ww;
-    } else {
-      ln.push({ t: words[i], w: ww, idx: i });
-      lw += add;
+  c.globalCompositeOperation = "source-over";
+  let curFontSize = fSize;
+  const buildLinesForSize = (sz) => {
+    const spec = preset === "editorial_glass"
+      ? ("italic 700 " + sz + "px 'Playfair Display', 'Plus Jakarta Sans', serif")
+      : (isToonStroke ? ("900 " + sz + "px 'Plus Jakarta Sans', 'Inter', sans-serif") : ("800 " + sz + "px 'Plus Jakarta Sans', 'Inter', sans-serif"));
+    c.font = spec;
+    const sp = c.measureText(" ").width;
+    const out = [];
+    let ln = [], lw = 0;
+    for (let i = 0; i < words.length; i++) {
+      const ww = c.measureText(words[i]).width;
+      const add = ln.length ? sp + ww : ww;
+      if (ln.length && lw + add > maxW) {
+        out.push({ items: ln, w: lw });
+        ln = [{ t: words[i], w: ww, idx: i }];
+        lw = ww;
+      } else {
+        ln.push({ t: words[i], w: ww, idx: i });
+        lw += add;
+      }
+    }
+    if (ln.length) out.push({ items: ln, w: lw });
+    return { spec, sp, out };
+  };
+
+  let layout = buildLinesForSize(curFontSize);
+  // For toon_stroke presets, auto-fit into max 2 crisp readable lines
+  if (isToonStroke) {
+    const minFont = Math.max(22, Math.round(fSize * 0.62));
+    while (layout.out.length > 2 && curFontSize > minFont) {
+      curFontSize = Math.max(minFont, Math.floor(curFontSize * 0.90));
+      layout = buildLinesForSize(curFontSize);
+    }
+    if (layout.out.length > 2) {
+      layout.out = layout.out.slice(0, 2);
     }
   }
-  if (ln.length) lines.push({ items: ln, w: lw });
+  c.font = layout.spec;
+  const spW = layout.sp;
+  const lines = layout.out;
 
-  const lineH = fSize * 1.32;
+  const lineH = curFontSize * (isToonStroke ? 1.24 : 1.32);
   const boxW = Math.min(maxW + 54 * S, Math.max(...lines.map((l) => l.w)) + 60 * S);
   const boxH = lines.length * lineH + 34 * S;
   const bx = W * 0.5 - boxW * 0.5;
-  const by = cy - boxH * 0.5 + (1 - vis) * 18 * S;
+  // Clamp vertically inside 9:16 bottom safe zone when toon_stroke is active
+  const rawBy = cy - boxH * 0.5 + (1 - vis) * 16 * S;
+  const maxSafeBottom = isToonStroke && isPortrait ? (H * 0.875) : (H * 0.95);
+  const by = Math.min(rawBy, maxSafeBottom - boxH);
 
   c.globalAlpha *= vis;
   if (preset === "editorial_glass") {
@@ -626,15 +660,38 @@ function drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts) {
       const isCur = it.idx === activeIdx;
       c.save();
       if (isCur && preset !== "editorial_glass") {
+        const sc = isToonStroke ? lerpNum(1.0, 1.07, clampNum((bounce - 1) * 5 + 0.65, 0, 1)) : bounce;
         c.translate(wx + it.w * 0.5, wy);
-        c.scale(bounce, bounce);
+        c.scale(sc, sc);
         c.translate(-(wx + it.w * 0.5), -wy);
       }
 
-      if (preset === "pill_highlight") {
+      if (isToonStroke) {
+        const strokeW = Math.max(5 * S, curFontSize * 0.145);
+        c.lineJoin = "round";
+        c.lineCap = "round";
+        c.miterLimit = 2;
+        c.lineWidth = strokeW;
+        // Crisp comic hard offset shadow pass (zero blurry muddy glow)
+        const shY = Math.max(3, curFontSize * 0.085);
+        c.strokeStyle = "rgba(8, 10, 14, 0.84)";
+        c.strokeText(it.t, wx, wy + shY);
+        c.fillStyle = "rgba(8, 10, 14, 0.84)";
+        c.fillText(it.t, wx, wy + shY);
+        // Thick crisp ink outline BEFORE fill
+        c.strokeStyle = o.strokeColor || "#111318";
+        c.strokeText(it.t, wx, wy);
+        // Clean high-contrast fill
+        if (preset === "toon_stroke_yellow") {
+          c.fillStyle = isCur ? "#FFF2A6" : (o.color || "#FFD84D");
+        } else {
+          c.fillStyle = (isCur && o.highlightActive !== false) ? accent : (o.color || "#F2EFE6");
+        }
+        c.fillText(it.t, wx, wy);
+      } else if (preset === "pill_highlight") {
         if (isCur) {
           c.fillStyle = accent;
-          ui.rrect(c, wx - 12 * S, wy - fSize * 0.62, it.w + 24 * S, fSize * 1.24, 16 * S);
+          ui.rrect(c, wx - 12 * S, wy - curFontSize * 0.62, it.w + 24 * S, curFontSize * 1.24, 16 * S);
           c.fill();
         }
         c.lineJoin = "round";
@@ -656,7 +713,7 @@ function drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts) {
       } else {
         if (isCur) {
           c.fillStyle = ui.rgba(accent, 0.24);
-          ui.rrect(c, wx - 10 * S, wy - fSize * 0.58, it.w + 20 * S, fSize * 1.16, 12 * S);
+          ui.rrect(c, wx - 10 * S, wy - curFontSize * 0.58, it.w + 20 * S, curFontSize * 1.16, 12 * S);
           c.fill();
         }
         c.fillStyle = isCur ? accent : (it.idx < activeIdx ? "#FFFFFF" : "rgba(255,255,255,0.62)");

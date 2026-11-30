@@ -809,6 +809,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   targetCtx.imageSmoothingEnabled = true;
   targetCtx.imageSmoothingQuality = isExportMode ? "high" : "medium";
   targetCtx.clearRect(0, 0, W, H);
+  if (typeof __studioLayerState !== "undefined") __studioLayerState.reset();
 
   const S = Math.min(W, H) / 1080;
   const clampedFrame = clampNum(frameFloat, 0, Math.max(0, totalFrames - 1));
@@ -819,9 +820,17 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const cam = makeCameraApi(W, H);
 
   const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
+  const comicApi = typeof makeComicHudApi === "function" ? makeComicHudApi(W, H, S, baseUi, t) : null;
   const ui = Object.freeze(Object.assign({}, baseUi, {
-    drawMagnifier(c, cx, cy, radius, opts) { return drawMagnifierCallout(c, W, H, S, baseUi, cx, cy, radius, opts); },
-    captions(c, cues, tSec, opts) { return drawViralCaptions(c, W, H, S, t, baseUi, cues, tSec, opts); }
+    comic: comicApi,
+    drawMagnifier(c, cx, cy, radius, opts) {
+      if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
+      return drawMagnifierCallout(c, W, H, S, baseUi, cx, cy, radius, opts);
+    },
+    captions(c, cues, tSec, opts) {
+      if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
+      return drawViralCaptions(c, W, H, S, t, baseUi, cues, tSec, opts);
+    }
   }));
 
   const baseFx = typeof enhanceProFx === "function" ? enhanceProFx(makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui), W, H, S, t, clampedFrame, fps, rand, ui) : makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui);
@@ -833,7 +842,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     grade: optical.grade,
     gradePresets: optical.presets,
     swarm: swarmApi,
-    captions(c, cues, tSec, opts) { return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts); }
+    captions(c, cues, tSec, opts) {
+      if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
+      return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts);
+    }
   }));
 
   const g3d = makeG3dApi(W, H, t, p, rand, isExportMode);
@@ -841,7 +853,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const rig2D = makeRig2DApi(W, H, S, t, clampedFrame, fps, ui);
   const world2D = makeWorld2DApi(W, H, S, t, rand);
   const assets = makeAssetsApi(S, ui);
-  const rm = makeRemotionApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui);
+  const rm = makeRemotionApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui, fx);
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -856,15 +868,17 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     Math.random = origMathRandom;
   }
 
-  // Apply project-level Cinema Color Grading if set in UI/metadata and not already applied in script
+  // Apply project-level Cinema Color Grading ONLY if HUD has not already been drawn (Iron Rule #2)
   const gradePreset = message.colorGradePreset ? String(message.colorGradePreset).trim().toLowerCase() : "none";
-  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied()) {
+  const hudAlreadyDrawn = typeof __studioLayerState !== "undefined" && __studioLayerState.hudDrawn;
+  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied() && !hudAlreadyDrawn) {
     optical.grade(targetCtx, gradePreset);
   }
 
-  // Automatic UI Subtitle Overlay if enabled in project settings
+  // Automatic UI Subtitle Overlay if enabled in project settings (always final caption layer)
   const subs = message.subtitles;
   if (subs && subs.enabled && Array.isArray(subs.cues) && subs.cues.length > 0) {
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
     drawViralCaptions(targetCtx, W, H, S, t, ui, subs.cues, t, {
       preset: subs.preset || "pill_highlight",
       accent: subs.accentColor || "#FF3B5C",
@@ -874,9 +888,13 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
 }
 
 function validateMessage(message) {
-  const W = message.W | 0, H = message.H | 0;
-  const frame = message.frame | 0, fps = message.fps | 0;
-  const D = Number(message.D), totalFrames = message.totalFrames | 0;
+  const W = (message.W !== undefined ? message.W : message.width) | 0;
+  const H = (message.H !== undefined ? message.H : message.height) | 0;
+  const frame = message.frame | 0;
+  const fps = message.fps | 0;
+  const totalFrames = message.totalFrames | 0;
+  const rawD = message.D !== undefined ? message.D : (message.durationSec !== undefined ? message.durationSec : totalFrames / Math.max(1, fps));
+  const D = Number(rawD);
   if (W < 2 || H < 2 || W > 3840 || H > 3840 || W * H * 4 > 40_000_000) throw new Error("Output dimensions exceed the runtime safety limit.");
   if (![24, 30, 60].includes(fps) || totalFrames < 1 || totalFrames > 10800 || frame < 0 || frame >= totalFrames) throw new Error("Invalid frame settings (max 180s / 10800 frames).");
   if (typeof message.sourceBody !== "string" || message.sourceBody.length > 524288) throw new Error("Source body must be 512 KiB or smaller.");

@@ -66,15 +66,15 @@ function getSharedStudioEnvMap(renderer) {
   try {
     const ew = 256;
     const eh = 128;
-    const c = createWorkCanvas(ew, eh);
+    const c = makeCanvas(ew, eh);
     const g = c.getContext("2d");
-    // Studio HDRI equirectangular map: soft overhead softboxes + warm key + cool rim + ground bounce
+    // Calibrated neutral studio HDRI equirectangular map (no hot pure-white softboxes)
     const bg = g.createLinearGradient(0, 0, 0, eh);
-    bg.addColorStop(0.0, "#1E293B");
-    bg.addColorStop(0.42, "#334155");
-    bg.addColorStop(0.5, "#64748B");
-    bg.addColorStop(0.56, "#1E2430");
-    bg.addColorStop(1.0, "#0F172A");
+    bg.addColorStop(0.0, "#1C2536");
+    bg.addColorStop(0.44, "#303D52");
+    bg.addColorStop(0.50, "#4B596E");
+    bg.addColorStop(0.56, "#202733");
+    bg.addColorStop(1.0, "#101520");
     g.fillStyle = bg;
     g.fillRect(0, 0, ew, eh);
 
@@ -91,12 +91,14 @@ function getSharedStudioEnvMap(renderer) {
       g.fill();
       g.restore();
     };
-    drawSoftbox(ew * 0.25, eh * 0.22, 48, 22, "#FFF7ED", 0.95);
-    drawSoftbox(ew * 0.72, eh * 0.28, 42, 20, "#E0F2FE", 0.85);
-    drawSoftbox(ew * 0.50, eh * 0.12, 65, 16, "#FFFFFF", 0.90);
-    drawSoftbox(ew * 0.15, eh * 0.46, 36, 14, "#FDE68A", 0.65);
+    drawSoftbox(ew * 0.25, eh * 0.22, 44, 20, "#E8DFD2", 0.52);
+    drawSoftbox(ew * 0.72, eh * 0.28, 38, 18, "#C9DFF0", 0.45);
+    drawSoftbox(ew * 0.50, eh * 0.14, 56, 14, "#E2E6EC", 0.48);
+    drawSoftbox(ew * 0.15, eh * 0.46, 30, 12, "#DEC89A", 0.32);
 
     const tex = new THREE.CanvasTexture(c);
+    // CRITICAL (r149): mark equirectangular CanvasTexture as sRGB so PMREM linearizes properly
+    applyColorTexEncoding(tex);
     if (typeof THREE.EquirectangularReflectionMapping !== "undefined") {
       tex.mapping = THREE.EquirectangularReflectionMapping;
     }
@@ -128,7 +130,7 @@ function getSharedThreeRenderer(W, H, isExportMode) {
       }
     }
     if (!__threeCanvas) {
-      __threeCanvas = createWorkCanvas(W, H);
+      __threeCanvas = makeCanvas(W, H);
       if (!__threeCanvas.style) __threeCanvas.style = {};
       if (typeof __threeCanvas.addEventListener === "function") {
         __threeCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetThreeContext(); }, false);
@@ -143,15 +145,7 @@ function getSharedThreeRenderer(W, H, isExportMode) {
       __threeRenderer.setPixelRatio(1);
       detectGpuProfile(__threeRenderer.getContext());
       __threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
-      if (typeof THREE.ACESFilmicToneMapping !== "undefined") {
-        __threeRenderer.toneMapping = THREE.ACESFilmicToneMapping;
-        __threeRenderer.toneMappingExposure = 1.15;
-      }
-      if (typeof THREE.SRGBColorSpace !== "undefined" && "outputColorSpace" in __threeRenderer) {
-        __threeRenderer.outputColorSpace = THREE.SRGBColorSpace;
-      } else if (typeof THREE.sRGBEncoding !== "undefined") {
-        __threeRenderer.outputEncoding = THREE.sRGBEncoding;
-      }
+      configureRendererColorPipeline(__threeRenderer, { mode: "pbr" });
       __threeW = W;
       __threeH = H;
     }
@@ -184,40 +178,32 @@ function getPooledThreeGeo(key, factoryFn) {
 // =======================================================
 // PROCEDURAL PBR TEXTURE & MATERIAL FACTORY (100% OFFLINE)
 // =======================================================
-function getProceduralPbrTexture(type, primaryCol, secondaryCol, scale) {
-  const key = type + "|" + (primaryCol || "") + "|" + (secondaryCol || "") + "|" + Math.round((scale || 1) * 10);
+function getProceduralPbrTexture(type, primaryCol, secondaryCol, scale, isLinearData) {
+  const c1 = isLinearData ? (primaryCol || "#808080") : clampAlbedoHex(primaryCol || "#C8C4BC");
+  const c2 = isLinearData ? (secondaryCol || "#505050") : clampAlbedoHex(secondaryCol || "#7C7870");
+  const key = type + "|" + c1 + "|" + c2 + "|" + Math.round((scale || 1) * 10) + "|" + (isLinearData ? "lin" : "srgb");
   let cached = __threeTexCache.get(key);
   if (cached) return cached;
 
   const sz = 128;
-  const c = createWorkCanvas(sz, sz);
+  const c = makeCanvas(sz, sz);
   const g = c.getContext("2d");
-  const c1 = primaryCol || "#CCCCCC";
-  const c2 = secondaryCol || "#888888";
 
   g.fillStyle = c1;
   g.fillRect(0, 0, sz, sz);
 
-  // Deterministic PRNG for texture generation
-  let seed = 0x517cc1b7;
-  for (let i = 0; i < key.length; i++) seed = ((seed << 5) - seed + key.charCodeAt(i)) | 0;
-  const nextRnd = () => {
-    seed = (seed + 0x6D2B79F5) | 0;
-    let t = Math.imul(seed ^ (seed >>> 15), 1 | seed);
-    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
-    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
-  };
+  const nextRnd = createSeededRng(key);
 
   if (type === "wood") {
     for (let y = 0; y < sz; y++) {
       const wave = Math.sin(y * 0.22 + Math.sin(y * 0.06) * 2.5) * 0.5 + 0.5;
       g.fillStyle = c2;
-      g.globalAlpha = 0.12 + wave * 0.26;
+      g.globalAlpha = 0.12 + wave * 0.24;
       g.fillRect(0, y, sz, 1);
     }
     g.globalAlpha = 0.14;
     for (let i = 0; i < 65; i++) {
-      g.fillStyle = nextRnd() > 0.5 ? c2 : "#000000";
+      g.fillStyle = nextRnd() > 0.5 ? c2 : "#1A120B";
       g.fillRect(nextRnd() * sz, nextRnd() * sz, 18 + nextRnd() * 40, 1 + nextRnd() * 1.5);
     }
   } else if (type === "marble") {
@@ -226,13 +212,13 @@ function getProceduralPbrTexture(type, primaryCol, secondaryCol, scale) {
         const v = Math.sin((x * 0.06 + y * 0.09) + Math.sin(x * 0.05) * 2.2 + Math.cos(y * 0.05) * 2.2);
         const vein = Math.pow(Math.abs(v), 0.35);
         g.fillStyle = c2;
-        g.globalAlpha = (1 - vein) * 0.55;
+        g.globalAlpha = (1 - vein) * 0.45;
         g.fillRect(x, y, 2, 2);
       }
     }
   } else if (type === "brushed") {
     for (let y = 0; y < sz; y++) {
-      g.fillStyle = (y % 2 === 0) ? "#FFFFFF" : "#000000";
+      g.fillStyle = (y % 2 === 0) ? "#E6E4DC" : "#222428";
       g.globalAlpha = 0.03 + nextRnd() * 0.05;
       g.fillRect(0, y, sz, 1);
     }
@@ -248,13 +234,13 @@ function getProceduralPbrTexture(type, primaryCol, secondaryCol, scale) {
     }
   } else {
     // Granular noise (clay, soil, moss, stone, concrete)
-    const count = type === "clay" ? 320 : 650;
+    const count = type === "clay" ? 320 : 620;
     for (let i = 0; i < count; i++) {
       const x = nextRnd() * sz;
       const y = nextRnd() * sz;
-      const r = 1 + nextRnd() * (type === "stone" ? 4.2 : 2.6);
-      g.fillStyle = nextRnd() > 0.45 ? c2 : "#FFFFFF";
-      g.globalAlpha = type === "clay" ? (0.04 + nextRnd() * 0.06) : (0.12 + nextRnd() * 0.22);
+      const r = 1 + nextRnd() * (type === "stone" ? 4.0 : 2.4);
+      g.fillStyle = nextRnd() > 0.45 ? c2 : "#EAE6DC";
+      g.globalAlpha = type === "clay" ? (0.04 + nextRnd() * 0.06) : (0.10 + nextRnd() * 0.18);
       g.beginPath();
       g.arc(x, y, r, 0, Math.PI * 2);
       g.fill();
@@ -263,8 +249,14 @@ function getProceduralPbrTexture(type, primaryCol, secondaryCol, scale) {
   g.globalAlpha = 1;
 
   const tex = new THREE.CanvasTexture(c);
+  if (isLinearData) applyLinearTexEncoding(tex);
+  else applyColorTexEncoding(tex);
   tex.wrapS = THREE.RepeatWrapping;
   tex.wrapT = THREE.RepeatWrapping;
+  tex.generateMipmaps = true;
+  if (__threeRenderer && __threeRenderer.capabilities && typeof __threeRenderer.capabilities.getMaxAnisotropy === "function") {
+    tex.anisotropy = Math.min(4, __threeRenderer.capabilities.getMaxAnisotropy());
+  }
   const rep = scale || 1;
   tex.repeat.set(rep, rep);
   if (__threeTexCache.size >= 96) {
@@ -289,31 +281,35 @@ function getPooledStdMat(opts) {
   if (o.material && o.material.isMaterial) {
     return o.material;
   }
-  const c = String(o.color || "#E2E8F0");
+  const rawColor = o.map ? (o.color || "#FFFFFF") : clampAlbedoHex(o.color || "#D8D4CC", { allowBright: !!o.allowBright });
+  const c = String(rawColor);
   const e = String(o.emissive || "#000000");
-  const ei = Math.round((o.emissiveIntensity || 0) * 100);
-  const r = Math.round((o.roughness !== undefined ? o.roughness : 0.45) * 100);
-  const m = Math.round((o.metalness !== undefined ? o.metalness : 0.1) * 100);
+  const ei = Math.round(clampNum(o.emissiveIntensity || 0, 0, 1.6) * 100);
+  const r = Math.round(clampNum(o.roughness !== undefined ? o.roughness : 0.62, 0.04, 1.0) * 100);
+  const m = Math.round(clampNum(o.metalness !== undefined ? o.metalness : 0.06, 0, 1.0) * 100);
   const f = o.flatShading ? 1 : 0;
   const tr = o.transparent ? 1 : 0;
   const op = Math.round((o.opacity !== undefined ? o.opacity : 1) * 100);
-  const envI = Math.round((o.envMapIntensity !== undefined ? o.envMapIntensity : 1.1) * 100);
+  const defaultEnvI = STUDIO3D_CALIBRATION.PBR_ENV_INTENSITY;
+  const envI = Math.round(clampNum(o.envMapIntensity !== undefined ? o.envMapIntensity : defaultEnvI, 0, 1.2) * 100);
   const texKey = o._texKey || "";
   const bumpS = Math.round((o.bumpScale || 0) * 1000);
-  const key = c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS;
+  const sideVal = o.side !== undefined ? o.side : THREE.FrontSide;
+  const key = c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS + "|" + sideVal;
   let mat = __threeMatCache.get(key);
   if (mat) return mat;
 
   const matParams = {
     color: c,
     emissive: e,
-    emissiveIntensity: o.emissiveIntensity || 0,
-    roughness: o.roughness !== undefined ? o.roughness : 0.45,
-    metalness: o.metalness !== undefined ? o.metalness : 0.1,
+    emissiveIntensity: clampNum(o.emissiveIntensity || 0, 0, 1.6),
+    roughness: clampNum(o.roughness !== undefined ? o.roughness : 0.62, 0.04, 1.0),
+    metalness: clampNum(o.metalness !== undefined ? o.metalness : 0.06, 0, 1.0),
     flatShading: !!o.flatShading,
     transparent: !!o.transparent,
     opacity: o.opacity !== undefined ? o.opacity : 1,
-    envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 1.1
+    envMapIntensity: clampNum(o.envMapIntensity !== undefined ? o.envMapIntensity : defaultEnvI, 0, 1.2),
+    side: sideVal
   };
   if (o.map) matParams.map = o.map;
   if (o.bumpMap) {
@@ -323,14 +319,15 @@ function getPooledStdMat(opts) {
   if (o.roughnessMap) matParams.roughnessMap = o.roughnessMap;
 
   if (o.physical && typeof THREE.MeshPhysicalMaterial === "function") {
-    if (o.clearcoat !== undefined) matParams.clearcoat = o.clearcoat;
-    if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = o.clearcoatRoughness;
+    if (o.clearcoat !== undefined) matParams.clearcoat = clampNum(o.clearcoat, 0, 0.85);
+    if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = clampNum(o.clearcoatRoughness, 0.08, 1.0);
     if (o.transmission !== undefined) matParams.transmission = o.transmission;
     if (o.ior !== undefined) matParams.ior = o.ior;
     mat = new THREE.MeshPhysicalMaterial(matParams);
   } else {
     mat = new THREE.MeshStandardMaterial(matParams);
   }
+  if (o.allowBright) mat.userData = Object.assign({}, mat.userData, { allowBright: true });
 
   if (__threeMatCache.size >= 160) {
     const firstKey = __threeMatCache.keys().next().value;
@@ -347,193 +344,201 @@ function createPbrMaterial(presetName, customOpts) {
   const o = customOpts || {};
   const p = String(presetName || "clay").toLowerCase().trim();
 
+  if (p === "toon") {
+    return createToonMaterial(o.color || "#D8D4CC", o);
+  }
   if (p === "clay" || p === "pixarmatte" || p === "pixar_matte") {
-    const col = o.color || "#F4845F";
-    const tex = getProceduralPbrTexture("clay", col, "#000000", o.scale || 2);
+    const col = clampAlbedoHex(o.color || "#C86D51", { allowBright: !!o.allowBright });
+    const bump = getProceduralPbrTexture("clay", "#808080", "#4A4A4A", o.scale || 2, true);
     return getPooledStdMat({
       color: col,
-      roughness: o.roughness !== undefined ? o.roughness : 0.62,
-      metalness: 0.03,
-      physical: true,
-      clearcoat: 0.14,
-      clearcoatRoughness: 0.55,
-      bumpMap: tex,
+      roughness: Math.max(STUDIO3D_CALIBRATION.MIN_MATTE_ROUGHNESS, o.roughness !== undefined ? o.roughness : 0.80),
+      metalness: 0.02,
+      bumpMap: bump,
       bumpScale: o.bumpScale !== undefined ? o.bumpScale : 0.012,
-      envMapIntensity: 0.95,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.35,
       _texKey: "clay:" + col
     });
   }
   if (p === "wood") {
-    const col = o.color || "#A47148";
-    const grain = o.grainColor || "#583101";
-    const tex = getProceduralPbrTexture("wood", col, grain, o.scale || 1.5);
+    const col = clampAlbedoHex(o.color || "#966540", { allowBright: !!o.allowBright });
+    const grain = clampAlbedoHex(o.grainColor || "#583101");
+    const tex = getProceduralPbrTexture("wood", col, grain, o.scale || 1.5, false);
+    const bump = getProceduralPbrTexture("wood", "#808080", "#484848", o.scale || 1.5, true);
     return getPooledStdMat({
       color: "#FFFFFF",
       map: tex,
-      bumpMap: tex,
-      bumpScale: o.bumpScale !== undefined ? o.bumpScale : 0.025,
-      roughness: o.roughness !== undefined ? o.roughness : 0.52,
-      metalness: 0.04,
-      physical: true,
-      clearcoat: 0.22,
-      clearcoatRoughness: 0.4,
+      bumpMap: bump,
+      bumpScale: o.bumpScale !== undefined ? o.bumpScale : 0.02,
+      roughness: Math.max(STUDIO3D_CALIBRATION.MIN_MATTE_ROUGHNESS, o.roughness !== undefined ? o.roughness : 0.78),
+      metalness: 0.03,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.38,
       _texKey: "wood:" + col + ":" + grain
     });
   }
   if (p === "marble") {
-    const col = o.color || "#F8FAFC";
-    const vein = o.veinColor || "#94A3B8";
-    const tex = getProceduralPbrTexture("marble", col, vein, o.scale || 1.2);
+    const col = clampAlbedoHex(o.color || "#E6E4DC", { allowBright: !!o.allowBright });
+    const vein = clampAlbedoHex(o.veinColor || "#8B95A5");
+    const tex = getProceduralPbrTexture("marble", col, vein, o.scale || 1.2, false);
+    const bump = getProceduralPbrTexture("marble", "#808080", "#555555", o.scale || 1.2, true);
     return getPooledStdMat({
       color: "#FFFFFF",
       map: tex,
-      bumpMap: tex,
-      bumpScale: 0.008,
-      roughness: o.roughness !== undefined ? o.roughness : 0.14,
-      metalness: 0.08,
+      bumpMap: bump,
+      bumpScale: 0.006,
+      roughness: o.roughness !== undefined ? o.roughness : 0.24,
+      metalness: 0.05,
       physical: true,
-      clearcoat: 0.75,
-      clearcoatRoughness: 0.12,
-      envMapIntensity: 1.35,
+      clearcoat: 0.45,
+      clearcoatRoughness: 0.20,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.55,
       _texKey: "marble:" + col + ":" + vein
     });
   }
   if (p === "gold") {
-    const col = o.color || "#FFD166";
-    const tex = getProceduralPbrTexture("brushed", col, "#B45309", 2);
+    const col = clampAlbedoHex(o.color || "#DFB24E", { allowBright: !!o.allowBright });
+    const bump = getProceduralPbrTexture("brushed", "#808080", "#585858", 2, true);
     return getPooledStdMat({
       color: col,
-      roughness: o.roughness !== undefined ? o.roughness : 0.18,
-      metalness: o.metalness !== undefined ? o.metalness : 0.96,
-      bumpMap: tex,
+      roughness: o.roughness !== undefined ? o.roughness : 0.24,
+      metalness: o.metalness !== undefined ? o.metalness : 0.92,
+      bumpMap: bump,
       bumpScale: 0.005,
-      envMapIntensity: 1.75,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.90,
       _texKey: "gold:" + col
     });
   }
   if (p === "brass") {
-    const col = o.color || "#D4A359";
-    const tex = getProceduralPbrTexture("brushed", col, "#78350F", 2.5);
+    const col = clampAlbedoHex(o.color || "#C8984E", { allowBright: !!o.allowBright });
+    const bump = getProceduralPbrTexture("brushed", "#808080", "#525252", 2.5, true);
     return getPooledStdMat({
       color: col,
-      roughness: o.roughness !== undefined ? o.roughness : 0.28,
-      metalness: o.metalness !== undefined ? o.metalness : 0.92,
-      bumpMap: tex,
-      bumpScale: 0.009,
-      envMapIntensity: 1.45,
+      roughness: o.roughness !== undefined ? o.roughness : 0.30,
+      metalness: o.metalness !== undefined ? o.metalness : 0.88,
+      bumpMap: bump,
+      bumpScale: 0.008,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.80,
       _texKey: "brass:" + col
     });
   }
   if (p === "chrome" || p === "silver") {
-    const col = o.color || "#E2E8F0";
+    const col = clampAlbedoHex(o.color || "#CFD6DF", { allowBright: !!o.allowBright });
     return getPooledStdMat({
       color: col,
-      roughness: o.roughness !== undefined ? o.roughness : 0.08,
-      metalness: o.metalness !== undefined ? o.metalness : 0.98,
-      envMapIntensity: 1.9,
+      roughness: o.roughness !== undefined ? o.roughness : 0.14,
+      metalness: o.metalness !== undefined ? o.metalness : 0.94,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.95,
       _texKey: "chrome:" + col
     });
   }
   if (p === "glass") {
-    const col = o.color || "#E0F2FE";
+    const col = clampAlbedoHex(o.color || "#CBE4F2", { allowBright: !!o.allowBright });
     return getPooledStdMat({
       color: col,
-      roughness: o.roughness !== undefined ? o.roughness : 0.06,
-      metalness: 0.12,
+      roughness: o.roughness !== undefined ? o.roughness : 0.10,
+      metalness: 0.08,
       transparent: true,
-      opacity: o.opacity !== undefined ? o.opacity : 0.42,
+      opacity: o.opacity !== undefined ? o.opacity : 0.38,
       physical: true,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      ior: 1.52,
-      envMapIntensity: 2.0,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.10,
+      ior: 1.48,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.72,
       _texKey: "glass:" + col
     });
   }
   if (p === "frostedglass" || p === "frosted_glass") {
-    const col = o.color || "#F1F5F9";
-    const tex = getProceduralPbrTexture("clay", col, "#CBD5E1", 3);
+    const col = clampAlbedoHex(o.color || "#DCE4EE", { allowBright: !!o.allowBright });
+    const bump = getProceduralPbrTexture("clay", "#808080", "#606060", 3, true);
     return getPooledStdMat({
       color: col,
-      roughness: o.roughness !== undefined ? o.roughness : 0.38,
-      metalness: 0.08,
+      roughness: o.roughness !== undefined ? o.roughness : 0.44,
+      metalness: 0.05,
       transparent: true,
-      opacity: o.opacity !== undefined ? o.opacity : 0.68,
-      bumpMap: tex,
+      opacity: o.opacity !== undefined ? o.opacity : 0.64,
+      bumpMap: bump,
       bumpScale: 0.008,
       physical: true,
-      clearcoat: 0.6,
-      clearcoatRoughness: 0.25,
-      envMapIntensity: 1.4,
+      clearcoat: 0.35,
+      clearcoatRoughness: 0.30,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.58,
       _texKey: "frosted:" + col
     });
   }
   if (p === "water") {
-    const col = o.color || "#38BDF8";
+    const col = clampAlbedoHex(o.color || "#2B9BC8", { allowBright: !!o.allowBright });
     return getPooledStdMat({
       color: col,
-      emissive: o.emissive || "#0369A1",
-      emissiveIntensity: o.emissiveIntensity !== undefined ? o.emissiveIntensity : 0.22,
-      roughness: 0.06,
-      metalness: 0.35,
+      emissive: o.emissive || "#074B6E",
+      emissiveIntensity: o.emissiveIntensity !== undefined ? o.emissiveIntensity : 0.12,
+      roughness: 0.12,
+      metalness: 0.22,
       transparent: true,
-      opacity: o.opacity !== undefined ? o.opacity : 0.86,
+      opacity: o.opacity !== undefined ? o.opacity : 0.84,
       physical: true,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.04,
-      envMapIntensity: 1.85,
+      clearcoat: 0.65,
+      clearcoatRoughness: 0.08,
+      envMapIntensity: o.envMapIntensity !== undefined ? o.envMapIntensity : 0.68,
       _texKey: "water:" + col
     });
   }
   if (p === "soil" || p === "earth") {
-    const col = o.color || "#5C4033";
-    const tex = getProceduralPbrTexture("soil", col, "#2B1B12", o.scale || 2.5);
+    const col = clampAlbedoHex(o.color || "#4A3326");
+    const tex = getProceduralPbrTexture("soil", col, "#261810", o.scale || 2.5, false);
+    const bump = getProceduralPbrTexture("soil", "#808080", "#383838", o.scale || 2.5, true);
     return getPooledStdMat({
       color: "#FFFFFF",
       map: tex,
-      bumpMap: tex,
-      bumpScale: 0.045,
-      roughness: 0.92,
-      metalness: 0.02,
+      bumpMap: bump,
+      bumpScale: 0.04,
+      roughness: 0.94,
+      metalness: 0.01,
+      envMapIntensity: 0.24,
       _texKey: "soil:" + col
     });
   }
   if (p === "moss") {
-    const col = o.color || "#3F7D20";
-    const tex = getProceduralPbrTexture("moss", col, "#1E4611", o.scale || 3);
+    const col = clampAlbedoHex(o.color || "#2F6E3C");
+    const tex = getProceduralPbrTexture("moss", col, "#1B4322", o.scale || 3, false);
+    const bump = getProceduralPbrTexture("moss", "#808080", "#454545", o.scale || 3, true);
     return getPooledStdMat({
       color: "#FFFFFF",
       map: tex,
-      bumpMap: tex,
-      bumpScale: 0.038,
+      bumpMap: bump,
+      bumpScale: 0.032,
       roughness: 0.86,
-      metalness: 0.02,
+      metalness: 0.01,
+      envMapIntensity: 0.30,
       _texKey: "moss:" + col
     });
   }
   if (p === "stone" || p === "concrete") {
-    const col = o.color || (p === "concrete" ? "#94A3B8" : "#64748B");
-    const tex = getProceduralPbrTexture("stone", col, "#334155", o.scale || 2);
+    const col = clampAlbedoHex(o.color || (p === "concrete" ? "#8A95A5" : "#606E80"));
+    const tex = getProceduralPbrTexture("stone", col, "#334155", o.scale || 2, false);
+    const bump = getProceduralPbrTexture("stone", "#808080", "#404040", o.scale || 2, true);
     return getPooledStdMat({
       color: "#FFFFFF",
       map: tex,
-      bumpMap: tex,
-      bumpScale: p === "concrete" ? 0.022 : 0.04,
-      roughness: 0.78,
-      metalness: 0.05,
+      bumpMap: bump,
+      bumpScale: p === "concrete" ? 0.02 : 0.035,
+      roughness: Math.max(STUDIO3D_CALIBRATION.MIN_MATTE_ROUGHNESS, o.roughness !== undefined ? o.roughness : 0.84),
+      metalness: 0.03,
+      envMapIntensity: 0.32,
       _texKey: p + ":" + col
     });
   }
   if (p === "fabric") {
-    const col = o.color || "#6366F1";
-    const tex = getProceduralPbrTexture("fabric", col, "#1E1B4B", o.scale || 3.5);
+    const col = clampAlbedoHex(o.color || "#585BD6");
+    const tex = getProceduralPbrTexture("fabric", col, "#1E1B4B", o.scale || 3.5, false);
+    const bump = getProceduralPbrTexture("fabric", "#808080", "#454545", o.scale || 3.5, true);
     return getPooledStdMat({
       color: "#FFFFFF",
       map: tex,
-      bumpMap: tex,
-      bumpScale: 0.025,
-      roughness: 0.85,
-      metalness: 0.02,
+      bumpMap: bump,
+      bumpScale: 0.022,
+      roughness: 0.88,
+      metalness: 0.01,
+      envMapIntensity: 0.28,
       _texKey: "fabric:" + col
     });
   }
@@ -542,9 +547,11 @@ function createPbrMaterial(presetName, customOpts) {
     return getPooledStdMat({
       color: col,
       emissive: o.emissive || col,
-      emissiveIntensity: o.emissiveIntensity !== undefined ? o.emissiveIntensity : 1.65,
-      roughness: 0.2,
-      metalness: 0.1,
+      emissiveIntensity: clampNum(o.emissiveIntensity !== undefined ? o.emissiveIntensity : 1.15, 0, 1.6),
+      roughness: 0.30,
+      metalness: 0.08,
+      envMapIntensity: 0.35,
+      allowBright: true,
       _texKey: "glow:" + col
     });
   }
@@ -553,6 +560,7 @@ function createPbrMaterial(presetName, customOpts) {
 
 const STUDIO3D_MAT_FACTORY = Object.freeze({
   create: (preset, opts) => createPbrMaterial(preset, opts),
+  toon: (color, opts) => createToonMaterial(color, opts),
   clay: (opts) => createPbrMaterial("clay", opts),
   pixarMatte: (opts) => createPbrMaterial("pixarMatte", opts),
   wood: (opts) => createPbrMaterial("wood", opts),
@@ -572,50 +580,101 @@ const STUDIO3D_MAT_FACTORY = Object.freeze({
 });
 
 // =======================================================
-// 7 STUDIO LIGHTING PRESETS
+// CALIBRATED STUDIO LIGHTING PRESETS (v3.1 — ZERO OVEREXPOSURE)
 // =======================================================
 const STUDIO3D_LIGHTING_PRESETS = Object.freeze({
+  // New v3.1 calibrated presets
+  studio_soft: {
+    mode: "pbr", envMap: true,
+    skyTop: "#1B2E28", skyHorizon: "#3E5D50", fogColor: "#2C453B", fogDensity: 0.010,
+    hemiSky: "#D9ECE2", hemiGround: "#3B3228", hemiIntensity: 0.48,
+    sunColor: "#FFF2DC", sunIntensity: 1.12, sunPos: [8, 13, 9],
+    rimColor: "#B7E4C7", rimIntensity: 0.30, exposure: 0.96
+  },
+  warm_room: {
+    mode: "toon", envMap: false,
+    skyTop: "#2E251F", skyHorizon: "#5B4A3E", fogColor: "#4A3C32", fogDensity: 0.006,
+    hemiSky: "#F4E6D4", hemiGround: "#544032", hemiIntensity: 0.52,
+    sunColor: "#FFE6C4", sunIntensity: 1.05, sunPos: [7, 11, 8],
+    rimColor: "#D8E8F8", rimIntensity: 0.24, exposure: 1.0
+  },
+  toon_day: {
+    mode: "toon", envMap: false,
+    skyTop: "#3B78B8", skyHorizon: "#9EC9E6", fogColor: "#8DBCD9", fogDensity: 0.004,
+    hemiSky: "#E8F1FA", hemiGround: "#5D5248", hemiIntensity: 0.54,
+    sunColor: "#FFF5E4", sunIntensity: 1.08, sunPos: [9, 14, 10],
+    rimColor: "#C5E3FA", rimIntensity: 0.26, exposure: 1.0
+  },
+  toon_night: {
+    mode: "toon", envMap: false,
+    skyTop: "#0B1328", skyHorizon: "#1D3256", fogColor: "#14233F", fogDensity: 0.010,
+    hemiSky: "#6C8EC2", hemiGround: "#15192A", hemiIntensity: 0.42,
+    sunColor: "#9FC6ED", sunIntensity: 0.94, sunPos: [-8, 13, 8],
+    rimColor: "#58B8F0", rimIntensity: 0.40, exposure: 1.0
+  },
+  underwater_soft: {
+    mode: "toon", envMap: false,
+    skyTop: "#0B3B4E", skyHorizon: "#1E6F82", fogColor: "#145466", fogDensity: 0.014,
+    hemiSky: "#7CCCE0", hemiGround: "#3B4A44", hemiIntensity: 0.52,
+    sunColor: "#BCEBF5", sunIntensity: 0.98, sunPos: [4, 15, 6],
+    rimColor: "#6CD9E8", rimIntensity: 0.34, exposure: 0.98
+  },
+  cutaway_flat: {
+    mode: "toon", envMap: false,
+    skyTop: "#1F2937", skyHorizon: "#334155", fogColor: "#273447", fogDensity: 0.0,
+    hemiSky: "#E5EAF0", hemiGround: "#475569", hemiIntensity: 0.58,
+    sunColor: "#F5F2EA", sunIntensity: 1.00, sunPos: [6, 12, 11],
+    rimColor: "#B6D2EE", rimIntensity: 0.22, exposure: 1.0
+  },
+  // Legacy v3.0 presets (re-calibrated to eliminate white clipping)
   golden_hour: {
-    skyTop: "#1B1938", skyHorizon: "#F28C52", fogColor: "#E89B6C", fogDensity: 0.015,
-    hemiSky: "#FFE3B3", hemiGround: "#4A3525", hemiIntensity: 0.85,
-    sunColor: "#FFB35C", sunIntensity: 1.85, sunPos: [15, 11, 12],
-    rimColor: "#FF6B6B", rimIntensity: 0.65, exposure: 1.18
+    mode: "pbr", envMap: true,
+    skyTop: "#1B1938", skyHorizon: "#B86B44", fogColor: "#A66A4A", fogDensity: 0.012,
+    hemiSky: "#F2D5AE", hemiGround: "#3D2B1F", hemiIntensity: 0.48,
+    sunColor: "#F5B06B", sunIntensity: 1.18, sunPos: [14, 11, 11],
+    rimColor: "#E87A68", rimIntensity: 0.36, exposure: 0.96
   },
   pixar_studio: {
-    skyTop: "#131C31", skyHorizon: "#38598B", fogColor: "#253A5E", fogDensity: 0.010,
-    hemiSky: "#E8F4FF", hemiGround: "#483C4E", hemiIntensity: 1.0,
-    sunColor: "#FFF5E4", sunIntensity: 1.65, sunPos: [11, 18, 13],
-    rimColor: "#72DDF7", rimIntensity: 0.85, exposure: 1.22
+    mode: "pbr", envMap: true,
+    skyTop: "#131C31", skyHorizon: "#2F4C78", fogColor: "#223656", fogDensity: 0.009,
+    hemiSky: "#D6E6F5", hemiGround: "#3E3444", hemiIntensity: 0.52,
+    sunColor: "#F7EBDA", sunIntensity: 1.15, sunPos: [10, 16, 12],
+    rimColor: "#7ACCE8", rimIntensity: 0.42, exposure: 0.98
   },
   moonlight_cinema: {
-    skyTop: "#050B14", skyHorizon: "#16325B", fogColor: "#0F2342", fogDensity: 0.018,
-    hemiSky: "#78A6C8", hemiGround: "#0A111B", hemiIntensity: 0.65,
-    sunColor: "#9AD0EC", sunIntensity: 1.35, sunPos: [-12, 16, 10],
-    rimColor: "#38BDF8", rimIntensity: 0.90, exposure: 1.05
+    mode: "pbr", envMap: true,
+    skyTop: "#050B14", skyHorizon: "#16325B", fogColor: "#0F2342", fogDensity: 0.015,
+    hemiSky: "#729CBE", hemiGround: "#0A111B", hemiIntensity: 0.42,
+    sunColor: "#8FC2DF", sunIntensity: 1.02, sunPos: [-12, 16, 10],
+    rimColor: "#38BDF8", rimIntensity: 0.48, exposure: 0.95
   },
   warm_editorial: {
-    skyTop: "#2B2118", skyHorizon: "#C6A992", fogColor: "#B79B84", fogDensity: 0.011,
-    hemiSky: "#FFF8F0", hemiGround: "#5E4B3C", hemiIntensity: 0.95,
-    sunColor: "#FFE8CC", sunIntensity: 1.55, sunPos: [10, 17, 14],
-    rimColor: "#F4A261", rimIntensity: 0.55, exposure: 1.16
+    mode: "pbr", envMap: true,
+    skyTop: "#2B2118", skyHorizon: "#9A826E", fogColor: "#8C7664", fogDensity: 0.009,
+    hemiSky: "#EFE5DA", hemiGround: "#4F3F32", hemiIntensity: 0.50,
+    sunColor: "#F5DEC4", sunIntensity: 1.10, sunPos: [10, 16, 13],
+    rimColor: "#DE955B", rimIntensity: 0.34, exposure: 0.96
   },
   neon_noir: {
-    skyTop: "#05050A", skyHorizon: "#1A102E", fogColor: "#110B22", fogDensity: 0.020,
-    hemiSky: "#7B2CBF", hemiGround: "#090814", hemiIntensity: 0.60,
-    sunColor: "#00F5D4", sunIntensity: 1.40, sunPos: [10, 14, 10],
-    rimColor: "#FF2A85", rimIntensity: 1.15, exposure: 1.14
+    mode: "pbr", envMap: true,
+    skyTop: "#05050A", skyHorizon: "#1A102E", fogColor: "#110B22", fogDensity: 0.016,
+    hemiSky: "#7430B2", hemiGround: "#090814", hemiIntensity: 0.40,
+    sunColor: "#22D3C5", sunIntensity: 1.05, sunPos: [10, 14, 10],
+    rimColor: "#E83882", rimIntensity: 0.58, exposure: 0.96
   },
   sunlit_botanical: {
-    skyTop: "#0F291E", skyHorizon: "#65A37E", fogColor: "#4D8464", fogDensity: 0.014,
-    hemiSky: "#E6FCEB", hemiGround: "#2D3A27", hemiIntensity: 0.95,
-    sunColor: "#FFF3B0", sunIntensity: 1.80, sunPos: [13, 19, 10],
-    rimColor: "#80ED99", rimIntensity: 0.72, exposure: 1.20
+    mode: "pbr", envMap: true,
+    skyTop: "#132920", skyHorizon: "#3E6852", fogColor: "#2E5240", fogDensity: 0.010,
+    hemiSky: "#CFE8D6", hemiGround: "#2A3425", hemiIntensity: 0.48,
+    sunColor: "#F7E9C4", sunIntensity: 1.14, sunPos: [10, 15, 9],
+    rimColor: "#7CC994", rimIntensity: 0.32, exposure: 0.96
   },
   apple_keynote: {
-    skyTop: "#07090E", skyHorizon: "#182232", fogColor: "#101622", fogDensity: 0.012,
-    hemiSky: "#E2E8F0", hemiGround: "#0F172A", hemiIntensity: 0.90,
-    sunColor: "#FFFFFF", sunIntensity: 1.75, sunPos: [10, 20, 14],
-    rimColor: "#60A5FA", rimIntensity: 0.85, exposure: 1.18
+    mode: "pbr", envMap: true,
+    skyTop: "#07090E", skyHorizon: "#182232", fogColor: "#101622", fogDensity: 0.010,
+    hemiSky: "#CBD5E1", hemiGround: "#0F172A", hemiIntensity: 0.48,
+    sunColor: "#EEF2F7", sunIntensity: 1.15, sunPos: [10, 18, 13],
+    rimColor: "#60A5FA", rimIntensity: 0.42, exposure: 0.96
   }
 });
 
@@ -632,9 +691,10 @@ function getPooledSkyMesh(skyTop, skyHorizon, sunColor) {
         sunColor: { value: new THREE.Color(sunColor || "#FFE7BA") }
       },
       vertexShader: "varying vec3 vWorldPos; void main(){ vec4 wp = modelMatrix * vec4(position, 1.0); vWorldPos = wp.xyz; gl_Position = projectionMatrix * viewMatrix * wp; }",
-      fragmentShader: "uniform vec3 topColor; uniform vec3 bottomColor; uniform vec3 sunDir; uniform vec3 sunColor; varying vec3 vWorldPos; void main(){ vec3 d = normalize(vWorldPos); float h = clamp(d.y * 1.45 + 0.12, 0.0, 1.0); vec3 col = mix(bottomColor, topColor, pow(h, 0.65)); float s = max(dot(d, sunDir), 0.0); col += sunColor * (pow(s, 36.0) * 0.65 + pow(s, 6.0) * 0.14); gl_FragColor = vec4(col, 1.0); }"
+      fragmentShader: "uniform vec3 topColor; uniform vec3 bottomColor; uniform vec3 sunDir; uniform vec3 sunColor; varying vec3 vWorldPos; void main(){ vec3 d = normalize(vWorldPos); float h = clamp(d.y * 1.45 + 0.12, 0.0, 1.0); vec3 col = mix(bottomColor, topColor, pow(h, 0.65)); float s = max(dot(d, sunDir), 0.0); col += sunColor * (pow(s, 48.0) * 0.22 + pow(s, 8.0) * 0.05); gl_FragColor = vec4(min(col, vec3(0.88)), 1.0); }"
     });
     __threeSkyMesh = new THREE.Mesh(skyGeo, __threeSkyMat);
+    __threeSkyMesh.userData = { isSky: true, noOutline: true };
   } else {
     __threeSkyMat.uniforms.topColor.value.set(skyTop);
     __threeSkyMat.uniforms.bottomColor.value.set(skyHorizon);
@@ -700,47 +760,49 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       };
     }
 
-    if (o.exposure !== undefined && typeof THREE.ACESFilmicToneMapping !== "undefined") {
-      renderer.toneMappingExposure = o.exposure;
-    }
+    const sceneMode = String(o.mode || presetCfg.mode || "pbr").toLowerCase();
+    configureRendererColorPipeline(renderer, { mode: sceneMode, exposure: o.exposure });
 
     const useLight = shouldUseLightPreview(!!isExportMode);
     if (!__threeScene) __threeScene = new THREE.Scene();
     else __threeScene.clear();
     const scene = __threeScene;
     scene.fog = null;
+    scene.environment = null;
 
-    // Attach Studio PBR HDRI Environment Map for realistic metallic/glass/ceramic reflections
-    const envMap = getSharedStudioEnvMap(renderer);
-    if (envMap && o.envMap !== false) {
+    // Attach calibrated Studio PBR EnvMap only in PBR mode (toon never uses envMap)
+    const useEnv = sceneMode !== "toon" && o.envMap !== false && presetCfg.envMap !== false;
+    const envMap = useEnv ? getSharedStudioEnvMap(renderer) : null;
+    if (envMap) {
       scene.environment = envMap;
     }
 
-    let skyTop = o.skyTop || "#10203A";
-    let skyHorizon = o.skyHorizon || "#6FA8DC";
+    let skyTop = o.skyTop || "#1B2E28";
+    let skyHorizon = o.skyHorizon || "#436358";
     let fogColor = o.fogColor || skyHorizon;
-    let fogDensity = o.fogDensity !== undefined ? o.fogDensity : 0.015;
+    let fogDensity = o.fogDensity !== undefined ? o.fogDensity : 0.010;
     if (o.transparent !== true && fogDensity > 0) {
       scene.fog = new THREE.FogExp2(fogColor, fogDensity);
     }
 
     if (o.transparent !== true && o.sky !== false) {
-      scene.add(getPooledSkyMesh(skyTop, skyHorizon, o.sunColor || "#FFE7BA"));
+      scene.add(getPooledSkyMesh(skyTop, skyHorizon, o.sunColor || "#F5E8CE"));
     }
 
-    // PBR Lighting Rig: Hemisphere + Sun Directional (Adaptive Shadow Map) + Rim Light
-    const hemi = new THREE.HemisphereLight(o.hemiSky || "#D9ECFF", o.hemiGround || "#3C4654", o.hemiIntensity !== undefined ? o.hemiIntensity : 0.9);
+    // Calibrated Lighting Rig tagged userData.rig = "preset" (idempotent preset switching)
+    const hemi = new THREE.HemisphereLight(o.hemiSky || "#D9ECFF", o.hemiGround || "#3C4654", o.hemiIntensity !== undefined ? o.hemiIntensity : 0.48);
+    hemi.userData.rig = "preset";
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(o.sunColor || "#FFF1D6", o.sunIntensity !== undefined ? o.sunIntensity : 1.6);
-    const sunPos = o.sunPos || [12, 18, 10];
+    const sun = new THREE.DirectionalLight(o.sunColor || "#FFF1D6", o.sunIntensity !== undefined ? o.sunIntensity : 1.12);
+    const sunPos = o.sunPos || [10, 15, 9];
     sun.position.set(sunPos[0], sunPos[1], sunPos[2]);
     const enableShadows = o.shadows !== false && !useLight;
     sun.castShadow = enableShadows;
     const shadowSize = isExportMode ? 2048 : 512;
     sun.shadow.mapSize.width = shadowSize;
     sun.shadow.mapSize.height = shadowSize;
-    const ext = o.shadowExtent || 16;
+    const ext = o.shadowExtent || 14;
     sun.shadow.camera.near = 1;
     sun.shadow.camera.far = 65;
     sun.shadow.camera.left = -ext;
@@ -748,14 +810,23 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     sun.shadow.camera.top = ext;
     sun.shadow.camera.bottom = -ext;
     sun.shadow.bias = -0.0005;
+    sun.userData.rig = "preset";
     scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(o.rimColor || "#7AC8FF", o.rimIntensity !== undefined ? o.rimIntensity : 0.65);
+    const rim = new THREE.DirectionalLight(o.rimColor || "#9ECDF5", o.rimIntensity !== undefined ? o.rimIntensity : 0.32);
     rim.position.set(-10, 9, -12);
+    rim.userData.rig = "preset";
     scene.add(rim);
 
     function addLightingPreset(presetName, customPresetOpts) {
-      const pCfg = Object.assign({}, STUDIO3D_LIGHTING_PRESETS[presetName] || STUDIO3D_LIGHTING_PRESETS.pixar_studio, customPresetOpts || {});
+      const pCfg = Object.assign({}, STUDIO3D_LIGHTING_PRESETS[presetName] || STUDIO3D_LIGHTING_PRESETS.studio_soft, customPresetOpts || {});
+      // Idempotently remove any extra preset-tagged lights before updating canonical rig
+      for (let i = scene.children.length - 1; i >= 0; i--) {
+        const ch = scene.children[i];
+        if (ch && ch.userData && ch.userData.rig === "preset" && ch !== hemi && ch !== sun && ch !== rim) {
+          scene.remove(ch);
+        }
+      }
       hemi.color.set(pCfg.hemiSky);
       hemi.groundColor.set(pCfg.hemiGround);
       hemi.intensity = pCfg.hemiIntensity;
@@ -764,9 +835,13 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       if (pCfg.sunPos) sun.position.set(pCfg.sunPos[0], pCfg.sunPos[1], pCfg.sunPos[2]);
       rim.color.set(pCfg.rimColor);
       rim.intensity = pCfg.rimIntensity;
-      if (pCfg.exposure !== undefined) renderer.toneMappingExposure = pCfg.exposure;
+      const pMode = String(pCfg.mode || sceneMode || "pbr").toLowerCase();
+      scene.environment = (pMode !== "toon" && pCfg.envMap !== false) ? getSharedStudioEnvMap(renderer) : null;
+      configureRendererColorPipeline(renderer, { mode: pMode, exposure: pCfg.exposure });
       if (o.transparent !== true && pCfg.fogDensity > 0) {
         scene.fog = new THREE.FogExp2(pCfg.fogColor, pCfg.fogDensity);
+      } else if (pCfg.fogDensity === 0) {
+        scene.fog = null;
       }
       if (o.transparent !== true && o.sky !== false && __threeSkyMat) {
         __threeSkyMat.uniforms.topColor.value.set(pCfg.skyTop);
@@ -1259,8 +1334,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       const to = cfg.to || [0, 0, 0];
       const topR = cfg.topRadius !== undefined ? cfg.topRadius : 0.45;
       const botR = cfg.bottomRadius !== undefined ? cfg.bottomRadius : 3.2;
-      const col = cfg.color || "#FFE599";
-      const op = cfg.opacity !== undefined ? cfg.opacity : 0.16;
+      const col = cfg.color || "#F5E2AE";
+      // Clamp volumetric beam opacity and use NormalBlending so hero foliage never washes out
+      const op = clampNum(cfg.opacity !== undefined ? cfg.opacity : 0.08, 0.01, 0.12);
 
       const vFrom = new THREE.Vector3(from[0], from[1], from[2]);
       const vTo = new THREE.Vector3(to[0], to[1], to[2]);
@@ -1273,18 +1349,17 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         transparent: true,
         depthWrite: false,
         side: THREE.DoubleSide,
-        blending: THREE.AdditiveBlending,
+        blending: THREE.NormalBlending,
         uniforms: {
           uColor: { value: new THREE.Color(col) },
           uOpacity: { value: op }
         },
         vertexShader: "varying vec2 vUv; varying vec3 vNorm; void main(){ vUv = uv; vNorm = normalize(normalMatrix * normal); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }",
-        fragmentShader: "uniform vec3 uColor; uniform float uOpacity; varying vec2 vUv; varying vec3 vNorm; void main(){ float vFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y)); float edge = pow(max(0.0, abs(vNorm.z)), 1.35); gl_FragColor = vec4(uColor, uOpacity * vFade * edge); }"
+        fragmentShader: "uniform vec3 uColor; uniform float uOpacity; varying vec2 vUv; varying vec3 vNorm; void main(){ float vFade = smoothstep(0.0, 0.25, vUv.y) * (1.0 - smoothstep(0.55, 1.0, vUv.y)); float edge = pow(max(0.0, abs(vNorm.z)), 1.5); gl_FragColor = vec4(uColor, uOpacity * vFade * edge); }"
       });
 
       const mesh = new THREE.Mesh(geo, mat);
-      mesh.userData.__ephemeralGeo = true;
-      mesh.userData.__ephemeralMat = true;
+      mesh.userData = { __ephemeralGeo: true, __ephemeralMat: true, noOutline: true };
       mesh.position.copy(mid);
       const up = new THREE.Vector3(0, -1, 0);
       mesh.quaternion.setFromUnitVectors(up, dir.clone().normalize());
@@ -1295,10 +1370,10 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     function addParticleField3D(opts) {
       const cfg = opts || {};
       const type = String(cfg.type || "dust").toLowerCase();
-      const count = clampNum(cfg.count || (isExportMode ? 140 : 75), 10, 400);
+      const count = clampNum(cfg.count || (isExportMode ? 120 : 65), 10, 350);
       const area = cfg.area || [14, 10, 14];
       const center = cfg.center || [0, 3.5, 0];
-      const col = cfg.color || (type === "fireflies" ? "#FFE066" : (type === "rain" ? "#93C5FD" : "#FFF8E7"));
+      const col = clampAlbedoHex(cfg.color || (type === "fireflies" ? "#F0D060" : (type === "rain" ? "#93C5FD" : "#E6E2D5")));
 
       const geo = new THREE.BufferGeometry();
       const positions = new Float32Array(count * 3);
@@ -1336,15 +1411,14 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
 
       const mat = new THREE.PointsMaterial({
         color: col,
-        size: cfg.size !== undefined ? cfg.size : (type === "fireflies" ? 0.16 : 0.09),
+        size: cfg.size !== undefined ? cfg.size : (type === "fireflies" ? 0.14 : 0.08),
         transparent: true,
-        opacity: cfg.opacity !== undefined ? cfg.opacity : 0.72,
-        blending: THREE.AdditiveBlending,
+        opacity: clampNum(cfg.opacity !== undefined ? cfg.opacity : 0.52, 0.05, 0.85),
+        blending: cfg.additive ? THREE.AdditiveBlending : THREE.NormalBlending,
         depthWrite: false
       });
       const pts = new THREE.Points(geo, mat);
-      pts.userData.__ephemeralGeo = true;
-      pts.userData.__ephemeralMat = true;
+      pts.userData = { __ephemeralGeo: true, __ephemeralMat: true, noOutline: true };
       scene.add(pts);
       return pts;
     }
@@ -1465,57 +1539,120 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       const cfg = opts || {};
       const grp = new THREE.Group();
       const pos = cfg.pos || [0, 0, 0];
-      const growth = cfg.growth !== undefined ? clampNum(cfg.growth, 0.01, 1) : 1;
-      const sc = (cfg.scale || 1) * growth;
+      const growth = cfg.growth !== undefined ? clampNum(cfg.growth, 0.05, 1) : 1;
+      const windAmt = cfg.wind !== undefined ? Number(cfg.wind) : 0.85;
+      const seed = cfg.seed !== undefined ? cfg.seed : Math.round((pos[0] || 0) * 31 + (pos[2] || 0) * 17 + 42);
+      const rng = createSeededRng(seed);
 
-      // Soil mound or ceramic pot
+      // Matte terracotta LatheGeometry pot with rolled lip rim & subtle mineral grain
       if (cfg.pot !== false) {
-        const potMat = createPbrMaterial("clay", { color: cfg.potColor || "#C86D51" });
-        const pot = new THREE.Mesh(cylGeo(0.55, 0.38, 0.68, 18), potMat);
-        pot.position.y = 0.34;
-        pot.castShadow = enableShadows;
-        pot.receiveShadow = enableShadows;
-        grp.add(pot);
+        const potMat = createPbrMaterial("clay", {
+          color: cfg.potColor || "#B5603A",
+          roughness: 0.82,
+          envMapIntensity: 0.28
+        });
+        const potProfile = [
+          new THREE.Vector2(0.01, 0.0),
+          new THREE.Vector2(0.36, 0.0),
+          new THREE.Vector2(0.39, 0.05),
+          new THREE.Vector2(0.49, 0.56),
+          new THREE.Vector2(0.55, 0.60),
+          new THREE.Vector2(0.57, 0.68),
+          new THREE.Vector2(0.55, 0.72),
+          new THREE.Vector2(0.47, 0.72),
+          new THREE.Vector2(0.44, 0.62)
+        ];
+        const potGeo = getPooledThreeGeo("terracotta_pot_v31", () => new THREE.LatheGeometry(potProfile, 26));
+        const potMesh = new THREE.Mesh(potGeo, potMat);
+        potMesh.castShadow = enableShadows;
+        potMesh.receiveShadow = enableShadows;
+        grp.add(potMesh);
       }
-      const soilMat = createPbrMaterial("soil", { color: cfg.soilColor || "#4A3222" });
-      const mound = new THREE.Mesh(sphGeo(0.48, 16, 12), soilMat);
-      mound.position.y = cfg.pot !== false ? 0.64 : 0.05;
-      mound.scale.set(1, 0.35, 1);
+
+      // Dark moist soil mound + deterministic decorative river pebbles
+      const soilMat = createPbrMaterial("soil", { color: cfg.soilColor || "#3B281E" });
+      const mound = new THREE.Mesh(sphGeo(0.44, 16, 10), soilMat);
+      mound.position.y = cfg.pot !== false ? 0.63 : 0.04;
+      mound.scale.set(1.0, 0.26, 1.0);
+      mound.receiveShadow = enableShadows;
       grp.add(mound);
 
-      const baseY = cfg.pot !== false ? 0.66 : 0.1;
-      const stemH = (cfg.stemHeight || 1.65) * growth;
-      const swayX = Math.sin(t * 1.9 + pos[0]) * 0.08 * (cfg.wind !== undefined ? cfg.wind : 1);
-      const swayZ = Math.cos(t * 1.5 + pos[2]) * 0.06 * (cfg.wind !== undefined ? cfg.wind : 1);
+      const pebbleMat = createPbrMaterial("stone", { color: "#6B645C", roughness: 0.86 });
+      for (let k = 0; k < 6; k++) {
+        const a = (k / 6) * Math.PI * 2 + rng() * 0.4;
+        const rad = 0.16 + rng() * 0.20;
+        const peb = new THREE.Mesh(sphGeo(0.032 + rng() * 0.022, 8, 6), pebbleMat);
+        peb.scale.set(1.3, 0.55, 1.0);
+        peb.position.set(Math.cos(a) * rad, (cfg.pot !== false ? 0.66 : 0.07), Math.sin(a) * rad);
+        grp.add(peb);
+      }
 
-      const stemMat = createPbrMaterial("moss", { color: cfg.stemColor || "#38A169" });
-      const stemCurve = new THREE.CatmullRomCurve3([
-        new THREE.Vector3(0, baseY, 0),
-        new THREE.Vector3(swayX * 0.5, baseY + stemH * 0.5, swayZ * 0.5),
-        new THREE.Vector3(swayX, baseY + stemH, swayZ)
-      ]);
-      const stemGeo = new THREE.TubeGeometry(stemCurve, 16, 0.065, 8, false);
-      const stemMesh = new THREE.Mesh(stemGeo, stemMat);
-      stemMesh.userData.__ephemeralGeo = true;
-      stemMesh.castShadow = enableShadows;
-      grp.add(stemMesh);
+      const baseY = cfg.pot !== false ? 0.64 : 0.06;
+      const stemBaseH = (cfg.stemHeight || 1.65) * growth;
+      const leafCount = clampNum(Math.round(cfg.leaves !== undefined ? cfg.leaves : 8), 3, 12);
+      const leafHex = clampAlbedoHex(cfg.leafColor || "#247345");
+      const leafPair = getMonsteraLeafTextures(leafHex);
 
-      const leafCount = clampNum(cfg.leaves || 5, 2, 12);
-      const leafMat = createPbrMaterial("moss", { color: cfg.leafColor || "#48BB78" });
+      const stemMat = createPbrMaterial("moss", {
+        color: cfg.stemColor || "#1E5B37",
+        roughness: 0.78,
+        envMapIntensity: 0.28
+      });
+      const leafMat = getPooledStdMat({
+        color: "#FFFFFF",
+        map: leafPair.map,
+        bumpMap: leafPair.bumpMap,
+        bumpScale: 0.014,
+        roughness: 0.64,
+        metalness: 0.02,
+        envMapIntensity: 0.34,
+        side: THREE.DoubleSide,
+        _texKey: "monstera_leaf:" + leafHex
+      });
+
+      // Radial arching petioles + fenestrated Monstera deliciosa blades
       for (let i = 0; i < leafCount; i++) {
-        const frac = (i + 1) / leafCount;
-        const pt = stemCurve.getPoint(frac * 0.92);
-        const angle = i * 2.39996; // Golden angle
-        const leafLen = (0.45 + (1 - frac * 0.4) * 0.35) * clampNum(growth * 1.2 - frac * 0.25, 0.05, 1);
-        const leafMesh = new THREE.Mesh(sphGeo(leafLen * 0.5, 12, 10), leafMat);
-        leafMesh.scale.set(1.6, 0.22, 0.72);
-        leafMesh.position.set(
-          pt.x + Math.cos(angle) * leafLen * 0.52,
-          pt.y,
-          pt.z + Math.sin(angle) * leafLen * 0.52
-        );
-        leafMesh.rotation.y = -angle;
-        leafMesh.rotation.z = 0.25 + Math.sin(t * 2.4 + i) * 0.09;
+        const tier = i / Math.max(1, leafCount - 1);
+        const azimuth = i * 2.39996 + rng() * 0.18;
+        const leafGrowth = clampNum(growth * 1.18 - tier * 0.16, 0.12, 1.0);
+        const reach = (0.34 + (1.0 - tier * 0.35) * 0.42) * leafGrowth;
+        const tipH = (0.48 + tier * 0.56) * stemBaseH;
+
+        // Deterministic pure-from-t wind sway (stiffer near base, looser on outer leaves)
+        const swayAmp = (0.045 + tier * 0.055) * windAmt;
+        const swX = Math.sin(t * 1.7 + i * 1.13) * swayAmp;
+        const swZ = Math.cos(t * 1.35 + i * 0.87) * swayAmp * 0.8;
+
+        const dirX = Math.cos(azimuth);
+        const dirZ = Math.sin(azimuth);
+
+        const p0 = new THREE.Vector3(dirX * 0.04, baseY, dirZ * 0.04);
+        const p1 = new THREE.Vector3(dirX * reach * 0.45 + swX * 0.4, baseY + tipH * 0.64, dirZ * reach * 0.45 + swZ * 0.4);
+        const p2 = new THREE.Vector3(dirX * reach + swX, baseY + tipH, dirZ * reach + swZ);
+        const petioleCurve = new THREE.CatmullRomCurve3([p0, p1, p2]);
+        const petioleGeo = new THREE.TubeGeometry(petioleCurve, isExportMode ? 14 : 9, 0.028 * (1.05 - tier * 0.25), 6, false);
+        const petioleMesh = new THREE.Mesh(petioleGeo, stemMat);
+        petioleMesh.userData.__ephemeralGeo = true;
+        petioleMesh.castShadow = enableShadows;
+        grp.add(petioleMesh);
+
+        const bladeLen = (0.62 + (1.0 - Math.abs(tier - 0.45)) * 0.36) * leafGrowth;
+        const bladeKey = "monstera_blade:" + Math.round(bladeLen * 20) + ":" + (i % 3);
+        const bladeGeo = getPooledThreeGeo(bladeKey, () => buildMonsteraLeafGeo({
+          length: bladeLen,
+          width: bladeLen * 0.84,
+          holes: bladeLen > 0.52 ? 3 : 2,
+          cup: 0.13,
+          droop: 0.26 + (1 - tier) * 0.10,
+          seed: seed + i * 13
+        }));
+        const leafMesh = new THREE.Mesh(bladeGeo, leafMat);
+        leafMesh.position.copy(p2);
+        // Orient blade outward along azimuth and pitch gracefully
+        leafMesh.rotation.order = "YXZ";
+        leafMesh.rotation.y = Math.atan2(dirX, dirZ);
+        leafMesh.rotation.x = 0.26 - tier * 0.22 + Math.sin(t * 2.1 + i * 1.4) * 0.045 * windAmt;
+        leafMesh.rotation.z = Math.cos(t * 1.6 + i) * 0.04 * windAmt;
         leafMesh.castShadow = enableShadows;
         leafMesh.receiveShadow = enableShadows;
         grp.add(leafMesh);
@@ -1537,26 +1674,22 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
 
       const cw = 512;
       const ch = Math.round(512 * (h / w));
-      const c = createWorkCanvas(cw, ch);
+      const c = makeCanvas(cw, ch);
       const g = c.getContext("2d");
 
-      // Frosted dark glass card surface
-      g.fillStyle = cfg.bgColor || "rgba(15, 23, 42, 0.86)";
+      g.fillStyle = cfg.bgColor || "rgba(15, 23, 42, 0.90)";
       g.fillRect(0, 0, cw, ch);
       g.strokeStyle = cfg.accentColor || "#38BDF8";
       g.lineWidth = 10;
       g.strokeRect(5, 5, cw - 10, ch - 10);
 
-      // Accent top bar
       g.fillStyle = cfg.accentColor || "#38BDF8";
       g.fillRect(28, 28, 84, 8);
 
-      // Title
-      g.fillStyle = "#F8FAFC";
+      g.fillStyle = "#EAE6DC";
       g.font = "700 38px 'Plus Jakarta Sans', sans-serif";
       g.fillText(String(cfg.title || "STUDIO 3D"), 28, 82);
 
-      // Subtitle / Value
       if (cfg.value) {
         g.fillStyle = cfg.accentColor || "#38BDF8";
         g.font = "800 54px 'JetBrains Mono', monospace";
@@ -1569,16 +1702,17 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       }
 
       const tex = new THREE.CanvasTexture(c);
+      applyColorTexEncoding(tex);
       const mat = new THREE.MeshStandardMaterial({
         map: tex,
-        roughness: 0.22,
-        metalness: 0.15,
+        roughness: 0.68,
+        metalness: 0.08,
+        envMapIntensity: 0.25,
         transparent: true,
-        opacity: cfg.opacity !== undefined ? cfg.opacity : 0.95
+        opacity: cfg.opacity !== undefined ? cfg.opacity : 0.96
       });
       const mesh = new THREE.Mesh(boxGeo(w, h, 0.08), mat);
-      mesh.userData.__ephemeralMat = true;
-      mesh.userData.__ephemeralTex = tex;
+      mesh.userData = { __ephemeralMat: true, __ephemeralTex: tex, noOutline: true };
       mesh.position.set(pos[0], pos[1] + Math.sin(t * 2.0 + pos[0]) * 0.06, pos[2]);
       if (cfg.rot) mesh.rotation.set(cfg.rot[0], cfg.rot[1], cfg.rot[2]);
       else if (cfg.lookAtCamera !== false) mesh.lookAt(camera.position);
@@ -1588,30 +1722,100 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       return mesh;
     }
 
+    // Optional POV viewmodel pass (populated by cam3D.attachPovProp in Phase 5)
+    let __povScene = null;
+    let __povCamera = null;
+    let __activePostPreset = "none";
+
+    function setPovRig(povSceneObj, povCamObj) {
+      __povScene = povSceneObj;
+      __povCamera = povCamObj;
+    }
+
+    const postApi = Object.freeze({
+      preset(name, postOpts) {
+        const key = String(name || "none").toLowerCase().trim();
+        __activePostPreset = STUDIO3D_POST_PRESETS[key] ? key : "none";
+        const cfg = Object.assign({}, STUDIO3D_POST_PRESETS[__activePostPreset], postOpts || {});
+        if (cfg.mode) {
+          configureRendererColorPipeline(renderer, { mode: cfg.mode, exposure: cfg.exposure });
+        }
+        return cfg;
+      },
+      getActive: () => __activePostPreset
+    });
+
     function renderTo(targetCtx, alpha) {
+      auditSceneMaterials(scene);
       renderer.setClearColor(0x000000, o.transparent ? 0 : 1);
+      renderer.autoClear = true;
       renderer.render(scene, camera);
+
+      // Second pass for first-person POV props (clearDepth prevents wall clipping)
+      if (__povScene && __povCamera) {
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        renderer.render(__povScene, __povCamera);
+        renderer.autoClear = true;
+      }
+
+      // Single color path: strictly source-over copy into 2D compositor (no screen/additive glow)
       targetCtx.save();
+      targetCtx.globalCompositeOperation = "source-over";
       if (alpha !== undefined) targetCtx.globalAlpha *= clampNum(alpha, 0, 1);
       targetCtx.drawImage(__threeCanvas, 0, 0, W, H);
-      // Optional simulated optical bokeh / selective bloom glow pass
-      if (dofBlurAmount > 0.01 && isExportMode) {
-        targetCtx.globalAlpha = clampNum(dofBlurAmount * 0.28, 0, 0.35);
-        targetCtx.globalCompositeOperation = "screen";
-        targetCtx.drawImage(__threeCanvas, -2, -2, W + 4, H + 4);
-      }
       targetCtx.restore();
+
+      __studioLayerState.markWorld3D();
+      if (__povScene) disposeEphemeralObjects(__povScene);
       disposeEphemeralObjects(scene);
     }
 
-    return {
+    // Bind Phase 5 cam3D extensions if loaded
+    if (typeof enhanceCam3DApi === "function") {
+      enhanceCam3DApi(cam3D, camera, lookTarget, scene, W, H, t, fps, aspect, setPovRig);
+    }
+
+    const sceneOutlinesApi = {
+      addOutline: (targetObj, oOpts) => addOutlineToObject(targetObj, oOpts, W, H),
+      enableSceneOutlines: (oOpts) => enableSceneOutlinesHelper(scene, oOpts, W, H),
+      disposeOutlines: () => disposeOutlinesInRoot(scene),
+      addEdgeLines: (mesh, col, angle, eOpts) => addThickEdgeLines(mesh, col, angle, eOpts, W, H),
+      addBlobShadow: (target, bOpts) => addBlobShadowHelper(scene, target, bOpts)
+    };
+
+    const sceneApi = {
       available: true,
       THREE: typeof THREE !== "undefined" ? THREE : null,
       mat: STUDIO3D_MAT_FACTORY,
+      geo: STUDIO3D_GEO_FACTORY,
+      tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
+      kit: typeof makeStudio3DKitApi === "function" ? makeStudio3DKitApi(scene, enableShadows, W, H, t) : null,
+      actor: typeof makeStudio3DActorApi === "function" ? makeStudio3DActorApi(scene, enableShadows, W, H, t) : null,
+      post: postApi,
+      debug: STUDIO3D_DEBUG_API,
+      safe: STUDIO3D_SAFE_API,
+      anim: STUDIO3D_ANIM_API,
+      rng: createSeededRng,
       scene,
       camera,
       cam3D,
       addLightingPreset,
+      addOutline: sceneOutlinesApi.addOutline,
+      enableSceneOutlines: sceneOutlinesApi.enableSceneOutlines,
+      disposeOutlines: sceneOutlinesApi.disposeOutlines,
+      addEdgeLines: sceneOutlinesApi.addEdgeLines,
+      addBlobShadow: sceneOutlinesApi.addBlobShadow,
+      toon: Object.freeze({
+        mat: createToonMaterial,
+        addOutline: sceneOutlinesApi.addOutline,
+        enableSceneOutlines: sceneOutlinesApi.enableSceneOutlines,
+        disposeOutlines: sceneOutlinesApi.disposeOutlines,
+        addEdgeLines: sceneOutlinesApi.addEdgeLines
+      }),
+      addCutawayBlock: typeof addCutawayBlockHelper === "function" ? (cOpts) => addCutawayBlockHelper(scene, enableShadows, cOpts, t) : () => null,
+      projectToScreen: typeof projectToScreenHelper === "function" ? (targetObj, camArg, wArg, hArg) => projectToScreenHelper(targetObj, camArg || camera, wArg || W, hArg || H) : null,
+      worldToScreenRect: typeof worldToScreenRectHelper === "function" ? (obj3d, camArg, wArg, hArg) => worldToScreenRectHelper(obj3d, camArg || camera, wArg || W, hArg || H) : null,
       addTerrain,
       addVilla,
       addBuilding: addVilla,
@@ -1633,7 +1837,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addPlant3D,
       addFloatingCard3D,
       addLight(pos, color, intensity, distance) {
-        const pt = new THREE.PointLight(color || "#FFFFFF", intensity || 1.2, distance || 14);
+        const pt = new THREE.PointLight(color || "#FFF5E4", clampNum(intensity || 0.85, 0, 2.0), distance || 14);
         pt.position.set(pos[0], pos[1], pos[2]);
         scene.add(pt);
         return pt;
@@ -1641,11 +1845,39 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addGroup() { const g = new THREE.Group(); scene.add(g); return g; },
       renderTo
     };
+    return sceneApi;
   }
 
   return Object.freeze({
     isAvailable: () => ensureThreeLoaded(),
     mat: STUDIO3D_MAT_FACTORY,
+    geo: STUDIO3D_GEO_FACTORY,
+    tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
+    post: Object.freeze({
+      presets: Object.keys(STUDIO3D_POST_PRESETS),
+      preset: (name, opts) => {
+        const key = String(name || "none").toLowerCase().trim();
+        return Object.assign({}, STUDIO3D_POST_PRESETS[key] || STUDIO3D_POST_PRESETS.none, opts || {});
+      }
+    }),
+    toon: Object.freeze({
+      mat: createToonMaterial,
+      addOutline: (obj, opts) => addOutlineToObject(obj, opts, W, H),
+      enableSceneOutlines: (scObj, opts) => enableSceneOutlinesHelper(scObj, opts, W, H),
+      disposeOutlines: (rootObj) => disposeOutlinesInRoot(rootObj),
+      addEdgeLines: (mesh, col, angle, opts) => addThickEdgeLines(mesh, col, angle, opts, W, H)
+    }),
+    addOutline: (obj, opts) => addOutlineToObject(obj, opts, W, H),
+    enableSceneOutlines: (scObj, opts) => enableSceneOutlinesHelper(scObj, opts, W, H),
+    disposeOutlines: (rootObj) => disposeOutlinesInRoot(rootObj),
+    addEdgeLines: (mesh, col, angle, opts) => addThickEdgeLines(mesh, col, angle, opts, W, H),
+    addBlobShadow: (sceneObj, target, opts) => addBlobShadowHelper(sceneObj, target, opts),
+    projectToScreen: typeof projectToScreenHelper === "function" ? (targetObj, camArg, wArg, hArg) => projectToScreenHelper(targetObj, camArg, wArg || W, hArg || H) : null,
+    worldToScreenRect: typeof worldToScreenRectHelper === "function" ? (obj3d, camArg, wArg, hArg) => worldToScreenRectHelper(obj3d, camArg, wArg || W, hArg || H) : null,
+    debug: STUDIO3D_DEBUG_API,
+    safe: STUDIO3D_SAFE_API,
+    anim: STUDIO3D_ANIM_API,
+    rng: createSeededRng,
     presets: Object.keys(STUDIO3D_LIGHTING_PRESETS),
     createScene,
     springPop

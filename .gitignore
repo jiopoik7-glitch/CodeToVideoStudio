@@ -9,3 +9,6 @@ local.properties
 keystore*
 *.jks
 *.keystore
+.playwright-cli/
+.env
+docs/verification/.tmp/

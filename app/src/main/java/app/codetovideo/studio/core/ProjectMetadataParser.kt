@@ -44,7 +44,7 @@ data class SubtitleCue(
 
 data class StudioSubtitleConfig(
     val enabled: Boolean = false,
-    val preset: String = "pill_highlight", // pill_highlight | universe_bold | editorial_glass
+    val preset: String = "pill_highlight", // pill_highlight | universe_bold | editorial_glass | toon_stroke | toon_stroke_yellow
     val accentColor: String = "#FF3B5C",
     val yRatio: Float = 0.82f,
     val rawSrt: String = "",
@@ -82,7 +82,7 @@ data class StudioSubtitleConfig(
                 }
             }
             val preset = json.optString("preset", "pill_highlight").let {
-                if (it in setOf("pill_highlight", "universe_bold", "editorial_glass")) it else "pill_highlight"
+                if (it in setOf("pill_highlight", "universe_bold", "editorial_glass", "toon_stroke", "toon_stroke_yellow")) it else "pill_highlight"
             }
             return StudioSubtitleConfig(
                 enabled = json.optBoolean("enabled", cues.isNotEmpty()),
@@ -397,8 +397,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 30)
-        require(version in 1..30) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 31)
+        require(version in 1..31) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -550,8 +550,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 30
-        require(version in 1..30) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 31
+        require(version in 1..31) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)

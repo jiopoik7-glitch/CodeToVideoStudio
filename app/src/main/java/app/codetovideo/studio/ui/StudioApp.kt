@@ -1465,7 +1465,20 @@ private fun EditorScreen(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    Text("SHOWCASE v3.0 — REMOTION & 3D CINEMA ULTRA", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                    Text("SHOWCASE v3.1 — TOON CINEMA PRO & REMOTION", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                    GlassSecondaryButton("★ Toon 3D Story Showcase · Cel-Shade + Actors + Comic HUD (15s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "Toon 3D Story Showcase",
+                                sourceBody = StudioTemplatesV30.TOON_3D_STORY_SHOWCASE,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 15, colorGradePreset = "none")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
                     GlassSecondaryButton("1. Remotion Kinetic Motion Graphics · rm.spring + OKLab (10s)", pal, onClick = {
                         onProjectChange(
                             project.copy(

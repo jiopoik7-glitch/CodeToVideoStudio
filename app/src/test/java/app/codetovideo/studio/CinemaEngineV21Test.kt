@@ -241,7 +241,7 @@ class CinemaEngineV21Test {
 
     @Test
     fun showcaseTemplatesV30_V21_V11_andMasterPromptV30ContainRequiredBlocks() {
-        assertEquals(5, StudioTemplatesV30.ALL.size)
+        assertEquals(6, StudioTemplatesV30.ALL.size)
         StudioTemplatesV30.ALL.forEach { (title, code) ->
             assertTrue("Template $title missing studio-meta", code.contains("/*<studio-meta>"))
             val parsed = ProjectMetadataParser.parse(code)
@@ -250,6 +250,11 @@ class CinemaEngineV21Test {
             assertTrue("Template $title has 0 scenes", parsed.scenes.isNotEmpty())
             assertTrue("Template $title duration invalid", parsed.defaultDurationSeconds in 5..180)
         }
+        assertEquals(1, StudioTemplatesV30.DEV_TEMPLATES.size)
+        val smokeParsed = ProjectMetadataParser.parse(StudioTemplatesV30.V31_API_SMOKE_TEST)
+        assertNotNull(smokeParsed)
+        assertTrue(StudioTemplatesV30.TOON_3D_STORY_SHOWCASE.contains("ui.comic.drawStamp"))
+        assertTrue(StudioTemplatesV30.TOON_3D_STORY_SHOWCASE.contains("toon_stroke"))
 
         val v21Templates = listOf(
             StudioTemplatesV21.EXPLAINER_2D_PRODUCT,
@@ -271,7 +276,17 @@ class CinemaEngineV21Test {
             "rm.spring",
             "rm.interpolateColors",
             "rm.transitionSeries",
+            "rm.evalCamChain",
+            "rm.drawKineticRow",
             "studio3D.mat",
+            "mat.toon",
+            "enableSceneOutlines",
+            "addCutawayBlock",
+            "addSeaCreature",
+            "shotPreset",
+            "attachPovProp",
+            "ui.comic.drawBadgeHeader",
+            "toon_stroke",
             "fx.grade",
             "studio3D",
             "cam3D",
@@ -281,7 +296,7 @@ class CinemaEngineV21Test {
             "fx.swarm",
             "ui.captions"
         ).forEach { token ->
-            assertTrue("Master prompt v3.0 missing $token", prompt.contains(token))
+            assertTrue("Master prompt v3.1 missing $token", prompt.contains(token))
         }
         assertEquals(prompt, MasterPromptV21.buildCopyablePrompt())
     }
