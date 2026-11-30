@@ -1,0 +1,12 @@
+node_modules/
+dist/
+dist-electron/
+release/
+.tmp-ffmpeg-fetch/
+resources/bin/
+public/engine/
+public/fonts/
+public/libs/
+public/sfx/
+resources/sfx/
+src/data/generated/

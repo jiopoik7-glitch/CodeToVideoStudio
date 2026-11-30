@@ -1,0 +1,21 @@
+GNU GENERAL PUBLIC LICENSE
+Version 3, 29 June 2007
+
+FFmpeg / libx264 Binary Notice for CodeToVideoStudio v5.0 Desktop
+-----------------------------------------------------------------
+The Windows distribution of CodeToVideoStudio v5.0 Desktop bundles precompiled
+FFmpeg and FFprobe executables built under the GNU General Public License
+version 3 (GPL-3.0) from BtbN/FFmpeg-Builds (win64-gpl), which includes
+libx264 alongside hardware encoder support (h264_nvenc, h264_qsv, h264_amf).
+
+In compliance with Section 6 of the GNU GPL v3.0:
+- Complete corresponding source code for FFmpeg and all GPL libraries
+  compiled into the bundled executable is publicly available at:
+  * https://github.com/BtbN/FFmpeg-Builds
+  * https://ffmpeg.org/releases/
+  * https://code.videolan.org/videolan/x264
+- The exact build manifest (download URL and SHA-256 checksums of the
+  packaged binaries) is recorded alongside the executables in:
+  resources/bin/win32-x64/ffmpeg-manifest.json
+- The complete official text of the GNU General Public License v3.0 is
+  published at: https://www.gnu.org/licenses/gpl-3.0.txt

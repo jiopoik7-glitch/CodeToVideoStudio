@@ -1,0 +1,100 @@
+name: Build Windows Desktop
+
+on:
+  push:
+    branches: ["main"]
+    paths:
+      - "desktop/**"
+      - "scripts/worker_parts/**"
+      - "app/src/main/assets/**"
+      - ".github/workflows/build-windows.yml"
+  pull_request:
+    paths:
+      - "desktop/**"
+      - "scripts/worker_parts/**"
+      - ".github/workflows/build-windows.yml"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-x64:
+    name: Windows 11 x64 Desktop Build & Package
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop
+
+    steps:
+      - name: Checkout Monorepo
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 22 LTS
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: "desktop/package-lock.json"
+
+      - name: Verify Android Monorepo Integrity (Shared Engine Parity Tests)
+        working-directory: .
+        run: |
+          node --test tests/engine_v31.test.mjs
+          node --test tests/engine_v50.test.mjs
+
+      - name: Install Desktop Dependencies
+        run: npm ci
+
+      - name: Sync Shared Engine & Android Assets (Read-Only)
+        run: npm run sync:engine
+
+      - name: Generate Windows Multi-Size Icons
+        run: node scripts/generate-icon.mjs
+
+      - name: Fetch Windows x64 FFmpeg + FFprobe (NVENC / QSV / AMF / libx264)
+        run: npm run fetch:ffmpeg
+
+      - name: TypeScript Typecheck (Renderer + Electron Main)
+        run: npm run typecheck
+
+      - name: Run Desktop Unit, Parity & End-to-End FFmpeg Tests
+        run: |
+          npm run test:sync
+          npm run test:unit
+          $env:CTVS_FFMPEG_PATH = "$PWD\resources\bin\win32-x64\ffmpeg.exe"
+          $env:CTVS_FFPROBE_PATH = "$PWD\resources\bin\win32-x64\ffprobe.exe"
+          npm run test:e2e
+
+      - name: Build Production Renderer & Electron Main Bundles
+        run: npm run build
+
+      - name: Package Windows x64 NSIS Installer & Portable Executable
+        env:
+          CSC_LINK: ${{ secrets.WINDOWS_CSC_LINK }}
+          CSC_KEY_PASSWORD: ${{ secrets.WINDOWS_CSC_KEY_PASSWORD }}
+        run: npx electron-builder --win --x64 --config electron-builder.yml --publish never
+
+      - name: Generate SHA-256 Checksums for Release Artifacts
+        shell: pwsh
+        run: |
+          $files = Get-ChildItem -Path release -Filter "*.exe"
+          if ($files.Count -eq 0) {
+            throw "No Windows .exe artifacts produced in desktop/release"
+          }
+          $lines = foreach ($f in $files) {
+            $hash = (Get-FileHash -Path $f.FullName -Algorithm SHA256).Hash.ToLower()
+            "$hash  $($f.Name)"
+          }
+          $lines | Out-File -FilePath release/SHA256SUMS.txt -Encoding utf8
+          Get-Content release/SHA256SUMS.txt
+
+      - name: Upload Windows Installer & Portable Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: CodeToVideoStudio-v5.0-win-x64
+          path: |
+            desktop/release/*.exe
+            desktop/release/SHA256SUMS.txt
+          retention-days: 14
+          if-no-files-found: error

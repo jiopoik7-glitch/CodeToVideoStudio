@@ -1,0 +1,41 @@
+CodeToVideoStudio v5.0 Desktop — Third-Party Software & Asset Licenses
+======================================================================
+
+This desktop application bundles or invokes the following third-party software
+and open-source assets. Full license notices are provided below.
+
+1. FFmpeg & FFprobe (Windows x64 GPL Build via BtbN/FFmpeg-Builds)
+   - License: GNU General Public License v3.0 (GPL-3.0)
+   - Execution Model: Invoked strictly as an external standalone subprocess
+     (resources/bin/win32-x64/ffmpeg.exe and ffprobe.exe).
+   - Source Provenance:
+     https://github.com/BtbN/FFmpeg-Builds
+     https://ffmpeg.org/download.html
+   - License Text: See resources/licenses/GPL-3.0.txt
+
+2. Three.js (r149)
+   - License: MIT License
+   - Copyright (c) 2010-2023 three.js authors
+   - Source: https://github.com/mrdoob/three.js
+
+3. Electron
+   - License: MIT License
+   - Copyright (c) Electron contributors / GitHub Inc.
+
+4. React & React DOM
+   - License: MIT License
+   - Copyright (c) Meta Platforms, Inc. and affiliates.
+
+5. Zustand
+   - License: MIT License
+   - Copyright (c) 2019 Paul Henschel
+
+6. Lucide Icons
+   - License: ISC License
+   - Copyright (c) Lucide Contributors
+
+7. Bundled Fonts (SIL Open Font License 1.1)
+   - Plus Jakarta Sans (SIL OFL 1.1)
+   - JetBrains Mono (SIL OFL 1.1)
+   - Playfair Display (SIL OFL 1.1)
+   - Inter (SIL OFL 1.1)

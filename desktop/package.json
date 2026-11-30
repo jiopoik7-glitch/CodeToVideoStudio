@@ -1,0 +1,50 @@
+{
+  "name": "codetovideostudio-desktop",
+  "productName": "CodeToVideoStudio",
+  "version": "5.0.0",
+  "description": "CodeToVideoStudio v5.0 — Native Windows 11 Desktop Video Production Suite with Shared Android Engine Parity, GPU WebGL2 Preview, Offline 48 kHz Audio DSP, and Hardware FFmpeg Encoding",
+  "author": "CodeToVideoStudio Team",
+  "license": "GPL-3.0-or-later",
+  "private": true,
+  "main": "dist-electron/main.cjs",
+  "scripts": {
+    "sync:engine": "node scripts/sync-engine.mjs",
+    "fetch:ffmpeg": "node scripts/fetch-ffmpeg-win64.mjs",
+    "build:electron": "node scripts/build-electron.mjs",
+    "build:renderer": "vite build",
+    "build": "npm run sync:engine && npm run build:renderer && npm run build:electron",
+    "dev:renderer": "npm run sync:engine && vite --port 5173",
+    "dev:electron": "npm run build:electron && electron .",
+    "preview:renderer": "vite preview --host 0.0.0.0 --port 3000",
+    "typecheck": "tsc --noEmit && tsc -p tsconfig.electron.json --noEmit",
+    "test:sync": "node --test tests/syncAndParity.test.mjs",
+    "test:unit": "tsx --test tests/metadataParser.test.ts tests/projectStore.test.ts tests/audioEngine48k.test.ts tests/encoderProbeAndPipe.test.ts tests/engineContract.test.ts",
+    "test:e2e": "tsx --test tests/exportEndToEnd.test.ts",
+    "test": "npm run sync:engine && npm run test:sync && npm run test:unit && npm run test:e2e",
+    "dist:win": "npm run build && electron-builder --win --x64 --config electron-builder.yml",
+    "dist:dir": "npm run build && electron-builder --dir --config electron-builder.yml"
+  },
+  "dependencies": {
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.4"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.4",
+    "@types/node": "^22.15.0",
+    "@types/react": "^19.1.2",
+    "@types/react-dom": "^19.1.2",
+    "@vitejs/plugin-react": "^4.4.1",
+    "electron": "^35.7.5",
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.25.4",
+    "tailwindcss": "^4.1.4",
+    "tsx": "^4.19.3",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5"
+  },
+  "engines": {
+    "node": ">=20.0.0"
+  }
+}

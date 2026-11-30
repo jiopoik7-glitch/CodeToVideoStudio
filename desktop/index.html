@@ -1,0 +1,18 @@
+<!doctype html>
+<html lang="en" class="dark">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self' studio-asset:; script-src 'self' 'unsafe-eval' 'unsafe-inline' studio-asset:; style-src 'self' 'unsafe-inline' studio-asset:; font-src 'self' data: studio-asset:; img-src 'self' data: blob: studio-asset:; media-src 'self' blob: studio-asset:; connect-src 'self' studio-asset: ws: http:;"
+    />
+    <title>CodeToVideoStudio v5.0 — Desktop Video Production Suite</title>
+    <script src="./libs/three.min.js"></script>
+    <script src="./engine/studio-engine.js"></script>
+  </head>
+  <body class="bg-[#0B0E14] text-slate-100 antialiased selection:bg-sky-500/30 selection:text-sky-100 overflow-hidden">
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>

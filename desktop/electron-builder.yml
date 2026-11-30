@@ -1,0 +1,47 @@
+appId: app.codetovideo.studio.desktop
+productName: CodeToVideoStudio
+copyright: Copyright © 2026 CodeToVideoStudio Contributors
+directories:
+  output: release
+  buildResources: resources
+files:
+  - dist/**/*
+  - dist-electron/**/*
+  - package.json
+extraResources:
+  - from: resources/sfx
+    to: sfx
+  - from: resources/bin/win32-x64
+    to: bin/win32-x64
+    filter:
+      - "**/*"
+  - from: resources/THIRD_PARTY_LICENSES.txt
+    to: THIRD_PARTY_LICENSES.txt
+  - from: resources/licenses
+    to: licenses
+asar: true
+compression: maximum
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+    - target: portable
+      arch:
+        - x64
+  icon: resources/icon.ico
+  artifactName: "CodeToVideoStudio-v${version}-win-x64-${target}.${ext}"
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  perMachine: false
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: CodeToVideoStudio
+  installerIcon: resources/icon.ico
+  uninstallerIcon: resources/icon.ico
+  license: resources/THIRD_PARTY_LICENSES.txt
+portable:
+  artifactName: "CodeToVideoStudio-v${version}-win-x64-portable.${ext}"
+publish: null

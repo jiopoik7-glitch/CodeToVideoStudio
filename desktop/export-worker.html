@@ -1,0 +1,59 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>CodeToVideoStudio Offscreen Export Renderer</title>
+    <script src="./libs/three.min.js"></script>
+    <script src="./engine/studio-engine.js"></script>
+  </head>
+  <body style="margin:0;background:#000;overflow:hidden;">
+    <canvas id="export-canvas" width="1080" height="1920"></canvas>
+    <script>
+      // Deterministic WebGL2/2D Export Frame Producer invoked by Electron Main Process
+      (function () {
+        const canvas = document.getElementById('export-canvas');
+
+        let initPromise = null;
+        window.__ctvsExportState = {
+          cancelled: false,
+          ready: Boolean(window.StudioEngine),
+        };
+
+        window.__ctvsRenderSingleFrame = async function (payload) {
+          if (!window.StudioEngine) {
+            throw new Error('StudioEngine is not loaded in export worker window.');
+          }
+          if (!initPromise && typeof window.StudioEngine.init === 'function') {
+            initPromise = Promise.resolve(window.StudioEngine.init()).catch(() => undefined);
+          }
+          if (initPromise) await initPromise;
+
+          if (canvas.width !== payload.width || canvas.height !== payload.height) {
+            canvas.width = payload.width;
+            canvas.height = payload.height;
+          }
+
+          if (typeof window.StudioEngine.renderExportFrame === 'function') {
+            const res = await window.StudioEngine.renderExportFrame(payload);
+            if (res && res.error) {
+              throw new Error(String(res.error));
+            }
+            if (res && res.buffer) {
+              return new Uint8Array(res.buffer);
+            }
+            if (res && res.rgba) {
+              return new Uint8Array(res.rgba.buffer, res.rgba.byteOffset, res.rgba.byteLength);
+            }
+          }
+
+          // Fallback via renderPreviewToCanvas + direct RGBA readback
+          await window.StudioEngine.renderPreviewToCanvas(canvas, payload);
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) throw new Error('2D context unavailable on export canvas.');
+          const img = ctx.getImageData(0, 0, payload.width, payload.height);
+          return new Uint8Array(img.data.buffer, img.data.byteOffset, img.data.byteLength);
+        };
+      })();
+    </script>
+  </body>
+</html>
