@@ -869,6 +869,7 @@ fun StudioApp(activity: MainActivity) {
     var showAiSettings by remember { mutableStateOf(false) }
     var showQuickRevise by remember { mutableStateOf(false) }
     var showMediaManager by remember { mutableStateOf(false) }
+    var showPromptWizard by remember { mutableStateOf(false) }
     var runtimeError by remember { mutableStateOf<RuntimeErrorInfo?>(null) }
     var lastRenderMs by remember { mutableStateOf(0.0) }
     var threeLoaded by remember { mutableStateOf(false) }
@@ -929,7 +930,15 @@ fun StudioApp(activity: MainActivity) {
             runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = queryDisplayName(activity, uri).take(60)
             project = project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = uri.toString(), voiceoverName = name, includeAudio = true))
-            Toast.makeText(activity, "Audio dipilih: $name", Toast.LENGTH_SHORT).show()
+            Toast.makeText(activity, "Track 1 (Voiceover) dipilih: $name", Toast.LENGTH_SHORT).show()
+        }
+    }
+    val pickBgm = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
+        if (uri != null) {
+            runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            val name = queryDisplayName(activity, uri).take(60)
+            project = project.copy(renderSettings = project.renderSettings.copy(bgmUri = uri.toString(), bgmName = name, includeAudio = true))
+            Toast.makeText(activity, "Track 2 (BGM Kustom) dipilih: $name", Toast.LENGTH_SHORT).show()
         }
     }
     val saveDocs = rememberLauncherForActivityResult(CreateDocument("text/markdown")) { uri: Uri? ->
@@ -938,7 +947,7 @@ fun StudioApp(activity: MainActivity) {
                 activity.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
                     ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
             }
-        }.onSuccess { Toast.makeText(activity, "Dokumentasi v2.1 disimpan", Toast.LENGTH_SHORT).show() }
+        }.onSuccess { Toast.makeText(activity, "Dokumentasi v4.0 disimpan", Toast.LENGTH_SHORT).show() }
             .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan Docs", Toast.LENGTH_LONG).show() }
     }
 
@@ -980,7 +989,7 @@ fun StudioApp(activity: MainActivity) {
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(horizontal = 16.dp, vertical = 2.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Box(
@@ -995,16 +1004,16 @@ fun StudioApp(activity: MainActivity) {
                                 .border(1.dp, pal.iosBlue.copy(alpha = 0.5f), RoundedCornerShape(50))
                                 .clickable {
                                     clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
-                                    Toast.makeText(activity, "Master Prompt v3.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(activity, "Master Prompt v4.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
                                 }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
                                 .testTag("copy_master_prompt_button"),
                             contentAlignment = Alignment.Center
                         ) {
                             Text(
-                                "✨ Salin Master Prompt v3.0 untuk Gemini",
+                                "✨ Salin Master Prompt v4.0",
                                 color = pal.textPrimary,
-                                fontSize = 11.sp,
+                                fontSize = 10.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis
@@ -1014,13 +1023,25 @@ fun StudioApp(activity: MainActivity) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(50))
                                 .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelBot)))
+                                .border(1.dp, pal.iosGreen.copy(alpha = 0.55f), RoundedCornerShape(50))
+                                .clickable { showPromptWizard = true }
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
+                                .testTag("open_prompt_wizard_button"),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text("🪄 Wizard", color = pal.iosGreen, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(Brush.verticalGradient(listOf(pal.panelTop, pal.panelBot)))
                                 .border(1.dp, pal.borderMid, RoundedCornerShape(50))
                                 .clickable { showMediaManager = true }
-                                .padding(horizontal = 12.dp, vertical = 7.dp)
+                                .padding(horizontal = 11.dp, vertical = 7.dp)
                                 .testTag("open_media_manager_button"),
                             contentAlignment = Alignment.Center
                         ) {
-                            Text("🖼 Media", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text("🖼 Media", color = pal.textPrimary, fontSize = 10.5.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1063,6 +1084,7 @@ fun StudioApp(activity: MainActivity) {
                                     runtimeError = runtimeError,
                                     onDismissRuntimeError = { activity.canvasRuntime.clearError(); runtimeError = null },
                                     onOpenMedia = { showMediaManager = true },
+                                    onOpenWizard = { showPromptWizard = true },
                                     onProjectChange = { project = it },
                                     onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                     onExport = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
@@ -1093,9 +1115,10 @@ fun StudioApp(activity: MainActivity) {
                                 renderMessage = renderMessage,
                                 externalRefreshTick = previewTick,
                                 onPickVoiceover = { pickVoiceover.launch(arrayOf("audio/*")) },
+                                onPickBgm = { pickBgm.launch(arrayOf("audio/*")) },
                                 onPreview = { activity.canvasRuntime.preview(project, it) },
                                 onRender = {
-                                    renderMessage = "Memuat 123 Studio SFX, Font & Three.js, menyiapkan encoder MP4…"
+                                    renderMessage = "Memuat 269 Studio SFX, Procedural BGM & Three.js, menyiapkan encoder MP4…"
                                     isRendering = true
                                     renderDone = 0
                                     renderTotal = project.renderSettings.totalFrames()
@@ -1118,6 +1141,70 @@ fun StudioApp(activity: MainActivity) {
                                                 Toast.makeText(activity, "Video tersimpan di Galeri", Toast.LENGTH_LONG).show()
                                             }.onFailure { error ->
                                                 renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "${error::class.java.simpleName}: Render gagal."
+                                                Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    )
+                                },
+                                onDraftRender = {
+                                    val draftProject = project.copy(
+                                        name = "${project.name}_Draft480p",
+                                        renderSettings = project.renderSettings.copy(longEdge = 480, quality = "medium", motionBlurSamples = 1)
+                                    )
+                                    renderMessage = "Draft Kilat 480p: menyiapkan encoder cepat…"
+                                    isRendering = true
+                                    renderDone = 0
+                                    renderTotal = draftProject.renderSettings.totalFrames()
+                                    renderStartMs = System.currentTimeMillis()
+                                    liveRenderBitmap = null
+                                    activity.renderController.render(
+                                        draftProject,
+                                        onProgress = { done, total ->
+                                            renderDone = done
+                                            renderTotal = total
+                                            renderMessage = "Draft Kilat 480p: frame $done / $total"
+                                        },
+                                        onLiveFrame = { bmp -> liveRenderBitmap = bmp },
+                                        onComplete = { result ->
+                                            isRendering = false
+                                            liveRenderBitmap = null
+                                            result.onSuccess {
+                                                renderMessage = "Draft Kilat 480p selesai & disimpan ke Galeri!"
+                                                refreshGallery++
+                                                Toast.makeText(activity, "Draft Kilat 480p tersimpan di Galeri", Toast.LENGTH_LONG).show()
+                                            }.onFailure { error ->
+                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Render Draft gagal."
+                                                Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
+                                            }
+                                        }
+                                    )
+                                },
+                                onBatchRender = {
+                                    val batchAspects = listOf("9:16", "16:9")
+                                    renderMessage = "Batch Auto-Reframe (9:16 + 16:9): menyiapkan antrean render…"
+                                    isRendering = true
+                                    renderDone = 0
+                                    renderTotal = project.renderSettings.totalFrames()
+                                    renderStartMs = System.currentTimeMillis()
+                                    liveRenderBitmap = null
+                                    activity.renderController.renderBatch(
+                                        baseProject = project,
+                                        aspects = batchAspects,
+                                        onBatchProgress = { idx, totalB, aspect, done, total ->
+                                            renderDone = done
+                                            renderTotal = total
+                                            renderMessage = "Batch [$idx/$totalB · $aspect]: frame $done dari $total"
+                                        },
+                                        onLiveFrame = { bmp -> liveRenderBitmap = bmp },
+                                        onComplete = { result ->
+                                            isRendering = false
+                                            liveRenderBitmap = null
+                                            result.onSuccess { uris ->
+                                                renderMessage = "Batch Export (${uris.size} video: 9:16 & 16:9) selesai disimpan ke Galeri!"
+                                                refreshGallery++
+                                                Toast.makeText(activity, "Batch 9:16 + 16:9 tersimpan di Galeri!", Toast.LENGTH_LONG).show()
+                                            }.onFailure { error ->
+                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Batch Render gagal."
                                                 Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
                                             }
                                         }
@@ -1155,7 +1242,7 @@ fun StudioApp(activity: MainActivity) {
                                 keyRefresh = refreshProjects,
                                 currentProjectId = project.projectId,
                                 onOpen = { opened -> project = opened; selectedTab = StudioTab.EDITOR },
-                                onNew = { project = repository.save(StudioProject(name = "Remotion & 3D Cinema v3.0")); selectedTab = StudioTab.EDITOR },
+                                onNew = { project = repository.save(StudioProject(name = "Director's Cut Studio v4.0")); selectedTab = StudioTab.EDITOR },
                                 onDuplicate = { item -> repository.duplicate(item); refreshProjects++ },
                                 onRename = { item, name ->
                                     val updated = repository.save(item.copy(name = name.take(80)))
@@ -1170,7 +1257,12 @@ fun StudioApp(activity: MainActivity) {
                                 onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                 onExportCurrent = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
                             )
-                            StudioTab.DOCS -> DocsScreen(activity = activity, pal = pal, onSave = { saveDocs.launch("render-video-code-skill-v3.0.md") })
+                            StudioTab.DOCS -> DocsScreen(
+                                activity = activity,
+                                pal = pal,
+                                onOpenWizard = { showPromptWizard = true },
+                                onSave = { saveDocs.launch("render-video-code-skill-v4.0.md") }
+                            )
                         }
                     }
                 }
@@ -1216,6 +1308,15 @@ fun StudioApp(activity: MainActivity) {
                     isLight = isLightGlass,
                     onAssetsChanged = { previewTick++ },
                     onDismiss = { showMediaManager = false }
+                )
+            }
+            if (showPromptWizard) {
+                VisualPromptWizardDialog(
+                    activity = activity,
+                    isLight = isLightGlass,
+                    defaultDurationSec = project.renderSettings.durationSeconds,
+                    defaultAspect = project.renderSettings.aspect,
+                    onDismiss = { showPromptWizard = false }
                 )
             }
         }
@@ -1280,7 +1381,7 @@ private fun TopGlassHeader(
             ) {
                 Box(Modifier.size(6.dp).background(if (webReady) pal.iosGreen else Color(0xFFFFC966), CircleShape))
                 Spacer(Modifier.width(5.dp))
-                Text("v3.0.0", color = pal.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Text("v4.0.0", color = pal.textPrimary, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
             Text(status, color = pal.textMuted, fontSize = 8.5.sp)
         }
@@ -1327,6 +1428,7 @@ private fun EditorScreen(
     runtimeError: RuntimeErrorInfo?,
     onDismissRuntimeError: () -> Unit,
     onOpenMedia: () -> Unit,
+    onOpenWizard: () -> Unit,
     onProjectChange: (StudioProject) -> Unit,
     onImport: () -> Unit,
     onExport: () -> Unit
@@ -1337,14 +1439,15 @@ private fun EditorScreen(
     var showAudition by remember { mutableStateOf(false) }
 
     PageColumn {
-        SectionHeader("Editor Pro v3.0", "Remotion Core (rm) · Studio3D PBR · Color Grading LUT · Durasi hingga 180s.", pal)
+        SectionHeader("Editor Pro v4.0", "Director's Cut OS · Auto Lip-Sync · Verlet Physics · 269 SFX + Procedural BGM · Smart Props 3D.", pal)
         GlassPanel(pal) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 Column(Modifier.weight(1f)) {
                     Text("SOURCE.JS", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
                     Text("${project.sourceBody.length} / 524.288 karakter (512 KB)", color = pal.textMuted, fontSize = 10.sp)
                 }
-                GlassMiniPill("Templates v3.0", pal) { showTemplates = true }
+                GlassMiniPill("Templates v4.0", pal) { showTemplates = true }
+                GlassMiniPill("🪄 Wizard", pal) { onOpenWizard() }
                 GlassMiniPill("Reset", pal) {
                     onProjectChange(
                         project.copy(
@@ -1365,11 +1468,16 @@ private fun EditorScreen(
                         val meta = runCatching { ProjectMetadataParser.parse(trimmed) }.getOrNull()
                         val nextDur = meta?.defaultDurationSeconds ?: project.renderSettings.durationSeconds
                         val nextGrade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: project.renderSettings.colorGradePreset
+                        val nextBgm = meta?.audio?.bgmPreset?.takeIf { it != "none" } ?: project.renderSettings.bgmPreset
                         onProjectChange(
                             project.copy(
                                 sourceBody = trimmed,
                                 audioCueOverrides = null,
-                                renderSettings = project.renderSettings.copy(durationSeconds = nextDur, colorGradePreset = nextGrade)
+                                renderSettings = project.renderSettings.copy(
+                                    durationSeconds = nextDur,
+                                    colorGradePreset = nextGrade,
+                                    bgmPreset = nextBgm
+                                )
                             )
                         )
                         Toast.makeText(activity, "Kode ditempel (${trimmed.length} karakter)", Toast.LENGTH_SHORT).show()
@@ -1434,17 +1542,17 @@ private fun EditorScreen(
         } else {
             val metadata = parsed.getOrThrow()
             val effectiveAudio = project.effectiveAudioConfig(metadata)
-            if (effectiveAudio.cues.isNotEmpty() || effectiveAudio.ambience != "none") {
+            if (effectiveAudio.cues.isNotEmpty() || effectiveAudio.ambience != "none" || effectiveAudio.bgmPreset != "none") {
                 GlassPanel(pal) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Box(Modifier.size(8.dp).background(pal.iosGreen, CircleShape))
                         Spacer(Modifier.width(8.dp))
-                        Text("STUDIO SOUND ENGINE v3.0 READY", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
+                        Text("STUDIO SOUND ENGINE v4.0 READY", color = pal.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 11.sp, letterSpacing = 0.8.sp)
                         Spacer(Modifier.weight(1f))
-                        GlassMiniPill("▶ 123 SFX", pal) { showAudition = true }
+                        GlassMiniPill("▶ 269 SFX", pal) { showAudition = true }
                     }
                     Text(
-                        "Bed: ${effectiveAudio.ambience} · ${effectiveAudio.cues.size} cues aktif · auto-ducking & WAV offline siap ke AAC MP4.",
+                        "Bed: ${effectiveAudio.ambience} · BGM: ${effectiveAudio.bgmPreset} · ${effectiveAudio.cues.size} cues aktif · 4-Track Sidechain Auto-Ducking siap ke MP4.",
                         color = pal.textSecondary, fontSize = 12.sp
                     )
                 }
@@ -1459,14 +1567,56 @@ private fun EditorScreen(
         AlertDialog(
             onDismissRequest = { showTemplates = false },
             containerColor = pal.dialogBg,
-            title = { Text("Template Showcase v3.0, v2.1 & v1.1", color = pal.textPrimary, fontWeight = FontWeight.Bold) },
+            title = { Text("Template Showcase v4.0, v3.1, v2.1 & v1.1", color = pal.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(
                     modifier = Modifier.verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
+                    Text("SHOWCASE v4.0 — DIRECTOR'S CUT OS (NEW!)", color = Color(0xFFFF9F0A), fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
+                    GlassSecondaryButton("★ 1. v4.0 Director's Cut: Lip-Sync & Physics Toon 3D (15s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "v4.0 Director's Cut: Lip-Sync & Physics Toon 3D",
+                                sourceBody = StudioTemplatesV30.V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 15, colorGradePreset = "none", bgmPreset = "playful_toon_plucks")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+                    GlassSecondaryButton("★ 2. v4.0 Beat-Sync Liquid Glass & 3D Device Showcase (12s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "v4.0 Beat-Sync Liquid Glass & 3D Device Showcase",
+                                sourceBody = StudioTemplatesV30.V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "apple_clean", bgmPreset = "upbeat_explainer_marimba")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+                    GlassSecondaryButton("★ 3. v4.0 Botanical Cutaway & ASMR Foley (12s)", pal, onClick = {
+                        onProjectChange(
+                            project.copy(
+                                name = "v4.0 Botanical Cutaway & ASMR Foley",
+                                sourceBody = StudioTemplatesV30.V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D,
+                                propsValues = emptyMap(),
+                                audioCueOverrides = null,
+                                subtitleConfig = StudioSubtitleConfig(),
+                                renderSettings = project.renderSettings.copy(durationSeconds = 12, colorGradePreset = "botanical_rich", bgmPreset = "lofi_warm_piano")
+                            )
+                        )
+                        showTemplates = false
+                    }, modifier = Modifier.fillMaxWidth())
+
+                    Spacer(Modifier.height(4.dp))
                     Text("SHOWCASE v3.1 — TOON CINEMA PRO & REMOTION", color = pal.iosGreen, fontSize = 10.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 0.8.sp)
-                    GlassSecondaryButton("★ Toon 3D Story Showcase · Cel-Shade + Actors + Comic HUD (15s)", pal, onClick = {
+                    GlassSecondaryButton("Toon 3D Story Showcase · Cel-Shade + Actors + Comic HUD (15s)", pal, onClick = {
                         onProjectChange(
                             project.copy(
                                 name = "Toon 3D Story Showcase",
@@ -1803,8 +1953,11 @@ private fun RenderScreen(
     renderMessage: String,
     externalRefreshTick: Int,
     onPickVoiceover: () -> Unit,
+    onPickBgm: () -> Unit,
     onPreview: (Int) -> Unit,
     onRender: () -> Unit,
+    onDraftRender: () -> Unit,
+    onBatchRender: () -> Unit,
     onCancel: () -> Unit
 ) {
     var previewFrame by remember(project.projectId) {
@@ -1812,6 +1965,7 @@ private fun RenderScreen(
     }
     var isPlayingPreview by remember { mutableStateOf(false) }
     var previewHalfSpeed by remember { mutableStateOf(false) }
+    var capturingCover by remember { mutableStateOf(false) }
     val renderScroll = rememberScrollState()
     LaunchedEffect(isRendering) {
         if (isRendering) { isPlayingPreview = false; renderScroll.animateScrollTo(0) }
@@ -1826,8 +1980,10 @@ private fun RenderScreen(
     val effectiveSubtitles = remember(project.subtitleConfig, parsedMeta) { project.effectiveSubtitles(parsedMeta) }
     val cueCount = effectiveAudio.cues.size
     val ambienceName = effectiveAudio.ambience
+    val activeBgmPreset = if (project.renderSettings.bgmPreset != "none") project.renderSettings.bgmPreset else effectiveAudio.bgmPreset
     val hasVoiceover = project.renderSettings.voiceoverUri.isNotBlank()
-    val hasAudioInCode = cueCount > 0 || ambienceName != "none" || hasVoiceover
+    val hasCustomBgm = project.renderSettings.bgmUri.isNotBlank()
+    val hasAudioInCode = cueCount > 0 || ambienceName != "none" || activeBgmPreset != "none" || hasVoiceover || hasCustomBgm
 
     LaunchedEffect(project.renderSettings.totalFrames()) {
         previewFrame = previewFrame.coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0))
@@ -1867,7 +2023,7 @@ private fun RenderScreen(
     }
 
     PageColumn(scrollState = renderScroll) {
-        SectionHeader("Render Studio v3.0", "Live WebGL2 + Remotion Engine · PBR 3D · Cinema Color Grade · 123 SFX", pal)
+        SectionHeader("Render Studio v4.0", "Director's Cut Mini-NLE · 4-Track Audio Mixer · Auto Lip-Sync · Physics · 269 SFX", pal)
 
         GlassPanel(pal) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1876,6 +2032,20 @@ private fun RenderScreen(
                     color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp
                 )
                 Spacer(Modifier.weight(1f))
+                // 1-Tap HD Cover/Thumbnail Snapshot button
+                GlassMiniPill(if (capturingCover) "Saving…" else "📸 Cover HD", pal) {
+                    if (!capturingCover && !isRendering && ready) {
+                        capturingCover = true
+                        activity.renderController.captureFrameToGallery(project, previewFrame) { res ->
+                            capturingCover = false
+                            res.onSuccess {
+                                Toast.makeText(activity, "Cover Full HD (1080p PNG) disimpan ke Galeri Pictures!", Toast.LENGTH_LONG).show()
+                            }.onFailure { err ->
+                                Toast.makeText(activity, err.message ?: "Gagal menyimpan Cover HD", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    }
+                }
                 Box(
                     modifier = Modifier
                         .clip(RoundedCornerShape(50))
@@ -2010,7 +2180,7 @@ private fun RenderScreen(
                 pal = pal
             )
 
-            // SCENE JUMP BAR v3.0 (Multi-Scene Preview Scrubber)
+            // SCENE JUMP BAR v4.0 (Multi-Scene Preview Scrubber)
             val scenesList = parsedMeta?.scenes.orEmpty()
             if (scenesList.isNotEmpty()) {
                 Row(
@@ -2081,17 +2251,17 @@ private fun RenderScreen(
             )
         }
 
-        // KARTU AUDIO MIXER v2.0, 123 STUDIO SFX, AUTO-DUCKING & INTERACTIVE TIMELINE
+        // KARTU 4-TRACK AUDIO MIXER v4.0 + SIDECHAIN AUTO-DUCKING + MINI-NLE TIMELINE
         GlassPanel(pal) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("STUDIO SOUND ENGINE v3.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+                    Text("4-TRACK STUDIO SOUND ENGINE v4.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
                     Text(
-                        if (hasAudioInCode) "$cueCount SFX cues · bed: $ambienceName" else "108 SFX + 15 Ambience + Voiceover",
+                        if (hasAudioInCode) "$cueCount SFX · BGM: $activeBgmPreset · Bed: $ambienceName" else "248 SFX + 21 Ambience + 6 Procedural BGM + VO",
                         color = if (hasAudioInCode) pal.iosGreen else pal.textMuted, fontSize = 10.sp
                     )
                 }
-                GlassMiniPill("▶ 123 SFX", pal) { showAudition = true }
+                GlassMiniPill("▶ 269 SFX", pal) { showAudition = true }
                 Spacer(Modifier.width(8.dp))
                 LiquidGlassSwitch(
                     checked = project.renderSettings.includeAudio,
@@ -2101,37 +2271,126 @@ private fun RenderScreen(
             }
 
             if (project.renderSettings.includeAudio) {
-                // Bar Voiceover / BGM
-                Row(
+                // TRACK 1: VOICEOVER (VO) + OFFSET + VOLUME
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(16.dp))
+                        .clip(RoundedCornerShape(14.dp))
                         .background(pal.wellBg)
-                        .border(1.dp, pal.borderMid, RoundedCornerShape(16.dp))
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    Column(Modifier.weight(1f)) {
-                        Text("Voiceover / BGM (MP3/WAV/M4A)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (hasVoiceover) project.renderSettings.voiceoverName else "Opsional · campur otomatis ke MP4",
-                            color = if (hasVoiceover) pal.iosBlue else pal.textMuted,
-                            fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
-                        )
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Track 1 · Voiceover (VO & Auto Lip-Sync)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (hasVoiceover) "${project.renderSettings.voiceoverName} (Offset +${"%.1f".format(java.util.Locale.US, project.renderSettings.voiceoverOffsetSec)}s)"
+                                else "Sinergi `audio.react.vo(frame)` & `actor.enableAutoLipSync(true)`",
+                                color = if (hasVoiceover) pal.iosBlue else pal.textMuted,
+                                fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        GlassMiniPill(if (hasVoiceover) "Ganti VO" else "Impor VO", pal) { onPickVoiceover() }
+                        if (hasVoiceover) {
+                            GlassMiniPill("Hapus", pal) {
+                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = "", voiceoverName = "", voiceoverOffsetSec = 0f)))
+                            }
+                        }
                     }
-                    GlassMiniPill(if (hasVoiceover) "Ganti" else "Pilih", pal) { onPickVoiceover() }
-                    if (hasVoiceover) {
-                        GlassMiniPill("Hapus", pal) {
-                            onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = "", voiceoverName = "")))
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Vol VO ${(project.renderSettings.voiceoverVolume * 100).roundToInt()}%", color = pal.textSecondary, fontSize = 10.sp, modifier = Modifier.width(68.dp))
+                        LiquidGlassSlider(
+                            value = project.renderSettings.voiceoverVolume,
+                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverVolume = it))) },
+                            valueRange = 0f..1.5f,
+                            pal = pal,
+                            modifier = Modifier.weight(1f)
+                        )
+                        GlassMiniPill("Offset +0.5s", pal) {
+                            val nextOff = ((project.renderSettings.voiceoverOffsetSec + 0.5f) % 5.0f)
+                            onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverOffsetSec = nextOff)))
                         }
                     }
                 }
 
-                // 3-Channel Volume Sliders
+                // TRACK 2: BGM / MUSIK (PROCEDURAL `music.bed` PRESETS OR CUSTOM MP3/WAV)
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(pal.wellBg)
+                        .border(1.dp, pal.borderMid, RoundedCornerShape(14.dp))
+                        .padding(horizontal = 11.dp, vertical = 9.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Track 2 · BGM / Musik (`music.bed` & Beat-Sync)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (hasCustomBgm) "Kustom: ${project.renderSettings.bgmName}"
+                                else "Preset Aktif: $activeBgmPreset · `audio.react.bgm(frame)`",
+                                color = if (hasCustomBgm || activeBgmPreset != "none") pal.iosGreen else pal.textMuted,
+                                fontSize = 9.5.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        if (activeBgmPreset != "none" && !hasCustomBgm) {
+                            GlassMiniPill("▶ Tes BGM", pal) {
+                                app.codetovideo.studio.render.AudioAuditionPlayer.playBgmPreset(activeBgmPreset)
+                            }
+                        }
+                        GlassMiniPill(if (hasCustomBgm) "Ganti MP3" else "Impor MP3", pal) { onPickBgm() }
+                        if (hasCustomBgm) {
+                            GlassMiniPill("Hapus", pal) {
+                                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmUri = "", bgmName = "")))
+                            }
+                        }
+                    }
+
+                    // Horizontal Procedural BGM Selector
+                    Row(
+                        modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        val allBgmChoices = listOf("none" to "Off") + app.codetovideo.studio.render.SfxCatalog.BGM_PRESETS.map { it.id to it.id }
+                        allBgmChoices.forEach { (presetId, label) ->
+                            val isSel = activeBgmPreset == presetId && !hasCustomBgm
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(if (isSel) pal.iosBlue else Color.Transparent)
+                                    .border(1.dp, if (isSel) pal.iosBlue else pal.borderMid, RoundedCornerShape(50))
+                                    .clickable {
+                                        onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmPreset = presetId, bgmUri = "", bgmName = "")))
+                                        if (presetId != "none") {
+                                            app.codetovideo.studio.render.AudioAuditionPlayer.playBgmPreset(presetId)
+                                        } else {
+                                            app.codetovideo.studio.render.AudioAuditionPlayer.stop()
+                                        }
+                                    }
+                                    .padding(horizontal = 9.dp, vertical = 4.dp)
+                            ) {
+                                Text(label, color = if (isSel) Color.White else pal.textPrimary, fontSize = 9.5.sp, fontWeight = if (isSel) FontWeight.Bold else FontWeight.Medium)
+                            }
+                        }
+                    }
+
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("Vol BGM ${(project.renderSettings.bgmVolume * 100).roundToInt()}%", color = pal.textSecondary, fontSize = 10.sp, modifier = Modifier.width(68.dp))
+                        LiquidGlassSlider(
+                            value = project.renderSettings.bgmVolume,
+                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(bgmVolume = it))) },
+                            valueRange = 0f..1.5f,
+                            pal = pal,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+
+                // TRACK 3 & 4: STUDIO SFX (265+) & AMBIENCE BED SLIDERS
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row {
-                        Text("Volume SFX Studio", color = pal.textSecondary, fontSize = 11.sp)
+                        Text("Track 3 · Volume Studio SFX & Spatial Foley", color = pal.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${(project.renderSettings.sfxVolume * 100).roundToInt()}%", color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     }
@@ -2145,7 +2404,7 @@ private fun RenderScreen(
 
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Row {
-                        Text("Volume Ambience Bed", color = pal.textSecondary, fontSize = 11.sp)
+                        Text("Track 4 · Volume Ambience Bed ($ambienceName)", color = pal.textSecondary, fontSize = 11.sp)
                         Spacer(Modifier.weight(1f))
                         Text("${(project.renderSettings.ambienceVolume * 100).roundToInt()}%", color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     }
@@ -2157,26 +2416,10 @@ private fun RenderScreen(
                     )
                 }
 
-                if (hasVoiceover) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Row {
-                            Text("Volume Voiceover / BGM", color = pal.textSecondary, fontSize = 11.sp)
-                            Spacer(Modifier.weight(1f))
-                            Text("${(project.renderSettings.voiceoverVolume * 100).roundToInt()}%", color = pal.textPrimary, fontSize = 11.sp, fontFamily = FontFamily.Monospace)
-                        }
-                        LiquidGlassSlider(
-                            value = project.renderSettings.voiceoverVolume,
-                            onValueChange = { onProjectChange(project.copy(renderSettings = project.renderSettings.copy(voiceoverVolume = it))) },
-                            valueRange = 0f..1.5f,
-                            pal = pal
-                        )
-                    }
-                }
-
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Auto-Ducking Ambience (VO + Impact)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
-                        Text("Kecilkan ambience otomatis saat Voiceover atau Impact SFX masuk", color = pal.textMuted, fontSize = 9.5.sp)
+                        Text("True Sidechain Auto-Ducking (VO + Impact SFX)", color = pal.textPrimary, fontSize = 11.sp, fontWeight = FontWeight.Medium)
+                        Text("Turunkan volume BGM & Ambience otomatis dengan smooth attack/release saat VO berbicara", color = pal.textMuted, fontSize = 9.5.sp)
                     }
                     LiquidGlassSwitch(
                         checked = project.renderSettings.autoDucking,
@@ -2202,6 +2445,16 @@ private fun RenderScreen(
                         )
                         onProjectChange(project.copy(sourceBody = updatedSource, audioCueOverrides = null))
                         Toast.makeText(activity, "Pin SFX ditulis ke /*<studio-meta>*/!", Toast.LENGTH_SHORT).show()
+                    },
+                    scenes = parsedMeta?.scenes.orEmpty(),
+                    subtitles = effectiveSubtitles,
+                    bgmPreset = activeBgmPreset,
+                    onSeekSeconds = { targetSec ->
+                        if (!isRendering) {
+                            isPlayingPreview = false
+                            previewFrame = (targetSec * project.renderSettings.fps).roundToInt()
+                                .coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0))
+                        }
                     }
                 )
             }
@@ -2227,7 +2480,7 @@ private fun RenderScreen(
         }
 
         GlassPanel(pal) {
-            Text("OUTPUT SETTINGS v3.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+            Text("OUTPUT SETTINGS v4.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
             GlassSegmentBar("Standar Resolusi (Sisi Pendek)", listOf("480", "720", "1080", "1440", "2160"), project.renderSettings.longEdge.toString(), pal) {
                 onProjectChange(project.copy(renderSettings = project.renderSettings.copy(longEdge = it.toInt())))
             }
@@ -2252,6 +2505,14 @@ private fun RenderScreen(
             }
             GlassSegmentBar("Quality (H.264 Bitrate)", listOf("low", "medium", "high", "ultra"), project.renderSettings.quality, pal) {
                 onProjectChange(project.copy(renderSettings = project.renderSettings.copy(quality = it)))
+            }
+            GlassSegmentBar(
+                "Overlay Export Mode (CapCut / Alight Motion Blend)",
+                StudioProject.OVERLAY_EXPORT_MODES,
+                project.renderSettings.overlayExportMode,
+                pal
+            ) { mode ->
+                onProjectChange(project.copy(renderSettings = project.renderSettings.copy(overlayExportMode = mode)))
             }
 
             // CINEMA COLOR GRADING PRESET SELECTOR (fx.grade)
@@ -2286,7 +2547,7 @@ private fun RenderScreen(
                 }
             }
 
-            // CUSTOM DURATION PICKER v3.0 (1s - 180s / 03:00 + Presets + Manual Input + Quick Sync)
+            // CUSTOM DURATION PICKER v4.0 (1s - 180s / 03:00 + Presets + Manual Input + Quick Sync)
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
@@ -2378,12 +2639,13 @@ private fun RenderScreen(
                     }
 
                     GlassMiniPill("Ikuti Audio VO/BGM", pal) {
-                        if (!hasVoiceover) {
+                        val targetUri = project.renderSettings.voiceoverUri.ifBlank { project.renderSettings.bgmUri }
+                        if (targetUri.isBlank()) {
                             Toast.makeText(activity, "Pilih file Voiceover / BGM terlebih dahulu di panel Audio Mixer.", Toast.LENGTH_SHORT).show()
                         } else {
                             coroutineScope.launch {
                                 val audioSec = withContext(Dispatchers.IO) {
-                                    ProceduralAudioEngine.getAudioDurationSeconds(activity, project.renderSettings.voiceoverUri)
+                                    ProceduralAudioEngine.getAudioDurationSeconds(activity, targetUri)
                                 }
                                 if (audioSec != null) {
                                     manualDurationText = audioSec.toString()
@@ -2402,11 +2664,12 @@ private fun RenderScreen(
             val codecLabel = if (project.renderSettings.includeAudio && hasAudioInCode) "H.264 + AAC / MP4" else "H.264 / MP4"
             val blurTag = if (project.renderSettings.motionBlurSamples > 1) " · Blur ${project.renderSettings.motionBlurSamples}x" else ""
             val gradeTag = if (project.renderSettings.colorGradePreset != "none") " · Grade ${project.renderSettings.colorGradePreset}" else ""
-            Text("Output: ${w}×${h} px · ${project.renderSettings.totalFrames()} frames$blurTag$gradeTag · $codecLabel", color = pal.textMuted, fontSize = 10.sp)
+            val overlayTag = if (project.renderSettings.overlayExportMode != "normal") " · Overlay ${project.renderSettings.overlayExportMode}" else ""
+            Text("Output: ${w}×${h} px · ${project.renderSettings.totalFrames()} frames$blurTag$gradeTag$overlayTag · $codecLabel", color = pal.textMuted, fontSize = 10.sp)
         }
 
         GlassPanel(pal) {
-            Text("EXPORT", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
+            Text("EXPORT & BATCH AUTO-REFRAME QUEUE v4.0", color = pal.textPrimary, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 0.8.sp)
             if (isRendering) {
                 LinearProgressIndicator(
                     progress = { if (renderTotal > 0) renderDone.toFloat() / renderTotal else 0f },
@@ -2424,6 +2687,22 @@ private fun RenderScreen(
                     enabled = ready && exportSupported,
                     modifier = Modifier.fillMaxWidth().testTag("render_mp4_button")
                 )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    GlassSecondaryButton(
+                        "⚡ Draft Kilat (480p)",
+                        pal,
+                        onClick = onDraftRender,
+                        enabled = ready && exportSupported,
+                        modifier = Modifier.weight(1f).testTag("render_draft_480p_button")
+                    )
+                    GlassSecondaryButton(
+                        "📦 Batch (9:16 + 16:9)",
+                        pal,
+                        onClick = onBatchRender,
+                        enabled = ready && exportSupported,
+                        modifier = Modifier.weight(1f).testTag("render_batch_button")
+                    )
+                }
                 if (renderMessage.isNotBlank()) Text(renderMessage, color = pal.textSecondary, fontSize = 11.sp)
             }
         }
@@ -2454,7 +2733,7 @@ private fun GalleryScreen(
     }
 
     PageColumn {
-        SectionHeader("Galeri Pro v3.0", "Hasil render MP4 di Movies/CodeToVideoStudio", pal)
+        SectionHeader("Galeri Pro v4.0", "Hasil render MP4 di Movies/CodeToVideoStudio", pal)
         if (loading) {
             Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                 CircularProgressIndicator(color = pal.iosBlue, strokeWidth = 2.dp)
@@ -2647,24 +2926,37 @@ private fun ProjectsScreen(
 }
 
 @Composable
-private fun DocsScreen(activity: MainActivity, pal: GlassPalette, onSave: () -> Unit) {
+private fun DocsScreen(
+    activity: MainActivity,
+    pal: GlassPalette,
+    onOpenWizard: () -> Unit,
+    onSave: () -> Unit
+) {
     val content = remember { activity.assets.open("docs/skill.md").bufferedReader().use { it.readText() } }
     val clipboard = LocalClipboardManager.current
     PageColumn {
-        SectionHeader("Docs v3.0", "Remotion & 3D Cinema Ultra · rm API, studio3D PBR, fx.grade, 180s Duration & 123 SFX.", pal)
-        GlassPrimaryButton(
-            text = "✨ Salin Master Prompt v3.0 untuk Gemini",
-            pal = pal,
-            onClick = {
-                clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
-                Toast.makeText(activity, "Master Prompt v3.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
-            },
-            modifier = Modifier.fillMaxWidth().testTag("docs_copy_master_prompt_button")
-        )
+        SectionHeader("Docs v4.0", "Director's Cut OS · audio.react, Auto Lip-Sync, phys2D/3D, 269 SFX, music.bed & Smart Props 3D.", pal)
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            GlassPrimaryButton(
+                text = "✨ Salin Master Prompt v4.0",
+                pal = pal,
+                onClick = {
+                    clipboard.setText(AnnotatedString(MasterPromptV30.buildCopyablePrompt()))
+                    Toast.makeText(activity, "Master Prompt v4.0 disalin! Tempel ke Gemini.", Toast.LENGTH_LONG).show()
+                },
+                modifier = Modifier.weight(1.3f).testTag("docs_copy_master_prompt_button")
+            )
+            GlassSecondaryButton(
+                text = "🪄 Prompt Wizard",
+                pal = pal,
+                onClick = onOpenWizard,
+                modifier = Modifier.weight(1f).testTag("docs_open_wizard_button")
+            )
+        }
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             GlassSecondaryButton("Salin Docs Lengkap", pal, onClick = {
                 clipboard.setText(AnnotatedString(content))
-                Toast.makeText(activity, "Docs v3.0 disalin", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, "Docs v4.0 disalin", Toast.LENGTH_SHORT).show()
             }, modifier = Modifier.weight(1f))
             GlassSecondaryButton("Unduh .md", pal, onClick = onSave, modifier = Modifier.weight(1f))
         }
@@ -2673,3 +2965,4 @@ private fun DocsScreen(activity: MainActivity, pal: GlassPalette, onSave: () -> 
         }
     }
 }
+

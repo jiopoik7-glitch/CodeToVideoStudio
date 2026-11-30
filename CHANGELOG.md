@@ -1,5 +1,34 @@
 # Changelog — CodeToVideoStudio / Render Video Code
 
+## [4.0.0] — "Director's Cut OS" (100% Offline Mobile Cinema Studio & Mini-NLE, versionCode 40)
+
+### Added — 4-Track Audio Mixer, True Sidechain Auto-Ducking & Deterministic `audio.react`
+- **4 Independent Audio Tracks** (`Voiceover (VO)` with offset & volume, `BGM / Musik` with custom MP3/WAV import or 6 built-in Procedural BGM presets `music.bed`, `Studio SFX (269 entries)` with 3D spatial panning/pitch/reverb, and `Ambience Bed`).
+- **True Sidechain Auto-Ducking**: Smooth attack/release ducking of BGM & Ambience whenever VO is actively speaking or an impact/boom SFX fires.
+- **Pre-Decoded Deterministic Audio Analysis (`AudioEnvelopeAnalyzer.kt` -> `audio.react`)**: Per-frame deterministic tables for `audio.react.vo(frame)` (`{ rms, peak, active, mouthOpen, syllablePulse }`), `audio.react.bgm(frame)` (`{ rms, bass, mid, treble, beat, beatIntensity, onset }`), and `audio.react.energy(frame)` without non-deterministic real-time `AnalyserNode`.
+- **1-Line Auto Lip-Sync & Beat-Sync**: `actor.enableAutoLipSync(true)` (on `studio3D.actor` & `rig2D`), `cam3D.beatPump(intensity)`, and `rm.beatSpring(frame, opts)`.
+
+### Added — Deterministic Physics & Secondary Motion Engine (`phys2D` & `phys3D`)
+- **Verlet Chain Simulation (`phys3D.createChain` & `phys2D.createChain`)**: Scrub-safe fixed-timestep seeded solver for hair, hijab, scarf, cat tail, shrimp antenna, rope, cable, and plant stems reacting to inertia and `windForce`.
+- **Lightweight Rigid-Body World (`phys3D.world` & `phys2D.world`)**: Gravity, restitution bounce, floor friction, and sphere/box/circle collisions.
+- **Volume-Preserving 3D Jelly Deformer (`phys3D.squashStretch(mesh, amount, axis)`)**: Exact volume preservation (`scale_main = 1 + amount`, `scale_perp = 1 / sqrt(1 + amount)`).
+
+### Added — Studio Sound Engine v4.0 (269 SFX/Ambience, 3D Spatial Audio & Procedural BGM `music.bed`)
+- **Expanded Catalog to 269 Offline Entries**: 248 Studio SFX & Foley (including Botanical & ASMR Foley, Comedy & Storytelling Timing, Cartoon & Anime Physics, Modern Tech & Creator UI) + 21 Ambience & Weather Beds.
+- **3D Spatial Panning, Pitch & Room Reverb**: `sfx.play(id, { time, volume, pan: -1..1, pitch: 0.5..2.0, reverb: 'none'|'room'|'hall'|'underwater' })`.
+- **Offline Procedural BGM Composer (`music.bed`)**: 6 duration-adaptive presets (`lofi_warm_piano`, `editorial_minimal_pad`, `upbeat_explainer_marimba`, `dark_suspense_pulse`, `cinematic_emotional_strings`, `playful_toon_plucks`) with automatic 2-second outro chord resolution.
+
+### Added — Cinema 3D VFX, Weather & Smart Props Kit (`studio3D.kit`, `studio3D.weather`, `fx.cinema`)
+- **True 3D Depth-of-Field & Rack Focus (`cam3D.setFocus(distanceOrTarget, aperture)`)**: Isolated strictly to the 3D layer so 2D HUD and captions stay 100% razor-sharp.
+- **Dynamic Weather & Time-of-Day Engine (`sc.weather`)**: `setTimeOfDay(0..24)` (dawn -> noon -> golden hour -> starry night) + 6 1-line weather presets (`rain`, `snow`, `underwater`, `sunbeams`, `falling_leaves`, `fireflies`).
+- **3D Smart Props Library (`sc.kit`)**: `addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`.
+- **2.5D Photo Parallax & Overlay Export Mode**: `fx.cinema.drawPhotoParallax` + Render tab Overlay Export Mode (`normal`, `pure_black`, `chroma_green`).
+
+### Added — Mini-NLE UI/UX Upgrade, Visual Prompt Wizard & 3 v4.0 Showcase Templates
+- **Interactive 4-Track Mini-NLE Timeline**: Scenes Track, Dual VO/BGM Waveform Track, Finger-Draggable SFX Pins Track with Spatial Pan/Pitch/Reverb Inspector, and Subtitle Karaoke Track.
+- **Fixed `SfxStudioModal.kt` Button Overlap**: Separated `Stop` and `Selesai` into distinct pill buttons with clean layout spacing.
+- **1-Tap HD Cover Snapshot (`📸 Cover HD`)**, **Fast Draft Export (`⚡ Draft Kilat 480p`)**, **Batch Auto-Reframe (`📦 Batch 9:16 + 16:9`)**, **Visual Prompt Wizard (`🪄 Wizard`)**, and 3 new v4.0 Showcase Templates.
+
 ## [3.1.0] — Toon Cinema Pro & Kinetic Mograph Master (versionCode 31)
 
 ### Fixed (Color Pipeline, Overexposure & Layer Isolation)

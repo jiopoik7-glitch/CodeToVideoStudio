@@ -4,7 +4,15 @@
 const __texturePatternCache = new Map();
 const __loadedMediaBitmaps = new Map();
 
+function getLoadedMediaAsset(alias) {
+  if (!alias) return null;
+  const k = String(alias).trim().toLowerCase();
+  const bmp = __loadedMediaBitmaps.get(k);
+  return bmp ? { bitmap: bmp } : null;
+}
+
 function makeRig2DApi(W, H, S, t, frame, fps, ui) {
+  let globalAutoLipSync = false;
   function drawCharacter(c, opts) {
     const o = opts || {};
     const x = o.x !== undefined ? o.x : W * 0.5;
@@ -130,11 +138,30 @@ function makeRig2DApi(W, H, S, t, frame, fps, ui) {
       c.stroke();
     }
 
-    // Mouth / Lip-Sync
-    const mouthMode = o.mouth || (o.talk ? "talk" : (expr === "surprised" ? "oh" : "smile"));
+    // Mouth / Lip-Sync (supports v4.0 autoLipSync driven by audio.react.vo(frame))
+    const useAutoLip = !!(o.autoLipSync || o.lipSync || globalAutoLipSync || o.mouth === "auto");
+    let voMouthOpen = 0;
+    if (useAutoLip || o.talk) {
+      const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+      if (react && typeof react.vo === "function") {
+        const vo = react.vo(frame);
+        voMouthOpen = clampNum(Number(vo && (vo.mouthOpen ?? vo.rms) || 0), 0, 1);
+      } else {
+        voMouthOpen = Math.abs(Math.sin(t * 14.5) * Math.cos(t * 5.2));
+      }
+    }
+    const mouthMode = useAutoLip
+      ? (voMouthOpen > 0.14 ? "talk_vo" : "smile")
+      : (o.mouth || (o.talk ? "talk" : (expr === "surprised" ? "oh" : "smile")));
     c.save();
     c.translate(0, 28);
-    if (mouthMode === "talk") {
+    if (mouthMode === "talk_vo") {
+      const openAmt = 4 + voMouthOpen * 16;
+      c.fillStyle = "#7F1D1D";
+      c.beginPath(); c.ellipse(0, 2, 16, openAmt, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#FB7185";
+      c.beginPath(); c.ellipse(0, 2 + openAmt * 0.35, 9, openAmt * 0.45, 0, 0, Math.PI * 2); c.fill();
+    } else if (mouthMode === "talk") {
       const openAmt = 4 + Math.abs(Math.sin(t * 14.5) * Math.cos(t * 5.2)) * 14;
       c.fillStyle = "#7F1D1D";
       c.beginPath(); c.ellipse(0, 2, 16, openAmt, 0, 0, Math.PI * 2); c.fill();
@@ -307,7 +334,11 @@ function makeRig2DApi(W, H, S, t, frame, fps, ui) {
     drawCharacter,
     drawSpeechBubble,
     drawChecklist,
-    drawHalftoneBg
+    drawHalftoneBg,
+    enableAutoLipSync(enabled = true) {
+      globalAutoLipSync = enabled !== false;
+      return globalAutoLipSync;
+    }
   });
 }
 

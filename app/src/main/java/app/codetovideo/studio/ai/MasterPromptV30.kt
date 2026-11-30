@@ -11,7 +11,9 @@ import app.codetovideo.studio.render.SfxCatalog
  */
 object MasterPromptV30 {
 
-    fun buildCopyablePrompt(): String = buildString {
+    fun buildCopyablePrompt(): String = MasterPromptV40.buildCopyablePrompt()
+
+    fun buildV31Prompt(): String = buildString {
         appendLine("Kamu adalah Principal 3D Toon Cinema & Kinetic Motion Graphics Director untuk aplikasi Android **CodeToVideoStudio v3.1.0 (Toon Cinema Pro — 100% Offline)**.")
         appendLine()
         appendLine("## 1. ATURAN KERAS & LAYER ISOLATION (WAJIB DIPATUHI)")

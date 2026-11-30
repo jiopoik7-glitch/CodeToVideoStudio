@@ -66,6 +66,7 @@ function createMockCanvas(width = 540, height = 960) {
           ops.push(["restore"]);
         },
         setTransform() {},
+        transform() {},
         resetTransform() {},
         translate() {},
         scale() {},
@@ -648,7 +649,11 @@ test("Static guards: determinism, Worker-safe canvas, single exposure pipeline, 
   assert.ok(!/globalCompositeOperation\s*=\s*['"](lighter|screen|overlay)['"]/.test(hudSrc), "04h_comic_hud.js must NEVER use additive/screen/overlay");
 });
 
-test("Docs-drift guard: all public v3.1 APIs exist in studio-engine.js, skill.md, and MasterPromptV30.kt", () => {
+test("Docs-drift guard: all public v3.1 & v4.0 APIs exist in studio-engine.js, skill.md, and MasterPromptV40.kt", () => {
+  const MASTER_PROMPT_V40 = fs.readFileSync(
+    path.join(ROOT, "app/src/main/java/app/codetovideo/studio/ai/MasterPromptV40.kt"),
+    "utf8"
+  );
   const apiTokens = [
     "mat.toon",
     "enableSceneOutlines",
@@ -678,12 +683,109 @@ test("Docs-drift guard: all public v3.1 APIs exist in studio-engine.js, skill.md
     "evalCamChain",
     "drawKineticRow",
     "drawTile",
-    "drawWaveform"
+    "drawWaveform",
+    // v4.0 Director's Cut APIs
+    "enableAutoLipSync",
+    "beatPump",
+    "beatSpring",
+    "createChain",
+    "squashStretch",
+    "setTimeOfDay",
+    "addDeviceMockup",
+    "addAnimatedBook",
+    "addChart3D",
+    "addRoomStage",
+    "addSoilCrossSection",
+    "setFocus",
+    "drawPhotoParallax"
   ];
   for (const tok of apiTokens) {
     const engineNeedle = tok.includes(".") ? tok.split(".").pop() : tok;
     assert.ok(ENGINE_JS.includes(engineNeedle), `Engine studio-engine.js missing API token: ${tok}`);
     assert.ok(SKILL_MD.includes(tok), `skill.md missing API token: ${tok}`);
-    assert.ok(MASTER_PROMPT_KT.includes(tok), `MasterPromptV30.kt missing API token: ${tok}`);
+    assert.ok(
+      MASTER_PROMPT_KT.includes(tok) || MASTER_PROMPT_V40.includes(tok),
+      `MasterPromptV40.kt missing API token: ${tok}`
+    );
   }
 });
+
+test("v4.0 Director's Cut APIs: audio.react, phys2D/phys3D scrub-determinism, squashStretch volume-preservation, weather, Smart Props, and 3 v4.0 Showcase Templates", () => {
+  const templates = extractKotlinTemplates();
+  const v40Keys = [
+    "V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D",
+    "V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D",
+    "V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D"
+  ];
+  for (const key of v40Keys) {
+    assert.ok(templates[key], `Missing v4.0 template ${key} in StudioTemplatesV30.kt`);
+  }
+
+  const { sandbox, errors } = createEngineSandbox();
+  const target = createMockCanvas(540, 960);
+
+  // Execute all 3 v4.0 Showcase Templates across multiple frames including forward and backward scrubbing
+  for (const key of v40Keys) {
+    const fnTpl = sandbox.compileUserBody(templates[key]);
+    for (const f of [0, 45, 160, 45, 310]) {
+      sandbox.executeSingleSampleOn(
+        target,
+        target.getContext("2d"),
+        fnTpl,
+        { seed: 401, props: {}, overlayExportMode: "normal" },
+        540,
+        960,
+        f,
+        30,
+        15,
+        450,
+        false
+      );
+    }
+  }
+
+  // Test overlayExportMode ('pure_black' and 'chroma_green') and phys3D volume-preserving squashStretch
+  const probeScript = `
+    const sc = studio3D.createScene({ mode: "toon" });
+    const box = sc.addRoundedBox([0, 1, 0], [1, 1, 1], { material: "clay", color: "#38BDF8" });
+    const sRes = phys3D.squashStretch(box, 0.44, "y");
+    if (Math.abs(sRes.sy * sRes.sx * sRes.sz - 1.0) > 0.02) {
+      throw new Error("phys3D.squashStretch failed volume preservation: " + JSON.stringify(sRes));
+    }
+    const c2 = phys2D.createChain({ id: "t2", anchor: [100, 100], segments: 5, frame, fps, seed: 405 });
+    c2.draw(ctx, { color: "#38BDF8" });
+    fx.cinema.drawPhotoParallax(ctx, "hero_photo", { x: 50, y: 50, w: 200, h: 200, tiltX: 0.2, tiltY: -0.1, lightSweep: p });
+    sfx.play("pruning_snip", { pan: -0.5, pitch: 1.1, reverb: "room" });
+    music.bed("lofi_warm_piano", { volume: 0.25 });
+  `;
+  const fnProbe = sandbox.compileUserBody(probeScript);
+  sandbox.executeSingleSampleOn(
+    target,
+    target.getContext("2d"),
+    fnProbe,
+    { seed: 405, props: {}, overlayExportMode: "pure_black" },
+    540,
+    960,
+    30,
+    30,
+    10,
+    300,
+    false
+  );
+  sandbox.executeSingleSampleOn(
+    target,
+    target.getContext("2d"),
+    fnProbe,
+    { seed: 405, props: {}, overlayExportMode: "chroma_green" },
+    540,
+    960,
+    30,
+    30,
+    10,
+    300,
+    false
+  );
+
+  assert.equal(errors.length, 0, `Unexpected v4.0 engine errors: ${errors.join(" | ")}`);
+});
+

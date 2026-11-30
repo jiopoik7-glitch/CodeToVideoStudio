@@ -1010,7 +1010,452 @@ ui.captions(ctx, [{ start: 0, end: 6, text: "Verifikasi Toon Cinema Pro v3.1 ber
 });
 """
 
+    // =========================================================================
+    // 3 NEW SHOWCASE TEMPLATES v4.0 ("DIRECTOR'S CUT OS")
+    // =========================================================================
+
+    const val V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D = """/*<studio-meta>
+{
+  "schemaVersion": 40,
+  "title": "v4.0 Director's Cut: Lip-Sync & Physics Toon 3D",
+  "defaultDurationSeconds": 15,
+  "seed": 401,
+  "colorGrade": "none",
+  "props": [
+    {"key":"hostName","label":"Nama Host","type":"text","default":"Alya"},
+    {"key":"catName","label":"Nama Kucing","type":"text","default":"Mochi"},
+    {"key":"scarfColor","label":"Warna Syal Verlet","type":"color","default":"#EF4444"},
+    {"key":"windPower","label":"Angin Fisika","type":"range","min":0.2,"max":2.5,"step":0.1,"default":1.15}
+  ],
+  "scenes": [
+    {"id":"b1","label":"1. Studio Lip-Sync","start":0,"end":5},
+    {"id":"b2","label":"2. Verlet Chain & Gravity","start":5,"end":10},
+    {"id":"b3","label":"3. Golden Hour Finale","start":10,"end":15}
+  ],
+  "audio": {
+    "ambience": "room_tone",
+    "ambienceVolume": 0.14,
+    "bgmPreset": "playful_toon_plucks",
+    "bgmVolume": 0.22,
+    "cues": [
+      {"t": 0.20, "sfx": "bubble_pop", "gain": 0.62, "pan": -0.25, "pitch": 1.0, "reverb": "room"},
+      {"t": 2.40, "sfx": "cat_meow_cute", "gain": 0.68, "pan": 0.35, "pitch": 1.05, "reverb": "room"},
+      {"t": 5.05, "sfx": "boing_cartoon", "gain": 0.65, "pan": 0.0, "pitch": 1.0, "reverb": "none"},
+      {"t": 6.40, "sfx": "coin_drop_spin", "gain": 0.62, "pan": -0.3, "pitch": 1.1, "reverb": "room"},
+      {"t": 10.10, "sfx": "lightbulb_idea_ding", "gain": 0.66, "pan": 0.2, "pitch": 1.0, "reverb": "hall"},
+      {"t": 12.80, "sfx": "stamp_slam", "gain": 0.75, "pan": 0.0, "pitch": 0.95, "reverb": "room"}
+    ]
+  }
+}
+</studio-meta>*/
+
+// v4.0 Director's Cut Showcase: 1-Line Auto Lip-Sync VO + Verlet Physics Scarf/Tail + RigidBody Bounce + Weather Time-of-Day
+const sc = studio3D.createScene({ mode: "toon", lightingPreset: "warm_room", shadows: true, fov: 44 });
+sc.post.preset("toon_clean");
+
+// Dynamic Time-of-Day transition in Scene 3 (Afternoon -> Golden Hour) + Sunbeams
+const hour = t < 10 ? 14.5 : rm.interpolate(t, [10, 15], [15.0, 17.8]);
+sc.weather.setTimeOfDay(hour);
+sc.weather.enable(t < 10 ? "sunbeams" : "fireflies", { intensity: 0.85, t });
+
+// 3D Smart Prop: Room Stage with Window God-Rays & Desk + Animated 3D Book
+sc.kit.addRoomStage({ width: 7.8, height: 4.8, depth: 6.4, wallColor: "#EBE2CC", floorTex: "woodPlank", windowGodRays: true, desk: true, seed: 401 });
+sc.kit.addAnimatedBook({
+  pos: [0, 0.98, -1.65],
+  scale: 0.92,
+  openProgress: clampNum(t / 1.8, 0.15, 1),
+  flipProgress: (t * 0.45) % 1,
+  title: "DIRECTOR'S CUT v4.0"
+});
+
+// Audio-Reactive VO & BGM Envelopes
+const vo = audio.react.vo(frame);
+const bgm = audio.react.bgm(frame);
+const wind = Number(P.windPower || 1.15);
+
+// Chibi Human Host with 1-Line Auto Lip-Sync + Volume-Preserving Squash-Stretch on Beat
+const host = sc.actor.addChibiHuman({
+  pos: [-0.95, 0, 0.15],
+  scale: 1.08,
+  mood: t < 5 ? "excited" : (t < 10 ? "happy" : "smug"),
+  autoLipSync: true,
+  outfitColor: "#2563EB",
+  headYaw: Math.sin(t * 1.6) * 0.18,
+  headPitch: vo.syllablePulse * 0.08,
+  seed: 401,
+  t,
+  frame
+});
+host.enableAutoLipSync(true);
+phys3D.squashStretch(host.root, bgm.beatIntensity * 0.10, "y");
+sc.addBlobShadow(host.root, { radius: 0.82, opacity: 0.34 });
+
+// Verlet Physics Chain: Flowing Scarf attached to Host's Neck reacting to inertia & wind
+const scarfAnchor = [-0.95 + Math.sin(t * 2.2) * 0.08, 1.15, 0.22];
+const scarfChain = phys3D.createChain({
+  id: "host_scarf",
+  anchor: scarfAnchor,
+  segments: 6,
+  segmentLength: 0.15,
+  gravity: [0, -6.5, 0],
+  windForce: [wind * 1.4 + Math.sin(t * 3.1) * 0.6, 0.2, 0.35],
+  damping: 0.94,
+  frame,
+  fps,
+  seed: 401
+});
+const scarfColor = String(P.scarfColor || "#EF4444");
+scarfChain.points.forEach((pt, idx) => {
+  if (idx === 0) return;
+  sc.addSphere(pt, 0.085 - idx * 0.007, { material: "clay", color: scarfColor });
+});
+
+// Expressive Calico Cat Co-Host with Auto Lip-Sync & Jelly Bounce
+const cat = sc.actor.addCat({
+  pos: [0.95, 0, 0.25],
+  scale: 1.02,
+  fur: "calico",
+  mood: t < 5 ? "happy" : (t < 10 ? "shocked" : "excited"),
+  autoLipSync: true,
+  headYaw: -0.22 + Math.cos(t * 1.8) * 0.12,
+  seed: 401,
+  t,
+  frame
+});
+phys3D.squashStretch(cat.root, Math.sin(t * 4.5) * 0.06 + bgm.beatIntensity * 0.08, "y");
+sc.addBlobShadow(cat.root, { radius: 0.82, opacity: 0.34 });
+
+// Deterministic 3D Rigid-Body World: Bouncing Golden Orbs & Cubes in Scene 2+
+if (t >= 4.5) {
+  const rbWorld = phys3D.world({
+    id: "studio_orbs",
+    frame: Math.max(0, frame - Math.round(4.5 * fps)),
+    fps,
+    seed: 401,
+    floorY: 0.18,
+    restitution: 0.74,
+    friction: 0.88,
+    bodies: [
+      { id: "o1", pos: [-0.3, 2.8, 0.7], vel: [0.35, 0, -0.15], radius: 0.18, mass: 1 },
+      { id: "o2", pos: [0.25, 3.3, 0.6], vel: [-0.28, 0, 0.18], radius: 0.18, mass: 1 },
+      { id: "o3", pos: [0.0, 3.8, 0.8], vel: [0.12, 0, -0.22], radius: 0.20, mass: 1.2 }
+    ]
+  });
+  rbWorld.bodies.forEach((b, i) => {
+    sc.addSphere(b.pos, b.radius, { material: i === 2 ? "gold" : "clay", color: i === 2 ? "#F59E0B" : "#38BDF8" });
+  });
+}
+
+sc.enableSceneOutlines({ pxWidth: 2.2, color: "#141820" });
+
+// Story Camera Sequence + 3D Bokeh Rack Focus + Beat Pump
+sc.cam3D.sequence([
+  { from: 0, to: 5, preset: "wide", target: [0, 0.9, 0], distance: 5.2, azimuth: 0.18, elevation: 0.18 },
+  { from: 5, to: 10, preset: "medium", target: host.root, distance: 3.6, azimuth: -0.22, elevation: 0.15, blend: 0.45 },
+  { from: 10, to: 15, preset: "closeup", target: cat.root, distance: 3.1, azimuth: 0.24, elevation: 0.14, blend: 0.45 }
+], t);
+sc.cam3D.setFocus(t < 10 ? host.root : cat.root, 0.18);
+sc.cam3D.beatPump(0.32);
+
+// LAYER 1 & 2: Render 3D World
+sc.renderTo(ctx);
+
+// LAYER 3: Pure 2D Comic HUD (Never blurred by 3D DoF or altered by 3D lighting)
+const hostPt = sc.projectToScreen(host.anchors.headTop);
+const catPt = sc.projectToScreen(cat.anchors.headTop);
+
+ui.comic.drawBadgeHeader(ctx, "DIRECTOR'S CUT v4.0 • AUTO LIP-SYNC & PHYSICS", {
+  progress: clampNum(t / 0.45, 0, 1),
+  accent: "#F59E0B",
+  tag: true
+});
+
+if (t < 5 && hostPt.visible) {
+  ui.comic.drawNameTag(ctx, hostPt.x, H * 0.68, String(P.hostName || "Alya") + " & " + String(P.catName || "Mochi"), {
+    subtitle: "Auto Lip-Sync VO + Verlet Scarf",
+    accent: "#38BDF8",
+    progress: clampNum((t - 0.3) / 0.35, 0, 1)
+  });
+} else if (t >= 5 && t < 10 && hostPt.visible) {
+  ui.comic.drawSpeechBubble(ctx, hostPt.x, hostPt.y - 36 * S, "Syal Verlet & bola 3D memantul 100% deterministik!", {
+    progress: clampNum((t - 5.1) / 0.35, 0, 1)
+  });
+} else if (t >= 10 && catPt.visible) {
+  ui.comic.drawFloatingAlert(ctx, catPt.x, catPt.y, "heart", {
+    progress: clampNum((t - 10.1) / 0.35, 0, 1),
+    radius: 36 * S,
+    t
+  });
+  ui.comic.drawStamp(ctx, "100% OFFLINE v4.0", {
+    y: H * 0.26,
+    progress: clampNum((t - 12.6) / 0.30, 0, 1),
+    color: "#E11D48"
+  });
+}
+
+// Live VO Waveform HUD at bottom
+const waveBars = [];
+for (let i = -8; i <= 8; i++) {
+  waveBars.push(audio.react.vo(Math.max(0, frame + i * 2)).rms);
+}
+rm.drawWaveform(ctx, frame, waveBars, { y: H * 0.93, dark: true, color: "#38BDF8" });
+
+// LAYER 4: Toon Stroke Captions
+ui.captions(ctx, [
+  { start: 0.15, end: 4.90, text: "Mulut karakter 3D kini otomatis lip-sync mengikuti suara Voiceover!" },
+  { start: 5.05, end: 9.90, text: "Syal Verlet & bola gravitasi bereaksi nyata saat scrubbing timeline!" },
+  { start: 10.05, end: 14.85, text: "Director's Cut v4.0: 260+ Spatial SFX & Procedural BGM 100% Offline!" }
+], t, { preset: "toon_stroke_yellow", size: 44 * S });
+"""
+
+    const val V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D = """/*<studio-meta>
+{
+  "schemaVersion": 40,
+  "title": "v4.0 Beat-Sync Liquid Glass & 3D Device Showcase",
+  "defaultDurationSeconds": 12,
+  "seed": 402,
+  "colorGrade": "apple_clean",
+  "props": [
+    {"key":"productName","label":"Nama Produk","type":"text","default":"STUDIO OS v4.0"},
+    {"key":"tagline","label":"Tagline","type":"text","default":"Beat-Sync 3D Mockup • Chart 3D • Liquid Glass"},
+    {"key":"accent","label":"Warna Aksen","type":"color","default":"#38BDF8"}
+  ],
+  "scenes": [
+    {"id":"s1","label":"1. 3D Phone Reveal","start":0,"end":4},
+    {"id":"s2","label":"2. 3D Bar Chart & Laptop","start":4,"end":8},
+    {"id":"s3","label":"3. Beat-Sync Glass Finale","start":8,"end":12}
+  ],
+  "audio": {
+    "ambience": "apple_keynote_minimal",
+    "ambienceVolume": 0.16,
+    "bgmPreset": "upbeat_explainer_marimba",
+    "bgmVolume": 0.28,
+    "cues": [
+      {"t": 0.15, "sfx": "glass_slide", "gain": 0.65, "pan": -0.3, "pitch": 1.0, "reverb": "hall"},
+      {"t": 2.10, "sfx": "apple_pay_chime", "gain": 0.65, "pan": 0.2, "pitch": 1.0, "reverb": "hall"},
+      {"t": 4.05, "sfx": "whip_pan", "gain": 0.65, "pan": 0.35, "pitch": 1.05, "reverb": "none"},
+      {"t": 5.60, "sfx": "notification_harmony", "gain": 0.62, "pan": -0.2, "pitch": 1.0, "reverb": "hall"},
+      {"t": 8.05, "sfx": "sub_drop", "gain": 0.72, "pan": 0.0, "pitch": 1.0, "reverb": "hall"},
+      {"t": 10.20, "sfx": "crystal_bloom", "gain": 0.68, "pan": 0.0, "pitch": 1.05, "reverb": "hall"}
+    ]
+  }
+}
+</studio-meta>*/
+
+const accent = String(P.accent || "#38BDF8");
+const pad = Math.min(W, H) * 0.065;
+const innerW = W - pad * 2;
+const bgm = audio.react.bgm(frame);
+const beatPulse = rm.beatSpring(frame, { intensity: 0.26 });
+
+const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "apple_keynote", shadows: true, fov: 42 });
+
+// Sleek Dark Studio Stage
+sc.addCylinder([0, -0.25, 0], 5.6, 5.8, 0.32, { material: "marble", color: "#1E293B" });
+
+// 3D Smart Prop 1: Smartphone Mockup with Dynamic Canvas Screen + Beat-Sync Float
+const phone = sc.kit.addDeviceMockup("phone", {
+  pos: [-1.25, 1.35 + Math.sin(t * 2.4) * 0.10, 0.35],
+  rot: [-0.08, 0.32 + Math.sin(t * 1.1) * 0.14, 0.03],
+  scale: 1.08 + beatPulse * 0.06,
+  title: String(P.productName || "STUDIO OS v4.0"),
+  subtitle: "60 FPS Offline Render",
+  accentColor: accent,
+  bodyColor: "#0F172A"
+});
+
+// 3D Smart Prop 2: Laptop Mockup
+const laptop = sc.kit.addDeviceMockup("laptop", {
+  pos: [1.35, 0.35, -0.35],
+  rot: [0, -0.36 + Math.cos(t * 0.9) * 0.10, 0],
+  scale: 1.02,
+  title: "4-TRACK MINI-NLE",
+  subtitle: "269 SFX • Auto-Ducking",
+  accentColor: "#22C55E",
+  bodyColor: "#1E293B"
+});
+
+// 3D Smart Prop 3: Animated 3D Bar Chart growing with spring physics
+sc.kit.addChart3D("bar", [48, 72, 91, 100], rm.interpolate(p, [0.15, 0.65], [0.05, 1.0]), {
+  pos: [0.1, 0.0, 1.25],
+  width: 2.8,
+  height: 1.65,
+  labels: ["v1.1", "v2.1", "v3.1", "v4.0"],
+  colors: ["#64748B", "#38BDF8", "#818CF8", "#22C55E"]
+});
+
+sc.weather.enable("fireflies", { intensity: 0.7, t });
+
+// Camera Orbit + Rack Focus + Automatic BGM Beat Pump
+sc.cam3D.orbit(p, [0, 1.25, 0], [8.8, 7.6], [3.1, 2.7], -0.42, 0.48, { shake: 0.02 });
+sc.cam3D.setFocus(t < 5 ? phone.root : laptop.root, 0.14);
+sc.cam3D.beatPump(0.45);
+
+// LAYER 1 & 2: 3D Render + Apple Clean Grade
+sc.renderTo(ctx);
+fx.grade(ctx, "apple_clean", { intensity: 0.55 });
+
+// LAYER 3: Refractive WebGL2 Liquid Glass HUD synchronized with BGM Beat
+const cardH = 148 * S;
+const cardY = H * 0.74;
+fx.glass.refract(ctx, pad, cardY, innerW, cardH, 32 * S, {
+  ior: 1.48 + bgm.bass * 0.08,
+  chroma: 0.015,
+  blur: 1.0,
+  rimGlow: 0.92,
+  tint: "rgba(15, 23, 42, 0.34)",
+  sweep: (p * 1.8) % 1
+});
+
+ui.drawPill(ctx, pad, H * 0.07, "BEAT-SYNC 3D SMART PROPS • BPM REACTIVE", accent, "#08101D", Math.round(21 * S));
+
+rm.drawKineticText(ctx, String(P.productName || "STUDIO OS v4.0"), pad + 28 * S, cardY + 26 * S, {
+  maxWidth: innerW - 56 * S,
+  fontSize: (46 + beatPulse * 14) * S,
+  mode: "word_stagger",
+  progress: rm.interpolate(p, [0.02, 0.30], [0, 1]),
+  color: "#F8FAFC",
+  accentColor: accent
+});
+
+ctx.fillStyle = "#BAE6FD";
+ctx.font = "600 " + Math.round(23 * S) + "px 'JetBrains Mono', monospace";
+ctx.fillText(String(P.tagline || "Beat-Sync 3D Mockup • Chart 3D • Liquid Glass"), pad + 28 * S, cardY + 108 * S, innerW - 56 * S);
+
+// LAYER 4: Captions
+ui.captions(ctx, [
+  { start: 0.15, end: 3.90, text: "Mockup 3D Phone & Laptop dirender langsung dengan layar kanvas hidup!" },
+  { start: 4.05, end: 7.90, text: "Grafik 3D tumbuh presisi sementara kamera memompa sinkron ketukan musik!" },
+  { start: 8.05, end: 11.85, text: "Refraksi Liquid Glass & Rack Focus Bokeh 100% deterministik di HP!" }
+], t, { preset: "toon_stroke", size: 42 * S });
+"""
+
+    const val V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D = """/*<studio-meta>
+{
+  "schemaVersion": 40,
+  "title": "v4.0 Botanical Cutaway & ASMR Foley",
+  "defaultDurationSeconds": 12,
+  "seed": 403,
+  "colorGrade": "botanical_rich",
+  "props": [
+    {"key":"plantTitle","label":"Judul Tanaman","type":"text","default":"ANATOMI AKAR & NUTRISI 3D"},
+    {"key":"leafColor","label":"Warna Daun Monstera","type":"color","default":"#247345"},
+    {"key":"windForce","label":"Angin Verlet","type":"range","min":0.3,"max":2.5,"step":0.1,"default":1.25}
+  ],
+  "scenes": [
+    {"id":"s1","label":"1. Soil Cutaway & Roots","start":0,"end":4},
+    {"id":"s2","label":"2. Water Flow & Sprout","start":4,"end":8},
+    {"id":"s3","label":"3. Golden Canopy & Rain","start":8,"end":12}
+  ],
+  "audio": {
+    "ambience": "lofi_garden",
+    "ambienceVolume": 0.20,
+    "bgmPreset": "lofi_warm_piano",
+    "bgmVolume": 0.24,
+    "cues": [
+      {"t": 0.20, "sfx": "soil_pour", "gain": 0.65, "pan": -0.25, "pitch": 1.0, "reverb": "room"},
+      {"t": 2.10, "sfx": "root_grow_creak", "gain": 0.62, "pan": 0.15, "pitch": 0.95, "reverb": "room"},
+      {"t": 4.10, "sfx": "watering_can_shower", "gain": 0.66, "pan": -0.2, "pitch": 1.0, "reverb": "room"},
+      {"t": 6.20, "sfx": "pruning_snip", "gain": 0.68, "pan": 0.35, "pitch": 1.05, "reverb": "none"},
+      {"t": 8.15, "sfx": "mist_spray", "gain": 0.64, "pan": -0.3, "pitch": 1.0, "reverb": "room"},
+      {"t": 10.10, "sfx": "dew_drop_plink", "gain": 0.68, "pan": 0.2, "pitch": 1.1, "reverb": "hall"}
+    ]
+  }
+}
+</studio-meta>*/
+
+const leafCol = String(P.leafColor || "#247345");
+const wind = Number(P.windForce || 1.25);
+const pad = Math.min(W, H) * 0.065;
+const innerW = W - pad * 2;
+
+const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "studio_soft", shadows: true, fov: 44 });
+
+// Dynamic Weather & Time-of-Day: Morning Dawn -> Noon Sunbeams -> Gentle Botanical Mist/Leaves
+sc.weather.setTimeOfDay(rm.interpolate(p, [0, 0.5, 1], [7.2, 11.5, 16.5]));
+sc.weather.enable(t < 8 ? "sunbeams" : "falling_leaves", { intensity: 0.9, t });
+
+// 3D Smart Prop: Multi-Layer Soil Cross-Section with Animated Roots & Water Percolation
+const waterFlow = rm.interpolate(p, [0.15, 0.85], [0.05, 1.0]);
+sc.kit.addSoilCrossSection({
+  pos: [0, -0.55, 0],
+  width: 4.8,
+  height: 2.3,
+  depth: 3.0,
+  roots: 8,
+  waterFlowProgress: waterFlow
+});
+
+// Hero Fenestrated Monstera growing out of the top humus layer
+const growthProg = rm.interpolate(p, [0.05, 0.72], [0.25, 1.0]);
+sc.addPlant3D({
+  pos: [0, 0.60, 0],
+  scale: 1.42,
+  pot: false,
+  leaves: 9,
+  stemHeight: 2.0,
+  leafColor: leafCol,
+  wind: wind,
+  growth: growthProg,
+  seed: 403
+});
+
+// Verlet Chain Hanging Vine / Aerial Root swaying in wind
+const vineChain = phys3D.createChain({
+  id: "aerial_vine",
+  anchor: [0.85, 1.75, 0.45],
+  segments: 7,
+  segmentLength: 0.18,
+  gravity: [0, -5.8, 0],
+  windForce: [wind * 1.1 + Math.sin(t * 2.5) * 0.5, 0, 0.25],
+  frame,
+  fps,
+  seed: 403
+});
+vineChain.points.forEach((pt, idx) => {
+  sc.addSphere(pt, 0.065 - idx * 0.005, { material: "moss", color: "#4ADE80" });
+});
+
+sc.cam3D.splineDolly(p, [
+  [-4.2, 1.6, 6.8],
+  [0.0, 1.3, 6.0],
+  [3.8, 2.2, 6.6]
+], [0, 0.85, 0], { shake: 0.015 });
+sc.cam3D.setFocus([0, 0.9, 0], 0.14);
+
+// LAYER 1 & 2: Render 3D World + Subtle Botanical Rich Grade
+sc.renderTo(ctx);
+fx.grade(ctx, "botanical_rich", { intensity: 0.50 });
+
+// LAYER 3: High-Contrast Isolated 2D Botanical HUD
+ui.comic.drawBadgeHeader(ctx, String(P.plantTitle || "ANATOMI AKAR & NUTRISI 3D"), {
+  progress: clampNum(t / 0.45, 0, 1),
+  accent: "#4ADE80",
+  tag: true
+});
+
+ui.comic.drawDocumentCard(ctx, "LAPISAN TANAH & ASMR FOLEY v4.0", [
+  "1. Humus Organik: Menyerap semprotan embun & tetesan air (" + Math.round(waterFlow * 100) + "%).",
+  "2. Subsoil Lempung: Jaringan akar tumbuh menembus mineral.",
+  "3. Batuan Dasar: Drainase alami + Verlet Aerial Root."
+], {
+  y: H * 0.64,
+  highlightIndex: t < 4 ? 0 : (t < 8 ? 1 : 2),
+  progress: clampNum((t - 0.4) / 0.4, 0, 1)
+});
+
+// LAYER 4: Captions
+ui.captions(ctx, [
+  { start: 0.15, end: 3.90, text: "Penampang tanah 3D memperlihatkan akar menembus 3 lapisan bumi!" },
+  { start: 4.05, end: 7.90, text: "Air mengalir turun memberi nutrisi saat Monstera tumbuh mekar!" },
+  { start: 8.05, end: 11.85, text: "Lengkap dengan ASMR Foley gunting ranting, semprotan kabut & Lofi Piano!" }
+], t, { preset: "toon_stroke", size: 42 * S });
+"""
+
     val ALL: List<Pair<String, String>> = listOf(
+        "★ v4.0 Director's Cut: Lip-Sync & Physics Toon 3D" to V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D,
+        "★ v4.0 Beat-Sync Liquid Glass & 3D Device Showcase" to V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D,
+        "★ v4.0 Botanical Cutaway & ASMR Foley" to V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D,
         "Toon 3D Story Showcase (v3.1)" to TOON_3D_STORY_SHOWCASE,
         "Remotion Kinetic Motion Graphics (v3.0)" to REMOTION_KINETIC_MGA,
         "3D Pixar/Diorama PBR + Volumetric (v3.0)" to PIXAR_DIORAMA_PBR_3D,
@@ -1023,3 +1468,4 @@ ui.captions(ctx, [{ start: 0, end: 6, text: "Verifikasi Toon Cinema Pro v3.1 ber
         "v3.1 API Smoke Test (Dev)" to V31_API_SMOKE_TEST
     )
 }
+

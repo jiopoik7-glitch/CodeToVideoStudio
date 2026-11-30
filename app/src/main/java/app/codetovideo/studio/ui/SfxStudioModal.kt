@@ -30,7 +30,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -58,6 +57,8 @@ import androidx.compose.ui.unit.sp
 import app.codetovideo.studio.MainActivity
 import app.codetovideo.studio.core.AudioCue
 import app.codetovideo.studio.core.StudioAudioConfig
+import app.codetovideo.studio.core.StudioSceneMarker
+import app.codetovideo.studio.core.StudioSubtitleConfig
 import app.codetovideo.studio.render.AudioAuditionPlayer
 import app.codetovideo.studio.render.CustomSfxRepository
 import app.codetovideo.studio.render.ProceduralAudioEngine
@@ -67,7 +68,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
-import kotlin.math.roundToInt
+import kotlin.math.abs
 
 @Composable
 fun SfxStudioManagerDialog(
@@ -131,11 +132,11 @@ fun SfxStudioManagerDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    if (onPickSfxId != null) "Pilih SFX (108 Studio SFX)" else "Studio Sound Engine v2.0",
+                    if (onPickSfxId != null) "Pilih SFX (${SfxCatalog.SFX_ONLY.size} Studio SFX & Foley)" else "Studio Sound Engine v4.0",
                     color = txtPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp
                 )
                 Text(
-                    "${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} Ambience Beds · Offline & Impor MP3/WAV",
+                    "${SfxCatalog.SFX_ONLY.size} SFX & Foley + ${SfxCatalog.AMBIENCE_ONLY.size} Ambience Beds + 6 Procedural BGM · 100% Offline",
                     color = txtSecondary, fontSize = 11.sp
                 )
             }
@@ -146,7 +147,7 @@ fun SfxStudioManagerDialog(
                     value = searchQuery,
                     onValueChange = { searchQuery = it.take(40) },
                     singleLine = true,
-                    placeholder = { Text("Cari SFX (mis. glass, boing, boom)...", fontSize = 11.sp, color = txtSecondary) },
+                    placeholder = { Text("Cari 260+ SFX (mis. snip, meow, glass, boom)...", fontSize = 11.sp, color = txtSecondary) },
                     modifier = Modifier.fillMaxWidth().testTag("sfx_search_input"),
                     shape = RoundedCornerShape(14.dp),
                     textStyle = TextStyle(color = txtPrimary, fontSize = 12.sp),
@@ -194,7 +195,7 @@ fun SfxStudioManagerDialog(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(320.dp)
+                        .height(310.dp)
                         .verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(7.dp)
                 ) {
@@ -296,24 +297,43 @@ fun SfxStudioManagerDialog(
                 }
             }
         },
+        dismissButton = {
+            Box(
+                modifier = Modifier
+                    .padding(end = 6.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(cardBg)
+                    .border(1.dp, borderCol, RoundedCornerShape(50))
+                    .clickable { AudioAuditionPlayer.stop() }
+                    .padding(horizontal = 16.dp, vertical = 8.dp)
+                    .testTag("sfx_modal_stop_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("■ Stop", color = txtSecondary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
+        },
         confirmButton = {
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                TextButton(onClick = { AudioAuditionPlayer.stop() }) {
-                    Text("Stop", color = txtSecondary)
-                }
-                TextButton(onClick = { AudioAuditionPlayer.stop(); onDismiss() }) {
-                    Text("Selesai", color = accentBlue, fontWeight = FontWeight.Bold)
-                }
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accentBlue)
+                    .clickable { AudioAuditionPlayer.stop(); onDismiss() }
+                    .padding(horizontal = 18.dp, vertical = 8.dp)
+                    .testTag("sfx_modal_done_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("Selesai", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
             }
         }
     )
 }
 
 /**
- * Interactive Cue & Waveform Timeline (v2.1):
- * - Renders audio energy waveform profile
- * - Displays interactive SFX pin markers along the timeline
- * - Tap pin to audition & select; drag pin or nudge +/- 0.1s; swap SFX ID; add/delete pin
+ * Interactive 4-Track Mini-NLE Timeline (v4.0 "Director's Cut OS"):
+ * - Track 1: Scenes Track (tap scene block to jump playhead)
+ * - Track 2: VO & BGM Dual Waveform Track
+ * - Track 3: Draggable SFX Pins Track + Spatial Pan / Pitch / Reverb Inspector
+ * - Track 4: Subtitle Karaoke Track
  * - 1-tap "Tulis ke Kode" sync button writes cues cleanly back into /*<studio-meta>*/
  */
 @Composable
@@ -325,7 +345,11 @@ fun AudioCueTimelineStrip(
     hasUnsyncedOverrides: Boolean,
     isLight: Boolean,
     onCuesChanged: (List<AudioCue>) -> Unit,
-    onWriteBackToCode: () -> Unit
+    onWriteBackToCode: () -> Unit,
+    scenes: List<StudioSceneMarker> = emptyList(),
+    subtitles: StudioSubtitleConfig = StudioSubtitleConfig(),
+    bgmPreset: String = "none",
+    onSeekSeconds: ((Double) -> Unit)? = null
 ) {
     val haptic = LocalHapticFeedback.current
     val wellBg = if (isLight) Color(0xADFFFFFF) else Color(0x6605070C)
@@ -335,13 +359,20 @@ fun AudioCueTimelineStrip(
     val accentBlue = if (isLight) Color(0xFF007AFF) else Color(0xFF4AA3FF)
     val accentAmber = Color(0xFFFF9F0A)
     val accentGreen = if (isLight) Color(0xFF28A745) else Color(0xFF32D74B)
+    val accentPurple = Color(0xFFA855F7)
 
     val cues = audioConfig.cues
     val dur = durationSeconds.coerceAtLeast(1).toDouble()
     var selectedIdx by remember(cues.size) { mutableIntStateOf(if (cues.isNotEmpty()) 0 else -1) }
     var showSfxPickerForIdx by remember { mutableStateOf<Int?>(null) }
-    val waveform = remember(durationSeconds, audioConfig) {
-        ProceduralAudioEngine.computeTimelineWaveform(durationSeconds, audioConfig, 54)
+    val (voWave, bgmWave) = remember(durationSeconds, audioConfig, bgmPreset) {
+        ProceduralAudioEngine.computeDualTimelineWaveform(
+            durationSeconds = durationSeconds,
+            config = audioConfig,
+            hasVo = true,
+            hasBgm = bgmPreset != "none" || audioConfig.bgmPreset != "none",
+            bars = 54
+        )
     }
 
     fun cueSec(cue: AudioCue): Double =
@@ -354,11 +385,11 @@ fun AudioCueTimelineStrip(
             .background(wellBg)
             .border(1.dp, borderCol, RoundedCornerShape(16.dp))
             .padding(11.dp),
-        verticalArrangement = Arrangement.spacedBy(8.dp)
+        verticalArrangement = Arrangement.spacedBy(7.dp)
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             Text(
-                "TIMELINE WAVEFORM & PIN SFX (${cues.size})",
+                "MINI-NLE 4-TRACK TIMELINE & PIN SFX (${cues.size})",
                 color = txtSecondary,
                 fontSize = 9.5.sp,
                 fontWeight = FontWeight.Bold,
@@ -374,7 +405,10 @@ fun AudioCueTimelineStrip(
                             atSeconds = (kotlin.math.round(currentPlayheadSec * 10.0) / 10.0).coerceIn(0.0, dur),
                             atProgress = null,
                             sfx = "bubble_pop",
-                            gain = 0.65f
+                            gain = 0.65f,
+                            pitch = 1.0f,
+                            pan = 0.0f,
+                            reverb = "none"
                         )
                         onCuesChanged(added)
                         selectedIdx = added.lastIndex
@@ -400,11 +434,56 @@ fun AudioCueTimelineStrip(
             }
         }
 
-        // Interactive Waveform Bar + Draggable Pin Markers
+        // TRACK 1: SCENES TRACK (Tap to Jump)
+        if (scenes.isNotEmpty()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(22.dp)
+                    .clip(RoundedCornerShape(7.dp))
+                    .background(if (isLight) Color(0x140E141D) else Color(0x66030509))
+                    .border(1.dp, borderCol, RoundedCornerShape(7.dp)),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                scenes.forEachIndexed { idx, scene ->
+                    val spanSec = (scene.endSeconds - scene.startSeconds).coerceAtLeast(0.2)
+                    val isAct = currentPlayheadSec >= scene.startSeconds && currentPlayheadSec < scene.endSeconds
+                    val blockCol = when (idx % 3) {
+                        0 -> accentBlue
+                        1 -> accentPurple
+                        else -> accentGreen
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(spanSec.toFloat())
+                            .height(22.dp)
+                            .background(blockCol.copy(alpha = if (isAct) 0.45f else 0.18f))
+                            .border(0.5.dp, blockCol.copy(alpha = 0.55f))
+                            .clickable {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onSeekSeconds?.invoke(scene.startSeconds)
+                            }
+                            .padding(horizontal = 4.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = scene.label,
+                            color = if (isAct) Color.White else txtPrimary,
+                            fontSize = 8.5.sp,
+                            fontWeight = if (isAct) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+            }
+        }
+
+        // TRACK 2 & 3: VO/BGM DUAL WAVEFORM + DRAGGABLE SFX PINS
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
-                .height(62.dp)
+                .height(64.dp)
                 .clip(RoundedCornerShape(12.dp))
                 .background(if (isLight) Color(0x160E141D) else Color(0x90030509))
                 .border(1.dp, borderCol, RoundedCornerShape(12.dp))
@@ -412,23 +491,32 @@ fun AudioCueTimelineStrip(
         ) {
             val trackW = maxWidth
             Canvas(modifier = Modifier.matchParentSize()) {
-                val n = waveform.size.coerceAtLeast(1)
+                val n = voWave.size.coerceAtLeast(1)
                 val barW = (size.width / n) * 0.56f
                 val step = size.width / n
-                val midY = size.height * 0.54f
+                val midY = size.height * 0.52f
                 for (i in 0 until n) {
-                    val h = (waveform[i] * size.height * 0.72f).coerceAtLeast(4f)
                     val x = i * step + (step - barW) * 0.5f
+                    val hVo = (voWave[i] * size.height * 0.45f).coerceAtLeast(3f)
+                    val hBgm = (bgmWave.getOrElse(i) { 0.2f } * size.height * 0.42f).coerceAtLeast(2.5f)
+                    // Upper half: VO / SFX energy
                     drawRoundRect(
-                        color = accentBlue.copy(alpha = 0.36f + waveform[i] * 0.35f),
-                        topLeft = Offset(x, midY - h * 0.5f),
-                        size = Size(barW, h),
-                        cornerRadius = CornerRadius(barW * 0.5f, barW * 0.5f)
+                        color = accentBlue.copy(alpha = 0.40f + voWave[i] * 0.35f),
+                        topLeft = Offset(x, midY - hVo),
+                        size = Size(barW, hVo),
+                        cornerRadius = CornerRadius(barW * 0.45f, barW * 0.45f)
+                    )
+                    // Lower half: BGM / Ambience energy
+                    drawRoundRect(
+                        color = accentGreen.copy(alpha = 0.32f + bgmWave.getOrElse(i) { 0.2f } * 0.32f),
+                        topLeft = Offset(x, midY + 1f),
+                        size = Size(barW, hBgm),
+                        cornerRadius = CornerRadius(barW * 0.45f, barW * 0.45f)
                     )
                 }
                 // Playhead vertical line
                 val phX = ((currentPlayheadSec / dur).coerceIn(0.0, 1.0) * size.width).toFloat()
-                drawLine(Color.White.copy(alpha = 0.85f), Offset(phX, 0f), Offset(phX, size.height), strokeWidth = 2f)
+                drawLine(Color.White.copy(alpha = 0.88f), Offset(phX, 0f), Offset(phX, size.height), strokeWidth = 2f)
             }
 
             cues.forEachIndexed { idx, cue ->
@@ -458,7 +546,7 @@ fun AudioCueTimelineStrip(
                         .clickable {
                             selectedIdx = idx
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            AudioAuditionPlayer.play(activity, cue.sfx, cue.pitch)
+                            AudioAuditionPlayer.play(activity, cue.sfx, cue.pitch, cue.pan, cue.reverb)
                         },
                     contentAlignment = Alignment.TopCenter
                 ) {
@@ -469,6 +557,45 @@ fun AudioCueTimelineStrip(
                             .background(if (isSel) Color.White else pinColor)
                             .border(2.dp, pinColor, CircleShape)
                     )
+                }
+            }
+        }
+
+        // TRACK 4: SUBTITLE KARAOKE TRACK
+        if (subtitles.cues.isNotEmpty()) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(18.dp)
+                    .clip(RoundedCornerShape(6.dp))
+                    .background(if (isLight) Color(0x120E141D) else Color(0x55030509))
+                    .border(1.dp, borderCol, RoundedCornerShape(6.dp))
+            ) {
+                val trackW = maxWidth
+                subtitles.cues.forEach { line ->
+                    val startFrac = (line.start / dur).toFloat().coerceIn(0f, 1f)
+                    val endFrac = (line.end / dur).toFloat().coerceIn(startFrac, 1f)
+                    val wFrac = (endFrac - startFrac).coerceAtLeast(0.03f)
+                    val isAct = currentPlayheadSec >= line.start && currentPlayheadSec <= line.end
+                    Box(
+                        modifier = Modifier
+                            .offset(x = trackW * startFrac)
+                            .width(trackW * wFrac)
+                            .height(18.dp)
+                            .background(accentAmber.copy(alpha = if (isAct) 0.48f else 0.22f))
+                            .border(0.5.dp, accentAmber.copy(alpha = 0.7f))
+                            .clickable { onSeekSeconds?.invoke(line.start) }
+                            .padding(horizontal = 3.dp),
+                        contentAlignment = Alignment.CenterStart
+                    ) {
+                        Text(
+                            text = line.text,
+                            color = txtPrimary,
+                            fontSize = 7.5.sp,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
                 }
             }
         }
@@ -490,7 +617,7 @@ fun AudioCueTimelineStrip(
                             .clickable {
                                 selectedIdx = idx
                                 haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                AudioAuditionPlayer.play(activity, cue.sfx, cue.pitch)
+                                AudioAuditionPlayer.play(activity, cue.sfx, cue.pitch, cue.pan, cue.reverb)
                             }
                             .padding(horizontal = 9.dp, vertical = 5.dp),
                         verticalAlignment = Alignment.CenterVertically
@@ -504,43 +631,96 @@ fun AudioCueTimelineStrip(
             }
         }
 
-        // Inspector bar for the selected SFX pin
+        // Inspector bar for the selected SFX pin (with Spatial Pan, Pitch & Reverb v4.0)
         if (selectedIdx in cues.indices) {
             val sel = cues[selectedIdx]
             val sec = cueSec(sel)
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .clip(RoundedCornerShape(12.dp))
                     .background(if (isLight) Color(0x140E141D) else Color(0x36FFFFFF))
                     .padding(horizontal = 9.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Column(Modifier.weight(1f)) {
-                    Text(sel.sfx, color = txtPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text("Waktu: ${String.format(Locale.US, "%.2fs", sec)} · geser pin di atas", color = txtSecondary, fontSize = 9.5.sp)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(sel.sfx, color = txtPrimary, fontSize = 11.sp, fontWeight = FontWeight.Bold, fontFamily = FontFamily.Monospace, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text("Waktu: ${String.format(Locale.US, "%.2fs", sec)} · Pan ${String.format(Locale.US, "%+.1f", sel.pan)} · Pitch ${String.format(Locale.US, "%.2fx", sel.pitch)} · ${sel.reverb}", color = txtSecondary, fontSize = 9.sp)
+                    }
+                    PinActionChip("-0.1s", txtPrimary, borderCol) {
+                        val next = (kotlin.math.round((sec - 0.1).coerceAtLeast(0.0) * 100.0) / 100.0)
+                        val list = cues.toMutableList()
+                        list[selectedIdx] = sel.copy(atSeconds = next, atProgress = null)
+                        onCuesChanged(list)
+                    }
+                    PinActionChip("+0.1s", txtPrimary, borderCol) {
+                        val next = (kotlin.math.round((sec + 0.1).coerceAtMost(dur) * 100.0) / 100.0)
+                        val list = cues.toMutableList()
+                        list[selectedIdx] = sel.copy(atSeconds = next, atProgress = null)
+                        onCuesChanged(list)
+                    }
+                    PinActionChip("Ganti", accentBlue, accentBlue.copy(alpha = 0.5f)) {
+                        showSfxPickerForIdx = selectedIdx
+                    }
+                    PinActionChip("×", Color(0xFFFF5E57), Color(0x66FF5E57)) {
+                        val list = cues.toMutableList()
+                        list.removeAt(selectedIdx)
+                        selectedIdx = (selectedIdx - 1).coerceAtLeast(if (list.isEmpty()) -1 else 0)
+                        onCuesChanged(list)
+                    }
                 }
-                PinActionChip("-0.1s", txtPrimary, borderCol) {
-                    val next = (kotlin.math.round((sec - 0.1).coerceAtLeast(0.0) * 100.0) / 100.0)
-                    val list = cues.toMutableList()
-                    list[selectedIdx] = sel.copy(atSeconds = next, atProgress = null)
-                    onCuesChanged(list)
-                }
-                PinActionChip("+0.1s", txtPrimary, borderCol) {
-                    val next = (kotlin.math.round((sec + 0.1).coerceAtMost(dur) * 100.0) / 100.0)
-                    val list = cues.toMutableList()
-                    list[selectedIdx] = sel.copy(atSeconds = next, atProgress = null)
-                    onCuesChanged(list)
-                }
-                PinActionChip("Ganti", accentBlue, accentBlue.copy(alpha = 0.5f)) {
-                    showSfxPickerForIdx = selectedIdx
-                }
-                PinActionChip("×", Color(0xFFFF5E57), Color(0x66FF5E57)) {
-                    val list = cues.toMutableList()
-                    list.removeAt(selectedIdx)
-                    selectedIdx = (selectedIdx - 1).coerceAtLeast(if (list.isEmpty()) -1 else 0)
-                    onCuesChanged(list)
+
+                // Spatial Pan (-1..1), Pitch (0.8..1.25), Reverb ('none'|'room'|'hall'|'underwater') quick chips
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                ) {
+                    Text("Spatial:", color = txtSecondary, fontSize = 9.sp, fontWeight = FontWeight.SemiBold)
+                    listOf("L" to -0.65f, "C" to 0.0f, "R" to 0.65f).forEach { (label, panVal) ->
+                        val active = abs(sel.pan - panVal) < 0.2f
+                        PinActionChip(
+                            label = "Pan $label",
+                            color = if (active) accentBlue else txtPrimary,
+                            border = if (active) accentBlue else borderCol
+                        ) {
+                            val list = cues.toMutableList()
+                            list[selectedIdx] = sel.copy(pan = panVal)
+                            onCuesChanged(list)
+                            AudioAuditionPlayer.play(activity, sel.sfx, sel.pitch, panVal, sel.reverb)
+                        }
+                    }
+                    listOf(0.85f, 1.0f, 1.2f).forEach { pitchVal ->
+                        val active = abs(sel.pitch - pitchVal) < 0.06f
+                        PinActionChip(
+                            label = "${pitchVal}x",
+                            color = if (active) accentGreen else txtPrimary,
+                            border = if (active) accentGreen else borderCol
+                        ) {
+                            val list = cues.toMutableList()
+                            list[selectedIdx] = sel.copy(pitch = pitchVal)
+                            onCuesChanged(list)
+                            AudioAuditionPlayer.play(activity, sel.sfx, pitchVal, sel.pan, sel.reverb)
+                        }
+                    }
+                    listOf("none", "room", "hall", "underwater").forEach { revVal ->
+                        val active = sel.reverb == revVal
+                        PinActionChip(
+                            label = revVal,
+                            color = if (active) accentPurple else txtPrimary,
+                            border = if (active) accentPurple else borderCol
+                        ) {
+                            val list = cues.toMutableList()
+                            list[selectedIdx] = sel.copy(reverb = revVal)
+                            onCuesChanged(list)
+                            AudioAuditionPlayer.play(activity, sel.sfx, sel.pitch, sel.pan, revVal)
+                        }
+                    }
                 }
             }
         }
@@ -556,7 +736,7 @@ fun AudioCueTimelineStrip(
                     val list = cues.toMutableList()
                     list[targetIdx] = list[targetIdx].copy(sfx = pickedId)
                     onCuesChanged(list)
-                    AudioAuditionPlayer.play(activity, pickedId, list[targetIdx].pitch)
+                    AudioAuditionPlayer.play(activity, pickedId, list[targetIdx].pitch, list[targetIdx].pan, list[targetIdx].reverb)
                 }
                 showSfxPickerForIdx = null
             }
@@ -574,6 +754,6 @@ private fun PinActionChip(label: String, color: Color, border: Color, onClick: (
             .padding(horizontal = 8.dp, vertical = 4.dp),
         contentAlignment = Alignment.Center
     ) {
-        Text(label, color = color, fontSize = 10.sp, fontWeight = FontWeight.SemiBold)
+        Text(label, color = color, fontSize = 9.5.sp, fontWeight = FontWeight.SemiBold)
     }
 }

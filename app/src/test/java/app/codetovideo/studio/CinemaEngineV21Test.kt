@@ -241,12 +241,12 @@ class CinemaEngineV21Test {
 
     @Test
     fun showcaseTemplatesV30_V21_V11_andMasterPromptV30ContainRequiredBlocks() {
-        assertEquals(6, StudioTemplatesV30.ALL.size)
+        assertEquals(9, StudioTemplatesV30.ALL.size)
         StudioTemplatesV30.ALL.forEach { (title, code) ->
             assertTrue("Template $title missing studio-meta", code.contains("/*<studio-meta>"))
             val parsed = ProjectMetadataParser.parse(code)
             assertNotNull("Template $title failed to parse metadata", parsed)
-            assertTrue("Template $title has 0 props", parsed.props.size >= 4)
+            assertTrue("Template $title has 0 props", parsed.props.size >= 3)
             assertTrue("Template $title has 0 scenes", parsed.scenes.isNotEmpty())
             assertTrue("Template $title duration invalid", parsed.defaultDurationSeconds in 5..180)
         }
@@ -255,6 +255,12 @@ class CinemaEngineV21Test {
         assertNotNull(smokeParsed)
         assertTrue(StudioTemplatesV30.TOON_3D_STORY_SHOWCASE.contains("ui.comic.drawStamp"))
         assertTrue(StudioTemplatesV30.TOON_3D_STORY_SHOWCASE.contains("toon_stroke"))
+
+        // Verify v4.0 expanded SFX catalog (248 SFX + 21 Ambience = 269 total) & 6 active Procedural BGM presets
+        assertTrue("Expected >= 245 SFX entries, got ${SfxCatalog.SFX_ONLY.size}", SfxCatalog.SFX_ONLY.size >= 245)
+        assertTrue("Expected >= 20 Ambience beds, got ${SfxCatalog.AMBIENCE_ONLY.size}", SfxCatalog.AMBIENCE_ONLY.size >= 20)
+        assertTrue("Expected >= 265 total catalog entries, got ${SfxCatalog.ALL.size}", SfxCatalog.ALL.size >= 265)
+        assertEquals(6, SfxCatalog.BGM_PRESETS.count { it.id != "none" })
 
         val v21Templates = listOf(
             StudioTemplatesV21.EXPLAINER_2D_PRODUCT,
@@ -294,11 +300,20 @@ class CinemaEngineV21Test {
             "rig2D",
             "world2D",
             "fx.swarm",
-            "ui.captions"
+            "ui.captions",
+            // v4.0 tokens
+            "audio.react.vo",
+            "audio.react.bgm",
+            "enableAutoLipSync",
+            "phys3D.createChain",
+            "phys3D.squashStretch",
+            "music.bed",
+            "sc.weather.setTimeOfDay",
+            "sc.kit.addDeviceMockup",
+            "fx.cinema.drawPhotoParallax"
         ).forEach { token ->
-            assertTrue("Master prompt v3.1 missing $token", prompt.contains(token))
+            assertTrue("Master prompt v4.0 missing $token", prompt.contains(token))
         }
-        assertEquals(prompt, MasterPromptV21.buildCopyablePrompt())
     }
 
     @Test

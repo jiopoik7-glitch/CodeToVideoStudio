@@ -27,12 +27,16 @@ data class AudioCue(
     val atProgress: Double? = null,
     val sfx: String = "pop",
     val gain: Float = 0.8f,
-    val pitch: Float = 1.0f
+    val pitch: Float = 1.0f,
+    val pan: Float = 0.0f,
+    val reverb: String = "room"
 )
 
 data class StudioAudioConfig(
     val ambience: String = "none",
     val ambienceVolume: Float = 0.22f,
+    val bgmPreset: String = "none",
+    val bgmVolume: Float = 0.34f,
     val cues: List<AudioCue> = emptyList()
 )
 
@@ -397,8 +401,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 31)
-        require(version in 1..31) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 40)
+        require(version in 1..40) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -464,22 +468,59 @@ object ProjectMetadataParser {
         }
 
         val audioObj = json.optJSONObject("audio")
-        val audioConfig = if (audioObj != null) {
-            val ambience = audioObj.optString("ambience", "none").trim().lowercase()
-            val ambVol = audioObj.optDouble("ambienceVolume", 0.22).toFloat().coerceIn(0f, 1f)
-            val cuesArr = audioObj.optJSONArray("cues")
+        val musicObj = json.optJSONObject("music")
+        val audioConfig = if (audioObj != null || musicObj != null) {
+            val ambience = (audioObj?.optString("ambience", "none") ?: "none").trim().lowercase()
+            val ambVol = (audioObj?.optDouble("ambienceVolume", 0.22) ?: 0.22).toFloat().coerceIn(0f, 1.5f)
+            val bgmPreset = (
+                audioObj?.optString("bgm", "")?.ifBlank { null }
+                    ?: audioObj?.optString("bgmPreset", "")?.ifBlank { null }
+                    ?: audioObj?.optString("musicBed", "")?.ifBlank { null }
+                    ?: musicObj?.optString("bed", "")?.ifBlank { null }
+                    ?: musicObj?.optString("preset", "")?.ifBlank { null }
+                    ?: "none"
+                ).trim().lowercase()
+            val bgmVol = (
+                if (audioObj?.has("bgmVolume") == true) audioObj.optDouble("bgmVolume", 0.34)
+                else if (musicObj?.has("volume") == true) musicObj.optDouble("volume", 0.34)
+                else 0.34
+                ).toFloat().coerceIn(0f, 1.5f)
+            val cuesArr = audioObj?.optJSONArray("cues")
             require(cuesArr == null || cuesArr.length() <= 256) { "Maksimal 256 Audio SFX cues." }
             val cues = mutableListOf<AudioCue>()
             for (i in 0 until (cuesArr?.length() ?: 0)) {
                 val c = cuesArr!!.optJSONObject(i) ?: continue
-                val sfx = c.optString("sfx", "pop").trim().lowercase()
-                val atSec = c.optDouble("at", 0.0).coerceAtLeast(0.0)
+                val sfx = c.optString("sfx", c.optString("id", "pop")).trim().lowercase()
+                val atSec = when {
+                    c.has("at") -> c.optDouble("at", 0.0)
+                    c.has("time") -> c.optDouble("time", 0.0)
+                    c.has("t") -> c.optDouble("t", 0.0)
+                    else -> 0.0
+                }.coerceAtLeast(0.0)
                 val atProg = if (c.has("p")) c.optDouble("p", 0.0).coerceIn(0.0, 1.0) else null
-                val gain = c.optDouble("gain", 0.8).toFloat().coerceIn(0f, 1.5f)
-                val pitch = c.optDouble("pitch", 1.0).toFloat().coerceIn(0.4f, 2.5f)
-                cues += AudioCue(atSeconds = atSec, atProgress = atProg, sfx = sfx, gain = gain, pitch = pitch)
+                val gain = (if (c.has("volume")) c.optDouble("volume", 0.8) else c.optDouble("gain", 0.8)).toFloat().coerceIn(0f, 1.5f)
+                val pitch = c.optDouble("pitch", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+                val pan = c.optDouble("pan", 0.0).toFloat().coerceIn(-1.0f, 1.0f)
+                val reverb = c.optString("reverb", "room").trim().lowercase().let {
+                    if (it in setOf("none", "room", "hall", "underwater")) it else "room"
+                }
+                cues += AudioCue(
+                    atSeconds = atSec,
+                    atProgress = atProg,
+                    sfx = sfx,
+                    gain = gain,
+                    pitch = pitch,
+                    pan = pan,
+                    reverb = reverb
+                )
             }
-            StudioAudioConfig(ambience = ambience, ambienceVolume = ambVol, cues = cues)
+            StudioAudioConfig(
+                ambience = ambience,
+                ambienceVolume = ambVol,
+                bgmPreset = bgmPreset,
+                bgmVolume = bgmVol,
+                cues = cues
+            )
         } else {
             StudioAudioConfig()
         }
@@ -550,8 +591,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 31
-        require(version in 1..31) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 40
+        require(version in 1..40) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -715,15 +756,15 @@ object ProjectMetadataParser {
             runCatching { JSONObject(extracted.second) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 30)
-                put("title", "Cinema Engine Ultra v3.0")
+                put("schemaVersion", 40)
+                put("title", "Director's Cut OS v4.0")
                 put("defaultDurationSeconds", 8)
-                put("seed", 30)
+                put("seed", 40)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 30)
+            json.put("schemaVersion", 40)
         }
         if (cues != null) {
             val audioObj = json.optJSONObject("audio") ?: JSONObject().apply {
@@ -742,6 +783,12 @@ object ProjectMetadataParser {
                     put("gain", (kotlin.math.round(cue.gain * 100.0) / 100.0))
                     if (kotlin.math.abs(cue.pitch - 1.0f) > 0.01f) {
                         put("pitch", (kotlin.math.round(cue.pitch * 100.0) / 100.0))
+                    }
+                    if (kotlin.math.abs(cue.pan) > 0.01f) {
+                        put("pan", (kotlin.math.round(cue.pan * 100.0) / 100.0))
+                    }
+                    if (cue.reverb != "room" && cue.reverb.isNotBlank()) {
+                        put("reverb", cue.reverb)
                     }
                 })
             }

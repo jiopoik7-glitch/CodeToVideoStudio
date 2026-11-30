@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Render Video Code / CodeToVideoStudio v3.1.0 — Port 3000 Interactive Web Preview & APK Server.
-Serves the real v3.1 WebGL2 + Toon Cinema Pro + Remotion + Three.js engine from app/src/main/assets/
+Render Video Code / CodeToVideoStudio v4.0.0 ("Director's Cut OS") — Port 3000 Interactive Web Preview & APK Server.
+Serves the real v4.0 WebGL2 + Director's Cut OS + Toon Cinema Pro + Remotion + Three.js engine from app/src/main/assets/
 along with an interactive Studio UI and direct APK download.
 """
 import http.server
@@ -23,7 +23,10 @@ def load_showcase_templates():
         content = open(TEMPLATES_KT, "r", encoding="utf-8").read()
         pattern = re.compile(r'const val ([A-Z0-9_]+)\s*=\s*"""([\s\S]*?)"""')
         titles = {
-            "TOON_3D_STORY_SHOWCASE": "★ Toon 3D Story Showcase (15s · v3.1)",
+            "V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D": "★ v4.0 Director's Cut: Lip-Sync & Physics Toon 3D (15s)",
+            "V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D": "★ v4.0 Beat-Sync Liquid Glass & 3D Device Showcase (12s)",
+            "V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D": "★ v4.0 Botanical Cutaway & ASMR Foley (12s)",
+            "TOON_3D_STORY_SHOWCASE": "Toon 3D Story Showcase (15s · v3.1)",
             "REMOTION_KINETIC_MGA": "1. Remotion Kinetic MGA Showreel (10s)",
             "PIXAR_DIORAMA_PBR_3D": "2. Pixar 3D PBR Character & Architecture (12s)",
             "BOTANICAL_NATURE_3D": "3. Botanical & Organic Nature 3D (12s · v3.1)",
@@ -31,13 +34,31 @@ def load_showcase_templates():
             "LONG_FORM_90S_EXPLAINER": "5. Long-Form 90s Multi-Scene Explainer (90s)",
             "V31_API_SMOKE_TEST": "[DEV] v3.1 API Smoke Test (6s)",
         }
+        order = [
+            "V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D",
+            "V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D",
+            "V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D",
+            "TOON_3D_STORY_SHOWCASE",
+            "REMOTION_KINETIC_MGA",
+            "PIXAR_DIORAMA_PBR_3D",
+            "BOTANICAL_NATURE_3D",
+            "LIQUID_GLASS_COLOR_GRADE",
+            "LONG_FORM_90S_EXPLAINER",
+            "V31_API_SMOKE_TEST",
+        ]
+        found = {}
         for match in pattern.finditer(content):
             key, code = match.group(1), match.group(2)
-            templates.append({
+            found[key] = {
                 "id": key,
                 "title": titles.get(key, key),
                 "code": code.replace("\\$", "$")
-            })
+            }
+        for k in order:
+            if k in found:
+                templates.append(found.pop(k))
+        for k, val in found.items():
+            templates.append(val)
     return templates
 
 
@@ -46,7 +67,7 @@ INDEX_HTML = """<!doctype html>
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Render Video Code v3.1.0 — Toon Cinema Pro & Kinetic Mograph</title>
+  <title>Render Video Code v4.0.0 — Director's Cut OS & Mobile Cinema Studio</title>
   <style>
     :root { color-scheme: dark; }
     * { box-sizing: border-box; }
@@ -177,15 +198,15 @@ INDEX_HTML = """<!doctype html>
   <header>
     <div class="brand">
       <strong>Render Video Code · CodeToVideoStudio</strong>
-      <span class="badge">v3.1.0 · Toon Cinema Pro</span>
+      <span class="badge">v4.0.0 · Director's Cut OS</span>
     </div>
     <div class="row">
-      <a class="apk-btn" href="/download/app-debug.apk">⬇ Unduh Android APK (v3.1.0)</a>
+      <a class="apk-btn" href="/download/app-debug.apk">⬇ Unduh Android APK (v4.0.0)</a>
     </div>
   </header>
   <main>
     <section class="panel">
-      <div class="label">Live WebGL2 + Remotion + PBR 3D Preview</div>
+      <div class="label">Live WebGL2 + Director's Cut OS + Audio-Reactive + Physics 3D Preview</div>
       <div class="canvas-wrap">
         <canvas id="preview" width="540" height="960"></canvas>
         <div class="hud" id="hud">READY · 1080×1920 (9:16)</div>
@@ -215,7 +236,7 @@ INDEX_HTML = """<!doctype html>
     </section>
     <section class="panel">
       <div class="row" style="justify-content: space-between;">
-        <span class="label">Showcase Templates v3.1 & SOURCE.JS (Maks 512 KB · Durasi s/d 180s)</span>
+        <span class="label">Showcase Templates v4.0 & SOURCE.JS (Maks 512 KB · Durasi s/d 180s)</span>
         <select id="templateSelect"></select>
       </div>
       <textarea id="codeEditor" spellcheck="false"></textarea>
@@ -430,7 +451,7 @@ class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
             size = os.path.getsize(APK_PATH)
             self.send_response(200)
             self.send_header("Content-Type", "application/vnd.android.package-archive")
-            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v3.1.0-debug.apk"')
+            self.send_header("Content-Disposition", 'attachment; filename="CodeToVideoStudio-v4.0.0-debug.apk"')
             self.send_header("Content-Length", str(size))
             self.end_headers()
             with open(APK_PATH, "rb") as f:
@@ -466,5 +487,5 @@ class StudioPreviewHandler(http.server.SimpleHTTPRequestHandler):
 if __name__ == "__main__":
     port = 3000
     with http.server.ThreadingHTTPServer(("0.0.0.0", port), StudioPreviewHandler) as httpd:
-        print(f"Render Video Code v3.1.0 preview server listening on http://0.0.0.0:{port}", flush=True)
+        print(f"Render Video Code v4.0.0 preview server listening on http://0.0.0.0:{port}", flush=True)
         httpd.serve_forever()

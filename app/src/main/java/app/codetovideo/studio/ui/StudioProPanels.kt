@@ -15,6 +15,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -736,3 +737,215 @@ fun ViralSubtitlePanel(
         }
     }
 }
+
+/**
+ * 5. VISUAL PROMPT WIZARD v4.0 ("Director's Cut OS")
+ * Interactive Prompt Builder modal for Editor & Docs tabs.
+ */
+@Composable
+fun VisualPromptWizardDialog(
+    activity: MainActivity,
+    isLight: Boolean,
+    defaultDurationSec: Int = 15,
+    defaultAspect: String = "9:16",
+    onDismiss: () -> Unit
+) {
+    val clipboard = LocalClipboardManager.current
+    val bgDialog = if (isLight) Color(0xFFF4F7FC) else Color(0xFF131823)
+    val cardBg = if (isLight) Color(0xE8FFFFFF) else Color(0xFF1D2434)
+    val borderCol = if (isLight) Color(0x301D3557) else Color(0x2EFFFFFF)
+    val txtPrimary = if (isLight) Color(0xFF0E141D) else Color(0xFFF6F8FB)
+    val txtSecondary = if (isLight) Color(0xFF516075) else Color(0xFF9AA8BC)
+    val accentBlue = if (isLight) Color(0xFF007AFF) else Color(0xFF4AA3FF)
+    val accentGreen = if (isLight) Color(0xFF28A745) else Color(0xFF32D74B)
+
+    val styles = remember {
+        listOf(
+            "Toon 3D Story",
+            "Pixar PBR Diorama",
+            "Remotion Kinetic",
+            "Apple Liquid Glass",
+            "Botanical 3D/2D",
+            "Pure-Black Lyric Overlay"
+        )
+    }
+    val durations = remember { listOf(10, 15, 30, 60, 120, 180) }
+    val aspects = remember { listOf("9:16", "16:9", "1:1", "4:5") }
+    val allFeatures = remember {
+        listOf(
+            "Auto Lip-Sync VO",
+            "Beat-Sync BGM",
+            "Physics Chain & Gravity",
+            "Weather & Time-of-Day",
+            "3D Smart Props",
+            "260+ Spatial Foley SFX",
+            "3D Bokeh Rack Focus"
+        )
+    }
+
+    var selectedStyle by remember { mutableStateOf(styles.first()) }
+    var selectedDuration by remember { mutableIntStateOf(defaultDurationSec.coerceIn(5, 180)) }
+    var selectedAspect by remember { mutableStateOf(if (defaultAspect in aspects) defaultAspect else "9:16") }
+    var selectedFeatures by remember {
+        mutableStateOf(
+            setOf(
+                "Auto Lip-Sync VO",
+                "Beat-Sync BGM",
+                "Physics Chain & Gravity",
+                "260+ Spatial Foley SFX"
+            )
+        )
+    }
+    var customBrief by remember { mutableStateOf("") }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = bgDialog,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text("✨ Visual Prompt Wizard v4.0", color = txtPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                Text("Pilih Gaya, Durasi, Rasio & Fitur Director's Cut -> 1-Tap Salin Prompt", color = txtSecondary, fontSize = 11.sp)
+            }
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("1. Gaya Visual Utama", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    styles.forEach { st ->
+                        val active = st == selectedStyle
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) accentBlue else cardBg)
+                                .border(1.dp, if (active) accentBlue else borderCol, RoundedCornerShape(50))
+                                .clickable { selectedStyle = st }
+                                .padding(horizontal = 11.dp, vertical = 6.dp)
+                        ) {
+                            Text(st, color = if (active) Color.White else txtPrimary, fontSize = 10.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                        }
+                    }
+                }
+
+                Text("2. Durasi & Aspect Ratio", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Row(
+                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    durations.forEach { d ->
+                        val active = d == selectedDuration
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) accentBlue else cardBg)
+                                .border(1.dp, if (active) accentBlue else borderCol, RoundedCornerShape(50))
+                                .clickable { selectedDuration = d }
+                                .padding(horizontal = 10.dp, vertical = 5.dp)
+                        ) {
+                            Text("${d}s", color = if (active) Color.White else txtPrimary, fontSize = 10.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                        }
+                    }
+                }
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    aspects.forEach { asp ->
+                        val active = asp == selectedAspect
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(if (active) accentGreen else cardBg)
+                                .border(1.dp, if (active) accentGreen else borderCol, RoundedCornerShape(50))
+                                .clickable { selectedAspect = asp }
+                                .padding(horizontal = 11.dp, vertical = 5.dp)
+                        ) {
+                            Text(asp, color = if (active) Color.White else txtPrimary, fontSize = 10.5.sp, fontWeight = if (active) FontWeight.Bold else FontWeight.Medium)
+                        }
+                    }
+                }
+
+                Text("3. Fitur v4.0 Aktif (Klik untuk toggle)", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                Column(verticalArrangement = Arrangement.spacedBy(5.dp)) {
+                    allFeatures.chunked(2).forEach { pair ->
+                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+                            pair.forEach { feat ->
+                                val active = feat in selectedFeatures
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .background(if (active) accentBlue.copy(alpha = 0.18f) else cardBg)
+                                        .border(1.dp, if (active) accentBlue else borderCol, RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            selectedFeatures = if (active) selectedFeatures - feat else selectedFeatures + feat
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 7.dp)
+                                ) {
+                                    Text(
+                                        text = (if (active) "✓ " else "+ ") + feat,
+                                        color = if (active) accentBlue else txtPrimary,
+                                        fontSize = 10.sp,
+                                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+
+                Text("4. Topik / Cerita Video (Opsional)", color = txtPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                OutlinedTextField(
+                    value = customBrief,
+                    onValueChange = { customBrief = it.take(360) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(14.dp),
+                    placeholder = { Text("Misal: Kucing dan karakter chibi menjelaskan cara kerja fotosintesis tanaman Monstera...", fontSize = 10.5.sp, color = txtSecondary) },
+                    textStyle = TextStyle(color = txtPrimary, fontSize = 11.5.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = accentBlue,
+                        unfocusedBorderColor = borderCol,
+                        focusedContainerColor = cardBg,
+                        unfocusedContainerColor = cardBg
+                    )
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Batal", color = txtSecondary)
+            }
+        },
+        confirmButton = {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(50))
+                    .background(accentBlue)
+                    .clickable {
+                        val prompt = app.codetovideo.studio.ai.MasterPromptV40.buildWizardPrompt(
+                            style = selectedStyle,
+                            durationSec = selectedDuration,
+                            aspect = selectedAspect,
+                            features = selectedFeatures,
+                            customBrief = customBrief
+                        )
+                        clipboard.setText(AnnotatedString(prompt))
+                        Toast.makeText(activity, "Prompt Wizard v4.0 ($selectedStyle · ${selectedDuration}s) disalin!", Toast.LENGTH_LONG).show()
+                        onDismiss()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 9.dp)
+                    .testTag("wizard_copy_prompt_button"),
+                contentAlignment = Alignment.Center
+            ) {
+                Text("✨ Salin Prompt v4.0", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
+}
+

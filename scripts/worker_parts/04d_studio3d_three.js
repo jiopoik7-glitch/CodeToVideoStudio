@@ -741,7 +741,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         mat: STUDIO3D_MAT_FACTORY,
         cam3D: {
           splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
-          shake() {}, handheld() {}, autoFrame() {}, dof() {}
+          shake() {}, handheld() {}, autoFrame() {}, dof() {}, setFocus() {}, beatPump() { return 0; }
         },
         addLightingPreset: noop,
         addTerrain: noop, addVilla: noop, addBuilding: noop,
@@ -961,7 +961,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       dof(opts) {
         const co = opts || {};
         dofBlurAmount = clampNum(co.aperture !== undefined ? co.aperture : (co.blur || 0), 0, 1);
-      }
+      },
+      setFocus(distanceOrTarget, aperture) {
+        dofBlurAmount = clampNum(aperture !== undefined ? Number(aperture) : 0.08, 0, 1);
+      },
+      beatPump() { return 0; }
     };
 
     const boxGeo = (w, h, d) => getPooledThreeGeo("b:" + Math.round(w * 100) + ":" + Math.round(h * 100) + ":" + Math.round(d * 100), () => new THREE.BoxGeometry(w, h, d));
@@ -1759,11 +1763,18 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         renderer.autoClear = true;
       }
 
-      // Single color path: strictly source-over copy into 2D compositor (no screen/additive glow)
+      // Single color path: strictly source-over copy into 2D compositor (with optional 3D-only DoF bokeh)
       targetCtx.save();
       targetCtx.globalCompositeOperation = "source-over";
       if (alpha !== undefined) targetCtx.globalAlpha *= clampNum(alpha, 0, 1);
-      targetCtx.drawImage(__threeCanvas, 0, 0, W, H);
+      const activeDof = cam3D.__dofState && cam3D.__dofState.enabled
+        ? cam3D.__dofState
+        : (dofBlurAmount > 0.001 ? { enabled: true, focusDistance: 4.5, aperture: dofBlurAmount } : null);
+      if (activeDof && typeof applyStudio3DDepthOfFieldPost === "function") {
+        applyStudio3DDepthOfFieldPost(targetCtx, __threeCanvas, camera, activeDof, W, H, !!isExportMode);
+      } else {
+        targetCtx.drawImage(__threeCanvas, 0, 0, W, H);
+      }
       targetCtx.restore();
 
       __studioLayerState.markWorld3D();
@@ -1784,13 +1795,22 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addBlobShadow: (target, bOpts) => addBlobShadowHelper(scene, target, bOpts)
     };
 
+    const baseKitApi = typeof makeStudio3DKitApi === "function" ? makeStudio3DKitApi(scene, enableShadows, W, H, t) : {};
+    const kitApi = typeof enhanceStudio3DKitV40 === "function"
+      ? enhanceStudio3DKitV40(baseKitApi, scene, enableShadows, W, H, t, !!isExportMode)
+      : baseKitApi;
+    const weatherApi = typeof makeStudio3DWeatherApi === "function"
+      ? makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, !!isExportMode)
+      : null;
+
     const sceneApi = {
       available: true,
       THREE: typeof THREE !== "undefined" ? THREE : null,
       mat: STUDIO3D_MAT_FACTORY,
       geo: STUDIO3D_GEO_FACTORY,
       tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
-      kit: typeof makeStudio3DKitApi === "function" ? makeStudio3DKitApi(scene, enableShadows, W, H, t) : null,
+      kit: kitApi,
+      weather: weatherApi,
       actor: typeof makeStudio3DActorApi === "function" ? makeStudio3DActorApi(scene, enableShadows, W, H, t) : null,
       post: postApi,
       debug: STUDIO3D_DEBUG_API,

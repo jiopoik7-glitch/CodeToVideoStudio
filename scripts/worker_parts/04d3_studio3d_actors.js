@@ -409,6 +409,33 @@ function applyExpressionTrack(faceRig, keyframes, tSec, seed) {
   }));
 }
 
+function evalActorAutoLipSync(tt) {
+  const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+  const fpsVal = (react && react.fps) ? Number(react.fps) : 30;
+  const fIdx = Math.max(0, Math.round((Number(tt) || 0) * fpsVal));
+  if (react && typeof react.vo === "function") {
+    const vo = react.vo(fIdx);
+    if (vo) {
+      const mOpen = clampNum(Number(vo.mouthOpen ?? vo.rms ?? 0), 0, 1);
+      const vis = mOpen > 0.58 ? "A" : (mOpen > 0.24 ? "O" : "rest");
+      return {
+        active: !!vo.active || mOpen > 0.12,
+        mouthOpen: mOpen,
+        viseme: vis,
+        syllablePulse: clampNum(Number(vo.syllablePulse ?? mOpen), 0, 1)
+      };
+    }
+  }
+  const wave = Math.max(0, Math.sin(tt * 11.5) * 0.65 + Math.sin(tt * 5.3) * 0.35);
+  return {
+    active: wave > 0.15,
+    mouthOpen: clampNum(wave, 0, 1),
+    viseme: wave > 0.55 ? "A" : (wave > 0.22 ? "O" : "rest"),
+    syllablePulse: clampNum(wave, 0, 1)
+  };
+}
+
+
 function clampHeadLookAt(headPivot, root, targetVecOrArr, maxYaw, maxPitch) {
   if (!headPivot || !targetVecOrArr) return;
   let tx, ty, tz;
@@ -564,6 +591,7 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
     let activePose = String(o.pose || "idle").toLowerCase();
     let activeLookAt = o.lookAt || null;
     let activeTrack = null;
+    let autoLipSyncEnabled = !!o.autoLipSync;
 
     function applyPosePure(poseName, tt) {
       const pName = String(poseName || "idle").toLowerCase();
@@ -595,10 +623,18 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
         bodyPivot.position.y = Math.abs(Math.cos(tt * 6.8)) * 0.06;
       }
       if (activeLookAt) clampHeadLookAt(headPivot, root, activeLookAt, 0.72, 0.42);
+      if (autoLipSyncEnabled) {
+        const lip = evalActorAutoLipSync(tt);
+        headPivot.rotation.x += lip.syllablePulse * 0.06;
+      }
       root.updateMatrixWorld(true);
     }
 
     if (o.mood) faceRig.apply(o.mood);
+    if (autoLipSyncEnabled) {
+      const lip = evalActorAutoLipSync(frameT || 0);
+      faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+    }
     applyPosePure(activePose, frameT || 0);
 
     const api = {
@@ -606,6 +642,12 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       anchors,
       faceRig,
       setExpression(nameOrOpts) { faceRig.apply(nameOrOpts); return api; },
+      enableAutoLipSync(enabled = true) {
+        autoLipSyncEnabled = enabled !== false;
+        const lip = autoLipSyncEnabled ? evalActorAutoLipSync(frameT || 0) : { mouthOpen: 0, viseme: "rest" };
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+        return api;
+      },
       expressionTrack(keyframes, tSec) {
         activeTrack = keyframes;
         applyExpressionTrack(faceRig, keyframes, tSec !== undefined ? tSec : frameT, seed);
@@ -628,6 +670,10 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
           applyExpressionTrack(faceRig, activeTrack, tt, seed);
         } else {
           faceRig.apply({ blink: evalDeterministicBlink(tt, seed), tearPhase: (tt * 1.45) % 1 });
+        }
+        if (autoLipSyncEnabled) {
+          const lip = evalActorAutoLipSync(tt);
+          faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
         }
         applyPosePure(activePose, tt);
         return api;
@@ -759,6 +805,7 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
     let activePose = String(o.pose || "sit").toLowerCase();
     let activeLookAt = o.lookAt || null;
     let activeTrack = null;
+    let autoLipSyncEnabled = !!o.autoLipSync;
 
     function applyPosePure(poseName, tt) {
       const pName = String(poseName || "sit").toLowerCase();
@@ -783,10 +830,18 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
         headPivot.position.set(0, 1.24, 0.14);
       }
       if (activeLookAt) clampHeadLookAt(headPivot, root, activeLookAt, 0.75, 0.45);
+      if (autoLipSyncEnabled) {
+        const lip = evalActorAutoLipSync(tt);
+        headPivot.rotation.x += lip.syllablePulse * 0.05;
+      }
       root.updateMatrixWorld(true);
     }
 
     if (o.mood) faceRig.apply(o.mood);
+    if (autoLipSyncEnabled) {
+      const lip = evalActorAutoLipSync(frameT || 0);
+      faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+    }
     applyPosePure(activePose, frameT || 0);
 
     const api = {
@@ -794,6 +849,12 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       anchors,
       faceRig,
       setExpression(nameOrOpts) { faceRig.apply(nameOrOpts); return api; },
+      enableAutoLipSync(enabled = true) {
+        autoLipSyncEnabled = enabled !== false;
+        const lip = autoLipSyncEnabled ? evalActorAutoLipSync(frameT || 0) : { mouthOpen: 0, viseme: "rest" };
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+        return api;
+      },
       expressionTrack(keyframes, tSec) {
         activeTrack = keyframes;
         applyExpressionTrack(faceRig, keyframes, tSec !== undefined ? tSec : frameT, seed);
@@ -816,6 +877,10 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
           applyExpressionTrack(faceRig, activeTrack, tt, seed);
         } else {
           faceRig.apply({ blink: evalDeterministicBlink(tt, seed), tearPhase: (tt * 1.45) % 1 });
+        }
+        if (autoLipSyncEnabled) {
+          const lip = evalActorAutoLipSync(tt);
+          faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
         }
         applyPosePure(activePose, tt);
         return api;
@@ -1100,6 +1165,7 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
 
     let activeTrack = null;
     let activeLookAt = o.lookAt || null;
+    let autoLipSyncEnabled = !!o.autoLipSync;
 
     function updatePure(tt) {
       const tVal = Number(tt) || 0;
@@ -1113,6 +1179,10 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       }
       if (activeTrack) applyExpressionTrack(faceRig, activeTrack, tVal, seed);
       else faceRig.apply({ blink: evalDeterministicBlink(tVal, seed), tearPhase: (tVal * 1.45) % 1 });
+      if (autoLipSyncEnabled) {
+        const lip = evalActorAutoLipSync(tVal);
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+      }
       if (activeLookAt) clampHeadLookAt(headPivot, root, activeLookAt, 0.65, 0.38);
       if (activeAntennaTarget) solveAimAntennaStateless(activeAntennaTarget);
       root.updateMatrixWorld(true);
@@ -1126,6 +1196,12 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       anchors,
       faceRig,
       setExpression(nameOrOpts) { faceRig.apply(nameOrOpts); return api; },
+      enableAutoLipSync(enabled = true) {
+        autoLipSyncEnabled = enabled !== false;
+        const lip = autoLipSyncEnabled ? evalActorAutoLipSync(frameT || 0) : { mouthOpen: 0, viseme: "rest" };
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+        return api;
+      },
       expressionTrack(keyframes, tSec) {
         activeTrack = keyframes;
         applyExpressionTrack(faceRig, keyframes, tSec !== undefined ? tSec : frameT, seed);

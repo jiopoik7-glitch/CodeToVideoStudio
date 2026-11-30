@@ -5426,6 +5426,33 @@ function applyExpressionTrack(faceRig, keyframes, tSec, seed) {
   }));
 }
 
+function evalActorAutoLipSync(tt) {
+  const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+  const fpsVal = (react && react.fps) ? Number(react.fps) : 30;
+  const fIdx = Math.max(0, Math.round((Number(tt) || 0) * fpsVal));
+  if (react && typeof react.vo === "function") {
+    const vo = react.vo(fIdx);
+    if (vo) {
+      const mOpen = clampNum(Number(vo.mouthOpen ?? vo.rms ?? 0), 0, 1);
+      const vis = mOpen > 0.58 ? "A" : (mOpen > 0.24 ? "O" : "rest");
+      return {
+        active: !!vo.active || mOpen > 0.12,
+        mouthOpen: mOpen,
+        viseme: vis,
+        syllablePulse: clampNum(Number(vo.syllablePulse ?? mOpen), 0, 1)
+      };
+    }
+  }
+  const wave = Math.max(0, Math.sin(tt * 11.5) * 0.65 + Math.sin(tt * 5.3) * 0.35);
+  return {
+    active: wave > 0.15,
+    mouthOpen: clampNum(wave, 0, 1),
+    viseme: wave > 0.55 ? "A" : (wave > 0.22 ? "O" : "rest"),
+    syllablePulse: clampNum(wave, 0, 1)
+  };
+}
+
+
 function clampHeadLookAt(headPivot, root, targetVecOrArr, maxYaw, maxPitch) {
   if (!headPivot || !targetVecOrArr) return;
   let tx, ty, tz;
@@ -5581,6 +5608,7 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
     let activePose = String(o.pose || "idle").toLowerCase();
     let activeLookAt = o.lookAt || null;
     let activeTrack = null;
+    let autoLipSyncEnabled = !!o.autoLipSync;
 
     function applyPosePure(poseName, tt) {
       const pName = String(poseName || "idle").toLowerCase();
@@ -5612,10 +5640,18 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
         bodyPivot.position.y = Math.abs(Math.cos(tt * 6.8)) * 0.06;
       }
       if (activeLookAt) clampHeadLookAt(headPivot, root, activeLookAt, 0.72, 0.42);
+      if (autoLipSyncEnabled) {
+        const lip = evalActorAutoLipSync(tt);
+        headPivot.rotation.x += lip.syllablePulse * 0.06;
+      }
       root.updateMatrixWorld(true);
     }
 
     if (o.mood) faceRig.apply(o.mood);
+    if (autoLipSyncEnabled) {
+      const lip = evalActorAutoLipSync(frameT || 0);
+      faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+    }
     applyPosePure(activePose, frameT || 0);
 
     const api = {
@@ -5623,6 +5659,12 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       anchors,
       faceRig,
       setExpression(nameOrOpts) { faceRig.apply(nameOrOpts); return api; },
+      enableAutoLipSync(enabled = true) {
+        autoLipSyncEnabled = enabled !== false;
+        const lip = autoLipSyncEnabled ? evalActorAutoLipSync(frameT || 0) : { mouthOpen: 0, viseme: "rest" };
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+        return api;
+      },
       expressionTrack(keyframes, tSec) {
         activeTrack = keyframes;
         applyExpressionTrack(faceRig, keyframes, tSec !== undefined ? tSec : frameT, seed);
@@ -5645,6 +5687,10 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
           applyExpressionTrack(faceRig, activeTrack, tt, seed);
         } else {
           faceRig.apply({ blink: evalDeterministicBlink(tt, seed), tearPhase: (tt * 1.45) % 1 });
+        }
+        if (autoLipSyncEnabled) {
+          const lip = evalActorAutoLipSync(tt);
+          faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
         }
         applyPosePure(activePose, tt);
         return api;
@@ -5776,6 +5822,7 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
     let activePose = String(o.pose || "sit").toLowerCase();
     let activeLookAt = o.lookAt || null;
     let activeTrack = null;
+    let autoLipSyncEnabled = !!o.autoLipSync;
 
     function applyPosePure(poseName, tt) {
       const pName = String(poseName || "sit").toLowerCase();
@@ -5800,10 +5847,18 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
         headPivot.position.set(0, 1.24, 0.14);
       }
       if (activeLookAt) clampHeadLookAt(headPivot, root, activeLookAt, 0.75, 0.45);
+      if (autoLipSyncEnabled) {
+        const lip = evalActorAutoLipSync(tt);
+        headPivot.rotation.x += lip.syllablePulse * 0.05;
+      }
       root.updateMatrixWorld(true);
     }
 
     if (o.mood) faceRig.apply(o.mood);
+    if (autoLipSyncEnabled) {
+      const lip = evalActorAutoLipSync(frameT || 0);
+      faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+    }
     applyPosePure(activePose, frameT || 0);
 
     const api = {
@@ -5811,6 +5866,12 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       anchors,
       faceRig,
       setExpression(nameOrOpts) { faceRig.apply(nameOrOpts); return api; },
+      enableAutoLipSync(enabled = true) {
+        autoLipSyncEnabled = enabled !== false;
+        const lip = autoLipSyncEnabled ? evalActorAutoLipSync(frameT || 0) : { mouthOpen: 0, viseme: "rest" };
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+        return api;
+      },
       expressionTrack(keyframes, tSec) {
         activeTrack = keyframes;
         applyExpressionTrack(faceRig, keyframes, tSec !== undefined ? tSec : frameT, seed);
@@ -5833,6 +5894,10 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
           applyExpressionTrack(faceRig, activeTrack, tt, seed);
         } else {
           faceRig.apply({ blink: evalDeterministicBlink(tt, seed), tearPhase: (tt * 1.45) % 1 });
+        }
+        if (autoLipSyncEnabled) {
+          const lip = evalActorAutoLipSync(tt);
+          faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
         }
         applyPosePure(activePose, tt);
         return api;
@@ -6117,6 +6182,7 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
 
     let activeTrack = null;
     let activeLookAt = o.lookAt || null;
+    let autoLipSyncEnabled = !!o.autoLipSync;
 
     function updatePure(tt) {
       const tVal = Number(tt) || 0;
@@ -6130,6 +6196,10 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       }
       if (activeTrack) applyExpressionTrack(faceRig, activeTrack, tVal, seed);
       else faceRig.apply({ blink: evalDeterministicBlink(tVal, seed), tearPhase: (tVal * 1.45) % 1 });
+      if (autoLipSyncEnabled) {
+        const lip = evalActorAutoLipSync(tVal);
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+      }
       if (activeLookAt) clampHeadLookAt(headPivot, root, activeLookAt, 0.65, 0.38);
       if (activeAntennaTarget) solveAimAntennaStateless(activeAntennaTarget);
       root.updateMatrixWorld(true);
@@ -6143,6 +6213,12 @@ function makeStudio3DActorApi(sceneObj, enableShadows, W, H, frameT) {
       anchors,
       faceRig,
       setExpression(nameOrOpts) { faceRig.apply(nameOrOpts); return api; },
+      enableAutoLipSync(enabled = true) {
+        autoLipSyncEnabled = enabled !== false;
+        const lip = autoLipSyncEnabled ? evalActorAutoLipSync(frameT || 0) : { mouthOpen: 0, viseme: "rest" };
+        faceRig.apply({ mouthOpen: lip.mouthOpen, viseme: lip.viseme });
+        return api;
+      },
       expressionTrack(keyframes, tSec) {
         activeTrack = keyframes;
         applyExpressionTrack(faceRig, keyframes, tSec !== undefined ? tSec : frameT, seed);
@@ -6754,7 +6830,1149 @@ function enhanceCam3DApi(cam3D, camera, lookTarget, scene, W, H, t, fps, aspect,
     return { scene: povScene, camera: povCam, rig, mesh: obj };
   };
 
+  // v4.0 True 3D Depth-of-Field (Bokeh) & Rack Focus (isolated strictly to 3D Canvas layer)
+  cam3D.setFocus = function (distanceOrTarget, aperture = 0.08) {
+    const ap = clampNum(Number(aperture ?? 0.08), 0, 1);
+    if (typeof distanceOrTarget === "number") {
+      cam3D.__dofState = {
+        enabled: ap > 0.0005,
+        focusDistance: Math.max(0.1, Number(distanceOrTarget)),
+        focusTarget: null,
+        aperture: ap
+      };
+    } else if (distanceOrTarget && typeof distanceOrTarget === "object") {
+      const tgtPos = resolveStudio3DTargetPos(distanceOrTarget, [0, 1, 0]);
+      const dist = camera.position.distanceTo(tgtPos);
+      cam3D.__dofState = {
+        enabled: ap > 0.0005,
+        focusDistance: Math.max(0.1, dist),
+        focusTarget: distanceOrTarget,
+        aperture: ap
+      };
+    } else {
+      cam3D.__dofState = { enabled: false, focusDistance: 4.5, focusTarget: null, aperture: 0 };
+    }
+    return cam3D.__dofState;
+  };
+
+  // v4.0 1-Line Audio-Reactive Camera Beat Pump
+  cam3D.beatPump = function (intensity = 0.25, opts = {}) {
+    const o = opts || {};
+    const amp = clampNum(Number(intensity ?? 0.25), 0, 1.5);
+    const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+    const fIdx = o.frame !== undefined ? Math.round(Number(o.frame)) : Math.round(t * safeFps);
+    let beatVal = 0;
+    if (react && typeof react.bgm === "function") {
+      const bgm = react.bgm(fIdx);
+      beatVal = clampNum(Number(bgm.beatIntensity ?? bgm.bass ?? 0) * 0.75 + Number(bgm.bass ?? 0) * 0.35, 0, 1.2);
+    } else {
+      beatVal = Math.pow(Math.max(0, Math.sin(t * Math.PI * 4)), 4) * 0.65;
+    }
+    const zoomPunch = beatVal * amp;
+    if (o.mode === "fov") {
+      camera.fov = clampNum(camera.fov * (1 - zoomPunch * 0.14), 20, 85);
+      camera.updateProjectionMatrix();
+    } else {
+      const dir = camera.position.clone().sub(lookTarget);
+      const scaleDist = Math.max(0.55, 1 - zoomPunch * 0.16);
+      camera.position.copy(lookTarget).add(dir.multiplyScalar(scaleDist));
+      camera.updateMatrixWorld(true);
+    }
+    return beatVal;
+  };
+
   return cam3D;
+}
+
+
+// ===== scripts/worker_parts/04d5_studio3d_vfx_props.js =====
+// ---------------------------------------------------------------------------
+// 04d5_studio3d_vfx_props.js — Cinema 3D VFX, Weather & Smart Props Kit v4.0
+// Provides:
+//   - studio3D.weather / sc.weather (setTimeOfDay 0..24 + rain, snow, underwater, sunbeams, falling_leaves, fireflies)
+//   - studio3D.kit v4.0 extensions (addDeviceMockup, addAnimatedBook, addChart3D, addRoomStage, addSoilCrossSection)
+//   - fx.cinema.drawPhotoParallax (2.5D Photo Parallax with tilt, depthShadow, and lightSweep)
+//   - applyStudio3DDepthOfFieldPost (True 3D Bokeh / Rack Focus isolated to 3D Canvas layer)
+// ---------------------------------------------------------------------------
+
+function clamp(v, lo, hi) {
+  return Math.max(lo, Math.min(hi, Number(v) || 0));
+}
+
+function makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, isExportMode) {
+  const THREE = globalThis.THREE;
+  let activeTimeOfDay = 14;
+
+  function setTimeOfDay(hour0to24 = 14, opts = {}) {
+    if (!THREE || !scene) return;
+    const h = ((Number(hour0to24) % 24) + 24) % 24;
+    activeTimeOfDay = h;
+
+    // Keyframes across 24-hour cycle:
+    // 0..4.5: Starry Night
+    // 5..7.5: Dawn / Sunrise
+    // 8..16: Bright Daylight / Noon
+    // 16.5..19: Golden Hour / Sunset
+    // 19.5..24: Dusk / Starry Night
+    let skyHex = 0x1e293b;
+    let groundHex = 0x0f172a;
+    let sunHex = 0xfffbeb;
+    let sunIntensity = 1.65;
+    let hemiIntensity = 0.85;
+    let fogHex = 0x1e293b;
+
+    if (h >= 5 && h < 8) {
+      // Dawn
+      const u = (h - 5) / 3;
+      skyHex = lerpHexColor(0x0f172a, 0xfdba74, u);
+      groundHex = lerpHexColor(0x090d16, 0x431407, u);
+      sunHex = lerpHexColor(0xf97316, 0xfef08a, u);
+      sunIntensity = 0.7 + u * 0.95;
+      hemiIntensity = 0.45 + u * 0.4;
+      fogHex = skyHex;
+    } else if (h >= 8 && h < 16.5) {
+      // Daylight / Noon
+      const noonBias = 1 - Math.abs(h - 12.25) / 4.25;
+      skyHex = lerpHexColor(0x38bdf8, 0x7dd3fc, clamp(noonBias, 0, 1));
+      groundHex = 0x1e293b;
+      sunHex = 0xfffbeb;
+      sunIntensity = 1.55 + noonBias * 0.25;
+      hemiIntensity = 0.85 + noonBias * 0.1;
+      fogHex = skyHex;
+    } else if (h >= 16.5 && h < 19.5) {
+      // Golden Hour -> Sunset
+      const u = (h - 16.5) / 3;
+      skyHex = lerpHexColor(0xf59e0b, 0x311042, u);
+      groundHex = lerpHexColor(0x27170a, 0x0f071e, u);
+      sunHex = lerpHexColor(0xfb923c, 0xf43f5e, u);
+      sunIntensity = 1.55 * (1 - u * 0.65);
+      hemiIntensity = 0.78 * (1 - u * 0.45);
+      fogHex = skyHex;
+    } else {
+      // Night (19.5..24 and 0..5)
+      skyHex = 0x070b19;
+      groundHex = 0x030712;
+      sunHex = 0x93c5fd; // Cool moonlight
+      sunIntensity = 0.55;
+      hemiIntensity = 0.38;
+      fogHex = 0x070b19;
+    }
+
+    // Sun / Moon orbital angle
+    const dayAngle = ((h - 6) / 12) * Math.PI;
+    const sx = Math.cos(dayAngle) * 7.5;
+    const sy = Math.max(1.2, Math.sin(dayAngle) * 9.0);
+    const sz = 4.5 + Math.sin(dayAngle * 0.5) * 2.0;
+
+    if (sun) {
+      sun.color.setHex(sunHex);
+      sun.intensity = clamp(Number(opts.sunIntensity ?? sunIntensity), 0, 2.5);
+      sun.position.set(sx, sy, sz);
+    }
+    if (hemi) {
+      hemi.color.setHex(skyHex);
+      hemi.groundColor.setHex(groundHex);
+      hemi.intensity = clamp(Number(opts.hemiIntensity ?? hemiIntensity), 0, 1.5);
+    }
+    if (opts.applyBackground !== false) {
+      scene.background = new THREE.Color(opts.skyColor ?? skyHex);
+    }
+    if (opts.fog !== false) {
+      const density = Number(opts.fogDensity ?? 0.032);
+      scene.fog = new THREE.FogExp2(opts.fogColor ?? fogHex, density);
+    }
+
+    return { hour: h, skyHex, sunHex, sunPos: { x: sx, y: sy, z: sz } };
+  }
+
+  function rain(opts = {}) {
+    if (!THREE || !scene) return null;
+    const count = Math.min(isExportMode ? 220 : 110, Math.max(30, Number(opts.count ?? 140)));
+    const area = Number(opts.area ?? 9);
+    const height = Number(opts.height ?? 7);
+    const speed = Number(opts.speed ?? 11);
+    const windX = Number(opts.windX ?? -0.8);
+    const group = new THREE.Group();
+
+    const positions = new Float32Array(count * 6);
+    const dropLen = Number(opts.dropLength ?? 0.42);
+    for (let i = 0; i < count; i++) {
+      const rx = (rand() - 0.5) * area;
+      const ry = ((rand() * height - t * speed) % height + height) % height;
+      const rz = (rand() - 0.5) * area;
+      const idx = i * 6;
+      positions[idx] = rx;
+      positions[idx + 1] = ry;
+      positions[idx + 2] = rz;
+      positions[idx + 3] = rx + windX * 0.08;
+      positions[idx + 4] = ry - dropLen;
+      positions[idx + 5] = rz;
+    }
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+    const mat = new THREE.LineBasicMaterial({
+      color: opts.color ?? 0xbae6fd,
+      transparent: true,
+      opacity: Number(opts.opacity ?? 0.52),
+    });
+    const lines = new THREE.LineSegments(geo, mat);
+    group.add(lines);
+
+    // Floor splash ripples
+    if (opts.ripples !== false) {
+      const rippleCount = Math.min(28, Math.round(count * 0.18));
+      const floorY = Number(opts.floorY ?? 0.01);
+      for (let i = 0; i < rippleCount; i++) {
+        const phase = (t * 2.4 + i * 0.37) % 1;
+        const rx = (rand() - 0.5) * (area * 0.75);
+        const rz = (rand() - 0.5) * (area * 0.75);
+        const rGeo = new THREE.RingGeometry(0.03 + phase * 0.16, 0.05 + phase * 0.18, 16);
+        const rMat = new THREE.MeshBasicMaterial({
+          color: opts.color ?? 0xe0f2fe,
+          transparent: true,
+          opacity: (1 - phase) * 0.45,
+          side: THREE.DoubleSide,
+        });
+        const ring = new THREE.Mesh(rGeo, rMat);
+        ring.rotation.x = -Math.PI / 2;
+        ring.position.set(rx, floorY, rz);
+        group.add(ring);
+      }
+    }
+
+    // Optional lightning flash
+    if (opts.lightning && sun) {
+      const flashCycle = Math.sin(t * 7.3) * Math.sin(t * 19.1);
+      if (flashCycle > 0.86) {
+        sun.intensity = Math.min(2.6, sun.intensity + 0.9);
+      }
+    }
+
+    scene.add(group);
+    return group;
+  }
+
+  function snow(opts = {}) {
+    if (!THREE || !scene) return null;
+    const count = Math.min(isExportMode ? 180 : 90, Math.max(25, Number(opts.count ?? 110)));
+    const area = Number(opts.area ?? 9);
+    const height = Number(opts.height ?? 6.5);
+    const speed = Number(opts.speed ?? 1.4);
+    const group = new THREE.Group();
+    const flakeGeo = new THREE.SphereGeometry(Number(opts.size ?? 0.035), 6, 6);
+    const flakeMat = new THREE.MeshBasicMaterial({
+      color: opts.color ?? 0xf8fafc,
+      transparent: true,
+      opacity: Number(opts.opacity ?? 0.82),
+    });
+
+    for (let i = 0; i < count; i++) {
+      const seedPhase = i * 1.37;
+      const rx = (rand() - 0.5) * area + Math.sin(t * 1.2 + seedPhase) * 0.25;
+      const ry = ((rand() * height - t * speed) % height + height) % height;
+      const rz = (rand() - 0.5) * area + Math.cos(t * 1.1 + seedPhase) * 0.25;
+      const m = new THREE.Mesh(flakeGeo, flakeMat);
+      m.position.set(rx, ry, rz);
+      group.add(m);
+    }
+    scene.add(group);
+    return group;
+  }
+
+  function underwater(opts = {}) {
+    if (!THREE || !scene) return null;
+    const group = new THREE.Group();
+    const fogColor = opts.fogColor ?? 0x042f49;
+    scene.fog = new THREE.FogExp2(fogColor, Number(opts.fogDensity ?? 0.065));
+    if (opts.applyBackground !== false) {
+      scene.background = new THREE.Color(fogColor);
+    }
+    if (hemi) {
+      hemi.color.setHex(0x38bdf8);
+      hemi.groundColor.setHex(0x021726);
+    }
+
+    // Rising bubbles
+    const bubbleCount = Math.min(isExportMode ? 70 : 40, Number(opts.bubbles ?? 50));
+    const area = Number(opts.area ?? 7.5);
+    const height = Number(opts.height ?? 6);
+    const bubbleMat = new THREE.MeshStandardMaterial({
+      color: 0xe0f2fe,
+      roughness: 0.1,
+      metalness: 0.2,
+      transparent: true,
+      opacity: 0.55,
+    });
+
+    for (let i = 0; i < bubbleCount; i++) {
+      const r = 0.02 + (i % 5) * 0.012;
+      const bGeo = new THREE.SphereGeometry(r, 8, 8);
+      const bx = (rand() - 0.5) * area + Math.sin(t * 2.2 + i) * 0.14;
+      const by = ((rand() * height + t * (0.9 + (i % 4) * 0.25)) % height);
+      const bz = (rand() - 0.5) * area;
+      const m = new THREE.Mesh(bGeo, bubbleMat);
+      m.position.set(bx, by, bz);
+      group.add(m);
+    }
+
+    // Animated caustic light shafts
+    const rayCount = Number(opts.causticRays ?? 6);
+    for (let i = 0; i < rayCount; i++) {
+      const rGeo = new THREE.CylinderGeometry(0.18, 0.75, height * 1.1, 10, 1, true);
+      const pulse = 0.07 + 0.05 * Math.sin(t * 1.8 + i * 1.1);
+      const rMat = new THREE.MeshBasicMaterial({
+        color: 0x7dd3fc,
+        transparent: true,
+        opacity: pulse,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const shaft = new THREE.Mesh(rGeo, rMat);
+      shaft.position.set((i - (rayCount - 1) * 0.5) * 1.35, height * 0.5, -1.5 - (i % 2));
+      shaft.rotation.z = 0.22 + Math.sin(t * 0.7 + i) * 0.04;
+      group.add(shaft);
+    }
+
+    scene.add(group);
+    return group;
+  }
+
+  function sunbeams(opts = {}) {
+    if (!THREE || !scene) return null;
+    const group = new THREE.Group();
+    const count = Math.min(12, Math.max(2, Number(opts.count ?? 5)));
+    const color = opts.color ?? 0xfef08a;
+    const baseOpacity = Number(opts.opacity ?? 0.11);
+    const height = Number(opts.height ?? 6.5);
+
+    for (let i = 0; i < count; i++) {
+      const topR = Number(opts.topRadius ?? 0.22);
+      const botR = Number(opts.bottomRadius ?? 1.05);
+      const geo = new THREE.CylinderGeometry(topR, botR, height, 14, 1, true);
+      const shimmer = baseOpacity * (0.82 + 0.18 * Math.sin(t * 1.5 + i * 1.3));
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: shimmer,
+        side: THREE.DoubleSide,
+        depthWrite: false,
+      });
+      const beam = new THREE.Mesh(geo, mat);
+      const x = Number(opts.x ?? -1.8) + i * Number(opts.spread ?? 0.95);
+      const y = Number(opts.y ?? height * 0.45);
+      const z = Number(opts.z ?? -1.2);
+      beam.position.set(x, y, z);
+      beam.rotation.z = Number(opts.angle ?? -0.36);
+      group.add(beam);
+    }
+    scene.add(group);
+    return group;
+  }
+
+  function fallingLeaves(opts = {}) {
+    if (!THREE || !scene) return null;
+    const count = Math.min(isExportMode ? 80 : 45, Math.max(12, Number(opts.count ?? 45)));
+    const area = Number(opts.area ?? 8);
+    const height = Number(opts.height ?? 5.5);
+    const speed = Number(opts.speed ?? 0.85);
+    const palette = opts.colors || [0xf59e0b, 0xea580c, 0x84cc16, 0xd97706];
+    const group = new THREE.Group();
+    const leafGeo = new THREE.PlaneGeometry(0.14, 0.08);
+
+    for (let i = 0; i < count; i++) {
+      const col = palette[i % palette.length];
+      const mat = new THREE.MeshStandardMaterial({
+        color: col,
+        roughness: 0.6,
+        side: THREE.DoubleSide,
+      });
+      const leaf = new THREE.Mesh(leafGeo, mat);
+      const phase = i * 1.71;
+      const lx = (rand() - 0.5) * area + Math.sin(t * 1.4 + phase) * 0.45;
+      const ly = ((rand() * height - t * speed) % height + height) % height;
+      const lz = (rand() - 0.5) * area + Math.cos(t * 1.1 + phase) * 0.35;
+      leaf.position.set(lx, ly, lz);
+      leaf.rotation.set(t * 1.8 + phase, t * 1.3 + phase, Math.sin(t * 2 + phase) * 0.8);
+      group.add(leaf);
+    }
+    scene.add(group);
+    return group;
+  }
+
+  function fireflies(opts = {}) {
+    if (!THREE || !scene) return null;
+    const count = Math.min(isExportMode ? 75 : 45, Math.max(10, Number(opts.count ?? 40)));
+    const area = Number(opts.area ?? 7);
+    const height = Number(opts.height ?? 3.8);
+    const color = opts.color ?? 0xbef264;
+    const group = new THREE.Group();
+    const geo = new THREE.SphereGeometry(Number(opts.size ?? 0.035), 8, 8);
+
+    for (let i = 0; i < count; i++) {
+      const phase = i * 2.13;
+      const glow = 0.35 + 0.65 * Math.max(0, Math.sin(t * 3.2 + phase));
+      const mat = new THREE.MeshBasicMaterial({
+        color,
+        transparent: true,
+        opacity: glow,
+      });
+      const orb = new THREE.Mesh(geo, mat);
+      const fx = (rand() - 0.5) * area + Math.sin(t * 0.9 + phase) * 0.4;
+      const fy = 0.25 + (rand() * height) + Math.sin(t * 1.5 + phase) * 0.22;
+      const fz = (rand() - 0.5) * area + Math.cos(t * 0.8 + phase) * 0.4;
+      orb.position.set(fx, fy, fz);
+      group.add(orb);
+    }
+    scene.add(group);
+    return group;
+  }
+
+  return {
+    setTimeOfDay,
+    rain,
+    snow,
+    underwater,
+    sunbeams,
+    falling_leaves: fallingLeaves,
+    fallingLeaves,
+    fireflies,
+    enable(name, opts = {}) {
+      return this.preset(name, opts);
+    },
+    preset(name, opts = {}) {
+      const key = String(name || '').toLowerCase();
+      if (key === 'rain') return rain(opts);
+      if (key === 'snow') return snow(opts);
+      if (key === 'underwater') return underwater(opts);
+      if (key === 'sunbeams' || key === 'godrays') return sunbeams(opts);
+      if (key === 'falling_leaves' || key === 'leaves') return fallingLeaves(opts);
+      if (key === 'fireflies') return fireflies(opts);
+      return null;
+    },
+    get timeOfDay() {
+      return activeTimeOfDay;
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. 3D SMART PROPS LIBRARY EXTENSIONS (`studio3D.kit` v4.0)
+// ---------------------------------------------------------------------------
+function enhanceStudio3DKitV40(baseKitApi, scene, enableShadows, W, H, t, isExportMode) {
+  const THREE = globalThis.THREE;
+  if (!THREE || !baseKitApi) return baseKitApi;
+  const kitApi = Object.assign({}, baseKitApi);
+
+  function applyPosRotScale(group, opts = {}) {
+    const pos = opts.pos || opts.position || [0, 0, 0];
+    const rot = opts.rot || opts.rotation || [0, 0, 0];
+    const sc = opts.scale ?? 1;
+    group.position.set(Number(pos.x ?? pos[0] ?? 0), Number(pos.y ?? pos[1] ?? 0), Number(pos.z ?? pos[2] ?? 0));
+    group.rotation.set(Number(rot.x ?? rot[0] ?? 0), Number(rot.y ?? rot[1] ?? 0), Number(rot.z ?? rot[2] ?? 0));
+    if (typeof sc === 'number') {
+      group.scale.setScalar(sc);
+      group.__baseUniformScale = sc;
+    } else if (Array.isArray(sc)) {
+      group.scale.set(Number(sc[0] ?? 1), Number(sc[1] ?? 1), Number(sc[2] ?? 1));
+    }
+  }
+
+  function resolveScreenTexture(screenSource) {
+    if (!screenSource) return null;
+    try {
+      if (typeof screenSource === 'string' && typeof getLoadedMediaAsset === 'function') {
+        const asset = getLoadedMediaAsset(screenSource);
+        if (asset && (asset.bitmap || asset.canvas || asset.img)) {
+          const tex = new THREE.CanvasTexture(asset.bitmap || asset.canvas || asset.img);
+          tex.needsUpdate = true;
+          return tex;
+        }
+      }
+      if (typeof screenSource === 'object' && (screenSource.getContext || screenSource.width)) {
+        const tex = new THREE.CanvasTexture(screenSource);
+        tex.needsUpdate = true;
+        return tex;
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  kitApi.addDeviceMockup = function addDeviceMockup(type = 'phone', opts = {}) {
+    const kind = String(type || 'phone').toLowerCase();
+    const group = new THREE.Group();
+    const bodyColor = opts.bodyColor ?? 0x1e293b;
+    const screenColor = opts.screenColor ?? 0x0f172a;
+    const accentColor = opts.accentColor ?? 0x38bdf8;
+    const screenTex = resolveScreenTexture(opts.screenCanvasOrAsset || opts.screen || opts.asset);
+
+    if (kind === 'laptop') {
+      const baseW = Number(opts.width ?? 1.9);
+      const baseD = Number(opts.depth ?? 1.25);
+      const baseH = 0.07;
+
+      const baseMat = new THREE.MeshStandardMaterial({
+        color: bodyColor,
+        roughness: 0.32,
+        metalness: 0.72,
+      });
+      const baseMesh = new THREE.Mesh(new THREE.BoxGeometry(baseW, baseH, baseD), baseMat);
+      baseMesh.castShadow = enableShadows;
+      baseMesh.receiveShadow = enableShadows;
+      group.add(baseMesh);
+
+      // Keyboard deck
+      const kbMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(baseW * 0.84, 0.015, baseD * 0.54),
+        new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.6 })
+      );
+      kbMesh.position.set(0, baseH * 0.55, -baseD * 0.06);
+      group.add(kbMesh);
+
+      // Hinged display lid
+      const lidGroup = new THREE.Group();
+      lidGroup.position.set(0, baseH * 0.5, -baseD * 0.48);
+      const openAngle = Number(opts.openAngle ?? -0.22); // slightly tilted back
+      lidGroup.rotation.x = openAngle;
+
+      const lidH = Number(opts.screenHeight ?? 1.18);
+      const lidMesh = new THREE.Mesh(new THREE.BoxGeometry(baseW, lidH, 0.05), baseMat);
+      lidMesh.position.set(0, lidH * 0.5, 0);
+      lidMesh.castShadow = enableShadows;
+      lidGroup.add(lidMesh);
+
+      const scrMat = new THREE.MeshStandardMaterial({
+        color: screenTex ? 0xffffff : screenColor,
+        map: screenTex || null,
+        emissive: new THREE.Color(opts.glowColor ?? accentColor),
+        emissiveIntensity: screenTex ? 0.15 : 0.35,
+        roughness: 0.18,
+      });
+      const scrMesh = new THREE.Mesh(new THREE.PlaneGeometry(baseW * 0.91, lidH * 0.88), scrMat);
+      scrMesh.position.set(0, lidH * 0.5, 0.028);
+      lidGroup.add(scrMesh);
+
+      group.add(lidGroup);
+      group.userData.lid = lidGroup;
+      group.userData.screen = scrMesh;
+    } else {
+      // Sleek Smartphone Mockup
+      const phoneW = Number(opts.width ?? 0.88);
+      const phoneH = Number(opts.height ?? 1.82);
+      const phoneD = Number(opts.thickness ?? 0.09);
+
+      const chassisMat = new THREE.MeshStandardMaterial({
+        color: bodyColor,
+        roughness: 0.25,
+        metalness: 0.75,
+      });
+      const bodyMesh = new THREE.Mesh(new THREE.BoxGeometry(phoneW, phoneH, phoneD), chassisMat);
+      bodyMesh.castShadow = enableShadows;
+      bodyMesh.receiveShadow = enableShadows;
+      group.add(bodyMesh);
+
+      // Metallic rim highlight
+      const rimMat = new THREE.MeshStandardMaterial({
+        color: accentColor,
+        roughness: 0.2,
+        metalness: 0.85,
+      });
+      const rimMesh = new THREE.Mesh(new THREE.BoxGeometry(phoneW * 1.015, phoneH * 1.01, phoneD * 0.72), rimMat);
+      group.add(rimMesh);
+
+      // Front glass display
+      const scrMat = new THREE.MeshStandardMaterial({
+        color: screenTex ? 0xffffff : screenColor,
+        map: screenTex || null,
+        emissive: new THREE.Color(opts.glowColor ?? accentColor),
+        emissiveIntensity: screenTex ? 0.18 : 0.42,
+        roughness: 0.14,
+      });
+      const scrMesh = new THREE.Mesh(new THREE.PlaneGeometry(phoneW * 0.91, phoneH * 0.93), scrMat);
+      scrMesh.position.set(0, 0, phoneD * 0.51);
+      group.add(scrMesh);
+
+      // Dynamic Island / camera pill
+      const pillMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(phoneW * 0.26, phoneH * 0.032, 0.01),
+        new THREE.MeshBasicMaterial({ color: 0x020617 })
+      );
+      pillMesh.position.set(0, phoneH * 0.41, phoneD * 0.52);
+      group.add(pillMesh);
+      group.userData.screen = scrMesh;
+    }
+
+    applyPosRotScale(group, opts);
+    scene.add(group);
+    return group;
+  };
+
+  kitApi.addAnimatedBook = function addAnimatedBook(opts = {}) {
+    const group = new THREE.Group();
+    const pageW = Number(opts.width ?? 0.95);
+    const pageH = Number(opts.height ?? 1.32);
+    const coverThick = 0.045;
+    const coverColor = opts.coverColor ?? 0x1e3a8a;
+    const pageColor = opts.pageColor ?? 0xfefce8;
+    const flipProgress = clamp(Number(opts.flipProgress ?? 0.5), 0, 1);
+    const openProgress = clamp(Number(opts.openProgress ?? 1.0), 0, 1);
+
+    const coverMat = new THREE.MeshStandardMaterial({ color: coverColor, roughness: 0.55 });
+    const pageMat = new THREE.MeshStandardMaterial({ color: pageColor, roughness: 0.75, side: THREE.DoubleSide });
+
+    // Left & Right covers
+    const leftPivot = new THREE.Group();
+    const rightPivot = new THREE.Group();
+
+    const leftCover = new THREE.Mesh(new THREE.BoxGeometry(pageW, pageH, coverThick), coverMat);
+    leftCover.position.set(-pageW * 0.5, 0, 0);
+    leftCover.castShadow = enableShadows;
+    leftPivot.add(leftCover);
+
+    const leftBlock = new THREE.Mesh(new THREE.BoxGeometry(pageW * 0.94, pageH * 0.94, coverThick * 1.3), pageMat);
+    leftBlock.position.set(-pageW * 0.48, 0, coverThick * 0.8);
+    leftPivot.add(leftBlock);
+
+    const rightCover = new THREE.Mesh(new THREE.BoxGeometry(pageW, pageH, coverThick), coverMat);
+    rightCover.position.set(pageW * 0.5, 0, 0);
+    rightCover.castShadow = enableShadows;
+    rightPivot.add(rightCover);
+
+    const rightBlock = new THREE.Mesh(new THREE.BoxGeometry(pageW * 0.94, pageH * 0.94, coverThick * 1.3), pageMat);
+    rightBlock.position.set(pageW * 0.48, 0, coverThick * 0.8);
+    rightPivot.add(rightBlock);
+
+    leftPivot.rotation.y = (1 - openProgress) * (Math.PI * 0.48);
+    rightPivot.rotation.y = -(1 - openProgress) * (Math.PI * 0.48);
+    group.add(leftPivot);
+    group.add(rightPivot);
+
+    // Flipping pages
+    const pageCount = Math.max(1, Math.min(8, Number(opts.pages ?? 3)));
+    for (let i = 0; i < pageCount; i++) {
+      const localFlip = clamp(flipProgress * pageCount - i, 0, 1);
+      const flipPivot = new THREE.Group();
+      flipPivot.position.set(0, 0, coverThick * 1.5 + i * 0.008);
+      const pageMesh = new THREE.Mesh(new THREE.PlaneGeometry(pageW * 0.92, pageH * 0.93, 8, 1), pageMat);
+      pageMesh.position.set(pageW * 0.46, 0, 0);
+      // Subtle page bend during mid-flip
+      const bend = Math.sin(localFlip * Math.PI) * 0.14;
+      const posAttr = pageMesh.geometry.attributes.position;
+      if (posAttr) {
+        for (let v = 0; v < posAttr.count; v++) {
+          const vx = posAttr.getX(v);
+          const u = (vx + pageW * 0.46) / (pageW * 0.92);
+          posAttr.setZ(v, Math.sin(u * Math.PI) * bend);
+        }
+        posAttr.needsUpdate = true;
+      }
+      flipPivot.add(pageMesh);
+      flipPivot.rotation.y = -localFlip * Math.PI;
+      group.add(flipPivot);
+    }
+
+    applyPosRotScale(group, opts);
+    scene.add(group);
+    return group;
+  };
+
+  kitApi.addChart3D = function addChart3D(type = 'bar', data = [0.4, 0.75, 0.55, 0.95], progress = 1.0, opts = {}) {
+    const kind = String(type || 'bar').toLowerCase();
+    const values = Array.isArray(data) && data.length
+      ? data.map((item) => (typeof item === 'object' && item !== null ? Number(item.value ?? item.y ?? 0.5) : Number(item)))
+      : [0.4, 0.7, 0.9];
+    const p = clamp(Number(progress ?? 1.0), 0, 1);
+    const palette = opts.colors || [0x38bdf8, 0x818cf8, 0x34d399, 0xf59e0b, 0xf43f5e, 0xa855f7];
+    const group = new THREE.Group();
+
+    const maxVal = Math.max(0.001, ...values.map((v) => Math.abs(v)));
+    const width = Number(opts.width ?? 2.4);
+    const maxH = Number(opts.height ?? 1.8);
+
+    if (kind === 'pie') {
+      const total = Math.max(0.001, values.reduce((acc, v) => acc + Math.max(0, v), 0));
+      let startAngle = 0;
+      const radius = Number(opts.radius ?? 0.95);
+      const depth = Number(opts.depth ?? 0.24);
+      for (let i = 0; i < values.length; i++) {
+        const frac = Math.max(0, values[i]) / total;
+        const sweep = frac * Math.PI * 2 * p;
+        if (sweep <= 0.001) continue;
+        const geo = new THREE.CylinderGeometry(radius, radius, depth, 24, 1, false, startAngle, sweep);
+        const mat = new THREE.MeshStandardMaterial({
+          color: palette[i % palette.length],
+          roughness: 0.35,
+          metalness: 0.25,
+        });
+        const seg = new THREE.Mesh(geo, mat);
+        const midAngle = startAngle + sweep * 0.5;
+        const explode = i === Number(opts.highlightIndex ?? -1) ? 0.12 : 0.02;
+        seg.position.set(Math.cos(midAngle) * explode, depth * 0.5, Math.sin(midAngle) * explode);
+        seg.castShadow = enableShadows;
+        group.add(seg);
+        startAngle += sweep;
+      }
+    } else if (kind === 'line') {
+      const stepX = values.length > 1 ? width / (values.length - 1) : 0;
+      const pts = [];
+      for (let i = 0; i < values.length; i++) {
+        const localP = clamp(p * values.length - i, 0, 1);
+        const x = -width * 0.5 + i * stepX;
+        const y = (values[i] / maxVal) * maxH * p;
+        pts.push(new THREE.Vector3(x, y, 0));
+        if (localP > 0) {
+          const node = new THREE.Mesh(
+            new THREE.SphereGeometry(0.085 * localP, 12, 12),
+            new THREE.MeshStandardMaterial({ color: palette[i % palette.length], roughness: 0.25 })
+          );
+          node.position.set(x, y, 0);
+          node.castShadow = enableShadows;
+          group.add(node);
+        }
+      }
+      for (let i = 0; i < pts.length - 1; i++) {
+        const a = pts[i];
+        const b = pts[i + 1];
+        const dist = a.distanceTo(b);
+        const mid = new THREE.Vector3().addVectors(a, b).multiplyScalar(0.5);
+        const bar = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.035, 0.035, dist, 10),
+          new THREE.MeshStandardMaterial({ color: opts.lineColor ?? 0x38bdf8, roughness: 0.3 })
+        );
+        bar.position.copy(mid);
+        bar.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3().subVectors(b, a).normalize());
+        group.add(bar);
+      }
+    } else {
+      // Default: 3D Bar Chart
+      const count = values.length;
+      const slotW = width / Math.max(1, count);
+      const barW = Math.min(0.45, slotW * 0.68);
+      for (let i = 0; i < count; i++) {
+        const staggerP = clamp(p * 1.35 - (i / Math.max(1, count)) * 0.35, 0, 1);
+        const eased = 1 - Math.pow(1 - staggerP, 3);
+        const h = Math.max(0.04, (Math.max(0, values[i]) / maxVal) * maxH * eased);
+        const geo = new THREE.BoxGeometry(barW, h, barW);
+        const mat = new THREE.MeshStandardMaterial({
+          color: palette[i % palette.length],
+          roughness: 0.32,
+          metalness: 0.2,
+        });
+        const bar = new THREE.Mesh(geo, mat);
+        const x = -width * 0.5 + slotW * (i + 0.5);
+        bar.position.set(x, h * 0.5, 0);
+        bar.castShadow = enableShadows;
+        bar.receiveShadow = enableShadows;
+        group.add(bar);
+      }
+    }
+
+    // Subtle pedestal base
+    if (opts.base !== false) {
+      const baseMesh = new THREE.Mesh(
+        new THREE.BoxGeometry(width + 0.45, 0.06, 0.85),
+        new THREE.MeshStandardMaterial({ color: 0x1e293b, roughness: 0.65 })
+      );
+      baseMesh.position.set(0, -0.03, 0);
+      baseMesh.receiveShadow = enableShadows;
+      group.add(baseMesh);
+    }
+
+    applyPosRotScale(group, opts);
+    scene.add(group);
+    return group;
+  };
+
+  kitApi.addRoomStage = function addRoomStage(opts = {}) {
+    const group = new THREE.Group();
+    const roomW = Number(opts.width ?? 6.5);
+    const roomD = Number(opts.depth ?? 5.5);
+    const roomH = Number(opts.height ?? 3.8);
+    const floorColor = opts.floorColor ?? opts.floor ?? 0x1e293b;
+    const wallColor = opts.wallColor ?? opts.walls ?? 0x0f172a;
+
+    const floorMat = new THREE.MeshStandardMaterial({ color: floorColor, roughness: 0.72 });
+    const wallMat = new THREE.MeshStandardMaterial({ color: wallColor, roughness: 0.82 });
+
+    // Floor
+    const floorMesh = new THREE.Mesh(new THREE.BoxGeometry(roomW, 0.12, roomD), floorMat);
+    floorMesh.position.set(0, -0.06, 0);
+    floorMesh.receiveShadow = enableShadows;
+    group.add(floorMesh);
+
+    // Back wall
+    if (opts.walls !== false) {
+      const backWall = new THREE.Mesh(new THREE.BoxGeometry(roomW, roomH, 0.14), wallMat);
+      backWall.position.set(0, roomH * 0.5, -roomD * 0.5);
+      backWall.receiveShadow = enableShadows;
+      group.add(backWall);
+
+      // Left wall with window frame
+      const leftWall = new THREE.Mesh(new THREE.BoxGeometry(0.14, roomH, roomD), wallMat);
+      leftWall.position.set(-roomW * 0.5, roomH * 0.5, 0);
+      leftWall.receiveShadow = enableShadows;
+      group.add(leftWall);
+
+      const windowPane = new THREE.Mesh(
+        new THREE.PlaneGeometry(1.6, 1.5),
+        new THREE.MeshBasicMaterial({ color: opts.windowColor ?? 0xfef08a, transparent: true, opacity: 0.65 })
+      );
+      windowPane.rotation.y = Math.PI * 0.5;
+      windowPane.position.set(-roomW * 0.5 + 0.08, roomH * 0.58, -0.4);
+      group.add(windowPane);
+    }
+
+    // Studio Desk
+    if (opts.desk !== false) {
+      const deskGroup = new THREE.Group();
+      const deskW = 2.1;
+      const deskD = 0.95;
+      const deskH = 0.78;
+      const topMat = new THREE.MeshStandardMaterial({ color: opts.deskColor ?? 0x78350f, roughness: 0.55 });
+      const legMat = new THREE.MeshStandardMaterial({ color: 0x090d16, roughness: 0.4, metalness: 0.6 });
+      const deskTop = new THREE.Mesh(new THREE.BoxGeometry(deskW, 0.07, deskD), topMat);
+      deskTop.position.set(0, deskH, -0.8);
+      deskTop.castShadow = enableShadows;
+      deskTop.receiveShadow = enableShadows;
+      deskGroup.add(deskTop);
+
+      const legOffsets = [
+        [-deskW * 0.44, -deskD * 0.4],
+        [deskW * 0.44, -deskD * 0.4],
+        [-deskW * 0.44, deskD * 0.4],
+        [deskW * 0.44, deskD * 0.4],
+      ];
+      for (const [lx, lz] of legOffsets) {
+        const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.035, 0.035, deskH, 10), legMat);
+        leg.position.set(lx, deskH * 0.5, -0.8 + lz);
+        leg.castShadow = enableShadows;
+        deskGroup.add(leg);
+      }
+      group.add(deskGroup);
+    }
+
+    // Volumetric Window God Rays
+    if (opts.windowGodRays !== false) {
+      for (let i = 0; i < 3; i++) {
+        const beamGeo = new THREE.CylinderGeometry(0.24, 0.85, 3.8, 12, 1, true);
+        const beamMat = new THREE.MeshBasicMaterial({
+          color: 0xfef08a,
+          transparent: true,
+          opacity: 0.095,
+          side: THREE.DoubleSide,
+          depthWrite: false,
+        });
+        const beam = new THREE.Mesh(beamGeo, beamMat);
+        beam.position.set(-roomW * 0.22 + i * 0.35, roomH * 0.44, -0.5 + i * 0.25);
+        beam.rotation.z = -0.62;
+        group.add(beam);
+      }
+    }
+
+    applyPosRotScale(group, opts);
+    scene.add(group);
+    return group;
+  };
+
+  kitApi.addSoilCrossSection = function addSoilCrossSection(opts = {}) {
+    const group = new THREE.Group();
+    const blockW = Number(opts.width ?? 2.3);
+    const blockD = Number(opts.depth ?? 1.4);
+    const layers = Array.isArray(opts.layers) && opts.layers.length
+      ? opts.layers
+      : [
+          { name: 'Humus & Mulsa', height: 0.28, color: 0x3f2314 },
+          { name: 'Topsoil Subur', height: 0.52, color: 0x5c341d },
+          { name: 'Subsoil Mineral', height: 0.55, color: 0x7c4728 },
+          { name: 'Drainase Kerikil', height: 0.35, color: 0x57534e },
+        ];
+
+    const totalH = layers.reduce((acc, l) => acc + Number(l.height ?? 0.4), 0);
+    let curY = totalH;
+
+    // Grass / moss top crown
+    const turfMesh = new THREE.Mesh(
+      new THREE.BoxGeometry(blockW * 1.01, 0.08, blockD * 1.01),
+      new THREE.MeshStandardMaterial({ color: opts.grassColor ?? 0x16a34a, roughness: 0.65 })
+    );
+    turfMesh.position.set(0, totalH + 0.04, 0);
+    turfMesh.castShadow = enableShadows;
+    turfMesh.receiveShadow = enableShadows;
+    group.add(turfMesh);
+
+    for (let i = 0; i < layers.length; i++) {
+      const l = layers[i];
+      const lh = Number(l.height ?? 0.4);
+      curY -= lh * 0.5;
+      const mat = new THREE.MeshStandardMaterial({
+        color: l.color ?? 0x5c341d,
+        roughness: 0.85,
+      });
+      const mesh = new THREE.Mesh(new THREE.BoxGeometry(blockW, lh, blockD), mat);
+      mesh.position.set(0, curY, 0);
+      mesh.castShadow = enableShadows;
+      mesh.receiveShadow = enableShadows;
+      group.add(mesh);
+      curY -= lh * 0.5;
+    }
+
+    // Animated Root System on front cutaway face + interior
+    const rootGrow = clamp(Number(opts.roots ?? opts.rootProgress ?? 1.0), 0, 1);
+    const rootBranches = Number(opts.rootCount ?? 7);
+    const rootMat = new THREE.MeshStandardMaterial({ color: 0xfde68a, roughness: 0.55 });
+    const frontZ = blockD * 0.51;
+
+    for (let b = 0; b < rootBranches; b++) {
+      const segs = 6;
+      let rx = (b - (rootBranches - 1) * 0.5) * 0.14;
+      let ry = totalH;
+      for (let s = 0; s < segs; s++) {
+        const segP = clamp(rootGrow * segs - s, 0, 1);
+        if (segP <= 0) break;
+        const spread = (b - (rootBranches - 1) * 0.5) * 0.09 + Math.sin(s * 1.4 + b) * 0.07;
+        const nx = rx + spread * segP;
+        const ny = ry - (totalH * 0.82 / segs) * segP;
+        const len = Math.hypot(nx - rx, ny - ry) || 0.01;
+        const r = Math.max(0.01, (0.038 - s * 0.005) * segP);
+        const cyl = new THREE.Mesh(new THREE.CylinderGeometry(r, r * 0.75, len, 8), rootMat);
+        cyl.position.set((rx + nx) * 0.5, (ry + ny) * 0.5, frontZ);
+        cyl.rotation.z = Math.atan2(nx - rx, ry - ny);
+        group.add(cyl);
+        rx = nx;
+        ry = ny;
+      }
+    }
+
+    // Animated Water & Nutrient Flow droplets
+    const waterFlow = clamp(Number(opts.waterFlowProgress ?? 0.65), 0, 1);
+    if (waterFlow > 0) {
+      const dropMat = new THREE.MeshBasicMaterial({
+        color: opts.waterColor ?? 0x38bdf8,
+        transparent: true,
+        opacity: 0.85,
+      });
+      const dropGeo = new THREE.SphereGeometry(0.036, 8, 8);
+      for (let d = 0; d < 16; d++) {
+        const cycle = ((waterFlow * 2.2 + d * 0.13 + t * 0.45) % 1);
+        const dx = ((d % 5) - 2) * (blockW * 0.18) + Math.sin(cycle * 6 + d) * 0.06;
+        const dy = totalH * (1 - cycle * 0.9);
+        const droplet = new THREE.Mesh(dropGeo, dropMat);
+        droplet.position.set(dx, dy, frontZ + 0.015);
+        group.add(droplet);
+      }
+    }
+
+    applyPosRotScale(group, opts);
+    scene.add(group);
+    return group;
+  };
+
+  return kitApi;
+}
+
+// ---------------------------------------------------------------------------
+// 3. 2.5D PHOTO PARALLAX (`fx.cinema.drawPhotoParallax`)
+// ---------------------------------------------------------------------------
+function makeCinema25DApi(W, H, S, t, ui) {
+  function drawPhotoParallax(ctx, assetNameOrImg, opts = {}) {
+    if (!ctx) return false;
+    const x = Number(opts.x ?? W * 0.12);
+    const y = Number(opts.y ?? H * 0.16);
+    const w = Number(opts.w ?? opts.width ?? W * 0.76);
+    const h = Number(opts.h ?? opts.height ?? H * 0.56);
+    const radius = Number(opts.radius ?? 24 * S);
+    const tiltX = clamp(Number(opts.tiltX ?? Math.sin(t * 1.1) * 0.18), -1, 1);
+    const tiltY = clamp(Number(opts.tiltY ?? Math.cos(t * 0.85) * 0.15), -1, 1);
+    const zoom = Math.max(0.8, Number(opts.zoom ?? 1.08));
+    const depthShadow = opts.depthShadow !== false;
+    const lightSweep = Number(opts.lightSweep ?? ((t * 0.38) % 1.4) - 0.2);
+
+    const cx = x + w * 0.5;
+    const cy = y + h * 0.5;
+    const shiftX = tiltY * 22 * S;
+    const shiftY = -tiltX * 22 * S;
+
+    ctx.save();
+    ctx.translate(cx + shiftX * 0.35, cy + shiftY * 0.35);
+    // Fake 2.5D perspective skew/scale matrix from tiltX/tiltY
+    const scaleX = 1 - Math.abs(tiltY) * 0.06;
+    const scaleY = 1 - Math.abs(tiltX) * 0.06;
+    const skewX = tiltY * 0.08;
+    const skewY = -tiltX * 0.08;
+    if (typeof ctx.transform === 'function') {
+      ctx.transform(scaleX, skewY, skewX, scaleY, 0, 0);
+    } else {
+      ctx.scale(scaleX, scaleY);
+      ctx.rotate(skewY * 0.45);
+    }
+
+    // Floating 3D drop shadow
+    if (depthShadow) {
+      ctx.save();
+      ctx.shadowColor = opts.shadowColor || 'rgba(2, 6, 23, 0.62)';
+      ctx.shadowBlur = Number(opts.shadowBlur ?? 42 * S);
+      ctx.shadowOffsetX = -tiltY * 28 * S;
+      ctx.shadowOffsetY = (18 + tiltX * 24) * S;
+      ctx.fillStyle = '#0f172a';
+      ctx.beginPath();
+      if (typeof ctx.roundRect === 'function') {
+        ctx.roundRect(-w * 0.5, -h * 0.5, w, h, radius);
+      } else {
+        ctx.rect(-w * 0.5, -h * 0.5, w, h);
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Clip card rounded border
+    ctx.save();
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(-w * 0.5, -h * 0.5, w, h, radius);
+    } else {
+      ctx.rect(-w * 0.5, -h * 0.5, w, h);
+    }
+    ctx.clip();
+
+    // Draw underlying photo asset with internal parallax counter-pan + zoom
+    const panX = -tiltY * 26 * S;
+    const panY = tiltX * 26 * S;
+    const drawW = w * zoom;
+    const drawH = h * zoom;
+
+    let drawn = false;
+    if (typeof assetNameOrImg === 'string' && ui && typeof ui.drawImage === 'function') {
+      drawn = ui.drawImage(ctx, assetNameOrImg, -drawW * 0.5 + panX, -drawH * 0.5 + panY, drawW, drawH, {
+        fit: opts.fit || 'cover',
+        radius: 0,
+      });
+    } else if (assetNameOrImg && typeof assetNameOrImg === 'object') {
+      try {
+        ctx.drawImage(assetNameOrImg, -drawW * 0.5 + panX, -drawH * 0.5 + panY, drawW, drawH);
+        drawn = true;
+      } catch (_) {}
+    }
+
+    if (!drawn) {
+      // Rich procedural fallback card when external photo is not loaded
+      const grad = ctx.createLinearGradient(-drawW * 0.5, -drawH * 0.5, drawW * 0.5, drawH * 0.5);
+      grad.addColorStop(0, opts.fallbackColorA || '#0f172a');
+      grad.addColorStop(0.5, opts.fallbackColorB || '#1e3a8a');
+      grad.addColorStop(1, opts.fallbackColorC || '#0284c7');
+      ctx.fillStyle = grad;
+      ctx.fillRect(-drawW * 0.5, -drawH * 0.5, drawW, drawH);
+
+      // Subtle inner parallax grid lines
+      ctx.strokeStyle = 'rgba(255,255,255,0.08)';
+      ctx.lineWidth = 1.5 * S;
+      const step = 48 * S;
+      for (let gx = -drawW * 0.5; gx <= drawW * 0.5; gx += step) {
+        ctx.beginPath();
+        ctx.moveTo(gx + panX, -drawH * 0.5);
+        ctx.lineTo(gx + panX, drawH * 0.5);
+        ctx.stroke();
+      }
+      if (typeof assetNameOrImg === 'string' && assetNameOrImg) {
+        ctx.fillStyle = 'rgba(255,255,255,0.88)';
+        ctx.font = `600 ${Math.round(22 * S)}px "Plus Jakarta Sans", sans-serif`;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(opts.title || assetNameOrImg, panX * 0.6, panY * 0.6);
+      }
+    }
+
+    // Specular light sweep across card surface
+    if (opts.lightSweep !== false) {
+      const sweepX = (-0.75 + lightSweep * 1.5) * w;
+      const sheen = ctx.createLinearGradient(sweepX - w * 0.28, -h * 0.5, sweepX + w * 0.28, h * 0.5);
+      sheen.addColorStop(0, 'rgba(255,255,255,0)');
+      sheen.addColorStop(0.5, 'rgba(255,255,255,0.22)');
+      sheen.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = sheen;
+      ctx.fillRect(-w * 0.5, -h * 0.5, w, h);
+    }
+    ctx.restore();
+
+    // Subtle glass rim border
+    ctx.strokeStyle = opts.borderColor || 'rgba(255,255,255,0.28)';
+    ctx.lineWidth = Number(opts.borderWidth ?? 2 * S);
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') {
+      ctx.roundRect(-w * 0.5, -h * 0.5, w, h, radius);
+    } else {
+      ctx.rect(-w * 0.5, -h * 0.5, w, h);
+    }
+    ctx.stroke();
+
+    ctx.restore();
+    return true;
+  }
+
+  return {
+    drawPhotoParallax,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 4. TRUE 3D DEPTH-OF-FIELD (BOKEH) & RACK FOCUS POST-PASS (3D LAYER ONLY)
+// ---------------------------------------------------------------------------
+function applyStudio3DDepthOfFieldPost(targetCtx, domCanvas, cam, dofState, W, H, isExportMode) {
+  if (!targetCtx || !domCanvas) return false;
+  if (!dofState || !dofState.enabled || dofState.aperture <= 0.0005) {
+    targetCtx.drawImage(domCanvas, 0, 0, W, H);
+    return false;
+  }
+
+  // Compute distance from camera to focal target vs scene average depth
+  let targetDist = Number(dofState.focusDistance ?? 4.5);
+  if (dofState.focusTarget && cam && cam.position) {
+    const tObj = dofState.focusTarget.group || dofState.focusTarget.root || dofState.focusTarget;
+    const pos = tObj && (tObj.position || tObj);
+    if (pos && typeof pos.x === 'number') {
+      const dx = pos.x - cam.position.x;
+      const dy = (pos.y ?? 0) - cam.position.y;
+      const dz = (pos.z ?? 0) - cam.position.z;
+      targetDist = Math.hypot(dx, dy, dz);
+    }
+  }
+
+  const camDist = cam && cam.position ? Math.hypot(cam.position.x, cam.position.y, cam.position.z) : 5.0;
+  const defocusDelta = Math.abs(camDist - targetDist);
+  const aperture = clamp(Number(dofState.aperture ?? 0.04), 0, 1);
+
+  // Base draw of sharp 3D canvas
+  targetCtx.drawImage(domCanvas, 0, 0, W, H);
+
+  // Apply multi-tap bokeh ring blend ONLY on the 3D canvas transfer (never touches 2D HUD)
+  const blurRadiusPx = clamp((defocusDelta * 2.8 + 1.4) * aperture * (isExportMode ? 18 : 9), 0.5, isExportMode ? 14 : 7);
+  if (blurRadiusPx < 0.6) return true;
+
+  const taps = isExportMode ? 6 : 4;
+  const ringAlpha = clamp(aperture * (0.28 + Math.min(0.45, defocusDelta * 0.14)), 0.06, 0.52) / taps;
+
+  targetCtx.save();
+  targetCtx.globalAlpha = ringAlpha;
+  for (let i = 0; i < taps; i++) {
+    const angle = (i / taps) * Math.PI * 2;
+    const ox = Math.cos(angle) * blurRadiusPx;
+    const oy = Math.sin(angle) * blurRadiusPx;
+    targetCtx.drawImage(domCanvas, ox, oy, W, H);
+  }
+  targetCtx.restore();
+  return true;
+}
+
+function lerpHexColor(hexA, hexB, t) {
+  const u = clamp(Number(t) || 0, 0, 1);
+  const rA = (hexA >> 16) & 0xff;
+  const gA = (hexA >> 8) & 0xff;
+  const bA = hexA & 0xff;
+  const rB = (hexB >> 16) & 0xff;
+  const gB = (hexB >> 8) & 0xff;
+  const bB = hexB & 0xff;
+  const r = Math.round(rA + (rB - rA) * u);
+  const g = Math.round(gA + (gB - gA) * u);
+  const b = Math.round(bA + (bB - bA) * u);
+  return (r << 16) | (g << 8) | b;
 }
 
 // ===== scripts/worker_parts/04d_studio3d_three.js =====
@@ -7501,7 +8719,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         mat: STUDIO3D_MAT_FACTORY,
         cam3D: {
           splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
-          shake() {}, handheld() {}, autoFrame() {}, dof() {}
+          shake() {}, handheld() {}, autoFrame() {}, dof() {}, setFocus() {}, beatPump() { return 0; }
         },
         addLightingPreset: noop,
         addTerrain: noop, addVilla: noop, addBuilding: noop,
@@ -7721,7 +8939,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       dof(opts) {
         const co = opts || {};
         dofBlurAmount = clampNum(co.aperture !== undefined ? co.aperture : (co.blur || 0), 0, 1);
-      }
+      },
+      setFocus(distanceOrTarget, aperture) {
+        dofBlurAmount = clampNum(aperture !== undefined ? Number(aperture) : 0.08, 0, 1);
+      },
+      beatPump() { return 0; }
     };
 
     const boxGeo = (w, h, d) => getPooledThreeGeo("b:" + Math.round(w * 100) + ":" + Math.round(h * 100) + ":" + Math.round(d * 100), () => new THREE.BoxGeometry(w, h, d));
@@ -8519,11 +9741,18 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         renderer.autoClear = true;
       }
 
-      // Single color path: strictly source-over copy into 2D compositor (no screen/additive glow)
+      // Single color path: strictly source-over copy into 2D compositor (with optional 3D-only DoF bokeh)
       targetCtx.save();
       targetCtx.globalCompositeOperation = "source-over";
       if (alpha !== undefined) targetCtx.globalAlpha *= clampNum(alpha, 0, 1);
-      targetCtx.drawImage(__threeCanvas, 0, 0, W, H);
+      const activeDof = cam3D.__dofState && cam3D.__dofState.enabled
+        ? cam3D.__dofState
+        : (dofBlurAmount > 0.001 ? { enabled: true, focusDistance: 4.5, aperture: dofBlurAmount } : null);
+      if (activeDof && typeof applyStudio3DDepthOfFieldPost === "function") {
+        applyStudio3DDepthOfFieldPost(targetCtx, __threeCanvas, camera, activeDof, W, H, !!isExportMode);
+      } else {
+        targetCtx.drawImage(__threeCanvas, 0, 0, W, H);
+      }
       targetCtx.restore();
 
       __studioLayerState.markWorld3D();
@@ -8544,13 +9773,22 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addBlobShadow: (target, bOpts) => addBlobShadowHelper(scene, target, bOpts)
     };
 
+    const baseKitApi = typeof makeStudio3DKitApi === "function" ? makeStudio3DKitApi(scene, enableShadows, W, H, t) : {};
+    const kitApi = typeof enhanceStudio3DKitV40 === "function"
+      ? enhanceStudio3DKitV40(baseKitApi, scene, enableShadows, W, H, t, !!isExportMode)
+      : baseKitApi;
+    const weatherApi = typeof makeStudio3DWeatherApi === "function"
+      ? makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, !!isExportMode)
+      : null;
+
     const sceneApi = {
       available: true,
       THREE: typeof THREE !== "undefined" ? THREE : null,
       mat: STUDIO3D_MAT_FACTORY,
       geo: STUDIO3D_GEO_FACTORY,
       tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
-      kit: typeof makeStudio3DKitApi === "function" ? makeStudio3DKitApi(scene, enableShadows, W, H, t) : null,
+      kit: kitApi,
+      weather: weatherApi,
       actor: typeof makeStudio3DActorApi === "function" ? makeStudio3DActorApi(scene, enableShadows, W, H, t) : null,
       post: postApi,
       debug: STUDIO3D_DEBUG_API,
@@ -9308,7 +10546,15 @@ function makeOpticalShaderApis(W, H, S, t, ui, isExportMode) {
 const __texturePatternCache = new Map();
 const __loadedMediaBitmaps = new Map();
 
+function getLoadedMediaAsset(alias) {
+  if (!alias) return null;
+  const k = String(alias).trim().toLowerCase();
+  const bmp = __loadedMediaBitmaps.get(k);
+  return bmp ? { bitmap: bmp } : null;
+}
+
 function makeRig2DApi(W, H, S, t, frame, fps, ui) {
+  let globalAutoLipSync = false;
   function drawCharacter(c, opts) {
     const o = opts || {};
     const x = o.x !== undefined ? o.x : W * 0.5;
@@ -9434,11 +10680,30 @@ function makeRig2DApi(W, H, S, t, frame, fps, ui) {
       c.stroke();
     }
 
-    // Mouth / Lip-Sync
-    const mouthMode = o.mouth || (o.talk ? "talk" : (expr === "surprised" ? "oh" : "smile"));
+    // Mouth / Lip-Sync (supports v4.0 autoLipSync driven by audio.react.vo(frame))
+    const useAutoLip = !!(o.autoLipSync || o.lipSync || globalAutoLipSync || o.mouth === "auto");
+    let voMouthOpen = 0;
+    if (useAutoLip || o.talk) {
+      const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+      if (react && typeof react.vo === "function") {
+        const vo = react.vo(frame);
+        voMouthOpen = clampNum(Number(vo && (vo.mouthOpen ?? vo.rms) || 0), 0, 1);
+      } else {
+        voMouthOpen = Math.abs(Math.sin(t * 14.5) * Math.cos(t * 5.2));
+      }
+    }
+    const mouthMode = useAutoLip
+      ? (voMouthOpen > 0.14 ? "talk_vo" : "smile")
+      : (o.mouth || (o.talk ? "talk" : (expr === "surprised" ? "oh" : "smile")));
     c.save();
     c.translate(0, 28);
-    if (mouthMode === "talk") {
+    if (mouthMode === "talk_vo") {
+      const openAmt = 4 + voMouthOpen * 16;
+      c.fillStyle = "#7F1D1D";
+      c.beginPath(); c.ellipse(0, 2, 16, openAmt, 0, 0, Math.PI * 2); c.fill();
+      c.fillStyle = "#FB7185";
+      c.beginPath(); c.ellipse(0, 2 + openAmt * 0.35, 9, openAmt * 0.45, 0, 0, Math.PI * 2); c.fill();
+    } else if (mouthMode === "talk") {
       const openAmt = 4 + Math.abs(Math.sin(t * 14.5) * Math.cos(t * 5.2)) * 14;
       c.fillStyle = "#7F1D1D";
       c.beginPath(); c.ellipse(0, 2, 16, openAmt, 0, 0, Math.PI * 2); c.fill();
@@ -9611,7 +10876,11 @@ function makeRig2DApi(W, H, S, t, frame, fps, ui) {
     drawCharacter,
     drawSpeechBubble,
     drawChecklist,
-    drawHalftoneBg
+    drawHalftoneBg,
+    enableAutoLipSync(enabled = true) {
+      globalAutoLipSync = enabled !== false;
+      return globalAutoLipSync;
+    }
   });
 }
 
@@ -11590,6 +12859,36 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o)
   });
 
+  function rmBeatSpring(frameOrOpts, maybeOpts) {
+    let fIdx = frame;
+    let o = {};
+    if (typeof frameOrOpts === "number") {
+      fIdx = Math.round(frameOrOpts);
+      o = maybeOpts || {};
+    } else if (frameOrOpts && typeof frameOrOpts === "object") {
+      o = frameOrOpts;
+      if (o.frame !== undefined) fIdx = Math.round(Number(o.frame));
+    }
+    const base = o.base !== undefined ? Number(o.base) : 1.0;
+    const amp = o.intensity !== undefined ? Number(o.intensity) : (o.amp !== undefined ? Number(o.amp) : 0.22);
+    const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+    let pulse = 0;
+    if (react && typeof react.bgm === "function") {
+      const b0 = react.bgm(fIdx);
+      const b1 = react.bgm(Math.max(0, fIdx - 1));
+      const b2 = react.bgm(Math.max(0, fIdx - 2));
+      const p0 = Number(b0.beatIntensity ?? b0.bass ?? 0);
+      const p1 = Number(b1.beatIntensity ?? b1.bass ?? 0);
+      const p2 = Number(b2.beatIntensity ?? b2.bass ?? 0);
+      // Smooth spring-like envelope with slight overshoot ring
+      pulse = clampNum(p0 * 0.65 + p1 * 0.28 + p2 * 0.12, 0, 1.35);
+    } else {
+      const curT = fIdx / Math.max(1, fps);
+      pulse = Math.pow(Math.max(0, Math.sin(curT * Math.PI * 4)), 4);
+    }
+    return base + pulse * amp;
+  }
+
   return Object.freeze({
     SPRINGS: RM_SPRING_PRESETS,
     Easing: RmEasing,
@@ -11601,6 +12900,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     drawTile: rmDrawTile,
     drawWaveform: rmDrawWaveform,
     spring: rmSpring,
+    beatSpring: rmBeatSpring,
     interpolate: rmInterpolate,
     interpolateColors: rmInterpolateColors,
     sequence: rmSequence,
@@ -11624,6 +12924,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     drawKineticText: rmDrawKineticText
   });
 }
+
 
 // ===== scripts/worker_parts/04h_comic_hud.js =====
 // =======================================================
@@ -12563,6 +13864,857 @@ function makeComicHudApi(W, H, S, ui, currentT) {
   });
 }
 
+// ===== scripts/worker_parts/04i_physics_motion.js =====
+// ---------------------------------------------------------------------------
+// 04i_physics_motion.js — Deterministic Physics & Secondary Motion Engine v4.0
+// Provides scrub-safe fixed-timestep seeded solvers for:
+//   - phys3D.createChain / phys2D.createChain (Verlet chain follow-through)
+//   - phys3D.world / phys2D.world (Lightweight rigid-body gravity & collisions)
+//   - phys3D.squashStretch (Volume-preserving Pixar/Blender jelly deformer)
+// ---------------------------------------------------------------------------
+
+const __physCacheRegistry = new Map();
+const MAX_PHYS_CACHE_ENTRIES = 64;
+
+function getOrCreatePhysCache(key) {
+  if (__physCacheRegistry.has(key)) {
+    return __physCacheRegistry.get(key);
+  }
+  if (__physCacheRegistry.size >= MAX_PHYS_CACHE_ENTRIES) {
+    const oldest = __physCacheRegistry.keys().next().value;
+    if (oldest !== undefined) __physCacheRegistry.delete(oldest);
+  }
+  const cache = { steps: new Map(), lastStep: -1 };
+  __physCacheRegistry.set(key, cache);
+  return cache;
+}
+
+function makeSeededPrng(seedNum) {
+  let s = (Number(seedNum) || 1337) >>> 0;
+  if (s === 0) s = 1337;
+  return function nextRand() {
+    s = (s + 0x6D2B79F5) >>> 0;
+    let t = Math.imul(s ^ (s >>> 15), 1 | s);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 1. VERLET CHAIN SIMULATION (2D & 3D)
+// ---------------------------------------------------------------------------
+function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
+  const id = String(opts.id || `chain3d_${opts.seed || 101}_${opts.segments || 8}_${opts.segmentLength || 0.14}`);
+  const segments = Math.max(2, Math.min(32, Math.round(opts.segments ?? 8)));
+  const segLen = Math.max(0.02, Number(opts.segmentLength ?? opts.length ?? 0.14));
+  const stiffness = clamp(Number(opts.stiffness ?? 0.85), 0.1, 1.0);
+  const damping = clamp(Number(opts.damping ?? 0.92), 0.5, 0.995);
+  const iterations = Math.max(2, Math.min(12, Math.round(opts.iterations ?? 5)));
+  const gArr = opts.gravity || [0, -9.8, 0];
+  const gx = Number(gArr.x ?? gArr[0] ?? 0);
+  const gy = Number(gArr.y ?? gArr[1] ?? -9.8);
+  const gz = Number(gArr.z ?? gArr[2] ?? 0);
+  const baseWind = opts.windForce || opts.wind || [0, 0, 0];
+  const wxBase = Number(baseWind.x ?? baseWind[0] ?? 0);
+  const wyBase = Number(baseWind.y ?? baseWind[1] ?? 0);
+  const wzBase = Number(baseWind.z ?? baseWind[2] ?? 0);
+  const windFreq = Number(opts.windFreq ?? 2.6);
+  const windTurbulence = Number(opts.windTurbulence ?? 0.45);
+  const seed = Number(opts.seed ?? 42);
+
+  const initAnchor = opts.anchor || opts.origin || [0, 1.2, 0];
+  const ax0 = Number(initAnchor.x ?? initAnchor[0] ?? 0);
+  const ay0 = Number(initAnchor.y ?? initAnchor[1] ?? 1.2);
+  const az0 = Number(initAnchor.z ?? initAnchor[2] ?? 0);
+
+  const dir = opts.direction || [0, -1, 0];
+  const dx0 = Number(dir.x ?? dir[0] ?? 0);
+  const dy0 = Number(dir.y ?? dir[1] ?? -1);
+  const dz0 = Number(dir.z ?? dir[2] ?? 0);
+
+  const DT = 1 / 60;
+  let currentNodes = [];
+
+  function makeNode(x, y, z, px = x, py = y, pz = z) {
+    return {
+      x,
+      y,
+      z,
+      px,
+      py,
+      pz,
+      get 0() {
+        return this.x;
+      },
+      get 1() {
+        return this.y;
+      },
+      get 2() {
+        return this.z;
+      },
+      get pos() {
+        return [this.x, this.y, this.z];
+      },
+    };
+  }
+
+  function buildInitialNodes(ax, ay, az) {
+    const nodes = [];
+    for (let i = 0; i <= segments; i++) {
+      const x = ax + dx0 * segLen * i;
+      const y = ay + dy0 * segLen * i;
+      const z = az + dz0 * segLen * i;
+      nodes.push(makeNode(x, y, z));
+    }
+    return nodes;
+  }
+
+  function cloneNodes(nodes) {
+    return nodes.map((n) => makeNode(n.x, n.y, n.z, n.px, n.py, n.pz));
+  }
+
+  function evalAnchorAt(stepIdx, targetAnchor, anchorFn) {
+    if (typeof anchorFn === 'function') {
+      const p = anchorFn(stepIdx * DT);
+      if (p) {
+        return {
+          x: Number(p.x ?? p[0] ?? ax0),
+          y: Number(p.y ?? p[1] ?? ay0),
+          z: Number(p.z ?? p[2] ?? az0),
+        };
+      }
+    }
+    if (targetAnchor && typeof targetAnchor === 'object') {
+      return {
+        x: Number(targetAnchor.x ?? targetAnchor[0] ?? ax0),
+        y: Number(targetAnchor.y ?? targetAnchor[1] ?? ay0),
+        z: Number(targetAnchor.z ?? targetAnchor[2] ?? az0),
+      };
+    }
+    return { x: ax0, y: ay0, z: az0 };
+  }
+
+  function solveToTime(tSec, anchorInput, windOverride) {
+    const time = Math.max(0, Number(tSec ?? defaultTimeSec) || 0);
+    const totalSteps = Math.min(3600, Math.max(0, Math.round(time / DT)));
+    const aEnd = evalAnchorAt(totalSteps, anchorInput, opts.anchorFn);
+
+    let nodes = buildInitialNodes(
+      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).x : aEnd.x,
+      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).y : aEnd.y,
+      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).z : aEnd.z
+    );
+
+    const wOver = windOverride || null;
+    const wx0 = wOver ? Number(wOver.x ?? wOver[0] ?? wxBase) : wxBase;
+    const wy0 = wOver ? Number(wOver.y ?? wOver[1] ?? wyBase) : wyBase;
+    const wz0 = wOver ? Number(wOver.z ?? wOver[2] ?? wzBase) : wzBase;
+
+    // Simulate clean window of up to 90 steps leading up to totalSteps for instant scrub determinism
+    const startStep = Math.max(1, totalSteps - 90);
+    for (let step = startStep; step <= totalSteps; step++) {
+      const stTime = step * DT;
+      const anchorPos = typeof opts.anchorFn === 'function'
+        ? evalAnchorAt(step, anchorInput, opts.anchorFn)
+        : {
+            x: aEnd.x + (typeof anchorInput === 'object' && anchorInput && anchorInput.vx ? Number(anchorInput.vx) * (step - totalSteps) * DT : 0),
+            y: aEnd.y + (typeof anchorInput === 'object' && anchorInput && anchorInput.vy ? Number(anchorInput.vy) * (step - totalSteps) * DT : 0),
+            z: aEnd.z + (typeof anchorInput === 'object' && anchorInput && anchorInput.vz ? Number(anchorInput.vz) * (step - totalSteps) * DT : 0),
+          };
+
+      nodes[0].px = nodes[0].x;
+      nodes[0].py = nodes[0].y;
+      nodes[0].pz = nodes[0].z;
+      nodes[0].x = anchorPos.x;
+      nodes[0].y = anchorPos.y;
+      nodes[0].z = anchorPos.z;
+
+      for (let i = 1; i < nodes.length; i++) {
+        const n = nodes[i];
+        const vx = (n.x - n.px) * damping;
+        const vy = (n.y - n.py) * damping;
+        const vz = (n.z - n.pz) * damping;
+        n.px = n.x;
+        n.py = n.y;
+        n.pz = n.z;
+
+        const phase = stTime * windFreq + i * 0.55 + seed * 0.13;
+        const gust = 1 + Math.sin(phase) * windTurbulence + Math.cos(phase * 1.7) * (windTurbulence * 0.5);
+        const wWeight = i / segments;
+        const axForce = gx + wx0 * gust * wWeight;
+        const ayForce = gy + wy0 * gust * wWeight;
+        const azForce = gz + wz0 * gust * wWeight;
+
+        n.x += vx + axForce * DT * DT;
+        n.y += vy + ayForce * DT * DT;
+        n.z += vz + azForce * DT * DT;
+      }
+
+      for (let iter = 0; iter < iterations; iter++) {
+        nodes[0].x = anchorPos.x;
+        nodes[0].y = anchorPos.y;
+        nodes[0].z = anchorPos.z;
+        for (let i = 0; i < nodes.length - 1; i++) {
+          const a = nodes[i];
+          const b = nodes[i + 1];
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const dist = Math.hypot(dx, dy, dz) || 0.0001;
+          const diff = ((dist - segLen) / dist) * stiffness;
+          if (i === 0) {
+            b.x -= dx * diff;
+            b.y -= dy * diff;
+            b.z -= dz * diff;
+          } else {
+            a.x += dx * diff * 0.5;
+            a.y += dy * diff * 0.5;
+            a.z += dz * diff * 0.5;
+            b.x -= dx * diff * 0.5;
+            b.y -= dy * diff * 0.5;
+            b.z -= dz * diff * 0.5;
+          }
+          if (opts.floorY !== undefined && b.y < Number(opts.floorY)) {
+            b.y = Number(opts.floorY);
+          }
+        }
+      }
+    }
+
+    currentNodes = cloneNodes(nodes);
+    return currentNodes;
+  }
+
+  solveToTime(defaultTimeSec, initAnchor, null);
+
+  let attachedMeshes = null;
+
+  return {
+    id,
+    get points() {
+      return currentNodes;
+    },
+    getNodes() {
+      return currentNodes;
+    },
+    update(anchorOrTime, maybeTimeSec, windOverride) {
+      let anchorArg = initAnchor;
+      let timeArg = defaultTimeSec;
+      if (typeof anchorOrTime === 'number') {
+        timeArg = anchorOrTime;
+      } else if (anchorOrTime && typeof anchorOrTime === 'object') {
+        anchorArg = anchorOrTime;
+        if (typeof maybeTimeSec === 'number') timeArg = maybeTimeSec;
+      }
+      const pts = solveToTime(timeArg, anchorArg, windOverride);
+      if (attachedMeshes && Array.isArray(attachedMeshes)) {
+        for (let i = 0; i < attachedMeshes.length && i < pts.length; i++) {
+          const m = attachedMeshes[i];
+          if (m && m.position) {
+            m.position.set(pts[i].x, pts[i].y, pts[i].z);
+          }
+        }
+      }
+      return pts;
+    },
+    attachToThree(parentGroupOrScene, meshOpts = {}) {
+      const THREE = globalThis.THREE;
+      if (!THREE || !parentGroupOrScene) return [];
+      const radius = Number(meshOpts.radius ?? meshOpts.thickness ?? 0.035);
+      const color = meshOpts.color ?? 0x38bdf8;
+      const taper = Number(meshOpts.taper ?? 0.55);
+      const group = new THREE.Group();
+      const meshes = [];
+      for (let i = 0; i < currentNodes.length; i++) {
+        const u = i / Math.max(1, currentNodes.length - 1);
+        const r = Math.max(0.005, radius * (1 - u * (1 - taper)));
+        const geo = new THREE.SphereGeometry(r, 10, 8);
+        const mat = new THREE.MeshStandardMaterial({
+          color,
+          roughness: Number(meshOpts.roughness ?? 0.45),
+          metalness: Number(meshOpts.metalness ?? 0.1),
+        });
+        const m = new THREE.Mesh(geo, mat);
+        m.position.set(currentNodes[i].x, currentNodes[i].y, currentNodes[i].z);
+        group.add(m);
+        meshes.push(m);
+      }
+      parentGroupOrScene.add(group);
+      attachedMeshes = meshes;
+      return meshes;
+    },
+  };
+}
+
+function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
+  const g2 = opts.gravity || [0, 720];
+  const w2 = opts.windForce || opts.wind || [95, 0];
+  const anchor2 = opts.anchor || opts.origin || [540, 400];
+  const inner3D = createDeterministicChain3D(
+    {
+      ...opts,
+      segmentLength: Number(opts.segmentLength ?? opts.length ?? 26),
+      gravity: [Number(g2.x ?? g2[0] ?? 0), Number(g2.y ?? g2[1] ?? 720), 0],
+      windForce: [Number(w2.x ?? w2[0] ?? 95), Number(w2.y ?? w2[1] ?? 0), 0],
+      anchor: [Number(anchor2.x ?? anchor2[0] ?? 540), Number(anchor2.y ?? anchor2[1] ?? 400), 0],
+      direction: [0, 1, 0],
+    },
+    defaultTimeSec
+  );
+
+  return {
+    id: inner3D.id,
+    get points() {
+      return inner3D.points;
+    },
+    getNodes() {
+      return inner3D.getNodes();
+    },
+    update(anchorOrTime, maybeTimeSec, windOverride) {
+      return inner3D.update(anchorOrTime, maybeTimeSec, windOverride);
+    },
+    draw(ctx, style = {}) {
+      if (!ctx) return;
+      const pts = inner3D.points;
+      if (!pts || pts.length < 2) return;
+      ctx.save();
+      ctx.strokeStyle = style.color || opts.color || '#38bdf8';
+      ctx.lineWidth = Number(style.width ?? opts.width ?? 6);
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0].x, pts[0].y);
+      for (let i = 1; i < pts.length - 1; i++) {
+        const xc = (pts[i].x + pts[i + 1].x) * 0.5;
+        const yc = (pts[i].y + pts[i + 1].y) * 0.5;
+        ctx.quadraticCurveTo(pts[i].x, pts[i].y, xc, yc);
+      }
+      const last = pts[pts.length - 1];
+      ctx.lineTo(last.x, last.y);
+      ctx.stroke();
+
+      if (style.drawNodes) {
+        ctx.fillStyle = style.nodeColor || style.color || '#f8fafc';
+        const r = Number(style.nodeRadius ?? 4);
+        for (let i = 0; i < pts.length; i++) {
+          ctx.beginPath();
+          ctx.arc(pts[i].x, pts[i].y, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+      ctx.restore();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 2. LIGHTWEIGHT RIGID-BODY WORLD (2D & 3D)
+// ---------------------------------------------------------------------------
+function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
+  const seed = Number(opts.seed ?? 2026);
+  const gArr = opts.gravity || [0, -9.8, 0];
+  const gx = Number(gArr.x ?? gArr[0] ?? 0);
+  const gy = Number(gArr.y ?? gArr[1] ?? -9.8);
+  const gz = Number(gArr.z ?? gArr[2] ?? 0);
+  const floorY = Number(opts.floorY ?? 0);
+  const defaultRestitution = clamp(Number(opts.restitution ?? 0.58), 0, 0.98);
+  const defaultFriction = clamp(Number(opts.friction ?? 0.88), 0.1, 0.999);
+  const boundsX = opts.boundsX || [-6, 6];
+  const boundsZ = opts.boundsZ || [-6, 6];
+
+  const bodySpecs = [];
+  let simulatedBodies = [];
+
+  function addBody(spec = {}) {
+    const idx = bodySpecs.length;
+    const pos = spec.pos || spec.position || [0, 2 + idx * 0.5, 0];
+    const vel = spec.vel || spec.velocity || [0, 0, 0];
+    const rot = spec.rot || spec.rotation || [0, 0, 0];
+    const angVel = spec.angVel || [0.8, 1.2, 0.5];
+    const b = {
+      id: spec.id || `body_${idx}`,
+      shape: spec.shape || 'sphere', // 'sphere' | 'box' | 'coin'
+      radius: Math.max(0.04, Number(spec.radius ?? (spec.size ? Number(spec.size) * 0.5 : 0.25))),
+      size: spec.size || [0.4, 0.4, 0.4],
+      mass: Math.max(0.05, Number(spec.mass ?? 1.0)),
+      restitution: clamp(Number(spec.restitution ?? defaultRestitution), 0, 0.98),
+      friction: clamp(Number(spec.friction ?? defaultFriction), 0.1, 0.999),
+      spawnTime: Math.max(0, Number(spec.spawnTime ?? 0)),
+      x0: Number(pos.x ?? pos[0] ?? 0),
+      y0: Number(pos.y ?? pos[1] ?? 2),
+      z0: Number(pos.z ?? pos[2] ?? 0),
+      vx0: Number(vel.x ?? vel[0] ?? 0),
+      vy0: Number(vel.y ?? vel[1] ?? 0),
+      vz0: Number(vel.z ?? vel[2] ?? 0),
+      rx0: Number(rot.x ?? rot[0] ?? 0),
+      ry0: Number(rot.y ?? rot[1] ?? 0),
+      rz0: Number(rot.z ?? rot[2] ?? 0),
+      avx0: Number(angVel.x ?? angVel[0] ?? 0.8),
+      avy0: Number(angVel.y ?? angVel[1] ?? 1.1),
+      avz0: Number(angVel.z ?? angVel[2] ?? 0.5),
+      color: spec.color || '#f59e0b',
+      mesh: spec.mesh || null,
+      x: Number(pos.x ?? pos[0] ?? 0),
+      y: Number(pos.y ?? pos[1] ?? 2),
+      z: Number(pos.z ?? pos[2] ?? 0),
+      vx: Number(vel.x ?? vel[0] ?? 0),
+      vy: Number(vel.y ?? vel[1] ?? 0),
+      vz: Number(vel.z ?? vel[2] ?? 0),
+      rx: Number(rot.x ?? rot[0] ?? 0),
+      ry: Number(rot.y ?? rot[1] ?? 0),
+      rz: Number(rot.z ?? rot[2] ?? 0),
+      pos: [Number(pos.x ?? pos[0] ?? 0), Number(pos.y ?? pos[1] ?? 2), Number(pos.z ?? pos[2] ?? 0)],
+      vel: [Number(vel.x ?? vel[0] ?? 0), Number(vel.y ?? vel[1] ?? 0), Number(vel.z ?? vel[2] ?? 0)],
+      rot: [Number(rot.x ?? rot[0] ?? 0), Number(rot.y ?? rot[1] ?? 0), Number(rot.z ?? rot[2] ?? 0)],
+      bounces: 0,
+      active: true,
+    };
+    bodySpecs.push(b);
+    return b;
+  }
+
+  if (Array.isArray(opts.bodies)) {
+    opts.bodies.forEach((b) => addBody(b));
+  }
+
+  function stepTo(timeOrFrame, fpsHint = 30) {
+    let targetSec = Number(timeOrFrame ?? defaultTimeSec) || 0;
+    if (opts.useFrames && targetSec > 10) {
+      targetSec = targetSec / Math.max(1, fpsHint);
+    }
+    targetSec = Math.max(0, targetSec);
+
+    const DT = 1 / 60;
+    const totalSteps = Math.min(2400, Math.round(targetSec / DT));
+
+    const state = bodySpecs.map((s) => ({
+      ...s,
+      x: s.x0,
+      y: s.y0,
+      z: s.z0,
+      vx: s.vx0,
+      vy: s.vy0,
+      vz: s.vz0,
+      rx: s.rx0,
+      ry: s.ry0,
+      rz: s.rz0,
+      avx: s.avx0,
+      avy: s.avy0,
+      avz: s.avz0,
+      pos: [s.x0, s.y0, s.z0],
+      vel: [s.vx0, s.vy0, s.vz0],
+      rot: [s.rx0, s.ry0, s.rz0],
+      bounces: 0,
+      active: targetSec >= s.spawnTime,
+    }));
+
+    for (let step = 1; step <= totalSteps; step++) {
+      const simT = step * DT;
+      // Integrate forces
+      for (let i = 0; i < state.length; i++) {
+        const b = state[i];
+        if (simT < b.spawnTime) {
+          b.active = false;
+          continue;
+        }
+        b.active = true;
+        b.vx += gx * DT;
+        b.vy += gy * DT;
+        b.vz += gz * DT;
+
+        b.x += b.vx * DT;
+        b.y += b.vy * DT;
+        b.z += b.vz * DT;
+
+        b.rx += b.avx * DT;
+        b.ry += b.avy * DT;
+        b.rz += b.avz * DT;
+
+        // Floor collision
+        const minY = floorY + b.radius;
+        if (b.y < minY) {
+          b.y = minY;
+          if (b.vy < 0) {
+            b.vy = -b.vy * b.restitution;
+            b.vx *= b.friction;
+            b.vz *= b.friction;
+            b.avx *= b.friction;
+            b.avy *= b.friction;
+            b.avz *= b.friction;
+            b.bounces++;
+            if (Math.abs(b.vy) < 0.08) b.vy = 0;
+          }
+        }
+
+        // Side bounds
+        if (b.x - b.radius < boundsX[0]) {
+          b.x = boundsX[0] + b.radius;
+          b.vx = Math.abs(b.vx) * b.restitution;
+        } else if (b.x + b.radius > boundsX[1]) {
+          b.x = boundsX[1] - b.radius;
+          b.vx = -Math.abs(b.vx) * b.restitution;
+        }
+
+        if (b.z - b.radius < boundsZ[0]) {
+          b.z = boundsZ[0] + b.radius;
+          b.vz = Math.abs(b.vz) * b.restitution;
+        } else if (b.z + b.radius > boundsZ[1]) {
+          b.z = boundsZ[1] - b.radius;
+          b.vz = -Math.abs(b.vz) * b.restitution;
+        }
+      }
+
+      // Pairwise sphere/box approximation collisions
+      for (let i = 0; i < state.length; i++) {
+        const a = state[i];
+        if (!a.active) continue;
+        for (let j = i + 1; j < state.length; j++) {
+          const b = state[j];
+          if (!b.active) continue;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const dz = b.z - a.z;
+          const minDist = a.radius + b.radius;
+          const distSq = dx * dx + dy * dy + dz * dz;
+          if (distSq > 0.000001 && distSq < minDist * minDist) {
+            const dist = Math.sqrt(distSq);
+            const nx = dx / dist;
+            const ny = dy / dist;
+            const nz = dz / dist;
+            const overlap = minDist - dist;
+            const totalMass = a.mass + b.mass;
+            const ratioA = b.mass / totalMass;
+            const ratioB = a.mass / totalMass;
+
+            a.x -= nx * overlap * ratioA;
+            a.y -= ny * overlap * ratioA;
+            a.z -= nz * overlap * ratioA;
+            b.x += nx * overlap * ratioB;
+            b.y += ny * overlap * ratioB;
+            b.z += nz * overlap * ratioB;
+
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const rvz = b.vz - a.vz;
+            const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+            if (velAlongNormal < 0) {
+              const e = Math.min(a.restitution, b.restitution);
+              const jImpulse = (-(1 + e) * velAlongNormal) / (1 / a.mass + 1 / b.mass);
+              const ix = jImpulse * nx;
+              const iy = jImpulse * ny;
+              const iz = jImpulse * nz;
+              a.vx -= ix / a.mass;
+              a.vy -= iy / a.mass;
+              a.vz -= iz / a.mass;
+              b.vx += ix / b.mass;
+              b.vy += iy / b.mass;
+              b.vz += iz / b.mass;
+            }
+          }
+        }
+      }
+    }
+
+    // Sync back to bodySpecs & any attached Three.js mesh
+    for (let i = 0; i < state.length; i++) {
+      const st = state[i];
+      st.pos = [st.x, st.y, st.z];
+      st.vel = [st.vx, st.vy, st.vz];
+      st.rot = [st.rx, st.ry, st.rz];
+      const orig = bodySpecs[i];
+      orig.x = st.x;
+      orig.y = st.y;
+      orig.z = st.z;
+      orig.vx = st.vx;
+      orig.vy = st.vy;
+      orig.vz = st.vz;
+      orig.rx = st.rx;
+      orig.ry = st.ry;
+      orig.rz = st.rz;
+      orig.pos = st.pos;
+      orig.vel = st.vel;
+      orig.rot = st.rot;
+      orig.bounces = st.bounces;
+      orig.active = st.active;
+      if (orig.mesh && orig.mesh.position) {
+        orig.mesh.visible = st.active;
+        orig.mesh.position.set(st.x, st.y, st.z);
+        if (orig.mesh.rotation) {
+          orig.mesh.rotation.set(st.rx, st.ry, st.rz);
+        }
+      }
+    }
+
+    simulatedBodies = state;
+    return simulatedBodies;
+  }
+
+  if (bodySpecs.length > 0) {
+    stepTo(defaultTimeSec);
+  }
+
+  return {
+    seed,
+    addBody,
+    stepTo,
+    update: stepTo,
+    getBodies() {
+      return simulatedBodies.length ? simulatedBodies : bodySpecs;
+    },
+    get bodies() {
+      return simulatedBodies.length ? simulatedBodies : bodySpecs;
+    },
+  };
+}
+
+function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
+  const g2 = opts.gravity || [0, 980];
+  const floorY = Number(opts.floorY ?? 1550);
+  const boundsX = opts.boundsX || [40, 1040];
+  const inner = createDeterministicWorld3D(
+    {
+      ...opts,
+      gravity: [Number(g2.x ?? g2[0] ?? 0), Number(g2.y ?? g2[1] ?? 980), 0],
+      floorY: -999999, // In 2D canvas, +Y is downward; handled below
+      boundsX,
+    },
+    0
+  );
+
+  const specs2D = [];
+  const seedRand = makeSeededPrng(opts.seed ?? 404);
+  const restitutionDefault = clamp(Number(opts.restitution ?? 0.62), 0, 0.96);
+  const frictionDefault = clamp(Number(opts.friction ?? 0.88), 0.1, 0.999);
+  const gx = Number(g2.x ?? g2[0] ?? 0);
+  const gy = Number(g2.y ?? g2[1] ?? 980);
+
+  function addBody(spec = {}) {
+    const idx = specs2D.length;
+    const r = Math.max(6, Number(spec.radius ?? spec.r ?? 24));
+    const b = {
+      id: spec.id || `b2d_${idx}`,
+      shape: spec.shape || 'circle', // 'circle' | 'box' | 'card' | 'coin'
+      radius: r,
+      w: Number(spec.w ?? r * 2),
+      h: Number(spec.h ?? r * 2),
+      x0: Number(spec.x ?? (spec.pos ? spec.pos[0] : 540 + (seedRand() - 0.5) * 180)),
+      y0: Number(spec.y ?? (spec.pos ? spec.pos[1] : 200 - idx * 60)),
+      vx0: Number(spec.vx ?? (spec.vel ? spec.vel[0] : (seedRand() - 0.5) * 160)),
+      vy0: Number(spec.vy ?? (spec.vel ? spec.vel[1] : 0)),
+      angle0: Number(spec.angle ?? 0),
+      angVel0: Number(spec.angVel ?? (seedRand() - 0.5) * 3.5),
+      mass: Math.max(0.1, Number(spec.mass ?? 1)),
+      restitution: clamp(Number(spec.restitution ?? restitutionDefault), 0, 0.96),
+      friction: clamp(Number(spec.friction ?? frictionDefault), 0.1, 0.999),
+      spawnTime: Math.max(0, Number(spec.spawnTime ?? 0)),
+      color: spec.color || '#f59e0b',
+      label: spec.label || '',
+      x: 0,
+      y: 0,
+      vx: 0,
+      vy: 0,
+      angle: 0,
+      bounces: 0,
+      active: true,
+    };
+    b.x = b.x0;
+    b.y = b.y0;
+    specs2D.push(b);
+    return b;
+  }
+
+  if (Array.isArray(opts.bodies)) {
+    opts.bodies.forEach((b) => addBody(b));
+  }
+
+  let current2D = [];
+
+  function stepTo(tSec = defaultTimeSec) {
+    const targetSec = Math.max(0, Number(tSec ?? defaultTimeSec) || 0);
+    const DT = 1 / 60;
+    const steps = Math.min(2400, Math.round(targetSec / DT));
+
+    const st = specs2D.map((s) => ({
+      ...s,
+      x: s.x0,
+      y: s.y0,
+      vx: s.vx0,
+      vy: s.vy0,
+      angle: s.angle0,
+      angVel: s.angVel0,
+      bounces: 0,
+      active: targetSec >= s.spawnTime,
+    }));
+
+    for (let step = 1; step <= steps; step++) {
+      const simT = step * DT;
+      for (let i = 0; i < st.length; i++) {
+        const b = st[i];
+        if (simT < b.spawnTime) {
+          b.active = false;
+          continue;
+        }
+        b.active = true;
+        b.vx += gx * DT;
+        b.vy += gy * DT;
+        b.x += b.vx * DT;
+        b.y += b.vy * DT;
+        b.angle += b.angVel * DT;
+
+        if (b.y + b.radius > floorY) {
+          b.y = floorY - b.radius;
+          if (b.vy > 0) {
+            b.vy = -b.vy * b.restitution;
+            b.vx *= b.friction;
+            b.angVel *= b.friction;
+            b.bounces++;
+            if (Math.abs(b.vy) < 12) b.vy = 0;
+          }
+        }
+        if (b.x - b.radius < boundsX[0]) {
+          b.x = boundsX[0] + b.radius;
+          b.vx = Math.abs(b.vx) * b.restitution;
+        } else if (b.x + b.radius > boundsX[1]) {
+          b.x = boundsX[1] - b.radius;
+          b.vx = -Math.abs(b.vx) * b.restitution;
+        }
+      }
+
+      for (let i = 0; i < st.length; i++) {
+        const a = st[i];
+        if (!a.active) continue;
+        for (let j = i + 1; j < st.length; j++) {
+          const b = st[j];
+          if (!b.active) continue;
+          const dx = b.x - a.x;
+          const dy = b.y - a.y;
+          const minDist = a.radius + b.radius;
+          const dSq = dx * dx + dy * dy;
+          if (dSq > 0.0001 && dSq < minDist * minDist) {
+            const d = Math.sqrt(dSq);
+            const nx = dx / d;
+            const ny = dy / d;
+            const overlap = minDist - d;
+            a.x -= nx * overlap * 0.5;
+            a.y -= ny * overlap * 0.5;
+            b.x += nx * overlap * 0.5;
+            b.y += ny * overlap * 0.5;
+            const rvx = b.vx - a.vx;
+            const rvy = b.vy - a.vy;
+            const vn = rvx * nx + rvy * ny;
+            if (vn < 0) {
+              const e = Math.min(a.restitution, b.restitution);
+              const imp = (-(1 + e) * vn) / (1 / a.mass + 1 / b.mass);
+              a.vx -= (imp * nx) / a.mass;
+              a.vy -= (imp * ny) / a.mass;
+              b.vx += (imp * nx) / b.mass;
+              b.vy += (imp * ny) / b.mass;
+            }
+          }
+        }
+      }
+    }
+
+    current2D = st;
+    return current2D;
+  }
+
+  if (specs2D.length > 0) {
+    stepTo(defaultTimeSec);
+  }
+
+  return {
+    addBody,
+    stepTo,
+    update: stepTo,
+    getBodies() {
+      return current2D.length ? current2D : specs2D;
+    },
+    get bodies() {
+      return current2D.length ? current2D : specs2D;
+    },
+    draw(ctx) {
+      if (!ctx) return;
+      const list = current2D.length ? current2D : specs2D;
+      ctx.save();
+      for (let i = 0; i < list.length; i++) {
+        const b = list[i];
+        if (!b.active) continue;
+        ctx.save();
+        ctx.translate(b.x, b.y);
+        ctx.rotate(b.angle);
+        ctx.fillStyle = b.color || '#f59e0b';
+        if (b.shape === 'box' || b.shape === 'card') {
+          const w = b.w || b.radius * 2;
+          const h = b.h || b.radius * 2;
+          ctx.beginPath();
+          if (typeof ctx.roundRect === 'function') {
+            ctx.roundRect(-w * 0.5, -h * 0.5, w, h, 8);
+          } else {
+            ctx.rect(-w * 0.5, -h * 0.5, w, h);
+          }
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.arc(0, 0, b.radius, 0, Math.PI * 2);
+          ctx.fill();
+        }
+        ctx.restore();
+      }
+      ctx.restore();
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 3. VOLUME-PRESERVING SQUASH-STRETCH & JELLY DEFORMER
+// ---------------------------------------------------------------------------
+function applySquashStretch3D(meshOrTarget, amount = 0, axis = 'y') {
+  const clampedAmt = clamp(Number(amount) || 0, -0.65, 1.4);
+  const mainScale = Math.max(0.25, 1 + clampedAmt);
+  // Volume preservation: mainScale * perpScale * perpScale = 1  => perpScale = 1 / sqrt(mainScale)
+  const perpScale = 1 / Math.sqrt(mainScale);
+
+  const ax = String(axis || 'y').toLowerCase();
+  const sx = ax === 'x' ? mainScale : perpScale;
+  const sy = ax === 'y' ? mainScale : perpScale;
+  const sz = ax === 'z' ? mainScale : perpScale;
+
+  const target = meshOrTarget && (meshOrTarget.group || meshOrTarget.mesh || meshOrTarget.root || meshOrTarget);
+  if (target && target.scale && typeof target.scale.set === 'function') {
+    const baseScale = Number(target.__baseUniformScale ?? 1);
+    target.scale.set(sx * baseScale, sy * baseScale, sz * baseScale);
+  }
+  return { x: sx, y: sy, z: sz, mainScale, perpScale };
+}
+
+function makePhysics3DApi(tSec = 0) {
+  return {
+    createChain: (opts = {}) => createDeterministicChain3D(opts, tSec),
+    world: (opts = {}) => createDeterministicWorld3D(opts, tSec),
+    squashStretch: (meshOrActor, amount = 0, axis = 'y') => applySquashStretch3D(meshOrActor, amount, axis),
+    jellyPulse: (meshOrActor, tLocal, opts = {}) => {
+      const freq = Number(opts.freq ?? 11);
+      const decay = Number(opts.decay ?? 4.5);
+      const amp = Number(opts.amp ?? 0.32);
+      const dt = Math.max(0, Number(tLocal) || 0);
+      const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
+      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+    },
+  };
+}
+
+function makePhysics2DApi(tSec = 0) {
+  return {
+    createChain: (opts = {}) => createDeterministicChain2D(opts, tSec),
+    world: (opts = {}) => createDeterministicWorld2D(opts, tSec),
+    squashStretch: (amount = 0, axis = 'y') => {
+      const s = applySquashStretch3D(null, amount, axis);
+      return { scaleX: s.x, scaleY: s.y };
+    },
+  };
+}
+
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
 // =======================================================
 // SOFTWARE 3D FALLBACK (d3), 2D MOTION PRO SUITE (ui, fx) & WORKER ENTRY
@@ -13342,6 +15494,100 @@ function ensureExportCanvas(width, height) {
   return { c: canvas, c2d: ctx };
 }
 
+function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
+  const table = message && message.audioReact && typeof message.audioReact === "object" ? message.audioReact : null;
+  const voArr = table && Array.isArray(table.vo) ? table.vo : null;
+  const bgmArr = table && Array.isArray(table.bgm) ? table.bgm : null;
+  const energyArr = table && Array.isArray(table.energy) ? table.energy : null;
+  const seed = (message && message.seed) ? (message.seed | 0) : 42;
+
+  function evalVoAt(fArg) {
+    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
+    if (voArr && voArr.length > 0) {
+      const idx = Math.min(voArr.length - 1, f);
+      const item = voArr[idx];
+      if (item && typeof item === "object") {
+        return {
+          rms: clampNum(Number(item.rms ?? 0), 0, 1),
+          peak: clampNum(Number(item.peak ?? item.rms ?? 0), 0, 1),
+          active: !!item.active,
+          mouthOpen: clampNum(Number(item.mouthOpen ?? item.rms ?? 0), 0, 1),
+          syllablePulse: clampNum(Number(item.syllablePulse ?? item.mouthOpen ?? 0), 0, 1)
+        };
+      }
+    }
+    // Deterministic organic speech envelope fallback when no external VO is imported
+    const tSec = f / Math.max(1, fps);
+    const phraseGate = Math.sin(tSec * 1.45 + (seed % 7) * 0.3) > -0.22 ? 1 : 0;
+    const sylA = Math.max(0, Math.sin(tSec * 11.8));
+    const sylB = Math.max(0, Math.cos(tSec * 6.4 + 0.7));
+    const rms = clampNum(phraseGate * (0.25 + sylA * 0.45 + sylB * 0.25), 0, 1);
+    const mouthOpen = clampNum(rms * 1.15, 0, 1);
+    return {
+      rms,
+      peak: clampNum(rms * 1.22, 0, 1),
+      active: rms > 0.14,
+      mouthOpen,
+      syllablePulse: clampNum(sylA * phraseGate, 0, 1)
+    };
+  }
+
+  function evalBgmAt(fArg) {
+    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
+    if (bgmArr && bgmArr.length > 0) {
+      const idx = Math.min(bgmArr.length - 1, f);
+      const item = bgmArr[idx];
+      if (item && typeof item === "object") {
+        return {
+          rms: clampNum(Number(item.rms ?? 0), 0, 1),
+          bass: clampNum(Number(item.bass ?? 0), 0, 1),
+          mid: clampNum(Number(item.mid ?? 0), 0, 1),
+          treble: clampNum(Number(item.treble ?? 0), 0, 1),
+          beat: !!item.beat,
+          beatIntensity: clampNum(Number(item.beatIntensity ?? item.bass ?? 0), 0, 1),
+          onset: clampNum(Number(item.onset ?? 0), 0, 1)
+        };
+      }
+    }
+    // Deterministic 120 BPM (2 beats/sec) musical pulse fallback
+    const tSec = f / Math.max(1, fps);
+    const beatPhase = (tSec * 2.0) % 1;
+    const beatPulse = Math.exp(-beatPhase * 5.2);
+    const bass = clampNum(0.22 + beatPulse * 0.74, 0, 1);
+    const mid = clampNum(0.28 + 0.25 * Math.sin(tSec * 4.2), 0, 1);
+    const treble = clampNum(0.18 + 0.22 * Math.abs(Math.cos(tSec * 8.4)), 0, 1);
+    const rms = clampNum(bass * 0.5 + mid * 0.35 + treble * 0.15, 0, 1);
+    return {
+      rms,
+      bass,
+      mid,
+      treble,
+      beat: beatPhase < (1.8 / Math.max(24, fps)),
+      beatIntensity: clampNum(beatPulse, 0, 1),
+      onset: clampNum(beatPulse * 0.9, 0, 1)
+    };
+  }
+
+  function evalEnergyAt(fArg) {
+    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
+    if (energyArr && energyArr.length > 0) {
+      const idx = Math.min(energyArr.length - 1, f);
+      return clampNum(Number(energyArr[idx] ?? 0), 0, 1);
+    }
+    const v = evalVoAt(f);
+    const b = evalBgmAt(f);
+    return clampNum(v.rms * 0.55 + b.rms * 0.45, 0, 1);
+  }
+
+  return Object.freeze({
+    fps,
+    totalFrames,
+    vo: evalVoAt,
+    bgm: evalBgmAt,
+    energy: evalEnergyAt
+  });
+}
+
 function compileUserBody(sourceBody) {
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
@@ -13350,6 +15596,7 @@ function compileUserBody(sourceBody) {
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "rm", "Easing",
+    "audio", "sfx", "music", "phys2D", "phys3D",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -13377,6 +15624,17 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   targetCtx.clearRect(0, 0, W, H);
   if (typeof __studioLayerState !== "undefined") __studioLayerState.reset();
 
+  const overlayMode = message && message.overlayExportMode
+    ? String(message.overlayExportMode).trim().toLowerCase()
+    : "normal";
+  if (overlayMode === "pure_black") {
+    targetCtx.fillStyle = "#000000";
+    targetCtx.fillRect(0, 0, W, H);
+  } else if (overlayMode === "chroma_green") {
+    targetCtx.fillStyle = "#00FF00";
+    targetCtx.fillRect(0, 0, W, H);
+  }
+
   const S = Math.min(W, H) / 1080;
   const clampedFrame = clampNum(frameFloat, 0, Math.max(0, totalFrames - 1));
   const t = clampedFrame / fps;
@@ -13402,17 +15660,67 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const baseFx = typeof enhanceProFx === "function" ? enhanceProFx(makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui), W, H, S, t, clampedFrame, fps, rand, ui) : makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui);
   const optical = makeOpticalShaderApis(W, H, S, t, ui, isExportMode);
   const swarmApi = makeSwarmApi(S, t);
+  const cinema25DApi = typeof makeCinema25DApi === "function" ? makeCinema25DApi(W, H, S, t, ui) : null;
   const fx = Object.freeze(Object.assign({}, baseFx, {
     glass: optical.glass,
     shader: optical.shader,
     grade: optical.grade,
     gradePresets: optical.presets,
     swarm: swarmApi,
+    cinema: cinema25DApi,
     captions(c, cues, tSec, opts) {
       if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
       return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts);
     }
   }));
+
+  // v4.0 Deterministic Audio-Reactive & Sound Runtime APIs
+  const audioReactApi = makeAudioReactRuntime(message, clampedFrame, fps, totalFrames);
+  if (typeof globalThis !== "undefined") {
+    globalThis.__currentAudioReact = audioReactApi;
+  }
+  const recordedCues = [];
+  const sfx = Object.freeze({
+    play(id, opts = {}) {
+      if (!id) return null;
+      const cue = {
+        id: String(id),
+        time: Number(opts.time ?? opts.atSeconds ?? t),
+        volume: clampNum(Number(opts.volume ?? opts.gain ?? 0.9), 0, 1.5),
+        pan: clampNum(Number(opts.pan ?? 0), -1, 1),
+        pitch: clampNum(Number(opts.pitch ?? 1.0), 0.5, 2.0),
+        reverb: String(opts.reverb || "none")
+      };
+      recordedCues.push(cue);
+      return cue;
+    },
+    cues: recordedCues
+  });
+  const music = Object.freeze({
+    bed(presetName, opts = {}) {
+      return {
+        preset: String(presetName || "lofi_warm_piano"),
+        volume: clampNum(Number(opts.volume ?? 0.36), 0, 1.5)
+      };
+    },
+    presets: [
+      "lofi_warm_piano",
+      "editorial_minimal_pad",
+      "upbeat_explainer_marimba",
+      "dark_suspense_pulse",
+      "cinematic_emotional_strings",
+      "playful_toon_plucks"
+    ]
+  });
+  const audio = Object.freeze({
+    react: audioReactApi,
+    sfx,
+    music
+  });
+
+  // v4.0 Deterministic Physics & Secondary Motion Runtime APIs
+  const phys2D = typeof makePhysics2DApi === "function" ? makePhysics2DApi(t) : null;
+  const phys3D = typeof makePhysics3DApi === "function" ? makePhysics3DApi(t) : null;
 
   const g3d = makeG3dApi(W, H, t, p, rand, isExportMode);
   const studio3D = makeStudio3DApi(W, H, t, p, clampedFrame, fps, rand, isExportMode);
@@ -13429,7 +15737,12 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     return seededRandom(message.seed | 0, detIdx);
   };
   try {
-    body(targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand, spring, interpolate, bezier, cam, ui, fx, d3, g3d, studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing);
+    body(
+      targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
+      spring, interpolate, bezier, cam, ui, fx, d3, g3d,
+      studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing,
+      audio, sfx, music, phys2D, phys3D
+    );
   } finally {
     Math.random = origMathRandom;
   }
@@ -13437,7 +15750,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   // Apply project-level Cinema Color Grading ONLY if HUD has not already been drawn (Iron Rule #2)
   const gradePreset = message.colorGradePreset ? String(message.colorGradePreset).trim().toLowerCase() : "none";
   const hudAlreadyDrawn = typeof __studioLayerState !== "undefined" && __studioLayerState.hudDrawn;
-  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied() && !hudAlreadyDrawn) {
+  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied() && !hudAlreadyDrawn && overlayMode === "normal") {
     optical.grade(targetCtx, gradePreset);
   }
 

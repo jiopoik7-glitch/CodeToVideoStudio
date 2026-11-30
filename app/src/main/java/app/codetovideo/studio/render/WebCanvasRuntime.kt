@@ -307,6 +307,8 @@ class WebCanvasRuntime(private val context: Context) {
         }
         val effectiveSub = project.effectiveSubtitles(meta)
         val effectiveGrade = project.effectiveColorGrade(meta)
+        val effectiveAudio = project.effectiveAudioConfig(meta)
+        val audioReactJson = AudioEnvelopeAnalyzer.getOrAnalyzeJson(context, project, effectiveAudio, effectiveSub)
         return JSONObject().apply {
             put("sourceBody", project.sourceBody)
             put("W", width)
@@ -324,6 +326,8 @@ class WebCanvasRuntime(private val context: Context) {
             put("mediaAssets", mediaArr)
             put("subtitles", effectiveSub.toJson())
             put("colorGradePreset", effectiveGrade)
+            put("overlayExportMode", project.renderSettings.overlayExportMode)
+            put("audioReact", audioReactJson)
         }.toString()
     }
 
@@ -344,8 +348,8 @@ class WebCanvasRuntime(private val context: Context) {
         fun buildSmartError(rawMessage: String, line: Int?, col: Int?, sourceBody: String): RuntimeErrorInfo {
             val lower = rawMessage.lowercase()
             val explanation = when {
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (mungkin salah ketik nama API v3.0 seperti rm, studio3D, rig2D, world2D, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi v3.0."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v4.0 seperti rm, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, fx.cinema, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi v4.0."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript (kurung kurawal {}, tanda kurung (), atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."

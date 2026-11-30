@@ -17,8 +17,14 @@ val COLOR_GRADE_PRESETS = listOf(
     "noir_gold"
 )
 
+val OVERLAY_EXPORT_MODES = listOf(
+    "normal",
+    "pure_black",
+    "chroma_green"
+)
+
 data class RenderSettings(
-    val longEdge: Int = 1080, // v3.0 Standard Short-Edge Tier: 480p, 720p, 1080p, 1440p, 2160p
+    val longEdge: Int = 1080, // Standard Short-Edge Tier: 480p, 720p, 1080p, 1440p, 2160p
     val aspect: String = "9:16",
     val fps: Int = 30,
     val durationSeconds: Int = 5,
@@ -29,13 +35,20 @@ data class RenderSettings(
     val voiceoverUri: String = "",
     val voiceoverName: String = "",
     val voiceoverVolume: Float = 1.0f,
+    val voiceoverOffsetSec: Float = 0.0f,
+    val bgmPreset: String = "none",
+    val bgmUri: String = "",
+    val bgmName: String = "",
+    val bgmVolume: Float = 0.75f,
+    val bgmLoop: Boolean = true,
     val autoDucking: Boolean = true,
     val motionBlurSamples: Int = 1, // 1 = Off, 2 = 2x, 4 = 4x
     val showSafeZone: Boolean = false,
-    val colorGradePreset: String = "none"
+    val colorGradePreset: String = "none",
+    val overlayExportMode: String = "normal" // normal | pure_black | chroma_green
 ) {
     /**
-     * v3.0 True Standard Video Resolution Tiers (Short-Edge Standard):
+     * v3.0/v4.0 True Standard Video Resolution Tiers (Short-Edge Standard):
      * - 480p SD   -> 9:16 = 480x854   | 16:9 = 854x480   | 1:1 = 480x480   | 4:5 = 480x600
      * - 720p HD   -> 9:16 = 720x1280  | 16:9 = 1280x720  | 1:1 = 720x720   | 4:5 = 720x900
      * - 1080p FHD -> 9:16 = 1080x1920 | 16:9 = 1920x1080 | 1:1 = 1080x1080 | 4:5 = 1080x1350
@@ -85,9 +98,9 @@ data class RenderSettings(
 
 data class StudioProject(
     val projectId: String = UUID.randomUUID().toString(),
-    val name: String = "Remotion & 3D Cinema Ultra v3.0",
+    val name: String = "Director's Cut OS v4.0",
     val sourceBody: String = DEFAULT_SOURCE,
-    val seed: Int = 30,
+    val seed: Int = 40,
     val propsValues: Map<String, String> = emptyMap(),
     val renderSettings: RenderSettings = RenderSettings(),
     val audioCueOverrides: List<AudioCue>? = null,
@@ -98,7 +111,8 @@ data class StudioProject(
     fun effectiveAudioConfig(meta: StudioMetadata?): StudioAudioConfig {
         val base = meta?.audio ?: StudioAudioConfig()
         val cues = audioCueOverrides ?: base.cues
-        return base.copy(cues = cues)
+        val effBgm = if (renderSettings.bgmPreset != "none") renderSettings.bgmPreset else base.bgmPreset
+        return base.copy(cues = cues, bgmPreset = effBgm)
     }
 
     fun effectiveSubtitles(meta: StudioMetadata?): StudioSubtitleConfig {
@@ -118,7 +132,7 @@ data class StudioProject(
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("schemaVersion", 30)
+        put("schemaVersion", 40)
         put("projectId", projectId)
         put("name", name)
         put("sourceBody", sourceBody)
@@ -136,10 +150,17 @@ data class StudioProject(
             put("voiceoverUri", renderSettings.voiceoverUri)
             put("voiceoverName", renderSettings.voiceoverName)
             put("voiceoverVolume", renderSettings.voiceoverVolume.toDouble())
+            put("voiceoverOffsetSec", renderSettings.voiceoverOffsetSec.toDouble())
+            put("bgmPreset", renderSettings.bgmPreset)
+            put("bgmUri", renderSettings.bgmUri)
+            put("bgmName", renderSettings.bgmName)
+            put("bgmVolume", renderSettings.bgmVolume.toDouble())
+            put("bgmLoop", renderSettings.bgmLoop)
             put("autoDucking", renderSettings.autoDucking)
             put("motionBlurSamples", renderSettings.motionBlurSamples)
             put("showSafeZone", renderSettings.showSafeZone)
             put("colorGradePreset", renderSettings.colorGradePreset)
+            put("overlayExportMode", renderSettings.overlayExportMode)
         })
         if (audioCueOverrides != null) {
             put("audioCueOverrides", JSONArray().apply {
@@ -150,6 +171,8 @@ data class StudioProject(
                         put("sfx", c.sfx)
                         put("gain", c.gain.toDouble())
                         put("pitch", c.pitch.toDouble())
+                        put("pan", c.pan.toDouble())
+                        put("reverb", c.reverb)
                     })
                 }
             })
@@ -161,6 +184,7 @@ data class StudioProject(
 
     companion object {
         val COLOR_GRADE_PRESETS = app.codetovideo.studio.core.COLOR_GRADE_PRESETS
+        val OVERLAY_EXPORT_MODES = app.codetovideo.studio.core.OVERLAY_EXPORT_MODES
 
         fun fromJson(json: JSONObject): StudioProject {
             val settings = json.optJSONObject("renderSettings") ?: JSONObject()
@@ -181,7 +205,11 @@ data class StudioProject(
                         atProgress = if (o.has("p")) o.optDouble("p", 0.0).coerceIn(0.0, 1.0) else null,
                         sfx = o.optString("sfx", "pop").trim().lowercase(),
                         gain = o.optDouble("gain", 0.8).toFloat().coerceIn(0f, 1.5f),
-                        pitch = o.optDouble("pitch", 1.0).toFloat().coerceIn(0.4f, 2.5f)
+                        pitch = o.optDouble("pitch", 1.0).toFloat().coerceIn(0.5f, 2.0f),
+                        pan = o.optDouble("pan", 0.0).toFloat().coerceIn(-1.0f, 1.0f),
+                        reverb = o.optString("reverb", "room").trim().lowercase().let {
+                            if (it in setOf("none", "room", "hall", "underwater")) it else "room"
+                        }
                     )
                 }
                 list
@@ -189,11 +217,12 @@ data class StudioProject(
             val subCfg = StudioSubtitleConfig.fromJson(json.optJSONObject("subtitleConfig"))
             val mb = settings.optInt("motionBlurSamples", 1).let { if (it in setOf(1, 2, 4)) it else 1 }
             val grade = settings.optString("colorGradePreset", "none").let { if (it in COLOR_GRADE_PRESETS) it else "none" }
+            val overlay = settings.optString("overlayExportMode", "normal").let { if (it in OVERLAY_EXPORT_MODES) it else "normal" }
             return StudioProject(
                 projectId = json.optString("projectId").ifBlank { UUID.randomUUID().toString() },
                 name = json.optString("name", "Imported Motion").take(80),
                 sourceBody = json.optString("sourceBody", DEFAULT_SOURCE).take(ProjectMetadataParser.MAX_SOURCE_CHARS),
-                seed = json.optInt("seed", 30),
+                seed = json.optInt("seed", 40),
                 propsValues = props,
                 renderSettings = RenderSettings(
                     longEdge = settings.optInt("longEdge", 1080).coerceIn(480, 2160),
@@ -207,10 +236,17 @@ data class StudioProject(
                     voiceoverUri = settings.optString("voiceoverUri", ""),
                     voiceoverName = settings.optString("voiceoverName", ""),
                     voiceoverVolume = settings.optDouble("voiceoverVolume", 1.0).toFloat().coerceIn(0f, 1.5f),
+                    voiceoverOffsetSec = settings.optDouble("voiceoverOffsetSec", 0.0).toFloat().coerceIn(0f, 175f),
+                    bgmPreset = settings.optString("bgmPreset", "none").trim().lowercase().ifBlank { "none" },
+                    bgmUri = settings.optString("bgmUri", ""),
+                    bgmName = settings.optString("bgmName", ""),
+                    bgmVolume = settings.optDouble("bgmVolume", 0.75).toFloat().coerceIn(0f, 1.5f),
+                    bgmLoop = settings.optBoolean("bgmLoop", true),
                     autoDucking = settings.optBoolean("autoDucking", true),
                     motionBlurSamples = mb,
                     showSafeZone = settings.optBoolean("showSafeZone", false),
-                    colorGradePreset = grade
+                    colorGradePreset = grade,
+                    overlayExportMode = overlay
                 ),
                 audioCueOverrides = cueOverrides,
                 subtitleConfig = subCfg,

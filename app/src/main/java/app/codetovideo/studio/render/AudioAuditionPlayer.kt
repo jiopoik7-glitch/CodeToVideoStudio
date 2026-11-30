@@ -6,7 +6,7 @@ import android.media.AudioFormat
 import android.media.AudioTrack
 import java.util.concurrent.Executors
 
-/** Thread-safe in-app SFX & Ambience audition player. */
+/** Thread-safe in-app SFX, Ambience & Procedural BGM audition player v4.0. */
 object AudioAuditionPlayer {
     private val executor = Executors.newSingleThreadExecutor()
     @Volatile private var activeTrack: AudioTrack? = null
@@ -21,16 +21,28 @@ object AudioAuditionPlayer {
         }
     }
 
-    fun play(context: Context, sfx: String, pitch: Float = 1.0f) {
+    fun play(
+        context: Context,
+        sfx: String,
+        pitch: Float = 1.0f,
+        pan: Float = 0.0f,
+        reverb: String = "room"
+    ) {
         val appCtx = context.applicationContext
         executor.execute {
-            playPcmInternal(ProceduralAudioEngine.synthesizeSingleSfxPcm(appCtx, sfx, pitch))
+            playPcmInternal(ProceduralAudioEngine.synthesizeSingleSfxPcm(appCtx, sfx, pitch, pan, reverb))
         }
     }
 
     fun playAmbience(ambience: String) {
         executor.execute {
             playPcmInternal(ProceduralAudioEngine.synthesizeAmbiencePreviewPcm(ambience))
+        }
+    }
+
+    fun playBgmPreset(preset: String) {
+        executor.execute {
+            playPcmInternal(ProceduralAudioEngine.synthesizeBgmPreviewPcm(preset))
         }
     }
 

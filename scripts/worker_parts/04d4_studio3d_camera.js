@@ -561,5 +561,57 @@ function enhanceCam3DApi(cam3D, camera, lookTarget, scene, W, H, t, fps, aspect,
     return { scene: povScene, camera: povCam, rig, mesh: obj };
   };
 
+  // v4.0 True 3D Depth-of-Field (Bokeh) & Rack Focus (isolated strictly to 3D Canvas layer)
+  cam3D.setFocus = function (distanceOrTarget, aperture = 0.08) {
+    const ap = clampNum(Number(aperture ?? 0.08), 0, 1);
+    if (typeof distanceOrTarget === "number") {
+      cam3D.__dofState = {
+        enabled: ap > 0.0005,
+        focusDistance: Math.max(0.1, Number(distanceOrTarget)),
+        focusTarget: null,
+        aperture: ap
+      };
+    } else if (distanceOrTarget && typeof distanceOrTarget === "object") {
+      const tgtPos = resolveStudio3DTargetPos(distanceOrTarget, [0, 1, 0]);
+      const dist = camera.position.distanceTo(tgtPos);
+      cam3D.__dofState = {
+        enabled: ap > 0.0005,
+        focusDistance: Math.max(0.1, dist),
+        focusTarget: distanceOrTarget,
+        aperture: ap
+      };
+    } else {
+      cam3D.__dofState = { enabled: false, focusDistance: 4.5, focusTarget: null, aperture: 0 };
+    }
+    return cam3D.__dofState;
+  };
+
+  // v4.0 1-Line Audio-Reactive Camera Beat Pump
+  cam3D.beatPump = function (intensity = 0.25, opts = {}) {
+    const o = opts || {};
+    const amp = clampNum(Number(intensity ?? 0.25), 0, 1.5);
+    const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+    const fIdx = o.frame !== undefined ? Math.round(Number(o.frame)) : Math.round(t * safeFps);
+    let beatVal = 0;
+    if (react && typeof react.bgm === "function") {
+      const bgm = react.bgm(fIdx);
+      beatVal = clampNum(Number(bgm.beatIntensity ?? bgm.bass ?? 0) * 0.75 + Number(bgm.bass ?? 0) * 0.35, 0, 1.2);
+    } else {
+      beatVal = Math.pow(Math.max(0, Math.sin(t * Math.PI * 4)), 4) * 0.65;
+    }
+    const zoomPunch = beatVal * amp;
+    if (o.mode === "fov") {
+      camera.fov = clampNum(camera.fov * (1 - zoomPunch * 0.14), 20, 85);
+      camera.updateProjectionMatrix();
+    } else {
+      const dir = camera.position.clone().sub(lookTarget);
+      const scaleDist = Math.max(0.55, 1 - zoomPunch * 0.16);
+      camera.position.copy(lookTarget).add(dir.multiplyScalar(scaleDist));
+      camera.updateMatrixWorld(true);
+    }
+    return beatVal;
+  };
+
   return cam3D;
 }
+

@@ -1,28 +1,25 @@
-# Code-to-Video Studio — Android project
+# Code-to-Video Studio v4.0.0 ("Director's Cut OS") — Android Project
 
-Native Android implementation based on **Code-to-Video Studio Technical Blueprint V2**.
+100% Offline Mobile Cinema Studio & Mini-NLE for Android (**Render Video Code / CodeToVideoStudio v4.0.0**, `versionCode = 40`).
 
 ## Stack
 
-- Kotlin + Jetpack Compose / Material 3 for the native app UI.
-- WebViewAssetLoader + Dedicated Web Worker + OffscreenCanvas 2D for deterministic frame drawing.
+- Kotlin + Jetpack Compose / Material 3 with iOS 26 Liquid Glass UI.
+- WebViewAssetLoader + Dedicated Web Worker / Persistent WebGL2 Context + Three.js r149 + Remotion Core (`rm`) + Toon Cinema Pro (`studio3D`) + Deterministic Physics (`phys2D` & `phys3D`).
+- Pre-decoded deterministic audio analysis (`AudioEnvelopeAnalyzer` -> `audio.react`) + 4-Track Offline PCM Audio Mixer (`ProceduralAudioEngine`) with 269 Studio SFX/Ambience + 6 Offline Procedural BGM (`music.bed`) + True Sidechain Auto-Ducking.
 - AndroidX WebMessageListener + ArrayBuffer for the RGBA frame bridge (no Base64).
-- EGL14 / OpenGL ES + MediaCodec Surface input + MediaMuxer for H.264 MP4 export.
-- App-private JSON projects; MediaStore output at `Movies/CodeToVideoStudio`.
+- EGL14 / OpenGL ES + MediaCodec Surface input + MediaMuxer for H.264 + AAC MP4 export (480p SD to 2160p 4K, up to 180s duration, Fast Draft 480p, Batch 9:16 + 16:9 Auto-Reframe, and 1-Tap HD Cover Snapshot).
+- App-private JSON projects; MediaStore output at `Movies/CodeToVideoStudio` and `Pictures/CodeToVideoStudio`.
 - GitHub Actions debug APK workflow.
 
 Dependency versions and the Android API baseline are pinned in `gradle/libs.versions.toml` and `app/build.gradle.kts` in line with the blueprint's November 23, 2026 baseline.
 
-## Implemented in this source package
+## Key Capabilities in v4.0.0 ("Director's Cut OS")
 
-- Five native tabs: Editor, Render, Galeri, Simpan, Docs.
-- Canvas JavaScript editor with a 64 KiB limit, static `studio-meta` JSON parsing, and four Prop types: text, color, range, boolean.
-- Local JSON project save/autosave, duplicate, rename, delete, import, and export.
-- Local WebView assets, worker-based frame rendering, deterministic time/progress helpers, and a preview scrubber.
-- One-frame-at-a-time native H.264 export using MediaCodec + EGL + MediaMuxer, with a per-frame timeout, cancellation, output validation, and MediaStore pending-row cleanup.
-- Gallery listing for the app's own export folder, playback hand-off to an installed video player, share, and delete.
-- Bundled Canvas Body Contract documentation with copy and Save As.
-- CI workflow to build an installable debug APK.
+- **Five Native Tabs**: Editor (with Visual Prompt Wizard `🪄 Wizard`), Render (with 4-Track Audio Mixer & Interactive Mini-NLE Timeline), Galeri, Simpan, Docs (`skill.md` v4.0).
+- **4-Track Audio Mixer & Deterministic `audio.react`**: Independent tracks for Voiceover (VO), BGM / Musik (`music.bed` or custom MP3/WAV), Studio SFX (269 entries with 3D spatial pan, pitch & reverb), and Ambience Bed, with True Sidechain Auto-Ducking and 1-line Auto Lip-Sync (`actor.enableAutoLipSync(true)`).
+- **Deterministic Physics (`phys2D` & `phys3D`)**: Scrub-safe Verlet chains (`createChain`), Rigid-Body gravity/bounce worlds (`world`), and volume-preserving 3D jelly squash-stretch (`squashStretch`).
+- **Cinema 3D VFX, Weather & Smart Props**: True 3D Depth-of-Field (`cam3D.setFocus`), 24-hour Time-of-Day & Weather (`sc.weather`), 3D Smart Props (`addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`), 2.5D Photo Parallax (`fx.cinema.drawPhotoParallax`), and Overlay Export Mode (`normal`, `pure_black`, `chroma_green`).
 
 ## Build requirements
 

@@ -68,104 +68,226 @@ class RenderController(private val context: Context, private val runtime: WebCan
         running = true
         setKeepScreenOn(true)
         executor.execute {
-            var uri: Uri? = null
-            var encoder: MediaCodecSurfaceEncoder? = null
-            var fileDescriptor: android.os.ParcelFileDescriptor? = null
-            val wakeLock: PowerManager.WakeLock? = runCatching {
-                val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
-                pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CodeToVideoStudio:RenderWakeLock")?.apply {
-                    setReferenceCounted(false)
-                    acquire(20 * 60 * 1000L) // Max 20 minutes safety cap for 180s renders
-                }
-            }.getOrNull()
+            val wakeLock = acquireRenderWakeLock()
             try {
-                check(Build.VERSION.SDK_INT >= 29) { "Ekspor langsung ke Galeri memerlukan Android 10+." }
-                check(runtime.exportSupported) { "Export frame belum tersedia pada Android System WebView ini." }
-                val settings = project.renderSettings
-                val (width, height) = settings.dimensions()
-                val meta = ProjectMetadataParser.parse(project.sourceBody)
-                val effectiveAudio = project.effectiveAudioConfig(meta)
-
-                val wantsAudio = settings.includeAudio && (
-                    effectiveAudio.cues.isNotEmpty() ||
-                    effectiveAudio.ambience != "none" ||
-                    settings.voiceoverUri.isNotBlank()
-                )
-                val encodedAudio = if (wantsAudio) {
-                    runCatching {
-                        ProceduralAudioEngine.synthesizeAndEncode(
-                            context = context,
-                            durationSeconds = settings.durationSeconds,
-                            seed = project.seed,
-                            config = effectiveAudio,
-                            sfxMasterGain = settings.sfxVolume,
-                            ambienceMasterGain = settings.ambienceVolume,
-                            voiceoverUri = settings.voiceoverUri,
-                            voiceoverGain = settings.voiceoverVolume,
-                            autoDucking = settings.autoDucking
-                        )
-                    }.getOrNull()
-                } else null
-
-                val displayName = "CodeToVideo_${System.currentTimeMillis()}.mp4"
-                val values = ContentValues().apply {
-                    put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
-                    put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-                    put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodeToVideoStudio")
-                    put(MediaStore.Video.Media.IS_PENDING, 1)
-                }
-                val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
-                    ?: throw IllegalStateException("Android tidak bisa membuat item video di Galeri.")
-                uri = outputUri
-                val outputDescriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
-                    ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
-                fileDescriptor = outputDescriptor
-                val activeEncoder = MediaCodecSurfaceEncoder(
-                    outputFd = outputDescriptor.fileDescriptor,
-                    width = width,
-                    height = height,
-                    fps = settings.fps,
-                    quality = settings.quality,
-                    audioTrack = encodedAudio
-                )
-                encoder = activeEncoder
-
-                val total = settings.totalFrames()
-                val previewStep = if (settings.fps >= 60) 4 else 2
-                for (frame in 0 until total) {
-                    check(!cancelled.get()) { "Render dibatalkan." }
-                    val rgba = runtime.requestExportFrame(project, frame, false).get(35, TimeUnit.SECONDS)
-                    check(rgba.size == width * height * 4) { "Ukuran payload frame $frame tidak valid." }
-                    activeEncoder.writeFrame(frame, rgba)
-                    if (frame == 0 || frame == total - 1 || frame % previewStep == 0) {
-                        makePreviewBitmap(rgba, width, height)?.let { bmp ->
-                            main.post { onLiveFrame(bmp) }
-                        }
-                    }
-                    val completed = frame + 1
-                    main.post { onProgress(completed, total) }
-                }
-                activeEncoder.finish()
-                encoder = null
-                outputDescriptor.close()
-                fileDescriptor = null
-                validateVideo(outputUri)
-                val publish = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
-                check(context.contentResolver.update(outputUri, publish, null, null) == 1) { "MP4 dibuat tetapi tidak bisa dipublikasikan ke Galeri." }
+                val outputUri = executeSingleProjectRender(project, onProgress, onLiveFrame)
                 main.post { onComplete(Result.success(outputUri)) }
             } catch (error: Throwable) {
                 runtime.cancelPending()
-                runCatching { encoder?.release() }
-                runCatching { fileDescriptor?.close() }
-                uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
                 main.post { onComplete(Result.failure(error)) }
             } finally {
-                runCatching {
-                    if (wakeLock?.isHeld == true) wakeLock.release()
-                }
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 setKeepScreenOn(false)
                 running = false
             }
+        }
+    }
+
+    /**
+     * v4.0 Batch Auto-Reframe Render Queue (e.g. 9:16 + 16:9 sequential export with live progress).
+     */
+    fun renderBatch(
+        baseProject: StudioProject,
+        aspects: List<String>,
+        onBatchProgress: (jobIndex: Int, totalJobs: Int, aspect: String, completedFrames: Int, totalFrames: Int) -> Unit,
+        onLiveFrame: (Bitmap) -> Unit = {},
+        onComplete: (Result<List<Uri>>) -> Unit
+    ) {
+        if (running || aspects.isEmpty()) return
+        cancelled.set(false)
+        running = true
+        setKeepScreenOn(true)
+        executor.execute {
+            val wakeLock = acquireRenderWakeLock()
+            val uris = mutableListOf<Uri>()
+            try {
+                val totalJobs = aspects.size
+                aspects.forEachIndexed { idx, aspect ->
+                    check(!cancelled.get()) { "Batch render dibatalkan." }
+                    val jobProject = baseProject.copy(
+                        renderSettings = baseProject.renderSettings.copy(aspect = aspect)
+                    )
+                    val uri = executeSingleProjectRender(
+                        project = jobProject,
+                        onProgress = { done, total ->
+                            onBatchProgress(idx + 1, totalJobs, aspect, done, total)
+                        },
+                        onLiveFrame = onLiveFrame
+                    )
+                    uris.add(uri)
+                }
+                main.post { onComplete(Result.success(uris)) }
+            } catch (error: Throwable) {
+                runtime.cancelPending()
+                main.post { onComplete(Result.failure(error)) }
+            } finally {
+                runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
+                setKeepScreenOn(false)
+                running = false
+            }
+        }
+    }
+
+    /**
+     * v4.0 1-Tap HD Cover/Thumbnail Snapshot:
+     * Renders the specified frame at Full HD (1080p) resolution and saves as PNG to Pictures/CodeToVideoStudio.
+     */
+    fun captureFrameToGallery(
+        project: StudioProject,
+        frame: Int,
+        onComplete: (Result<Uri>) -> Unit
+    ) {
+        if (running) {
+            onComplete(Result.failure(IllegalStateException("Tunggu proses render selesai sebelum mengambil snapshot.")))
+            return
+        }
+        executor.execute {
+            var uri: Uri? = null
+            try {
+                check(Build.VERSION.SDK_INT >= 29) { "Snapshot ke Galeri memerlukan Android 10+." }
+                check(runtime.exportSupported) { "Export frame belum tersedia pada perangkat ini." }
+                val hdProject = if (project.renderSettings.longEdge < 1080) {
+                    project.copy(renderSettings = project.renderSettings.copy(longEdge = 1080))
+                } else project
+                val (width, height) = hdProject.renderSettings.dimensions()
+                val safeFrame = frame.coerceIn(0, (hdProject.renderSettings.totalFrames() - 1).coerceAtLeast(0))
+                val rgba = runtime.requestExportFrame(hdProject, safeFrame, false).get(25, TimeUnit.SECONDS)
+                check(rgba.size == width * height * 4) { "Ukuran frame snapshot tidak valid." }
+
+                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+
+                val displayName = "CodeToVideo_Cover_${System.currentTimeMillis()}.png"
+                val values = ContentValues().apply {
+                    put(MediaStore.Images.Media.DISPLAY_NAME, displayName)
+                    put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                    put(MediaStore.Images.Media.RELATIVE_PATH, "Pictures/CodeToVideoStudio")
+                    put(MediaStore.Images.Media.IS_PENDING, 1)
+                }
+                val outUri = context.contentResolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values)
+                    ?: throw IllegalStateException("Tidak bisa membuat file gambar di Galeri.")
+                uri = outUri
+                context.contentResolver.openOutputStream(outUri)?.use { out ->
+                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                } ?: throw IllegalStateException("Stream gambar Galeri tidak bisa dibuka.")
+                bitmap.recycle()
+
+                val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
+                context.contentResolver.update(outUri, publish, null, null)
+                main.post { onComplete(Result.success(outUri)) }
+            } catch (error: Throwable) {
+                runtime.cancelPending()
+                uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+                main.post { onComplete(Result.failure(error)) }
+            }
+        }
+    }
+
+    private fun acquireRenderWakeLock(): PowerManager.WakeLock? = runCatching {
+        val pm = context.getSystemService(Context.POWER_SERVICE) as? PowerManager
+        pm?.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "CodeToVideoStudio:RenderWakeLock")?.apply {
+            setReferenceCounted(false)
+            acquire(20 * 60 * 1000L)
+        }
+    }.getOrNull()
+
+    private fun executeSingleProjectRender(
+        project: StudioProject,
+        onProgress: (Int, Int) -> Unit,
+        onLiveFrame: (Bitmap) -> Unit
+    ): Uri {
+        var uri: Uri? = null
+        var encoder: MediaCodecSurfaceEncoder? = null
+        var fileDescriptor: android.os.ParcelFileDescriptor? = null
+        try {
+            check(Build.VERSION.SDK_INT >= 29) { "Ekspor langsung ke Galeri memerlukan Android 10+." }
+            check(runtime.exportSupported) { "Export frame belum tersedia pada Android System WebView ini." }
+            val settings = project.renderSettings
+            val (width, height) = settings.dimensions()
+            val meta = ProjectMetadataParser.parse(project.sourceBody)
+            val effectiveAudio = project.effectiveAudioConfig(meta)
+            val effBgmPreset = if (settings.bgmPreset != "none" && settings.bgmPreset.isNotBlank()) settings.bgmPreset else effectiveAudio.bgmPreset
+
+            val wantsAudio = settings.includeAudio && (
+                effectiveAudio.cues.isNotEmpty() ||
+                effectiveAudio.ambience != "none" ||
+                effBgmPreset != "none" ||
+                settings.bgmUri.isNotBlank() ||
+                settings.voiceoverUri.isNotBlank()
+            )
+            val encodedAudio = if (wantsAudio) {
+                runCatching {
+                    ProceduralAudioEngine.synthesizeAndEncode(
+                        context = context,
+                        durationSeconds = settings.durationSeconds,
+                        seed = project.seed,
+                        config = effectiveAudio,
+                        sfxMasterGain = settings.sfxVolume,
+                        ambienceMasterGain = settings.ambienceVolume,
+                        voiceoverUri = settings.voiceoverUri,
+                        voiceoverGain = settings.voiceoverVolume,
+                        voiceoverOffsetSec = settings.voiceoverOffsetSec,
+                        bgmPreset = effBgmPreset,
+                        bgmUri = settings.bgmUri,
+                        bgmGain = settings.bgmVolume,
+                        bgmLoop = settings.bgmLoop,
+                        autoDucking = settings.autoDucking
+                    )
+                }.getOrNull()
+            } else null
+
+            val aspectTag = settings.aspect.replace(":", "x")
+            val displayName = "CodeToVideo_${aspectTag}_${System.currentTimeMillis()}.mp4"
+            val values = ContentValues().apply {
+                put(MediaStore.Video.Media.DISPLAY_NAME, displayName)
+                put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
+                put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/CodeToVideoStudio")
+                put(MediaStore.Video.Media.IS_PENDING, 1)
+            }
+            val outputUri = context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)
+                ?: throw IllegalStateException("Android tidak bisa membuat item video di Galeri.")
+            uri = outputUri
+            val outputDescriptor = context.contentResolver.openFileDescriptor(outputUri, "w")
+                ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
+            fileDescriptor = outputDescriptor
+            val activeEncoder = MediaCodecSurfaceEncoder(
+                outputFd = outputDescriptor.fileDescriptor,
+                width = width,
+                height = height,
+                fps = settings.fps,
+                quality = settings.quality,
+                audioTrack = encodedAudio
+            )
+            encoder = activeEncoder
+
+            val total = settings.totalFrames()
+            val previewStep = if (settings.fps >= 60) 4 else 2
+            for (frame in 0 until total) {
+                check(!cancelled.get()) { "Render dibatalkan." }
+                val rgba = runtime.requestExportFrame(project, frame, false).get(35, TimeUnit.SECONDS)
+                check(rgba.size == width * height * 4) { "Ukuran payload frame $frame tidak valid." }
+                activeEncoder.writeFrame(frame, rgba)
+                if (frame == 0 || frame == total - 1 || frame % previewStep == 0) {
+                    makePreviewBitmap(rgba, width, height)?.let { bmp ->
+                        main.post { onLiveFrame(bmp) }
+                    }
+                }
+                val completed = frame + 1
+                main.post { onProgress(completed, total) }
+            }
+            activeEncoder.finish()
+            encoder = null
+            outputDescriptor.close()
+            fileDescriptor = null
+            validateVideo(outputUri)
+            val publish = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
+            check(context.contentResolver.update(outputUri, publish, null, null) == 1) { "MP4 dibuat tetapi tidak bisa dipublikasikan ke Galeri." }
+            return outputUri
+        } catch (error: Throwable) {
+            runCatching { encoder?.release() }
+            runCatching { fileDescriptor?.close() }
+            uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
+            throw error
         }
     }
 

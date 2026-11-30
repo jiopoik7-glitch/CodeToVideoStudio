@@ -776,6 +776,100 @@ function ensureExportCanvas(width, height) {
   return { c: canvas, c2d: ctx };
 }
 
+function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
+  const table = message && message.audioReact && typeof message.audioReact === "object" ? message.audioReact : null;
+  const voArr = table && Array.isArray(table.vo) ? table.vo : null;
+  const bgmArr = table && Array.isArray(table.bgm) ? table.bgm : null;
+  const energyArr = table && Array.isArray(table.energy) ? table.energy : null;
+  const seed = (message && message.seed) ? (message.seed | 0) : 42;
+
+  function evalVoAt(fArg) {
+    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
+    if (voArr && voArr.length > 0) {
+      const idx = Math.min(voArr.length - 1, f);
+      const item = voArr[idx];
+      if (item && typeof item === "object") {
+        return {
+          rms: clampNum(Number(item.rms ?? 0), 0, 1),
+          peak: clampNum(Number(item.peak ?? item.rms ?? 0), 0, 1),
+          active: !!item.active,
+          mouthOpen: clampNum(Number(item.mouthOpen ?? item.rms ?? 0), 0, 1),
+          syllablePulse: clampNum(Number(item.syllablePulse ?? item.mouthOpen ?? 0), 0, 1)
+        };
+      }
+    }
+    // Deterministic organic speech envelope fallback when no external VO is imported
+    const tSec = f / Math.max(1, fps);
+    const phraseGate = Math.sin(tSec * 1.45 + (seed % 7) * 0.3) > -0.22 ? 1 : 0;
+    const sylA = Math.max(0, Math.sin(tSec * 11.8));
+    const sylB = Math.max(0, Math.cos(tSec * 6.4 + 0.7));
+    const rms = clampNum(phraseGate * (0.25 + sylA * 0.45 + sylB * 0.25), 0, 1);
+    const mouthOpen = clampNum(rms * 1.15, 0, 1);
+    return {
+      rms,
+      peak: clampNum(rms * 1.22, 0, 1),
+      active: rms > 0.14,
+      mouthOpen,
+      syllablePulse: clampNum(sylA * phraseGate, 0, 1)
+    };
+  }
+
+  function evalBgmAt(fArg) {
+    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
+    if (bgmArr && bgmArr.length > 0) {
+      const idx = Math.min(bgmArr.length - 1, f);
+      const item = bgmArr[idx];
+      if (item && typeof item === "object") {
+        return {
+          rms: clampNum(Number(item.rms ?? 0), 0, 1),
+          bass: clampNum(Number(item.bass ?? 0), 0, 1),
+          mid: clampNum(Number(item.mid ?? 0), 0, 1),
+          treble: clampNum(Number(item.treble ?? 0), 0, 1),
+          beat: !!item.beat,
+          beatIntensity: clampNum(Number(item.beatIntensity ?? item.bass ?? 0), 0, 1),
+          onset: clampNum(Number(item.onset ?? 0), 0, 1)
+        };
+      }
+    }
+    // Deterministic 120 BPM (2 beats/sec) musical pulse fallback
+    const tSec = f / Math.max(1, fps);
+    const beatPhase = (tSec * 2.0) % 1;
+    const beatPulse = Math.exp(-beatPhase * 5.2);
+    const bass = clampNum(0.22 + beatPulse * 0.74, 0, 1);
+    const mid = clampNum(0.28 + 0.25 * Math.sin(tSec * 4.2), 0, 1);
+    const treble = clampNum(0.18 + 0.22 * Math.abs(Math.cos(tSec * 8.4)), 0, 1);
+    const rms = clampNum(bass * 0.5 + mid * 0.35 + treble * 0.15, 0, 1);
+    return {
+      rms,
+      bass,
+      mid,
+      treble,
+      beat: beatPhase < (1.8 / Math.max(24, fps)),
+      beatIntensity: clampNum(beatPulse, 0, 1),
+      onset: clampNum(beatPulse * 0.9, 0, 1)
+    };
+  }
+
+  function evalEnergyAt(fArg) {
+    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
+    if (energyArr && energyArr.length > 0) {
+      const idx = Math.min(energyArr.length - 1, f);
+      return clampNum(Number(energyArr[idx] ?? 0), 0, 1);
+    }
+    const v = evalVoAt(f);
+    const b = evalBgmAt(f);
+    return clampNum(v.rms * 0.55 + b.rms * 0.45, 0, 1);
+  }
+
+  return Object.freeze({
+    fps,
+    totalFrames,
+    vo: evalVoAt,
+    bgm: evalBgmAt,
+    energy: evalEnergyAt
+  });
+}
+
 function compileUserBody(sourceBody) {
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
@@ -784,6 +878,7 @@ function compileUserBody(sourceBody) {
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "rm", "Easing",
+    "audio", "sfx", "music", "phys2D", "phys3D",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -811,6 +906,17 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   targetCtx.clearRect(0, 0, W, H);
   if (typeof __studioLayerState !== "undefined") __studioLayerState.reset();
 
+  const overlayMode = message && message.overlayExportMode
+    ? String(message.overlayExportMode).trim().toLowerCase()
+    : "normal";
+  if (overlayMode === "pure_black") {
+    targetCtx.fillStyle = "#000000";
+    targetCtx.fillRect(0, 0, W, H);
+  } else if (overlayMode === "chroma_green") {
+    targetCtx.fillStyle = "#00FF00";
+    targetCtx.fillRect(0, 0, W, H);
+  }
+
   const S = Math.min(W, H) / 1080;
   const clampedFrame = clampNum(frameFloat, 0, Math.max(0, totalFrames - 1));
   const t = clampedFrame / fps;
@@ -836,17 +942,67 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const baseFx = typeof enhanceProFx === "function" ? enhanceProFx(makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui), W, H, S, t, clampedFrame, fps, rand, ui) : makeFxApi(W, H, S, t, clampedFrame, fps, rand, ui);
   const optical = makeOpticalShaderApis(W, H, S, t, ui, isExportMode);
   const swarmApi = makeSwarmApi(S, t);
+  const cinema25DApi = typeof makeCinema25DApi === "function" ? makeCinema25DApi(W, H, S, t, ui) : null;
   const fx = Object.freeze(Object.assign({}, baseFx, {
     glass: optical.glass,
     shader: optical.shader,
     grade: optical.grade,
     gradePresets: optical.presets,
     swarm: swarmApi,
+    cinema: cinema25DApi,
     captions(c, cues, tSec, opts) {
       if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
       return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts);
     }
   }));
+
+  // v4.0 Deterministic Audio-Reactive & Sound Runtime APIs
+  const audioReactApi = makeAudioReactRuntime(message, clampedFrame, fps, totalFrames);
+  if (typeof globalThis !== "undefined") {
+    globalThis.__currentAudioReact = audioReactApi;
+  }
+  const recordedCues = [];
+  const sfx = Object.freeze({
+    play(id, opts = {}) {
+      if (!id) return null;
+      const cue = {
+        id: String(id),
+        time: Number(opts.time ?? opts.atSeconds ?? t),
+        volume: clampNum(Number(opts.volume ?? opts.gain ?? 0.9), 0, 1.5),
+        pan: clampNum(Number(opts.pan ?? 0), -1, 1),
+        pitch: clampNum(Number(opts.pitch ?? 1.0), 0.5, 2.0),
+        reverb: String(opts.reverb || "none")
+      };
+      recordedCues.push(cue);
+      return cue;
+    },
+    cues: recordedCues
+  });
+  const music = Object.freeze({
+    bed(presetName, opts = {}) {
+      return {
+        preset: String(presetName || "lofi_warm_piano"),
+        volume: clampNum(Number(opts.volume ?? 0.36), 0, 1.5)
+      };
+    },
+    presets: [
+      "lofi_warm_piano",
+      "editorial_minimal_pad",
+      "upbeat_explainer_marimba",
+      "dark_suspense_pulse",
+      "cinematic_emotional_strings",
+      "playful_toon_plucks"
+    ]
+  });
+  const audio = Object.freeze({
+    react: audioReactApi,
+    sfx,
+    music
+  });
+
+  // v4.0 Deterministic Physics & Secondary Motion Runtime APIs
+  const phys2D = typeof makePhysics2DApi === "function" ? makePhysics2DApi(t) : null;
+  const phys3D = typeof makePhysics3DApi === "function" ? makePhysics3DApi(t) : null;
 
   const g3d = makeG3dApi(W, H, t, p, rand, isExportMode);
   const studio3D = makeStudio3DApi(W, H, t, p, clampedFrame, fps, rand, isExportMode);
@@ -863,7 +1019,12 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     return seededRandom(message.seed | 0, detIdx);
   };
   try {
-    body(targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand, spring, interpolate, bezier, cam, ui, fx, d3, g3d, studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing);
+    body(
+      targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
+      spring, interpolate, bezier, cam, ui, fx, d3, g3d,
+      studio3D, rig2D, world2D, assets, lerpNum, clampNum, rm, rm.Easing,
+      audio, sfx, music, phys2D, phys3D
+    );
   } finally {
     Math.random = origMathRandom;
   }
@@ -871,7 +1032,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   // Apply project-level Cinema Color Grading ONLY if HUD has not already been drawn (Iron Rule #2)
   const gradePreset = message.colorGradePreset ? String(message.colorGradePreset).trim().toLowerCase() : "none";
   const hudAlreadyDrawn = typeof __studioLayerState !== "undefined" && __studioLayerState.hudDrawn;
-  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied() && !hudAlreadyDrawn) {
+  if (gradePreset && gradePreset !== "none" && !optical.wasGradeApplied() && !hudAlreadyDrawn && overlayMode === "normal") {
     optical.grade(targetCtx, gradePreset);
   }
 

@@ -1491,6 +1491,36 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     lightLeak: (c, u, a, b, o) => renderTransition(c, "lightLeak", u, a, b, o)
   });
 
+  function rmBeatSpring(frameOrOpts, maybeOpts) {
+    let fIdx = frame;
+    let o = {};
+    if (typeof frameOrOpts === "number") {
+      fIdx = Math.round(frameOrOpts);
+      o = maybeOpts || {};
+    } else if (frameOrOpts && typeof frameOrOpts === "object") {
+      o = frameOrOpts;
+      if (o.frame !== undefined) fIdx = Math.round(Number(o.frame));
+    }
+    const base = o.base !== undefined ? Number(o.base) : 1.0;
+    const amp = o.intensity !== undefined ? Number(o.intensity) : (o.amp !== undefined ? Number(o.amp) : 0.22);
+    const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+    let pulse = 0;
+    if (react && typeof react.bgm === "function") {
+      const b0 = react.bgm(fIdx);
+      const b1 = react.bgm(Math.max(0, fIdx - 1));
+      const b2 = react.bgm(Math.max(0, fIdx - 2));
+      const p0 = Number(b0.beatIntensity ?? b0.bass ?? 0);
+      const p1 = Number(b1.beatIntensity ?? b1.bass ?? 0);
+      const p2 = Number(b2.beatIntensity ?? b2.bass ?? 0);
+      // Smooth spring-like envelope with slight overshoot ring
+      pulse = clampNum(p0 * 0.65 + p1 * 0.28 + p2 * 0.12, 0, 1.35);
+    } else {
+      const curT = fIdx / Math.max(1, fps);
+      pulse = Math.pow(Math.max(0, Math.sin(curT * Math.PI * 4)), 4);
+    }
+    return base + pulse * amp;
+  }
+
   return Object.freeze({
     SPRINGS: RM_SPRING_PRESETS,
     Easing: RmEasing,
@@ -1502,6 +1532,7 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     drawTile: rmDrawTile,
     drawWaveform: rmDrawWaveform,
     spring: rmSpring,
+    beatSpring: rmBeatSpring,
     interpolate: rmInterpolate,
     interpolateColors: rmInterpolateColors,
     sequence: rmSequence,
@@ -1525,3 +1556,4 @@ function makeRemotionApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, p
     drawKineticText: rmDrawKineticText
   });
 }
+
