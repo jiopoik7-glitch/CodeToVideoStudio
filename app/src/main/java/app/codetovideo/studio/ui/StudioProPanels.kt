@@ -83,11 +83,14 @@ import app.codetovideo.studio.render.RuntimeErrorInfo
 import app.codetovideo.studio.storage.DkvColorPalette
 import app.codetovideo.studio.storage.MediaAssetRepository
 import app.codetovideo.studio.storage.SmartProductMediaTools
+import app.codetovideo.studio.ui.theme.AppVersion
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioInterFamily
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
 import app.codetovideo.studio.ui.theme.StudioPalette
 import app.codetovideo.studio.ui.theme.StudioSansFamily
+import app.codetovideo.studio.ui.theme.StudioSerifFamily
+import app.codetovideo.studio.ui.theme.liquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -434,16 +437,20 @@ internal fun CraftActionChip(
     modifier: Modifier = Modifier
 ) {
     val p = LocalStudioPalette.current
-    val bg = if (filled) p.accent else p.surfaceTier2
     val fg = if (filled) p.onAccent else p.textPrimary
-    val borderCol = if (filled) p.accent else p.hairlineBorder
+    val shape = RoundedCornerShape(50)
+    val baseModifier = if (filled) {
+        modifier
+            .clip(shape)
+            .background(p.accent, shape)
+            .border(1.dp, p.glassBorderTop, shape)
+    } else {
+        modifier.liquidGlass(cornerRadius = 50.dp, strong = true)
+    }
     Row(
-        modifier = modifier
-            .clip(RoundedCornerShape(8.dp))
-            .background(bg)
-            .border(1.dp, borderCol, RoundedCornerShape(8.dp))
+        modifier = baseModifier
             .clickable(onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 6.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(5.dp)
     ) {
@@ -1709,51 +1716,81 @@ fun StudioHubScreen(
     var searchQuery by remember { mutableStateOf("") }
     val skillMarkdown = remember {
         runCatching { activity.assets.open("docs/skill.md").bufferedReader().use { it.readText() } }
-            .getOrDefault("# SKILL.md v5.0\nDokumentasi tidak ditemukan.")
+            .getOrDefault("# SKILL.md ${AppVersion.DISPLAY}\nDokumentasi tidak ditemukan.")
     }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Studio Hub", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-            Text("Eksplorasi fitur v5.0, rakit prompt AI, dan baca referensi SKILL.md.", color = p.textSecondary, fontSize = 12.sp)
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "Studio Hub",
+                    color = p.textPrimary,
+                    fontSize = 21.sp,
+                    fontWeight = FontWeight.Bold,
+                    fontFamily = StudioSerifFamily
+                )
+                Box(
+                    modifier = Modifier
+                        .liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
+                        .padding(horizontal = 8.dp, vertical = 2.dp)
+                ) {
+                    Text(
+                        AppVersion.DISPLAY,
+                        color = p.accent,
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioMonoFamily
+                    )
+                }
+            }
+            Text(
+                "Eksplorasi fitur ${AppVersion.DISPLAY}, rakit prompt AI, dan baca referensi SKILL.md.",
+                color = p.textSecondary,
+                fontSize = 12.sp,
+                fontFamily = StudioSansFamily
+            )
         }
 
-        // 3 Segmented Sub-tabs
-        val tabs = listOf("Fitur & Demo", "Prompt Wizard", "SKILL.md v5.0")
+        // 3 Segmented Sub-tabs (Liquid Glass Pill Bar — zero clipping on SKILL.md)
+        val tabs = listOf("Fitur & Demo", "Prompt Wizard", "SKILL.md")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clip(RoundedCornerShape(10.dp))
-                .background(p.surfaceTier2)
-                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
-                .padding(3.dp),
-            horizontalArrangement = Arrangement.spacedBy(3.dp)
+                .liquidGlass(cornerRadius = 50.dp, strong = false)
+                .padding(4.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
         ) {
             tabs.forEachIndexed { idx, label ->
                 val sel = activeSubTab == idx
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (sel) p.surfaceTier1 else Color.Transparent)
-                        .border(if (sel) 1.dp else 0.dp, if (sel) p.hairlineBorder else Color.Transparent, RoundedCornerShape(8.dp))
+                        .then(
+                            if (sel) {
+                                Modifier.liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
+                            } else {
+                                Modifier.clip(RoundedCornerShape(50))
+                            }
+                        )
                         .clickable { activeSubTab = idx }
-                        .padding(vertical = 8.dp),
+                        .padding(horizontal = 6.dp, vertical = 9.dp),
                     contentAlignment = Alignment.Center
                 ) {
                     Text(
                         text = label,
-                        color = if (sel) p.accent else p.textSecondary,
+                        color = if (sel) p.textPrimary else p.textSecondary,
                         fontSize = 11.5.sp,
                         fontWeight = if (sel) FontWeight.Bold else FontWeight.Medium,
+                        fontFamily = StudioSansFamily,
                         maxLines = 1,
-                        softWrap = false
+                        softWrap = false,
+                        overflow = TextOverflow.Ellipsis
                     )
                 }
             }
@@ -1766,18 +1803,16 @@ fun StudioHubScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(14.dp))
-                            .background(p.surfaceTier1)
-                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
-                            .padding(14.dp),
+                            .liquidGlass(cornerRadius = 22.dp, strong = false)
+                            .padding(15.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Box(
                                 modifier = Modifier
-                                    .clip(RoundedCornerShape(6.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .background(p.accentSoft)
-                                    .padding(horizontal = 8.dp, vertical = 3.dp)
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
                             ) {
                                 Text(demo.category, color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
                             }
@@ -1791,14 +1826,14 @@ fun StudioHubScreen(
                                 modifier = Modifier.weight(1f)
                             )
                         }
-                        Text(demo.title, color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-                        Text(demo.purpose, color = p.textSecondary, fontSize = 12.sp, lineHeight = 17.sp)
+                        Text(demo.title, color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                        Text(demo.purpose, color = p.textSecondary, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = StudioSansFamily)
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .clip(RoundedCornerShape(10.dp))
+                                .clip(RoundedCornerShape(14.dp))
                                 .background(p.codeBg)
-                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
                                 .padding(10.dp)
                         ) {
                             Text(demo.snippet, color = p.codeInk, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, lineHeight = 15.sp)
@@ -1807,7 +1842,7 @@ fun StudioHubScreen(
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
+                                    .clip(RoundedCornerShape(50))
                                     .background(p.accent)
                                     .clickable { onLoadDemo(demo.title, demo.demoScript) }
                                     .padding(vertical = 9.dp),
@@ -1815,15 +1850,13 @@ fun StudioHubScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     StudioIcon(CraftIcon.PLAY, tint = p.onAccent, size = 13.dp)
-                                    Text("Buka Demo", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                                    Text("Buka Demo", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
                                 }
                             }
                             Box(
                                 modifier = Modifier
                                     .weight(1f)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(p.surfaceTier2)
-                                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                    .liquidGlass(cornerRadius = 50.dp, strong = true)
                                     .clickable {
                                         clipboard.setText(AnnotatedString(demo.snippet))
                                         Toast.makeText(activity, "Snippet '${demo.title}' disalin", Toast.LENGTH_SHORT).show()
@@ -1833,7 +1866,7 @@ fun StudioHubScreen(
                             ) {
                                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                                     StudioIcon(CraftIcon.COPY, tint = p.textPrimary, size = 13.dp)
-                                    Text("Salin Snippet", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold)
+                                    Text("Salin Snippet", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
                                 }
                             }
                         }
@@ -1842,20 +1875,18 @@ fun StudioHubScreen(
             }
 
             1 -> {
-                // Embedded Prompt Wizard + 1-Tap Master Prompt v5.0
+                // Embedded Prompt Wizard + 1-Tap Master Prompt v7.0
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(p.surfaceTier1)
-                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
+                        .liquidGlass(cornerRadius = 22.dp, strong = false)
+                        .padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         Column(Modifier.weight(1f)) {
-                            Text("Master Prompt v5.0", color = p.textPrimary, fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-                            Text("Salin instruksi lengkap sekali ketuk untuk Gemini / Claude.", color = p.textSecondary, fontSize = 11.5.sp)
+                            Text("Master Prompt ${AppVersion.DISPLAY}", color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            Text("Salin instruksi lengkap sekali ketuk untuk Gemini / Claude.", color = p.textSecondary, fontSize = 11.5.sp, fontFamily = StudioSansFamily)
                         }
                         CraftActionChip(
                             label = "Salin Master",
@@ -1863,7 +1894,7 @@ fun StudioHubScreen(
                             filled = true,
                             onClick = {
                                 clipboard.setText(AnnotatedString(MasterPromptV50.buildCopyablePrompt()))
-                                Toast.makeText(activity, "Master Prompt v5.0 disalin!", Toast.LENGTH_LONG).show()
+                                Toast.makeText(activity, "Master Prompt ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
                             },
                             modifier = Modifier.testTag("docs_copy_master_prompt_button")
                         )
@@ -1878,14 +1909,12 @@ fun StudioHubScreen(
             }
 
             else -> {
-                // Native Compose Markdown Viewer for SKILL.md v5.0
+                // Native Compose Markdown Viewer for SKILL.md v7.0
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(p.surfaceTier1)
-                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
-                        .padding(14.dp),
+                        .liquidGlass(cornerRadius = 22.dp, strong = false)
+                        .padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
@@ -1895,7 +1924,7 @@ fun StudioHubScreen(
                             filled = true,
                             onClick = {
                                 clipboard.setText(AnnotatedString(skillMarkdown))
-                                Toast.makeText(activity, "SKILL.md v5.0 disalin", Toast.LENGTH_SHORT).show()
+                                Toast.makeText(activity, "SKILL.md ${AppVersion.DISPLAY} disalin", Toast.LENGTH_SHORT).show()
                             },
                             modifier = Modifier.weight(1f)
                         )
@@ -2162,26 +2191,38 @@ private fun NativeMarkdownRenderer(
 }
 
 /**
- * 3-Step Onboarding Mini-Guide Dialog shown once on first v5.0 launch (and re-openable via Top Bar "?").
+ * 3-Step Onboarding Mini-Guide Dialog shown once on first v7.0 launch (and re-openable via Top Bar "?").
  */
 @Composable
 fun OnboardingGuideDialog(onDismiss: () -> Unit) {
     val p = LocalStudioPalette.current
     val steps = remember {
         listOf(
-            Triple("01", "Pilih Mode Kreator atau Pro", "Mode Kreator memudahkan pembuatan video dengan AI tanpa koding. Mode Pro membuka SOURCE.JS, Validator Kesehatan Skrip, Snippet, dan Props penuh."),
-            Triple("02", "Preview Real-Time + 4-Track Audio", "Uji animasi 2D/3D di Live Preview, atur Timeline Drag-and-Drop, VO Auto Lip-Sync, Beat-Sync BGM, dan 300+ Studio SFX."),
-            Triple("03", "Export MP4, Draft Kilat, atau Cover HD", "Render langsung ke Galeri sebagai MP4 (hingga 4K 60fps), Draft Kilat 480p, Batch 9:16 + 16:9, atau Cover PNG 1080p.")
+            Triple("01", "6-Engine Omni Studio + 4-Act DKV Masterpiece", "Tulis atau tempel skrip Studio 2D/3D, Remotion TSX, HTML/CSS/SVG, Three.js/GSAP, p5.js, atau GLSL Shader dengan Smart Mode Mismatch Guard."),
+            Triple("02", "Preview Instan + 4-Track Audio NLE", "Kanvas otomatis tampil pada Frame 30 (1.0s). Atur Timeline 4-Track, VO Auto Lip-Sync, Beat-Sync BGM, dan 300+ Studio SFX."),
+            Triple("03", "Export MP4 Cepat & Preflight Anti-Hitam", "Render hingga 4K 60fps, Draft Kilat 480p, atau Cover PNG 1080p dengan Pre-Export Black-Frame Preflight otomatis.")
         )
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.surfaceTier1,
+        containerColor = p.dockFill,
         title = {
-            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Selamat Datang di Studio Craft v5.0", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
-                Text("Panduan ringkas 3 langkah untuk langsung berkarya", color = p.textSecondary, fontSize = 11.5.sp)
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    "Selamat Datang di Studio Craft ${AppVersion.DISPLAY}",
+                    color = p.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 18.sp,
+                    fontFamily = StudioSerifFamily
+                )
+                Text(
+                    AppVersion.EDITION,
+                    color = p.accent,
+                    fontSize = 11.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = StudioSansFamily
+                )
             }
         },
         text = {
@@ -2190,10 +2231,8 @@ fun OnboardingGuideDialog(onDismiss: () -> Unit) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.surfaceTier2)
-                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
-                            .padding(11.dp),
+                            .liquidGlass(cornerRadius = 16.dp, strong = true)
+                            .padding(12.dp),
                         horizontalArrangement = Arrangement.spacedBy(10.dp),
                         verticalAlignment = Alignment.Top
                     ) {
@@ -2208,7 +2247,7 @@ fun OnboardingGuideDialog(onDismiss: () -> Unit) {
                         }
                         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(title, color = p.textPrimary, fontSize = 12.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-                            Text(desc, color = p.textSecondary, fontSize = 11.sp, lineHeight = 16.sp)
+                            Text(desc, color = p.textSecondary, fontSize = 11.sp, lineHeight = 16.sp, fontFamily = StudioSansFamily)
                         }
                     }
                 }

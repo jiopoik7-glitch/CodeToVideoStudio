@@ -1285,7 +1285,7 @@ const StudioEngine = {
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v6.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v7.0…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -1368,6 +1368,7 @@ const StudioEngine = {
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
+      const hasDomVisuals = domStage.children.length > 0 && (domStage.textContent.trim().length > 0 || domStage.querySelector("div,svg,canvas,img,p,h1,h2,h3,span,section") !== null);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       recordPreviewRenderTime(renderMs);
       return {
@@ -1380,8 +1381,8 @@ const StudioEngine = {
         fontsLoaded: __fontsLoaded,
         threeLoaded: __threeReady,
         uses3d: false,
-        blankFrame: false,
-        blankReason: null,
+        blankFrame: !hasDomVisuals,
+        blankReason: hasDomVisuals ? null : "DOM Stage tidak memiliki elemen visual yang tampak.",
         softwareGpu: __gpuProfile.isSoftware
       };
     }
@@ -1450,8 +1451,7 @@ const StudioEngine = {
 
     // DOM-based export (remotion-native & html-sandbox):
     // 1. Flush DOM state at exact (W x H) and seek TimeVirtualizer
-    // 2. Await font ready + img.decode() + 2x rAF paint settlement
-    // 3. Also rasterize into expCanvas so subtitles/grade and ArrayBuffer fallback are always ready
+    // 2. Rasterize cleanly into expCanvas via sanitized SVG <foreignObject> / direct fallback
     if (mode === "remotion-native" || mode === "html-sandbox") {
       const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
@@ -1481,13 +1481,6 @@ const StudioEngine = {
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
-      if (typeof window !== "undefined" && window.TimeVirtualizer) {
-        await window.TimeVirtualizer.waitNextNativePaint(2);
-      } else {
-        await yieldAnimationFrame();
-        await yieldAnimationFrame();
-      }
-
       await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H);
 
       // Draw project-level Viral Subtitles if enabled
@@ -1504,7 +1497,9 @@ const StudioEngine = {
       }
 
       const pixels = expCtx.getImageData(0, 0, W, H).data;
-      const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+      const buffer = (pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength)
+        ? pixels.buffer
+        : pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       return {
         frame,
@@ -1547,7 +1542,6 @@ const StudioEngine = {
       const shutterSpan = 0.5;
       for (let s = 0; s < mbSamples; s++) {
         if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
-        if (s > 0) await yieldAnimationFrame();
         const subFrame = Math.max(0, frame - (s / mbSamples) * shutterSpan);
         runCanvasSample(subFrame);
         const px = expCtx.getImageData(0, 0, W, H).data;
@@ -1562,7 +1556,9 @@ const StudioEngine = {
 
     runCanvasSample(frame);
     const pixels = expCtx.getImageData(0, 0, W, H).data;
-    const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+    const buffer = (pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength)
+      ? pixels.buffer
+      : pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
     return { frame, token: message.token, width: W, height: H, buffer, renderMs, runtimeMode: mode };
   }

@@ -112,12 +112,16 @@ import app.codetovideo.studio.render.SfxCatalog
 import app.codetovideo.studio.render.WebCanvasRuntime
 import app.codetovideo.studio.storage.GalleryRepository
 import app.codetovideo.studio.storage.GalleryVideo
+import app.codetovideo.studio.ui.theme.AmbientAuroraBackdrop
+import app.codetovideo.studio.ui.theme.AppVersion
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioInterFamily
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
 import app.codetovideo.studio.ui.theme.StudioPalette
 import app.codetovideo.studio.ui.theme.StudioSansFamily
+import app.codetovideo.studio.ui.theme.StudioSerifFamily
 import app.codetovideo.studio.ui.theme.StudioTheme
+import app.codetovideo.studio.ui.theme.liquidGlass
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -168,14 +172,11 @@ private fun CraftPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
-    val p = LocalStudioPalette.current
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(p.surfaceTier1)
-            .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
-            .padding(14.dp),
+            .liquidGlass(cornerRadius = 22.dp, strong = false)
+            .padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(11.dp),
         content = content
     )
@@ -190,13 +191,15 @@ private fun CraftPrimaryCta(
     enabled: Boolean = true
 ) {
     val p = LocalStudioPalette.current
+    val shape = RoundedCornerShape(50)
     Box(
         modifier = modifier
             .height(44.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(if (enabled) p.accent else p.surfaceTier2)
+            .clip(shape)
+            .background(if (enabled) p.accent else p.surfaceTier2, shape)
+            .border(1.dp, if (enabled) p.glassBorderTop else p.hairlineBorder, shape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 16.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
@@ -228,11 +231,9 @@ private fun CraftSecondaryCta(
     Box(
         modifier = modifier
             .height(42.dp)
-            .clip(RoundedCornerShape(10.dp))
-            .background(p.surfaceTier2)
-            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+            .liquidGlass(cornerRadius = 50.dp, strong = true)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 12.dp),
+            .padding(horizontal = 14.dp),
         contentAlignment = Alignment.Center
     ) {
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -448,12 +449,11 @@ private fun CraftTopBar(
                 )
                 Box(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(5.dp))
-                        .background(p.accentSoft)
-                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                        .liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
+                        .padding(horizontal = 7.dp, vertical = 2.dp)
                 ) {
                     Text(
-                        text = "v5.0",
+                        text = AppVersion.DISPLAY,
                         color = p.accent,
                         fontSize = 9.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -471,9 +471,10 @@ private fun CraftTopBar(
                         .background(if (webReady) p.readyGreen else p.warningAmber)
                 )
                 Text(
-                    text = if (webReady) "Render Video Code - Siap" else "Menyiapkan Engine...",
+                    text = if (webReady) "Render Video Code • Liquid Glass Pro" else "Menyiapkan Engine...",
                     color = p.textMuted,
                     fontSize = 10.5.sp,
+                    fontFamily = StudioSansFamily,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
@@ -495,9 +496,7 @@ private fun TopIconButton(icon: CraftIcon, onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .size(34.dp)
-            .clip(RoundedCornerShape(9.dp))
-            .background(p.surfaceTier1)
-            .border(1.dp, p.hairlineBorder, RoundedCornerShape(9.dp))
+            .liquidGlass(cornerRadius = 11.dp, strong = true)
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -513,16 +512,18 @@ private fun CraftBottomNavBar(
 ) {
     val p = LocalStudioPalette.current
     val haptic = LocalHapticFeedback.current
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
-            .background(p.dockFill)
+            .padding(horizontal = 14.dp, vertical = 8.dp)
     ) {
-        HorizontalDivider(color = p.hairlineBorder)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 8.dp, vertical = 8.dp),
+                .clip(RoundedCornerShape(28.dp))
+                .background(p.dockFill, RoundedCornerShape(28.dp))
+                .liquidGlass(cornerRadius = 28.dp, strong = true)
+                .padding(horizontal = 6.dp, vertical = 6.dp),
             horizontalArrangement = Arrangement.SpaceEvenly,
             verticalAlignment = Alignment.CenterVertically
         ) {
@@ -531,20 +532,25 @@ private fun CraftBottomNavBar(
                 Column(
                     modifier = Modifier
                         .weight(1f)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(if (active) p.dockSelectedFill else Color.Transparent)
+                        .then(
+                            if (active) {
+                                Modifier.liquidGlass(cornerRadius = 20.dp, strong = true, accentTint = p.accent)
+                            } else {
+                                Modifier.clip(RoundedCornerShape(20.dp))
+                            }
+                        )
                         .clickable {
                             haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                             onSelect(tab)
                         }
-                        .padding(vertical = 6.dp),
+                        .padding(vertical = 7.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.spacedBy(3.dp)
                 ) {
                     StudioIcon(tab.icon, tint = if (active) p.accent else p.textMuted, size = 18.dp)
                     Text(
                         text = tab.label,
-                        color = if (active) p.accent else p.textSecondary,
+                        color = if (active) p.textPrimary else p.textSecondary,
                         fontSize = 10.sp,
                         fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
                         fontFamily = StudioSansFamily,
@@ -566,7 +572,7 @@ private fun PageColumn(
         modifier = Modifier
             .fillMaxSize()
             .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content
     )
@@ -755,16 +761,18 @@ fun StudioApp(activity: MainActivity) {
                 activity.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
                     ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
             }
-        }.onSuccess { Toast.makeText(activity, "SKILL.md v6.0 disimpan", Toast.LENGTH_SHORT).show() }
+        }.onSuccess { Toast.makeText(activity, "SKILL.md ${AppVersion.DISPLAY} disimpan", Toast.LENGTH_SHORT).show() }
             .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan SKILL.md", Toast.LENGTH_LONG).show() }
     }
 
+    // Warm up the offline WebView engine in the background at app launch so Live Preview is instant
+    LaunchedEffect(Unit) {
+        activity.canvasRuntime.createWebView()
+    }
+
     StudioTheme(darkTheme = !isLightTheme) {
-        val p = LocalStudioPalette.current
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(p.bgBase)
+        AmbientAuroraBackdrop(
+            modifier = Modifier.fillMaxSize()
         ) {
             Column(
                 modifier = Modifier
@@ -906,7 +914,7 @@ fun StudioApp(activity: MainActivity) {
                                 onPickBgm = { pickBgm.launch(arrayOf("audio/*")) },
                                 onPreview = { activity.canvasRuntime.preview(project, it) },
                                 onRender = {
-                                    renderMessage = "Menyiapkan Studio Craft v5.0 (${SfxCatalog.ALL.size} audio & encoder MP4)..."
+                                    renderMessage = "Menyiapkan Studio Craft ${AppVersion.DISPLAY} (${SfxCatalog.ALL.size} audio & encoder MP4)..."
                                     isRendering = true
                                     renderDone = 0
                                     renderTotal = project.renderSettings.totalFrames()
@@ -1038,7 +1046,7 @@ fun StudioApp(activity: MainActivity) {
                                     selectedTab = StudioTab.EDITOR
                                 },
                                 onNew = {
-                                    val fresh = StudioProject(name = "Proyek Studio Craft v5.0")
+                                    val fresh = StudioProject(name = "Proyek Studio Craft ${AppVersion.DISPLAY}")
                                     project = repository.save(fresh)
                                     selectedTab = StudioTab.EDITOR
                                 },
@@ -1063,10 +1071,11 @@ fun StudioApp(activity: MainActivity) {
                                 defaultAspect = project.renderSettings.aspect,
                                 onLoadDemo = { demoTitle, demoScript ->
                                     applySourceUpdate(demoScript, syncMetaFields = true, explicitName = demoTitle)
+                                    project = project.copy(renderSettings = project.renderSettings.copy(runtimeMode = "auto"))
                                     selectedTab = StudioTab.RENDER
                                     Toast.makeText(activity, "Demo '$demoTitle' dimuat ke Live Preview", Toast.LENGTH_SHORT).show()
                                 },
-                                onSaveDocs = { saveDocs.launch("render-video-code-skill-v5.0.md") }
+                                onSaveDocs = { saveDocs.launch("render-video-code-skill-${AppVersion.DISPLAY}.md") }
                             )
                         }
                     }
@@ -1090,7 +1099,8 @@ fun StudioApp(activity: MainActivity) {
                             renderSettings = project.renderSettings.copy(
                                 durationSeconds = dur,
                                 colorGradePreset = grade,
-                                bgmPreset = bgm
+                                bgmPreset = bgm,
+                                runtimeMode = "auto"
                             )
                         )
                         showTemplatesModal = false
@@ -1209,6 +1219,7 @@ private fun EditorScreen(
 
     var showAudition by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
+    var showEnginePickerDialog by remember { mutableStateOf(false) }
     var showFindBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var showSnippetBar by remember { mutableStateOf(false) }
@@ -1238,21 +1249,22 @@ private fun EditorScreen(
         )
     }
 
+    data class EngineModeOption(val key: String, val title: String, val desc: String)
     val runtimeModesList = remember {
         listOf(
-            "auto" to "Auto",
-            "remotion-native" to "Remotion TSX",
-            "html-sandbox" to "HTML/CSS/SVG",
-            "web-creative" to "Three/GSAP",
-            "p5-native" to "p5.js",
-            "glsl-shader" to "GLSL Shader",
-            "studio-v6" to "Studio v6"
+            EngineModeOption("auto", "Auto (Omni-Router Pintar)", "Mendeteksi otomatis format kode (Studio 2D/3D, Remotion TSX, HTML/SVG, p5.js, atau GLSL)."),
+            EngineModeOption("studio-v6", "Studio Native 2D / 3D (${AppVersion.DISPLAY})", "Engine kanvas 2D DKV Masterpiece, ui.affiliate, rm.fx, dan WebGL2 studio3D."),
+            EngineModeOption("remotion-native", "Remotion React / TSX", "Komponen React JSX/TSX dengan useCurrentFrame(), spring(), interpolate(), dan <Sequence>."),
+            EngineModeOption("html-sandbox", "HTML / CSS / SVG Sandbox", "Dokumen HTML5, animasi CSS @keyframes, Tailwind, dan SVG vektor deterministik."),
+            EngineModeOption("web-creative", "Three.js / GSAP Creative", "Scene Three.js murni atau timeline GSAP dengan kontrol waktu tervirtualisasi."),
+            EngineModeOption("p5-native", "p5.js Generative Sketch", "Sketsa kreatif setup() dan draw() p5.js tersinkronisasi per frame."),
+            EngineModeOption("glsl-shader", "GLSL Fragment Shader", "Shadertoy mainImage(out vec4 fragColor, in vec2 fragCoord) dengan iTime & iResolution.")
         )
     }
 
     PageColumn {
         CraftPanel {
-            // Header Row 1: Single-line SOURCE.JS (never wraps into SOURC\nE.JS) + Live Script Health Badge
+            // Header Row 1: Single-line SOURCE.JS + Live Script Health Badge
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1278,21 +1290,22 @@ private fun EditorScreen(
                 // Live Script Health Badge
                 val healthColor = when {
                     health.hasErrors -> p.errorRed
-                    health.hasWarnings -> p.warningAmber
+                    health.isModeMismatch || health.hasWarnings -> p.warningAmber
                     else -> p.readyGreen
                 }
                 val healthLabel = when {
                     health.hasErrors -> "${health.issues.count { it.severity == HealthSeverity.ERROR }} Error"
+                    health.isModeMismatch -> "Mode Tidak Cocok"
                     health.hasWarnings -> "${health.issues.size} Info"
-                    else -> "Sehat - ${health.modeShortLabel}"
+                    else -> "Sehat • ${health.modeShortLabel}"
                 }
                 Row(
                     modifier = Modifier
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(healthColor.copy(alpha = 0.14f))
-                        .border(1.dp, healthColor.copy(alpha = 0.45f), RoundedCornerShape(8.dp))
+                        .clip(RoundedCornerShape(50))
+                        .background(healthColor.copy(alpha = 0.16f))
+                        .border(1.dp, healthColor.copy(alpha = 0.5f), RoundedCornerShape(50))
                         .clickable { showHealthDialog = true }
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
@@ -1306,38 +1319,58 @@ private fun EditorScreen(
                         color = healthColor,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
-                        fontFamily = StudioMonoFamily,
+                        fontFamily = StudioSansFamily,
                         maxLines = 1,
                         softWrap = false
                     )
                 }
             }
 
-            // OmniRouter Runtime Mode Chip Switcher (Auto + 6 Manual Modes)
+            // 1 Compact Engine Selector Pill (Replaces truncated horizontal chip row) + Optional <Composition> Sync
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val activeSetting = project.renderSettings.runtimeMode
-                runtimeModesList.forEach { (modeKey, modeLabel) ->
-                    val isSelected = activeSetting == modeKey
-                    val displayLabel = if (modeKey == "auto") "Auto (${health.modeShortLabel})" else modeLabel
-                    CraftActionChip(
-                        label = displayLabel,
-                        filled = isSelected,
-                        onClick = {
-                            onProjectChange(
-                                project.copy(renderSettings = project.renderSettings.copy(runtimeMode = modeKey))
-                            )
-                        }
-                    )
+                val enginePillText = if (activeSetting == "auto" || activeSetting.isBlank()) {
+                    "Engine: Auto • ${health.intrinsicShortLabel}"
+                } else {
+                    "Engine: ${health.modeShortLabel}"
                 }
+                Row(
+                    modifier = Modifier
+                        .weight(1f, fill = false)
+                        .liquidGlass(
+                            cornerRadius = 50.dp,
+                            strong = true,
+                            accentTint = if (health.isModeMismatch) p.warningAmber else p.accent
+                        )
+                        .clickable { showEnginePickerDialog = true }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    StudioIcon(
+                        icon = CraftIcon.LAYERS,
+                        tint = if (health.isModeMismatch) p.warningAmber else p.accent,
+                        size = 13.dp
+                    )
+                    Text(
+                        text = enginePillText,
+                        color = p.textPrimary,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = StudioSansFamily,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    StudioIcon(CraftIcon.CHEVRON_RIGHT, tint = p.textSecondary, size = 12.dp)
+                }
+
                 if (compMeta != null && (compMeta.durationInFrames != null || compMeta.fps != null || compMeta.width != null)) {
                     CraftActionChip(
-                        label = "Sinkron <Composition>",
+                        label = "Sinkron TSX",
                         icon = CraftIcon.REFRESH,
                         onClick = {
                             val nextDur = compMeta.durationSeconds() ?: project.renderSettings.durationSeconds
@@ -1358,19 +1391,62 @@ private fun EditorScreen(
                 }
             }
 
-            // Header Row 2: Char & Line Counter + Undo / Redo / Cari / Snippet
+            // Smart Mode Mismatch Protection Banner with 1-Tap Switch to Auto (Studio)
+            if (health.isModeMismatch) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(p.warningAmber.copy(alpha = 0.14f))
+                        .border(1.dp, p.warningAmber.copy(alpha = 0.55f), RoundedCornerShape(16.dp))
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    StudioIcon(CraftIcon.WARNING, tint = p.warningAmber, size = 16.dp)
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(
+                            text = "Mode Tidak Cocok — Skrip ini format ${health.intrinsicShortLabel}",
+                            color = p.warningAmber,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioSansFamily
+                        )
+                        Text(
+                            text = "Preview & Export otomatis menyesuaikan ke ${health.intrinsicShortLabel} agar tidak hitam.",
+                            color = p.textSecondary,
+                            fontSize = 10.5.sp,
+                            fontFamily = StudioSansFamily
+                        )
+                    }
+                    CraftActionChip(
+                        label = "Pindah ke Auto (Studio)",
+                        filled = true,
+                        onClick = {
+                            onProjectChange(
+                                project.copy(renderSettings = project.renderSettings.copy(runtimeMode = "auto"))
+                            )
+                            Toast.makeText(activity, "Engine dikembalikan ke Auto (${health.intrinsicShortLabel})", Toast.LENGTH_SHORT).show()
+                        }
+                    )
+                }
+            }
+
+            // Header Row 2: Compact KB & Line Counter (never clips "188 baris") + Undo / Redo / Cari / Snippet
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
+                val kbStr = String.format(Locale.US, "%.1f KB", project.sourceBody.length / 1024f)
                 Text(
-                    text = "${String.format(Locale.US, "%,d", project.sourceBody.length)} / 524,288 · $lineCount baris",
-                    color = p.textMuted,
-                    fontSize = 10.5.sp,
+                    text = "$kbStr • $lineCount baris",
+                    color = p.textSecondary,
+                    fontSize = 11.sp,
                     fontFamily = StudioMonoFamily,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+                    softWrap = false,
+                    overflow = TextOverflow.Visible,
                     modifier = Modifier.weight(1f)
                 )
                 EditorMiniIconBtn(CraftIcon.UNDO, enabled = canUndo, onClick = onUndo)
@@ -1412,10 +1488,8 @@ private fun EditorScreen(
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(p.surfaceTier2)
-                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
-                        .padding(8.dp),
+                        .liquidGlass(cornerRadius = 14.dp, strong = true)
+                        .padding(9.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     BasicTextField(
@@ -1426,7 +1500,7 @@ private fun EditorScreen(
                         cursorBrush = SolidColor(p.accent),
                         modifier = Modifier.fillMaxWidth(),
                         decorationBox = { inner ->
-                            if (findQuery.isEmpty()) Text("Cari kata atau nomor baris (mis. 42 atau studio3D)...", color = p.textMuted, fontSize = 11.sp)
+                            if (findQuery.isEmpty()) Text("Cari kata atau nomor baris (mis. 42 atau studio3D)...", color = p.textMuted, fontSize = 11.sp, fontFamily = StudioSansFamily)
                             inner()
                         }
                     )
@@ -1442,7 +1516,7 @@ private fun EditorScreen(
                             )
                         }
                     } else if (findQuery.isNotBlank()) {
-                        Text("Tidak ditemukan kecocokan.", color = p.textMuted, fontSize = 10.sp)
+                        Text("Tidak ditemukan kecocokan.", color = p.textMuted, fontSize = 10.sp, fontFamily = StudioSansFamily)
                     }
                 }
             }
@@ -1465,14 +1539,14 @@ private fun EditorScreen(
                 }
             }
 
-            // Monospace Code Editor Well
+            // Monospace Code Editor Well (StudioMono exclusively for code!)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(310.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(16.dp))
                     .background(p.codeBg)
-                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(16.dp))
                     .padding(12.dp)
             ) {
                 BasicTextField(
@@ -1531,11 +1605,18 @@ private fun EditorScreen(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIcon(CraftIcon.AUDIO_WAVE, tint = p.readyGreen, size = 16.dp)
                     Column(Modifier.weight(1f)) {
-                        Text("Studio Sound Engine v5.0", color = p.textPrimary, fontWeight = FontWeight.SemiBold, fontSize = 12.5.sp, fontFamily = StudioSansFamily)
                         Text(
-                            "${effectiveAudio.cues.size} cue SFX - BGM: ${effectiveAudio.bgmPreset} - Bed: ${effectiveAudio.ambience}",
+                            "Studio Sound Engine ${AppVersion.DISPLAY}",
+                            color = p.textPrimary,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 12.5.sp,
+                            fontFamily = StudioSansFamily
+                        )
+                        Text(
+                            "${effectiveAudio.cues.size} cue SFX • BGM: ${effectiveAudio.bgmPreset} • Bed: ${effectiveAudio.ambience}",
                             color = p.textSecondary,
                             fontSize = 11.sp,
+                            fontFamily = StudioSansFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
@@ -1551,10 +1632,106 @@ private fun EditorScreen(
         SfxStudioManagerDialog(activity = activity, onDismiss = { showAudition = false })
     }
 
+    if (showEnginePickerDialog) {
+        AlertDialog(
+            onDismissRequest = { showEnginePickerDialog = false },
+            containerColor = p.dockFill,
+            title = {
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "Pilih Mode Omni-Engine ${AppVersion.DISPLAY}",
+                        color = p.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        fontFamily = StudioSerifFamily
+                    )
+                    Text(
+                        "Deteksi kode saat ini: ${health.intrinsicShortLabel}",
+                        color = p.accent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = StudioSansFamily
+                    )
+                }
+            },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    val currentSetting = project.renderSettings.runtimeMode
+                    runtimeModesList.forEach { opt ->
+                        val isSelected = currentSetting == opt.key
+                        val isRecommended = opt.key == "auto" || opt.key == health.intrinsicMode
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(
+                                    cornerRadius = 16.dp,
+                                    strong = true,
+                                    accentTint = if (isSelected) p.accent else null
+                                )
+                                .clickable {
+                                    onProjectChange(
+                                        project.copy(renderSettings = project.renderSettings.copy(runtimeMode = opt.key))
+                                    )
+                                    showEnginePickerDialog = false
+                                }
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Text(
+                                    text = opt.title,
+                                    color = if (isSelected) p.accent else p.textPrimary,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = StudioSansFamily
+                                )
+                                if (isRecommended) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(50))
+                                            .background(p.readyGreen.copy(alpha = 0.16f))
+                                            .padding(horizontal = 7.dp, vertical = 2.dp)
+                                    ) {
+                                        Text(
+                                            text = if (opt.key == "auto") "Otomatis" else "Cocok",
+                                            color = p.readyGreen,
+                                            fontSize = 9.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = StudioSansFamily
+                                        )
+                                    }
+                                }
+                            }
+                            Text(
+                                text = opt.desc,
+                                color = p.textSecondary,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp,
+                                fontFamily = StudioSansFamily
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showEnginePickerDialog = false }) {
+                    Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+                }
+            }
+        )
+    }
+
     if (showHealthDialog) {
         AlertDialog(
             onDismissRequest = { showHealthDialog = false },
-            containerColor = p.surfaceTier1,
+            containerColor = p.dockFill,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIcon(
@@ -1562,37 +1739,62 @@ private fun EditorScreen(
                         tint = if (health.hasErrors) p.errorRed else if (health.hasWarnings) p.warningAmber else p.readyGreen,
                         size = 18.dp
                     )
-                    Text("Script Health Validator v5.0", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.sp, fontFamily = StudioSansFamily)
+                    Text(
+                        "Script Health Validator ${AppVersion.DISPLAY}",
+                        color = p.textPrimary,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 15.sp,
+                        fontFamily = StudioSansFamily
+                    )
                 }
             },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        "Pipeline terdeteksi: ${if (health.uses3d) "3D WebGL2 + 2D HUD" else "2D Murni (Auto-Isolated)"}",
+                        "Format terdeteksi: ${health.intrinsicShortLabel} • Pipeline: ${if (health.uses3d) "3D WebGL2 + 2D HUD" else "2D Kanvas / DOM"}",
                         color = p.textSecondary,
-                        fontSize = 11.5.sp
+                        fontSize = 11.5.sp,
+                        fontFamily = StudioSansFamily
                     )
+                    if (health.isModeMismatch) {
+                        CraftActionChip(
+                            label = "Pindah ke Auto (${health.intrinsicShortLabel})",
+                            filled = true,
+                            onClick = {
+                                onProjectChange(
+                                    project.copy(renderSettings = project.renderSettings.copy(runtimeMode = "auto"))
+                                )
+                                showHealthDialog = false
+                            }
+                        )
+                    }
                     if (health.issues.isEmpty()) {
-                        Text("Semua pemeriksaan lulus: struktur tanda kurung seimbang, tidak ada API terblokir, dan kode siap dirender.", color = p.readyGreen, fontSize = 12.sp)
+                        Text(
+                            "Semua pemeriksaan lulus: struktur tanda kurung seimbang, mode runtime selaras, dan kode siap dirender.",
+                            color = p.readyGreen,
+                            fontSize = 12.sp,
+                            fontFamily = StudioSansFamily
+                        )
                     } else {
                         health.issues.forEach { issue ->
                             val col = if (issue.severity == HealthSeverity.ERROR) p.errorRed else p.warningAmber
                             Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .clip(RoundedCornerShape(9.dp))
+                                    .clip(RoundedCornerShape(12.dp))
                                     .background(p.surfaceTier2)
-                                    .border(1.dp, col.copy(alpha = 0.45f), RoundedCornerShape(9.dp))
-                                    .padding(9.dp),
+                                    .border(1.dp, col.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                    .padding(10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = (if (issue.lineNumber != null) "Baris ${issue.lineNumber} - " else "") + issue.title,
+                                    text = (if (issue.lineNumber != null) "Baris ${issue.lineNumber} • " else "") + issue.title,
                                     color = col,
                                     fontSize = 11.5.sp,
-                                    fontWeight = FontWeight.Bold
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = StudioSansFamily
                                 )
-                                Text(issue.detail, color = p.textSecondary, fontSize = 11.sp, lineHeight = 15.sp)
+                                Text(issue.detail, color = p.textSecondary, fontSize = 11.sp, lineHeight = 15.sp, fontFamily = StudioSansFamily)
                             }
                         }
                     }
@@ -1600,7 +1802,7 @@ private fun EditorScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showHealthDialog = false }) {
-                    Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold)
+                    Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
                 }
             }
         )
@@ -1617,10 +1819,8 @@ private fun EditorMiniIconBtn(
     val p = LocalStudioPalette.current
     Box(
         modifier = Modifier
-            .size(28.dp)
-            .clip(RoundedCornerShape(7.dp))
-            .background(if (active) p.accentSoft else p.surfaceTier2)
-            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(7.dp))
+            .size(30.dp)
+            .liquidGlass(cornerRadius = 9.dp, strong = true, accentTint = if (active) p.accent else null)
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
@@ -1634,44 +1834,121 @@ private fun TemplatesPickerDialog(
     onDismiss: () -> Unit
 ) {
     val p = LocalStudioPalette.current
-    data class TplEntry(val group: String, val title: String, val code: String, val dur: Int, val grade: String, val bgm: String)
+    data class TplEntry(
+        val group: String,
+        val badge: String,
+        val title: String,
+        val actsSummary: String,
+        val code: String,
+        val dur: Int,
+        val grade: String,
+        val bgm: String
+    )
     val items = remember {
         listOf(
-            TplEntry("DKV MASTERPIECE", "MP 01: Archival Herbarium & Lithograph (15s)", StudioTemplatesV60.MP_01_ARCHIVAL_HERBARIUM_2D, 15, "none", "lofi_warm_piano"),
-            TplEntry("DKV MASTERPIECE", "MP 02: Chiaroscuro Sundial Sculpture 3D (15s)", StudioTemplatesV60.MP_02_CHIAROSCURO_SUNDIAL_3D, 15, "none", "cinematic_emotional_strings"),
-            TplEntry("DKV MASTERPIECE", "MP 03: Kinetic Calder Mobile & Prism 3D (15s)", StudioTemplatesV60.MP_03_KINETIC_CALDER_PRISM_3D, 15, "none", "editorial_minimal_pad"),
-            TplEntry("DKV MASTERPIECE", "MP 04: Risograph Op-Art & Registration Snap (15s)", StudioTemplatesV60.MP_04_RISOGRAPH_OP_ART_2D, 15, "none", "upbeat_explainer_marimba"),
-            TplEntry("DKV MASTERPIECE", "MP 05: Kintsugi Fracture & Liquid Silk 3D (15s)", StudioTemplatesV60.MP_05_KINTSUGI_LIQUID_SILK_3D, 15, "none", "lofi_warm_piano"),
-            TplEntry("DKV MASTERPIECE", "MP 06: Typographic Loom & Shoji (Remotion TSX 15s)", StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX, 15, "none", "editorial_minimal_pad"),
-            TplEntry("SHOWCASE v4.0 / v5.0", "Director's Cut: Lip-Sync & Physics Toon 3D (15s)", StudioTemplatesV30.V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D, 15, "none", "playful_toon_plucks"),
-            TplEntry("SHOWCASE v4.0 / v5.0", "Beat-Sync Liquid Glass & 3D Device Showcase (12s)", StudioTemplatesV30.V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D, 12, "apple_clean", "upbeat_explainer_marimba"),
-            TplEntry("SHOWCASE v4.0 / v5.0", "Botanical Cutaway & ASMR Foley (12s)", StudioTemplatesV30.V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D, 12, "botanical_rich", "lofi_warm_piano"),
-            TplEntry("TOON & REMOTION", "Toon 3D Story Showcase (15s)", StudioTemplatesV30.TOON_3D_STORY_SHOWCASE, 15, "none", "none"),
-            TplEntry("TOON & REMOTION", "Remotion Kinetic Motion Graphics (10s)", StudioTemplatesV30.REMOTION_KINETIC_MGA, 10, "none", "none"),
-            TplEntry("TOON & REMOTION", "3D Pixar/Diorama PBR + Volumetric Light (12s)", StudioTemplatesV30.PIXAR_DIORAMA_PBR_3D, 12, "pixar_vibrant", "none"),
-            TplEntry("TOON & REMOTION", "Botanical/Nature 3D Story (12s)", StudioTemplatesV30.BOTANICAL_NATURE_3D, 12, "botanical_rich", "none"),
-            TplEntry("TOON & REMOTION", "Liquid Glass & Color Grading Showcase (10s)", StudioTemplatesV30.LIQUID_GLASS_COLOR_GRADE, 10, "cinema_teal_orange", "none"),
-            TplEntry("TOON & REMOTION", "Long-Form 90s Multi-Scene Explainer (90s)", StudioTemplatesV30.LONG_FORM_90S_EXPLAINER, 90, "kodak_2383", "none"),
-            TplEntry("CINEMA ENGINE 2D/3D", "2D Explainer & Produk Pro (8s)", StudioTemplatesV21.EXPLAINER_2D_PRODUCT, 8, "none", "none"),
-            TplEntry("CINEMA ENGINE 2D/3D", "2D Cutaway & Ant Swarm (10s)", StudioTemplatesV21.CUTAWAY_2D_SWARM, 10, "none", "none"),
-            TplEntry("CINEMA ENGINE 2D/3D", "3D Diorama Arsitektur (10s)", StudioTemplatesV21.DIORAMA_3D_ARCHITECTURE, 10, "none", "none"),
-            TplEntry("CINEMA ENGINE 2D/3D", "Liquid Glass Refraction (6s)", StudioTemplatesV21.LIQUID_GLASS_REFRACTION, 6, "none", "none"),
-            TplEntry("KLASIK", "3D Pixar Garden Story (15s)", StudioTemplates.PIXAR_GARDEN_3D, 15, "none", "none"),
-            TplEntry("KLASIK", "3D Anime Cel-Shaded (10s)", StudioTemplates.ANIME_CEL_3D, 10, "none", "none"),
-            TplEntry("KLASIK", "3D Apple Hardware (10s)", StudioTemplates.APPLE_HARDWARE_3D, 10, "none", "none")
+            TplEntry(
+                "DKV MASTERPIECE v7.0",
+                "2D Fine Art",
+                "MP 01: Archival Herbarium & Lithograph",
+                "4 Babak: Botanical Litho Hook • 3D Dropper Serum 42% • Macro Loupe 98.4% • Safe CTA",
+                StudioTemplatesV60.MP_01_ARCHIVAL_HERBARIUM_2D,
+                15,
+                "none",
+                "lofi_warm_piano"
+            ),
+            TplEntry(
+                "DKV MASTERPIECE v7.0",
+                "3D Cinema",
+                "MP 02: Chiaroscuro Sundial Sculpture 3D",
+                "4 Babak: Sundial Shadow Sweep • Monolith Elixir 3D • Clinical 24H Proof • Safe CTA",
+                StudioTemplatesV60.MP_02_CHIAROSCURO_SUNDIAL_3D,
+                15,
+                "none",
+                "cinematic_emotional_strings"
+            ),
+            TplEntry(
+                "DKV MASTERPIECE v7.0",
+                "3D Cinema",
+                "MP 03: Kinetic Calder Mobile & Prism 3D",
+                "4 Babak: Bauhaus Mobile Pendulum • Prism Spray Hero • Hydration 99.2% Bar • Safe CTA",
+                StudioTemplatesV60.MP_03_KINETIC_CALDER_PRISM_3D,
+                15,
+                "none",
+                "editorial_minimal_pad"
+            ),
+            TplEntry(
+                "DKV MASTERPIECE v7.0",
+                "2D Fine Art",
+                "MP 04: Risograph Op-Art & Registration Snap",
+                "4 Babak: Moiré & Registration Snap • 3D Espresso Hero • Before/After Wipe 98.7% • Safe CTA",
+                StudioTemplatesV60.MP_04_RISOGRAPH_OP_ART_2D,
+                15,
+                "none",
+                "upbeat_explainer_marimba"
+            ),
+            TplEntry(
+                "DKV MASTERPIECE v7.0",
+                "3D Cinema",
+                "MP 05: Kintsugi Fracture & Liquid Silk 3D",
+                "4 Babak: Kintsugi Gold Seam • Ceramic Jar Hero 42% • Barrier Repair 97.8% • Safe CTA",
+                StudioTemplatesV60.MP_05_KINTSUGI_LIQUID_SILK_3D,
+                15,
+                "none",
+                "lofi_warm_piano"
+            ),
+            TplEntry(
+                "DKV MASTERPIECE v7.0",
+                "Remotion TSX",
+                "MP 06: Typographic Loom & Shoji (TSX)",
+                "4 Babak: Shoji Aperture & Kanji • Luxury Box Hero • Macro Weave 99.1% • Safe CTA",
+                StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX,
+                15,
+                "none",
+                "editorial_minimal_pad"
+            ),
+            TplEntry("SHOWCASE 3D & AUDIO", "3D Toon", "Director's Cut: Lip-Sync & Physics Toon 3D", "Karakter 3D lip-sync otomatis + simulasi fisika & BGM ceria", StudioTemplatesV30.V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D, 15, "none", "playful_toon_plucks"),
+            TplEntry("SHOWCASE 3D & AUDIO", "3D Hardware", "Beat-Sync Liquid Glass & 3D Device Showcase", "Monolith perangkat 3D dengan sinkronisasi ketukan BGM & kaca cair", StudioTemplatesV30.V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D, 12, "apple_clean", "upbeat_explainer_marimba"),
+            TplEntry("SHOWCASE 3D & AUDIO", "3D Botanical", "Botanical Cutaway & ASMR Foley", "Penampang tanah & tanaman 3D dengan efek suara foley ASMR", StudioTemplatesV30.V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D, 12, "botanical_rich", "lofi_warm_piano"),
+            TplEntry("TOON & REMOTION", "3D Story", "Toon 3D Story Showcase", "Cerita karakter 3D multi-adegan dengan ekspresi wajah", StudioTemplatesV30.TOON_3D_STORY_SHOWCASE, 15, "none", "none"),
+            TplEntry("TOON & REMOTION", "2D Kinetic", "Remotion Kinetic Motion Graphics", "Tipografi kinetik bergaya Remotion dengan transisi cepat", StudioTemplatesV30.REMOTION_KINETIC_MGA, 10, "none", "none"),
+            TplEntry("TOON & REMOTION", "3D PBR", "3D Pixar/Diorama PBR + Volumetric Light", "Diorama 3D PBR dengan sorot cahaya volumetrik hangat", StudioTemplatesV30.PIXAR_DIORAMA_PBR_3D, 12, "pixar_vibrant", "none"),
+            TplEntry("TOON & REMOTION", "3D Nature", "Botanical/Nature 3D Story", "Eksplorasi lanskap alam 3D organik dengan kamera sinematik", StudioTemplatesV30.BOTANICAL_NATURE_3D, 12, "botanical_rich", "none"),
+            TplEntry("TOON & REMOTION", "2D Glass", "Liquid Glass & Color Grading Showcase", "Kartu kaca berlapis dengan preset gradasi warna sinema", StudioTemplatesV30.LIQUID_GLASS_COLOR_GRADE, 10, "cinema_teal_orange", "none"),
+            TplEntry("TOON & REMOTION", "Long-Form", "Long-Form 90s Multi-Scene Explainer", "Video penjelasan berdurasi 90 detik dengan pergantian bab otomatis", StudioTemplatesV30.LONG_FORM_90S_EXPLAINER, 90, "kodak_2383", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "2D Product", "2D Explainer & Produk Pro", "Presentasi fitur produk 2D bersih dengan callout presisi", StudioTemplatesV21.EXPLAINER_2D_PRODUCT, 8, "none", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "2D Sim", "2D Cutaway & Ant Swarm", "Simulasi koloni bawah tanah 2D deterministik", StudioTemplatesV21.CUTAWAY_2D_SWARM, 10, "none", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "3D Arch", "3D Diorama Arsitektur", "Visualisasi struktur arsitektur 3D isometrik", StudioTemplatesV21.DIORAMA_3D_ARCHITECTURE, 10, "none", "none"),
+            TplEntry("CINEMA ENGINE 2D/3D", "2D Shader", "Liquid Glass Refraction", "Studi refraksi lensa kaca dengan kilau spekular", StudioTemplatesV21.LIQUID_GLASS_REFRACTION, 6, "none", "none"),
+            TplEntry("KLASIK", "3D Classic", "3D Pixar Garden Story", "Taman 3D klasik dengan pencahayaan sore", StudioTemplates.PIXAR_GARDEN_3D, 15, "none", "none"),
+            TplEntry("KLASIK", "3D Anime", "3D Anime Cel-Shaded", "Gaya cel-shading anime dengan garis tepi kontras", StudioTemplates.ANIME_CEL_3D, 10, "none", "none"),
+            TplEntry("KLASIK", "3D Keynote", "3D Apple Hardware", "Showcase produk perangkat keras bergaya keynote", StudioTemplates.APPLE_HARDWARE_3D, 10, "none", "none")
         )
     }
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.surfaceTier1,
+        containerColor = p.dockFill,
         title = {
-            Text("Pilih Template Studio", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 15.5.sp, fontFamily = StudioSansFamily)
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    "Visual Template Browser ${AppVersion.DISPLAY}",
+                    color = p.textPrimary,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    fontFamily = StudioSerifFamily
+                )
+                Text(
+                    "Pilih karya 4-Babak DKV Masterpiece, Remotion TSX, atau 3D Cinema",
+                    color = p.textSecondary,
+                    fontSize = 11.5.sp,
+                    fontFamily = StudioSansFamily
+                )
+            }
         },
         text = {
             Column(
-                modifier = Modifier.height(380.dp).verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(7.dp)
+                modifier = Modifier.height(420.dp).verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 var lastGroup = ""
                 items.forEach { tpl ->
@@ -1682,29 +1959,79 @@ private fun TemplatesPickerDialog(
                             color = p.accent,
                             fontSize = 10.sp,
                             fontWeight = FontWeight.Bold,
-                            fontFamily = StudioMonoFamily,
+                            fontFamily = StudioSansFamily,
                             modifier = Modifier.padding(top = 6.dp)
                         )
                     }
-                    Row(
+                    val isMasterpiece = tpl.group.startsWith("DKV MASTERPIECE")
+                    Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(p.surfaceTier2)
-                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                            .liquidGlass(
+                                cornerRadius = 18.dp,
+                                strong = true,
+                                accentTint = if (isMasterpiece) p.accent else null
+                            )
                             .clickable { onPick(tpl.title, tpl.code, tpl.dur, tpl.grade, tpl.bgm) }
-                            .padding(horizontal = 11.dp, vertical = 10.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            .padding(horizontal = 13.dp, vertical = 11.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        Text(tpl.title, color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium, modifier = Modifier.weight(1f))
-                        StudioIcon(CraftIcon.CHEVRON_RIGHT, tint = p.textMuted, size = 14.dp)
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(p.accentSoft)
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            ) {
+                                Text(
+                                    text = tpl.badge,
+                                    color = p.accent,
+                                    fontSize = 9.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = StudioSansFamily
+                                )
+                            }
+                            Text(
+                                text = "${tpl.dur}s",
+                                color = p.textMuted,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = StudioMonoFamily
+                            )
+                        }
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Text(
+                                text = tpl.title,
+                                color = p.textPrimary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = if (isMasterpiece) StudioSerifFamily else StudioSansFamily,
+                                modifier = Modifier.weight(1f)
+                            )
+                            StudioIcon(CraftIcon.CHEVRON_RIGHT, tint = p.accent, size = 14.dp)
+                        }
+                        Text(
+                            text = tpl.actsSummary,
+                            color = p.textSecondary,
+                            fontSize = 10.5.sp,
+                            lineHeight = 14.5.sp,
+                            fontFamily = StudioSansFamily
+                        )
                     }
                 }
             }
         },
         confirmButton = {
-            TextButton(onClick = onDismiss) { Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold) }
+            TextButton(onClick = onDismiss) {
+                Text("Tutup", color = p.accent, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+            }
         }
     )
 }
@@ -1912,6 +2239,10 @@ private fun RenderScreen(
     LaunchedEffect(project.renderSettings.totalFrames()) {
         previewFrame = previewFrame.coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0))
     }
+    val renderHealth = remember(project.sourceBody, project.renderSettings.runtimeMode) {
+        ScriptHealthValidator.validate(project.sourceBody, project.renderSettings.runtimeMode)
+    }
+
     LaunchedEffect(
         project.projectId,
         project.sourceBody,
@@ -1920,9 +2251,15 @@ private fun RenderScreen(
         project.subtitleConfig,
         previewFrame,
         ready,
+        engineInitializing,
         externalRefreshTick
     ) {
-        if (ready && !isRendering) onPreview(previewFrame)
+        if (ready && !isRendering) {
+            onPreview(previewFrame)
+            // Secondary paint pass after WebView layout attachment guarantees zero black canvas on first tab switch
+            delay(85)
+            if (ready && !isRendering) onPreview(previewFrame)
+        }
     }
     LaunchedEffect(isPlayingPreview, isRendering, ready, previewHalfSpeed, project.renderSettings) {
         if (!isPlayingPreview || isRendering || !ready) return@LaunchedEffect
@@ -1963,6 +2300,43 @@ private fun RenderScreen(
     }
 
     PageColumn(scrollState = renderScroll) {
+        if (renderHealth.isModeMismatch) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .liquidGlass(cornerRadius = 18.dp, strong = true, accentTint = p.warningAmber)
+                    .padding(horizontal = 13.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                StudioIcon(CraftIcon.WARNING, tint = p.warningAmber, size = 16.dp)
+                Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = "Mode Tidak Cocok — Skrip ini format ${renderHealth.intrinsicShortLabel}",
+                        color = p.warningAmber,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioSansFamily
+                    )
+                    Text(
+                        text = "Auto-fallback ke ${renderHealth.intrinsicShortLabel} aktif agar preview & MP4 tidak hitam.",
+                        color = p.textSecondary,
+                        fontSize = 10.5.sp,
+                        fontFamily = StudioSansFamily
+                    )
+                }
+                CraftActionChip(
+                    label = "Pindah ke Auto (Studio)",
+                    filled = true,
+                    onClick = {
+                        onProjectChange(
+                            project.copy(renderSettings = project.renderSettings.copy(runtimeMode = "auto"))
+                        )
+                    }
+                )
+            }
+        }
+
         // 1. LIVE PREVIEW STAGE CARD
         CraftPanel {
             // Header Row 1: Single-line horizontal LIVE PREVIEW + READY badge (NEVER wraps vertically!)

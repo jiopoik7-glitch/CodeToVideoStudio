@@ -45,20 +45,25 @@ let __omniWebCreativeCache = {
   state: null
 };
 
-function detectOmniRuntimeMode(rawSource, explicitMode) {
-  if (explicitMode && explicitMode !== "auto" && OMNI_MODES.includes(explicitMode)) {
-    return explicitMode;
-  }
+function detectIntrinsicOmniRuntimeMode(rawSource) {
   const src = sanitizeUserSourceJS(rawSource || "").trim();
   if (!src) return "studio-v6";
+
+  const withoutComments = src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .trim();
 
   // 1. HTML / CSS / SVG Sandbox
   if (
     /^<!DOCTYPE/i.test(src) ||
     /^<html/i.test(src) ||
     /^<svg/i.test(src) ||
-    (/^<style/i.test(src) && /<\/style>/i.test(src)) ||
-    (/^<div/i.test(src) && !/\bimport\s+/.test(src) && !/\bexport\s+/.test(src))
+    /^<!DOCTYPE/i.test(withoutComments) ||
+    /^<html/i.test(withoutComments) ||
+    /^<svg/i.test(withoutComments) ||
+    (/^<style/i.test(withoutComments) && /<\/style>/i.test(withoutComments)) ||
+    (/^<div/i.test(withoutComments) && !/\bimport\s+/.test(withoutComments) && !/\bexport\s+/.test(withoutComments))
   ) {
     return "html-sandbox";
   }
@@ -103,6 +108,22 @@ function detectOmniRuntimeMode(rawSource, explicitMode) {
   }
 
   return "studio-v6";
+}
+
+function detectOmniRuntimeMode(rawSource, explicitMode) {
+  const intrinsic = detectIntrinsicOmniRuntimeMode(rawSource);
+  if (explicitMode && explicitMode !== "auto" && OMNI_MODES.includes(explicitMode)) {
+    if (explicitMode === intrinsic) return explicitMode;
+    // Allow web-creative <-> studio-v6 cross-execution, but auto-fallback when manual mode is incompatible with syntax
+    if (
+      (explicitMode === "web-creative" && intrinsic === "studio-v6") ||
+      (explicitMode === "studio-v6" && intrinsic === "web-creative")
+    ) {
+      return explicitMode;
+    }
+    return intrinsic;
+  }
+  return intrinsic;
 }
 
 function isDomBasedOmniMode(mode) {
@@ -501,24 +522,82 @@ function executeWebCreativeOnCanvas(targetCanvas, targetCtx, message, W, H, fram
 }
 
 /**
- * Mode 2: HTML / CSS / SVG / Tailwind Sandbox with Deterministic Time Virtualizer
+ * Mode 2: HTML / CSS / SVG / Tailwind Sandbox with Deterministic Time Virtualizer (v7.0)
  */
+function normalizeHtmlSandboxDocument(cleanHtml, W, H) {
+  let html = String(cleanHtml || "").trim();
+  let bodyAttrs = "";
+  let bodyStyleExtra = "";
+
+  // Extract any <head> styles so they survive innerHTML injection
+  let extractedStyles = "";
+  const styleMatches = html.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi);
+  if (styleMatches && styleMatches.length) {
+    extractedStyles = styleMatches
+      .map((st) => st.replace(/\bbody\b/g, ".studio-html-body, #dom-stage"))
+      .join("\n");
+  }
+
+  // Extract <body> attributes (class, style) if full HTML document was pasted
+  const bodyOpenMatch = html.match(/<body([^>]*)>([\s\S]*?)<\/body>/i);
+  if (bodyOpenMatch) {
+    bodyAttrs = bodyOpenMatch[1] || "";
+    const styleAttrMatch = bodyAttrs.match(/\bstyle\s*=\s*["']([^"']*)["']/i);
+    if (styleAttrMatch) {
+      bodyStyleExtra = styleAttrMatch[1];
+    }
+    html = extractedStyles + "\n" + bodyOpenMatch[2];
+  } else {
+    html = html
+      .replace(/<!DOCTYPE[^>]*>/gi, "")
+      .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "")
+      .replace(/(<style\b[^>]*>[\s\S]*?<\/style>)/gi, (m) =>
+        m.replace(/\bbody\b/g, ".studio-html-body, #dom-stage")
+      );
+  }
+
+  // If standalone <svg> root without explicit width/height, ensure it fills W×H
+  if (/^<svg\b/i.test(html.trim())) {
+    html = html.replace(/^<svg\b([^>]*?)>/i, (full, attrs) => {
+      let nextAttrs = attrs;
+      if (!/\bwidth\s*=/i.test(nextAttrs)) nextAttrs += ` width="${W}"`;
+      if (!/\bheight\s*=/i.test(nextAttrs)) nextAttrs += ` height="${H}"`;
+      return `<svg${nextAttrs}>`;
+    });
+  }
+
+  const classMatch = bodyAttrs.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+  const extraClass = classMatch ? " " + classMatch[1] : "";
+
+  return `<div class="studio-html-body${extraClass}" style="width:${W}px;height:${H}px;overflow:hidden;margin:0;padding:0;position:relative;box-sizing:border-box;${bodyStyleExtra}">${html}</div>`;
+}
+
 function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   if (!domStage) throw new Error("DOM stage container (#dom-stage) tidak tersedia.");
   const raw = sanitizeUserSourceJS(message.sourceBody || "");
   const cleanHtml = raw.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
+
+  if (!/<[a-zA-Z!][\s\S]*>/.test(cleanHtml)) {
+    throw new Error(
+      "Mode HTML/CSS/SVG aktif namun kode tidak memiliki elemen HTML atau SVG (<div...>, <svg...>, <style...>). " +
+      "Ubah Engine Mode ke Auto (Studio) untuk menjalankan skrip Studio JS."
+    );
+  }
 
   domStage.style.width = `${W}px`;
   domStage.style.height = `${H}px`;
   domStage.style.display = "block";
   domStage.style.overflow = "hidden";
 
-  if (__omniHtmlCache.source !== cleanHtml || !__omniHtmlCache.mounted) {
-    if (typeof window !== "undefined" && window.TimeVirtualizer) {
-      window.TimeVirtualizer.resetQueues();
-      window.TimeVirtualizer.installHooks();
+  if (__omniHtmlCache.source !== cleanHtml || __omniHtmlCache.w !== W || __omniHtmlCache.h !== H || !__omniHtmlCache.mounted) {
+    if (typeof window !== "undefined") {
+      window.onStudioFrame = null;
+      if (window.TimeVirtualizer) {
+        window.TimeVirtualizer.resetQueues();
+        window.TimeVirtualizer.installHooks();
+      }
     }
-    domStage.innerHTML = cleanHtml;
+    domStage.innerHTML = normalizeHtmlSandboxDocument(cleanHtml, W, H);
 
     // Execute any inline <script> tags inside domStage with virtual timers bound
     const scripts = domStage.querySelectorAll("script");
@@ -557,14 +636,14 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
     }
 
     __omniHtmlCache.source = cleanHtml;
+    __omniHtmlCache.w = W;
+    __omniHtmlCache.h = H;
     __omniHtmlCache.mounted = true;
   }
 
-  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t)
+  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t, P)
   if (typeof window !== "undefined" && typeof window.onStudioFrame === "function") {
-    try {
-      window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
-    } catch (_) {}
+    window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
   }
 
   if (typeof window !== "undefined" && window.TailwindOffline) {
@@ -576,9 +655,9 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
 }
 
 /**
- * Deterministic DOM-to-Canvas SVG ForeignObject / Computed DOM Rasterizer fallback
- * Used when copying #dom-stage onto the 2D export/preview canvas so subtitles & color grade
- * or ArrayBuffer export work seamlessly alongside Android Native PixelCopy.
+ * Deterministic DOM-to-Canvas SVG ForeignObject / Direct SVG & Canvas Rasterizer (v7.0)
+ * Strips <script> tags before XMLSerializer so <foreignObject> never fails on '<' or '&' inside scripts,
+ * converts nested <canvas> elements to data-URL <img>, and supports direct standalone <svg> rendering.
  */
 async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H) {
   if (!domStage || !targetCanvas || !targetCtx) return false;
@@ -600,19 +679,44 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
     }
   } catch (_) {}
 
-  // Collect inline styles (<style id="studio-tailwind-jit"> + any <style> in head/stage)
+  // Collect inline styles (<style id="studio-tailwind-jit"> + any <style> inside domStage)
   let cssText = `
     * { box-sizing: border-box; }
-    body, html { margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; }
+    body, html, .studio-html-body { margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; }
   `;
   if (typeof document !== "undefined") {
     const jitEl = document.getElementById("studio-tailwind-jit");
     if (jitEl) cssText += "\n" + (jitEl.textContent || "");
   }
 
-  // Clone and serialize to XHTML for crisp SVG <foreignObject> rasterization
+  // Clone and sanitize DOM before XML serialization
   const clone = domStage.cloneNode(true);
   clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+
+  // CRITICAL FIX: Remove all <script> tags from clone so XMLSerializer/Chromium SVG loader never fails
+  const cloneScripts = clone.querySelectorAll("script");
+  for (let i = 0; i < cloneScripts.length; i++) {
+    if (cloneScripts[i].parentNode) {
+      cloneScripts[i].parentNode.removeChild(cloneScripts[i]);
+    }
+  }
+
+  // Convert any live <canvas> elements inside domStage into <img> snapshots in the clone
+  const liveCanvases = domStage.querySelectorAll("canvas");
+  const cloneCanvases = clone.querySelectorAll("canvas");
+  for (let i = 0; i < liveCanvases.length && i < cloneCanvases.length; i++) {
+    try {
+      const snapImg = document.createElement("img");
+      snapImg.src = liveCanvases[i].toDataURL("image/png");
+      snapImg.style.cssText = cloneCanvases[i].style.cssText;
+      snapImg.width = liveCanvases[i].width || W;
+      snapImg.height = liveCanvases[i].height || H;
+      if (cloneCanvases[i].parentNode) {
+        cloneCanvases[i].parentNode.replaceChild(snapImg, cloneCanvases[i]);
+      }
+    } catch (_) {}
+  }
+
   const serializer = typeof XMLSerializer !== "undefined" ? new XMLSerializer() : null;
   if (!serializer) return false;
 
@@ -623,7 +727,7 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
   </svg>`;
 
   const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgXml);
-  return new Promise((resolve) => {
+  const loaded = await new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       targetCtx.clearRect(0, 0, W, H);
@@ -633,4 +737,35 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
     img.onerror = () => resolve(false);
     img.src = dataUrl;
   });
+
+  if (loaded) return true;
+
+  // Fallback: If foreignObject fails and domStage contains a standalone <svg> or <canvas>, draw it directly
+  const directCanvas = domStage.querySelector("canvas");
+  if (directCanvas && directCanvas.width > 0 && directCanvas.height > 0) {
+    targetCtx.clearRect(0, 0, W, H);
+    targetCtx.drawImage(directCanvas, 0, 0, W, H);
+    return true;
+  }
+  const directSvg = domStage.querySelector("svg");
+  if (directSvg) {
+    const svgClone = directSvg.cloneNode(true);
+    svgClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    if (!svgClone.getAttribute("width")) svgClone.setAttribute("width", String(W));
+    if (!svgClone.getAttribute("height")) svgClone.setAttribute("height", String(H));
+    const rawSvg = serializer.serializeToString(svgClone);
+    const fallbackUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(rawSvg);
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        targetCtx.clearRect(0, 0, W, H);
+        targetCtx.drawImage(img, 0, 0, W, H);
+        resolve(true);
+      };
+      img.onerror = () => resolve(false);
+      img.src = fallbackUrl;
+    });
+  }
+  return false;
 }
+

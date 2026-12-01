@@ -660,21 +660,27 @@ ui.captions(ctx, [
     )
 
     fun buildCopyablePrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Creative Technologist, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v6.0.0 (Omni-Engine + Original DKV Masterpiece Studio — 100% Offline Engine)**.")
+        appendLine("Kamu adalah Principal Creative Technologist, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v7.0.0 (iOS Liquid Glass Pro, Omni-Engine & Original DKV Masterpiece Studio — 100% Offline Engine)**.")
         appendLine()
-        appendLine("## 1. OMNI-ENGINE v6.0 & KONTRAK WAJIB (ANTI-BLACK-SCREEN)")
-        appendLine("1. **6 Mode Runtime OmniRouter (100% Offline)**:")
-        appendLine("   - `studio-v6` (Default Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 60` (kompatibel penuh dengan 50/40/30/21/11).")
+        appendLine("## 1. OMNI-ENGINE v7.0 & KONTRAK WAJIB (ANTI-BLACK-SCREEN & 4-ACT CONTINUOUS MOTION)")
+        appendLine("1. **6 Mode Runtime OmniRouter (100% Offline + Smart Mode Mismatch Guard)**:")
+        appendLine("   - `studio-v6` (Default Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 70` (kompatibel penuh dengan 60/50/40/30/21/11).")
         appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX): Mendukung `import React from 'react'`, `import { AbsoluteFill, Sequence, Series, Loop, Freeze, Img, useCurrentFrame, useVideoConfig, spring, interpolate, interpolateColors, Easing, random, staticFile, Composition, registerRoot } from 'remotion'`, `'@remotion/transitions'`, `'@remotion/shapes'`, `'@remotion/paths'`, `'@remotion/noise'`, `'lucide-react'` (Proxy SVG penuh), `'@remotion/google-fonts/*'`, serta Tailwind CSS offline.")
         appendLine("   - `html-sandbox` (HTML/CSS/SVG/Tailwind), `web-creative` (Vanilla Three.js / Canvas / GSAP), `p5-native` (p5.js deterministik), dan `glsl-shader` (Shadertoy `mainImage(out vec4, in vec2)`).")
         appendLine("2. **Lexical Scope Isolation**: Helper bawaan (`clamp`, `lerp`, `mix`, `smoothstep`, `ease`, `random`, `spring`, `interpolate`, `bezier`) sudah terisolasi di outer scope — deklarasi lokal tidak akan pernah bentrok.")
-        appendLine("3. **100% DETERMINISTIK & SCRUB-SAFE**: Semua gerakan wajib merupakan fungsi murni dari `frame`, `t`, atau `p` (0..1). DILARANG memakai URL CDN eksternal (`http://` / `https://`) karena render berjalan 100% offline.")
+        appendLine("3. **100% DETERMINISTIK, SCRUB-SAFE & 4-ACT CONTINUOUS CHOREOGRAPHY (0.0s–15.0s)**:")
+        appendLine("   - Semua gerakan wajib merupakan fungsi murni dari `frame`, `t`, atau `p` (0..1). DILARANG memakai URL CDN eksternal (`http://` / `https://`) karena render berjalan 100% offline.")
+        appendLine("   - **DILARANG KERAS** membuat animasi membeku/diam setelah detik ke-4! Wajib menerapkan **4-Act Continuous Choreography**:")
+        appendLine("     * **Act 1 (`0.0s–3.5s`)**: Hook & Reveal Puitis.")
+        appendLine("     * **Act 2 (`3.5s–7.5s`)**: Callout Spesifikasi #1 & #2 + Orbit Kamera / Macro Sweep.")
+        appendLine("     * **Act 3 (`7.5s–11.5s`)**: Callout Spesifikasi #3 & Kartu Bukti Klinis (*Live Count-Up Number*).")
+        appendLine("     * **Act 4 (`11.5s–15.0s`)**: Climax Spotlight, Continuous Breathing & Bottom-Locked Safe-Zone CTA.")
         appendLine("4. **ANTI LAYAR HITAM & ANTI-AI-SLOP**:")
         appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);` atau `dkv.art.drawTactileSubstrate(...)`).")
         appendLine("   - Urutan layer WAJIB: `[1] Background / Tactile Substrate -> [2] World 2D/3D (sc.renderTo(ctx)) -> [2b] Opsional fx.grade(ctx, ...) -> [3] DKV Typography & Affiliate HUD (dkv.type.*, ui.affiliate.*, ui.comic.*) -> [4] Captions (ui.captions)`.")
         appendLine("   - Font offline siap pakai: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'`.")
         appendLine()
-        appendLine("## 2. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)")
+        appendLine("## 2. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE v7.0 (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)")
         appendLine("- **Aturan Warna 60-30-10 & WCAG >= 4.5:1**: Gunakan proporsi 60% Canvas (`canvas60`), 30% Secondary Plinth (`surface30`), 10% Focal Callout Accent (`accent10`), dan `inkText` kontras tinggi.")
         appendLine("- **Fine-Art 2D & Printmaking (`dkv.art`)**:")
         appendLine("  - `dkv.EASE.agencyExpo(x)` (`cubic-bezier(0.16, 1, 0.3, 1)` — gerak akselerasi tajam dan pendaratan sehalus sutra).")
@@ -684,7 +690,7 @@ ui.captions(ctx, [
         appendLine("  - `dkv.art.drawInkBleedMask(ctx, cx, cy, radius, progress, drawContentFn)`.")
         appendLine("  - `dkv.art.drawChromaticMisregister(ctx, offsetPx, opts, drawFn)` (simulasi Risograph CMYK yang mengunci presisi ke `0.0px`).")
         appendLine("  - `dkv.art.drawMoireField(ctx, cx, cy, w, h, { pattern: 'concentric'|'radial'|'wave', phase, offsetX, offsetY })`.")
-        appendLine("  - `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: 'dropper_serum'|'bottle'|'jar'|'box', bodyColor, accentColor, labelColor, brand, subBrand })`.")
+        appendLine("  - `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: 'dropper_serum'|'espresso_bottle'|'skincare_jar'|'botanical_spray'|'luxury_box'|'bottle'|'jar'|'box', bodyColor, accentColor, labelColor, brand, title, subtitle })` (juga mendukung signature 4-arg `(ctx, cx, cy, scale, opts)`, proporsi 38%–46% tinggi layar dengan 3D softbox shading & tipografi brand).")
         appendLine("- **Editorial Typography & Motion (`dkv.type` & `dkv.motion`)**:")
         appendLine("  - `dkv.type.drawMaskedHeadline(ctx, text, x, y, { size, font, weight, color, maxWidth, progress, stagger })`.")
         appendLine("  - `dkv.type.drawMuseumPlacard(ctx, x, y, { fig, title, taxonomy, batch, color, accent, width, progress })`.")
@@ -697,12 +703,12 @@ ui.captions(ctx, [
         appendLine("  - `sc.product.addPackaging(type, { bodyColor, capColor, labelColor, position, scale })` (`'bottle'`, `'spray_bottle'`, `'dropper_serum'`, `'pouch'`, `'box'`, `'jar'`).")
         appendLine("  - `sc.product.addHeroCutout(assetAlias, { position, width, height, floatAmp, time: t })`.")
         appendLine("  - `sc.cam3D.commercialMove(preset, p, { target, radius, height })` (`'sculptural_pan'`, `'sundial_orbit'`, `'macro_tilt_reveal'`, `'rack_focus_push'`).")
-        appendLine("- **Anti-Slop Commercial & Affiliate Callout Kit (`ui.affiliate`)**:")
-        appendLine("  - `ui.affiliate.drawSpecCallout(ctx, targetX, targetY, cardX, cardY, title, subtitle, { progress, accent, textColor, bgColor })`.")
-        appendLine("  - `ui.affiliate.drawProofCard(ctx, x, y, w, h, { metric, title, subtitle, badge, progress, bgColor, textColor, accent })`.")
+        appendLine("- **Anti-Slop Commercial & Affiliate Callout Kit v7.0 (`ui.affiliate` — Auto Viewport Clamping & Bottom-Locked CTA)**:")
+        appendLine("  - `ui.affiliate.drawSpecCallout(ctx, targetX, targetY, cardX, cardY, title, subtitle, { progress, accent, textColor, bgColor })` (juga mendukung signature 6-arg `(ctx, targetX, targetY, cardX, cardY, { label, value, ... })`; otomatis terkunci di dalam `[safe.left, safe.right - cardW]`).")
+        appendLine("  - `ui.affiliate.drawProofCard(ctx, x, y, w, h, { metric, title, subtitle, badge, progress, bgColor, textColor, accent })` (juga mendukung signature 5-arg `(ctx, x, y, w, opts)`; otomatis terkunci di dalam batas layar).")
         appendLine("  - `ui.affiliate.drawBeforeAfterWipe(ctx, x, y, w, h, splitProgress, drawBeforeFn, drawAfterFn, opts)`.")
         appendLine("  - `ui.affiliate.drawMacroLens(ctx, cx, cy, radius, { zoom, label, accent }, drawZoomedContentFn)`.")
-        appendLine("  - `ui.affiliate.drawSafeCta(ctx, safe, text, { progress, pulse, bgColor, textColor, accent, subtext })`.")
+        appendLine("  - `ui.affiliate.drawSafeCta(ctx, safe, text, { progress, pulse, bgColor, textColor, accent, subtext })` (juga mendukung `(ctx, { text, subtext, ... })`; selalu terkunci di zona aman bawah `[H * 0.74, H * 0.87 - cardH]`).")
         appendLine()
         appendLine("## 3. FITUR INTI STUDIO CRAFT v5.0 (100% UTUH)")
         appendLine("- **Safe-Zone Otomatis (`ui.safeRect`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`.")
@@ -716,7 +722,7 @@ ui.captions(ctx, [
         appendLine("Isi `audio` di `/*<studio-meta>*/` menggunakan HANYA ID valid di bawah ini:")
         append(SfxCatalog.compactPromptList())
         appendLine()
-        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v6.0 yang artistik, sangat mulus, bebas klise, dan bebas layar hitam berdasarkan permintaan saya berikut:")
+        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v7.0 yang artistik, terus bergerak hidup sepanjang 4 babak, bebas klise, dan bebas layar hitam berdasarkan permintaan saya berikut:")
     }
 
     fun buildWizardPrompt(
@@ -731,7 +737,7 @@ ui.captions(ctx, [
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v6.0) ===")
+            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v7.0) ===")
             appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer & showcase produk berestetika fine-art DKV" }}")
             appendLine("- Rasio Aspek: $aspect")
             appendLine("- Durasi Target: $durationSeconds detik (30 FPS, defaultDurationSeconds: $durationSeconds)")
@@ -743,12 +749,12 @@ ui.captions(ctx, [
                 }
             }
             appendLine()
-            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v6.0 tanpa error dan tanpa layar hitam.")
+            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v7.0 tanpa error dan tanpa layar hitam.")
         }
     }
 
     /**
-     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v6.0.
+     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v7.0.
      * Injects the chosen Original DKV Art Direction (MP 01 - MP 06), product details, 3 key benefits,
      * local photo asset alias, safe-zone platform rules, and the Anti-Cliché Fine-Art DKV Manifesto.
      */
@@ -779,10 +785,10 @@ ui.captions(ctx, [
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v6.0 ===")
+            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v7.0 ===")
             appendLine("1. DILARANG KERAS membuat desain seperti template Canva/TikTok murahan, kotak Bento generik, stiker diskon neon norak, atau gerak linear yang kaku.")
-            appendLine("2. WAJIB menerapkan proporsi Golden Ratio (1:1.618), palet warna 60-30-10 dengan kontras teks WCAG >= 4.5:1, dan kurva gerak agensi `dkv.EASE.agencyExpo` (`cubic-bezier(0.16, 1, 0.3, 1)`).")
-            appendLine("3. Tampilkan foto produk pengguna melalui alias aset lokal `\"$cleanAlias\"` (dengan fallback `dkv.art.drawProceduralHeroProduct` atau `sc.product.addPackaging` jika foto belum diunggah).")
+            appendLine("2. WAJIB menerapkan proporsi Golden Ratio (1:1.618), palet warna 60-30-10 dengan kontras teks WCAG >= 4.5:1, kurva gerak agensi `dkv.EASE.agencyExpo` (`cubic-bezier(0.16, 1, 0.3, 1)`), serta koreografi 4 babak penuh (`0.0s–15.0s`) tanpa pernah membeku.")
+            appendLine("3. Tampilkan foto produk pengguna melalui alias aset lokal `\"$cleanAlias\"` (dengan fallback `dkv.art.drawProceduralHeroProduct` proporsi 38%–46% tinggi layar atau `sc.product.addPackaging` jika foto belum diunggah).")
             appendLine()
             appendLine("=== BRIEF KOMERSIAL & ALIRAN SENI RUPA (${direction.codeTag}: ${direction.title}) ===")
             appendLine("- Aliran Art Direction: ${direction.codeTag} — ${direction.title} (${direction.discipline})")

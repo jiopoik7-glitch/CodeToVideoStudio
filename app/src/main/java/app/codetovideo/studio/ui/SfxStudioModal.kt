@@ -127,7 +127,7 @@ fun SfxStudioManagerDialog(
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
-                    text = if (onPickSfxId != null) "Pilih SFX (${SfxCatalog.SFX_ONLY.size} Studio SFX)" else "Studio Sound Engine v5.0",
+                    text = if (onPickSfxId != null) "Pilih SFX (${SfxCatalog.SFX_ONLY.size} Studio SFX)" else "Studio Sound Engine ${app.codetovideo.studio.ui.theme.AppVersion.DISPLAY}",
                     color = p.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontSize = 15.5.sp,

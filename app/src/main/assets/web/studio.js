@@ -191,7 +191,6 @@
     (async () => {
       try {
         if (!engineReady) await startInit();
-        await nextFrame();
         const res = await engine.renderExportFrame({ ...payload, mode: 'export' });
         if (!res || !res.buffer) {
           throw new Error('Frame buffer ekspor kosong.');

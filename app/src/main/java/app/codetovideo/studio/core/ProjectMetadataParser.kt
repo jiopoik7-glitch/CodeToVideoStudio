@@ -414,8 +414,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 60)
-        require(version in 1..60) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 70)
+        require(version in 1..70) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -604,8 +604,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 60
-        require(version in 1..60) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 70
+        require(version in 1..70) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -943,24 +943,31 @@ object ScriptAutoSanitizer {
     }
 
     /**
-     * Detects which of the 6 Omni-Engine runtime modes matches the given script source.
+     * Detects the intrinsic runtime mode of the script based purely on its syntax and structure
+     * (ignoring any manual user mode override).
      * Modes: remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
      */
-    fun detectRuntimeMode(rawSource: String, explicitOverride: String = "auto"): String {
-        if (explicitOverride.isNotBlank() && explicitOverride != "auto" && explicitOverride in RUNTIME_MODES) {
-            return explicitOverride
-        }
+    fun detectIntrinsicRuntimeMode(rawSource: String): String {
         val src = sanitizeSourceCode(rawSource).trim()
         if (src.isEmpty()) return "studio-v6"
 
+        // Strip leading comments (including /*<studio-meta>*/) to inspect the first structural token
+        val withoutComments = src
+            .replace(Regex("""/\*[\s\S]*?\*/"""), "")
+            .replace(Regex("""^\s*//.*$""", RegexOption.MULTILINE), "")
+            .trim()
+
         // 1. HTML / SVG / CSS Document mode
-        if (
+        val startsWithHtmlOrSvg =
             src.startsWith("<!DOCTYPE", ignoreCase = true) ||
-            src.startsWith("<html", ignoreCase = true) ||
-            src.startsWith("<svg", ignoreCase = true) ||
-            (src.startsWith("<style", ignoreCase = true) && src.contains("</style>", ignoreCase = true)) ||
-            (src.startsWith("<div", ignoreCase = true) && !src.contains("import ") && !src.contains("export "))
-        ) {
+                src.startsWith("<html", ignoreCase = true) ||
+                src.startsWith("<svg", ignoreCase = true) ||
+                withoutComments.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                withoutComments.startsWith("<html", ignoreCase = true) ||
+                withoutComments.startsWith("<svg", ignoreCase = true) ||
+                (withoutComments.startsWith("<style", ignoreCase = true) && withoutComments.contains("</style>", ignoreCase = true)) ||
+                (withoutComments.startsWith("<div", ignoreCase = true) && !withoutComments.contains("import ") && !withoutComments.contains("export "))
+        if (startsWithHtmlOrSvg) {
             return "html-sandbox"
         }
 
@@ -999,8 +1006,50 @@ object ScriptAutoSanitizer {
             return "web-creative"
         }
 
-        // 6. Default: Studio Native v1.1 - v6.0
+        // 6. Default: Studio Native v1.1 - v7.0
         return "studio-v6"
+    }
+
+    /**
+     * Checks whether a manual explicitOverride conflicts with the script's intrinsic syntax.
+     */
+    fun isRuntimeModeMismatch(rawSource: String, explicitOverride: String): Boolean {
+        val cleanExplicit = explicitOverride.trim()
+        if (cleanExplicit.isEmpty() || cleanExplicit == "auto" || cleanExplicit !in RUNTIME_MODES) {
+            return false
+        }
+        val trimmed = sanitizeSourceCode(rawSource).trim()
+        if (trimmed.isEmpty()) return false
+        val intrinsic = detectIntrinsicRuntimeMode(trimmed)
+        if (cleanExplicit == intrinsic) return false
+
+        // web-creative and studio-v6 can share canvas/Three.js helpers, unless explicit is html-sandbox/glsl/p5/remotion
+        if ((cleanExplicit == "web-creative" && intrinsic == "studio-v6") ||
+            (cleanExplicit == "studio-v6" && intrinsic == "web-creative")
+        ) {
+            return false
+        }
+        return true
+    }
+
+    fun modeDisplayName(mode: String, uses3d: Boolean = false): String = when (mode) {
+        "remotion-native" -> "Remotion TSX"
+        "html-sandbox" -> "HTML/CSS/SVG"
+        "web-creative" -> "Three/GSAP"
+        "p5-native" -> "p5.js"
+        "glsl-shader" -> "GLSL Shader"
+        else -> if (uses3d) "Studio 3D" else "Studio JS"
+    }
+
+    /**
+     * Detects which of the 6 Omni-Engine runtime modes matches the given script source.
+     * Modes: remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
+     */
+    fun detectRuntimeMode(rawSource: String, explicitOverride: String = "auto"): String {
+        if (explicitOverride.isNotBlank() && explicitOverride != "auto" && explicitOverride in RUNTIME_MODES) {
+            return explicitOverride
+        }
+        return detectIntrinsicRuntimeMode(rawSource)
     }
 
     /**
@@ -1086,7 +1135,7 @@ object ScriptAutoSanitizer {
         }
 
         // 4. Check Remotion mode: if there is a PascalCase component but no export default / registerRoot, export it
-        val mode = detectRuntimeMode(code)
+        val mode = detectIntrinsicRuntimeMode(code)
         if (mode == "remotion-native") {
             val hasExport = Regex("""\bexport\s+default\b""").containsMatchIn(code) ||
                 Regex("""\bexport\s+(?:const|function)\s+[A-Z]""").containsMatchIn(code) ||
@@ -1146,7 +1195,9 @@ data class ScriptHealthReport(
     val uses3d: Boolean,
     val lineCount: Int,
     val charCount: Int,
-    val detectedMode: String = "studio-v6"
+    val detectedMode: String = "studio-v6",
+    val intrinsicMode: String = detectedMode,
+    val isModeMismatch: Boolean = false
 ) {
     val hasErrors: Boolean get() = status == HealthSeverity.ERROR
     val hasWarnings: Boolean get() = status == HealthSeverity.WARNING
@@ -1160,11 +1211,14 @@ data class ScriptHealthReport(
             "glsl-shader" -> "GLSL Shader"
             else -> if (uses3d) "Studio 3D" else "Studio 2D"
         }
+    val intrinsicShortLabel: String
+        get() = ScriptAutoSanitizer.modeDisplayName(intrinsicMode, uses3d)
     val summaryLabel: String
-        get() = when (status) {
-            HealthSeverity.OK -> "Skrip Sehat • $modeShortLabel"
-            HealthSeverity.WARNING -> "${issues.size} Peringatan • $modeShortLabel"
-            HealthSeverity.ERROR -> "${issues.count { it.severity == HealthSeverity.ERROR }} Error Sintaks"
+        get() = when {
+            status == HealthSeverity.ERROR -> "${issues.count { it.severity == HealthSeverity.ERROR }} Error Sintaks"
+            isModeMismatch -> "Mode Tidak Cocok — Skrip ini format $intrinsicShortLabel"
+            status == HealthSeverity.WARNING -> "${issues.size} Peringatan • $modeShortLabel"
+            else -> "Skrip Sehat • $modeShortLabel"
         }
 }
 
@@ -1172,6 +1226,7 @@ object ScriptHealthValidator {
     private val DRAW_CALL_REGEX = Regex("""\b(ctx|ui|rm|fx|dkv|studio3D|g3d|d3|assets|world2D|rig2D)\s*\.""")
     private val NETWORK_API_REGEX = Regex("""\b(fetch|XMLHttpRequest|WebSocket)\b""")
     private val STUDIO_V6_DOM_API_REGEX = Regex("""\b(window|document|setTimeout|setInterval|requestAnimationFrame)\s*\.""")
+    private val HTML_TAG_REGEX = Regex("""<\s*(?:!DOCTYPE|html|head|body|style|svg|div|section|main|canvas|span|p|h[1-6])\b""", RegexOption.IGNORE_CASE)
 
     fun validate(rawSource: String, explicitMode: String = "auto"): ScriptHealthReport {
         val source = ScriptAutoSanitizer.sanitizeSourceCode(rawSource)
@@ -1179,7 +1234,9 @@ object ScriptHealthValidator {
         val lineCount = if (source.isEmpty()) 0 else source.count { it == '\n' } + 1
         val charCount = source.length
         val issues = mutableListOf<ScriptHealthIssue>()
+        val intrinsicMode = ScriptAutoSanitizer.detectIntrinsicRuntimeMode(source)
         val detectedMode = ScriptAutoSanitizer.detectRuntimeMode(source, explicitMode)
+        val isModeMismatch = ScriptAutoSanitizer.isRuntimeModeMismatch(source, explicitMode)
 
         if (trimmed.isEmpty()) {
             return ScriptHealthReport(
@@ -1188,7 +1245,9 @@ object ScriptHealthValidator {
                 uses3d = false,
                 lineCount = lineCount,
                 charCount = charCount,
-                detectedMode = detectedMode
+                detectedMode = detectedMode,
+                intrinsicMode = intrinsicMode,
+                isModeMismatch = false
             )
         }
 
@@ -1203,16 +1262,40 @@ object ScriptHealthValidator {
             }
         }
 
-        // HTML/SVG Sandbox mode has its own tag structure rather than JS bracket balance
-        if (detectedMode == "html-sandbox") {
-            val status = if (issues.any { it.severity == HealthSeverity.ERROR }) HealthSeverity.ERROR else HealthSeverity.OK
+        val preliminaryUses3d = source.contains("studio3D.") || source.contains("g3d.") || source.contains("THREE.") || intrinsicMode == "glsl-shader"
+        if (isModeMismatch) {
+            val intrinsicLabel = ScriptAutoSanitizer.modeDisplayName(intrinsicMode, preliminaryUses3d)
+            val explicitLabel = ScriptAutoSanitizer.modeDisplayName(detectedMode, preliminaryUses3d)
+            issues += ScriptHealthIssue(
+                severity = HealthSeverity.WARNING,
+                message = "Mode Tidak Cocok — Skrip ini format $intrinsicLabel, tetapi mode manual '$explicitLabel' sedang dipilih. Ketuk 'Pindah ke Auto (Studio)' atau engine akan otomatis menyesuaikan ke $intrinsicLabel.",
+                line = 1
+            )
+        }
+
+        // HTML/SVG Sandbox mode has its own tag structure rather than JS bracket balance (ONLY when truly an HTML/SVG script)
+        if (intrinsicMode == "html-sandbox" && !isModeMismatch) {
+            if (!HTML_TAG_REGEX.containsMatchIn(source)) {
+                issues += ScriptHealthIssue(
+                    HealthSeverity.WARNING,
+                    "Tag HTML/SVG (<svg>, <div>, <style>, <!DOCTYPE html>) tidak ditemukan.",
+                    1
+                )
+            }
+            val status = when {
+                issues.any { it.severity == HealthSeverity.ERROR } -> HealthSeverity.ERROR
+                issues.any { it.severity == HealthSeverity.WARNING } -> HealthSeverity.WARNING
+                else -> HealthSeverity.OK
+            }
             return ScriptHealthReport(
                 status = status,
                 issues = issues,
                 uses3d = source.contains("THREE.") || source.contains("webgl", ignoreCase = true),
                 lineCount = lineCount,
                 charCount = charCount,
-                detectedMode = detectedMode
+                detectedMode = detectedMode,
+                intrinsicMode = intrinsicMode,
+                isModeMismatch = false
             )
         }
 
@@ -1263,7 +1346,7 @@ object ScriptHealthValidator {
             if (ch == '/' && next == '/') { inLineComment = true; i += 2; continue }
             if (ch == '/' && next == '*') { inBlockComment = true; i += 2; continue }
             // In JSX/TSX mode, an apostrophe inside JSX text (e.g. <div>Director's Cut</div>) is not a JS string literal.
-            if (ch == '\'' && detectedMode != "remotion-native") { inSingle = true; i++; continue }
+            if (ch == '\'' && intrinsicMode != "remotion-native") { inSingle = true; i++; continue }
             if (ch == '"') { inDouble = true; i++; continue }
             if (ch == '`') { inTemplate = true; i++; continue }
 
@@ -1290,9 +1373,9 @@ object ScriptHealthValidator {
         }
 
         val cleanCode = codeWithoutComments.toString()
-        val uses3d = cleanCode.contains("studio3D.") || cleanCode.contains("g3d.") || cleanCode.contains("THREE.") || detectedMode == "glsl-shader"
+        val uses3d = cleanCode.contains("studio3D.") || cleanCode.contains("g3d.") || cleanCode.contains("THREE.") || intrinsicMode == "glsl-shader"
 
-        if (detectedMode == "studio-v6" && !DRAW_CALL_REGEX.containsMatchIn(cleanCode)) {
+        if (intrinsicMode == "studio-v6" && !DRAW_CALL_REGEX.containsMatchIn(cleanCode)) {
             issues += ScriptHealthIssue(HealthSeverity.WARNING, "Tidak terdeteksi panggilan gambar ke ctx / dkv / ui / rm / studio3D — layar bisa kosong.")
         }
 
@@ -1303,7 +1386,7 @@ object ScriptHealthValidator {
             issues += ScriptHealthIssue(HealthSeverity.WARNING, "API jaringan '${netBlocked.value}' diblokir karena runtime berjalan 100% offline.", ln)
         }
 
-        if (detectedMode == "studio-v6") {
+        if (intrinsicMode == "studio-v6") {
             val blockedDom = STUDIO_V6_DOM_API_REGEX.find(cleanCode)
             if (blockedDom != null) {
                 val idx = blockedDom.range.first
@@ -1323,7 +1406,9 @@ object ScriptHealthValidator {
             uses3d = uses3d,
             lineCount = lineCount,
             charCount = charCount,
-            detectedMode = detectedMode
+            detectedMode = detectedMode,
+            intrinsicMode = intrinsicMode,
+            isModeMismatch = isModeMismatch
         )
     }
 }

@@ -84,7 +84,7 @@ object AiVideoDirector {
             appendLine("- Cerita / Naskah / Ide Pengguna:")
             appendLine(clean)
             appendLine()
-            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 50,")
+            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 70,")
             appendLine("set defaultDurationSeconds = $durationSeconds, sertakan daftar scenes jika durasi >= 15 detik, gunakan ui.safeRect(W, H), dan konfigurasi audio (bgmPreset / ambience + cues SFX yang sinkron dengan adegan).")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript siap render tanpa teks penjelasan tambahan.")
         }
@@ -114,7 +114,7 @@ object AiVideoDirector {
             appendLine("PERMINTAAN REVISI PENGGUNA:")
             appendLine(clean)
             appendLine()
-            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 50 + audio cues.")
+            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 70 + audio cues.")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript lengkap siap render.")
         }
 
@@ -172,7 +172,7 @@ object AiVideoDirector {
             appendLine(MasterPromptV50.buildCopyablePrompt())
             if (skillDoc.isNotBlank()) {
                 appendLine()
-                appendLine("=== DOKUMENTASI LENGKAP ENGINE v5.0 (skill.md) ===")
+                appendLine("=== DOKUMENTASI LENGKAP ENGINE v7.0 (skill.md) ===")
                 appendLine(skillDoc)
             }
         }

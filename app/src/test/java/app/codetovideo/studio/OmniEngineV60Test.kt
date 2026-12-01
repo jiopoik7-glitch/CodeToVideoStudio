@@ -296,10 +296,19 @@ class OmniEngineV60Test {
         templates.forEach { (id, code) ->
             val meta = ProjectMetadataParser.parse(code)
             assertTrue("Template $id must have non-blank title", meta.title.isNotBlank())
+            assertEquals("Template $id must have defaultDurationSeconds = 15", 15, meta.defaultDurationSeconds)
             val health = ScriptHealthValidator.validate(code)
             assertFalse(
                 "Template $id failed health validation: ${health.issues}",
                 health.status == HealthSeverity.ERROR
+            )
+            // Verify 4-Act Continuous Choreography markers exist in every MP 01 - MP 06 template
+            val hasFourActs = (code.contains("act2", ignoreCase = true) || code.contains("Act 2", ignoreCase = true)) &&
+                (code.contains("act3", ignoreCase = true) || code.contains("Act 3", ignoreCase = true)) &&
+                (code.contains("act4", ignoreCase = true) || code.contains("Act 4", ignoreCase = true))
+            assertTrue(
+                "Template $id must implement 4-Act Continuous Choreography across 0..15s",
+                hasFourActs
             )
         }
         assertEquals(
@@ -308,10 +317,11 @@ class OmniEngineV60Test {
             ScriptAutoSanitizer.detectRuntimeMode(StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX)
         )
 
-        // Verify SKILL.md v6.0 documents all required v6.0 capabilities
+        // Verify SKILL.md v7.0 documents all required v7.0 & v6.0 capabilities
         val skillFile = resolveRepoDir("src/main/assets/docs/skill.md")
         val skillText = skillFile.readText()
         val requiredDocTokens = listOf(
+            "v7.0.0",
             "v6.0.0",
             "remotion-native",
             "html-sandbox",
@@ -325,6 +335,7 @@ class OmniEngineV60Test {
             "dkv.art.drawInkBleedMask",
             "dkv.art.drawChromaticMisregister",
             "dkv.art.drawMoireField",
+            "dkv.art.drawProceduralHeroProduct",
             "dkv.type.drawMaskedHeadline",
             "dkv.type.drawMuseumPlacard",
             "dkv.type.drawVerticalKanjiAxis",
@@ -344,7 +355,7 @@ class OmniEngineV60Test {
             "60-30-10"
         )
         requiredDocTokens.forEach { token ->
-            assertTrue("SKILL.md v6.0 is missing documentation for '$token'", skillText.contains(token))
+            assertTrue("SKILL.md v7.0 is missing documentation for '$token'", skillText.contains(token))
         }
 
         // Verify DKV Affiliate Wizard Prompt Builder
@@ -366,5 +377,49 @@ class OmniEngineV60Test {
         assertTrue(dkvPrompt.contains("SERUM NEROLI N°01"))
         assertTrue(dkvPrompt.contains("produk_cutout"))
         assertTrue(dkvPrompt.contains("60-30-10"))
+    }
+
+    @Test
+    fun v70SmartModeMismatchAndEngineVisualPerfection_detectsMismatchAndValidatesBuiltEngine() {
+        val studioCode = StudioTemplatesV60.MP_04_RISOGRAPH_OP_ART_2D
+        val remotionCode = StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX
+
+        // 1. Intrinsic mode vs explicit mode mismatch detection
+        assertEquals("studio-v6", ScriptAutoSanitizer.detectIntrinsicRuntimeMode(studioCode))
+        assertEquals("remotion-native", ScriptAutoSanitizer.detectIntrinsicRuntimeMode(remotionCode))
+
+        assertTrue(
+            "Forcing Studio JS script into html-sandbox must trigger mode mismatch",
+            ScriptAutoSanitizer.isRuntimeModeMismatch(studioCode, "html-sandbox")
+        )
+        assertFalse(
+            "Auto mode must never trigger mode mismatch",
+            ScriptAutoSanitizer.isRuntimeModeMismatch(studioCode, "auto")
+        )
+
+        val mismatchReport = ScriptHealthValidator.validate(studioCode, explicitMode = "html-sandbox")
+        assertTrue("Health report must flag isModeMismatch = true", mismatchReport.isModeMismatch)
+        assertEquals("studio-v6", mismatchReport.intrinsicMode)
+        assertEquals(HealthSeverity.WARNING, mismatchReport.status)
+        assertTrue(
+            "Summary label must warn 'Mode Tidak Cocok', got: ${mismatchReport.summaryLabel}",
+            mismatchReport.summaryLabel.contains("Mode Tidak Cocok")
+        )
+
+        // 2. Verify built studio-engine.js contains v7.0 visual & runtime safeguards
+        val engineFile = resolveRepoDir("src/main/assets/web/studio-engine.js")
+        val engineCode = engineFile.readText()
+        val requiredEngineSymbols = listOf(
+            "detectIntrinsicOmniRuntimeMode",
+            "normalizeHtmlSandboxDocument",
+            "drawProceduralHeroProduct",
+            "drawSpecCallout",
+            "drawProofCard",
+            "drawSafeCta",
+            "dropper_serum"
+        )
+        requiredEngineSymbols.forEach { sym ->
+            assertTrue("Built studio-engine.js is missing v7.0 symbol '$sym'", engineCode.contains(sym))
+        }
     }
 }

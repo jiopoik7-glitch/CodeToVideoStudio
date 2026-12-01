@@ -62,11 +62,13 @@ import app.codetovideo.studio.ai.ByokProvider
 import app.codetovideo.studio.ai.MasterPromptV50
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.StudioProject
+import app.codetovideo.studio.ui.theme.AppVersion
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioInterFamily
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
 import app.codetovideo.studio.ui.theme.StudioPalette
 import app.codetovideo.studio.ui.theme.StudioSansFamily
+import app.codetovideo.studio.ui.theme.liquidGlass
 import kotlinx.coroutines.launch
 
 @Composable
@@ -78,10 +80,8 @@ private fun CraftCard(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(14.dp))
-            .background(p.surfaceTier1)
-            .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
-            .padding(14.dp),
+            .liquidGlass(cornerRadius = 22.dp, strong = false)
+            .padding(15.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp),
         content = content
     )
@@ -97,7 +97,7 @@ private fun CraftChip(
 ) {
     val inter = remember { MutableInteractionSource() }
     val pressed by inter.collectIsPressedAsState()
-    val sc by animateFloatAsState(if (pressed) 0.96f else 1f, spring(0.7f, 520f), label = "chip_sc")
+    val sc by animateFloatAsState(if (pressed) 0.97f else 1f, spring(0.78f, 420f), label = "chip_sc")
     Row(
         modifier = Modifier
             .graphicsLayer { scaleX = sc; scaleY = sc }
@@ -316,7 +316,7 @@ fun AiCreatorScreen(
             .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Card 1: AI Story Director v5.0
+        // Card 1: AI Story Director v7.0
         CraftCard(p = p) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -324,8 +324,8 @@ fun AiCreatorScreen(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Video Director v5.0", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
-                    Text("Tulis cerita (1s - 180s) tanpa menulis kode.", fontSize = 11.5.sp, color = p.textSecondary)
+                    Text("AI Video Director ${AppVersion.DISPLAY}", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+                    Text("Tulis cerita (1s - 180s) tanpa menulis kode.", fontSize = 11.5.sp, color = p.textSecondary, fontFamily = StudioSansFamily)
                 }
                 CraftActionChip(
                     label = modeLabel,
@@ -339,9 +339,9 @@ fun AiCreatorScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 108.dp, max = 196.dp)
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(p.surfaceTier2)
-                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
                     .padding(12.dp)
             ) {
                 if (storyPrompt.isEmpty()) {
@@ -349,13 +349,14 @@ fun AiCreatorScreen(
                         "Contoh: Buat video explainer 30 detik gaya Swiss Editorial tentang cara kerja panel surya dengan transisi rm.fx dan narasi singkat...",
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
-                        color = p.textMuted
+                        color = p.textMuted,
+                        fontFamily = StudioSansFamily
                     )
                 }
                 BasicTextField(
                     value = storyPrompt,
                     onValueChange = { storyPrompt = it },
-                    textStyle = TextStyle(color = p.textPrimary, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = StudioInterFamily),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = StudioSansFamily),
                     cursorBrush = SolidColor(p.accent),
                     modifier = Modifier.fillMaxWidth()
                 )
@@ -383,7 +384,7 @@ fun AiCreatorScreen(
             }
 
             // Aspect + Duration
-            Text("RASIO ASPEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            Text("RASIO ASPEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -395,7 +396,7 @@ fun AiCreatorScreen(
             }
 
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
-                Text("DURASI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                Text("DURASI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
                 Text(
                     "${selectedDuration}s (${ProjectMetadataParser.formatDurationMmSs(selectedDuration)})",
                     fontSize = 11.sp,
@@ -418,13 +419,13 @@ fun AiCreatorScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(10.dp))
+                    .clip(RoundedCornerShape(12.dp))
                     .background(p.surfaceTier2)
-                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 if (manualDurationInput.isEmpty()) {
-                    Text("Ketik detik (1-180) atau mm:ss (mis. 01:30)", fontSize = 11.5.sp, color = p.textMuted)
+                    Text("Ketik detik (1-180) atau mm:ss (mis. 01:30)", fontSize = 11.5.sp, color = p.textMuted, fontFamily = StudioSansFamily)
                 }
                 BasicTextField(
                     value = manualDurationInput,
@@ -441,7 +442,7 @@ fun AiCreatorScreen(
                 )
             }
 
-            Text("GAYA VISUAL v5.0", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            Text("GAYA VISUAL ${AppVersion.DISPLAY}", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -462,7 +463,7 @@ fun AiCreatorScreen(
                     scope.launch {
                         isBusy = true
                         isError = false
-                        statusMsg = "Menghubungi AI Director v5.0..."
+                        statusMsg = "Menghubungi AI Director ${AppVersion.DISPLAY}..."
                         runCatching {
                             AiVideoDirector.generateNew(
                                 context = activity,

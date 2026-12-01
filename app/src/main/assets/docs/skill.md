@@ -1,17 +1,17 @@
-# CodeToVideoStudio v6.0.0 — Omni-Engine & Original DKV Masterpiece Studio Skill Manual
+# CodeToVideoStudio v7.0.0 — iOS Liquid Glass Pro, Omni-Engine & Original DKV Masterpiece Studio Skill Manual
 
-Panduan resmi **single-source-of-truth** untuk menulis skrip animasi 2D, 3D, Remotion React/TSX, HTML/CSS/SVG/Tailwind, p5.js, maupun GLSL Shadertoy **100% offline** di **CodeToVideoStudio v6.0.0 ("Omni-Engine + Original DKV Masterpiece Studio")** — berlaku identik di **Android** maupun **Windows Desktop**.
+Panduan resmi **single-source-of-truth** untuk menulis skrip animasi 2D, 3D, Remotion React/TSX, HTML/CSS/SVG/Tailwind, p5.js, maupun GLSL Shadertoy **100% offline** di **CodeToVideoStudio v7.0.0 ("iOS Liquid Glass Pro & Visual Perfection Edition")** — kompatibel penuh dengan dokumen `v6.0.0` dan `v5.0.0`.
 
-> **Tujuan dokumen ini**: Memastikan setiap kode yang ditulis manusia maupun AI langsung jalan mulus pada percobaan pertama — bebas layar hitam, bebas error `Identifier 'clamp' has already been declared`, 100% scrub-safe saat timeline digeser maju/mundur, dan tampil setara eksibisi seni rupa murni + agensi DKV komersial di rasio `9:16`, `16:9`, `1:1`, maupun `4:5`.
+> **Tujuan dokumen ini**: Memastikan setiap kode yang ditulis manusia maupun AI langsung jalan mulus pada percobaan pertama — bebas layar hitam, bebas error `Identifier 'clamp' has already been declared`, 100% scrub-safe saat timeline digeser maju/mundur, terus bergerak hidup sepanjang **4-Act Continuous Choreography (0.0s–15.0s)**, dan tampil setara eksibisi seni rupa murni + agensi DKV komersial di rasio `9:16`, `16:9`, `1:1`, maupun `4:5`.
 
 ---
 
-## 1. Omni-Engine Universal Runtime (6 Mode Otomatis — 100% Offline)
+## 1. Omni-Engine Universal Runtime v7.0 (6 Mode Otomatis + Smart Mode Mismatch Guard — 100% Offline)
 
-OmniRouter otomatis mendeteksi dan mengeksekusi **6 jenis kode animasi web** secara deterministik tanpa koneksi internet (0% panggilan CDN eksternal):
+OmniRouter otomatis mendeteksi dan mengeksekusi **6 jenis kode animasi web** secara deterministik tanpa koneksi internet (0% panggilan CDN eksternal), dilengkapi **Smart Mode Mismatch Guard** yang otomatis mendeteksi ketidakcocokan antara format skrip intrinsik dan mode manual serta melakukan *auto-fallback* agar preview maupun ekspor tidak pernah menghasilkan layar hitam:
 
 ### 1.1 `studio-v6` (Studio Native 2D / 3D — Default)
-- Mendukung `schemaVersion: 60` serta kompatibel 100% mundur dengan `schemaVersion: 50, 40, 31, 30, 21, 11`.
+- Mendukung `schemaVersion: 70` serta kompatibel 100% mundur dengan `schemaVersion: 60, 50, 40, 31, 30, 21, 11`.
 - **Lexical Scope Isolation (Anti-Collision)**: Seluruh helper matematika bawaan (`clamp`, `lerp`, `mix`, `smoothstep`, `ease`, `random`, `spring`, `interpolate`, `bezier`) berada di *outer sandbox scope*. Jika skrip user mendeklarasikan `const clamp = ...` atau `function lerp(...)`, skrip **tidak akan pernah crash** dengan `SyntaxError: Identifier has already been declared`.
 
 ### 1.2 `remotion-native` (Real Remotion React / TSX / JSX — 100% Offline)
@@ -26,7 +26,7 @@ OmniRouter otomatis mendeteksi dan mengeksekusi **6 jenis kode animasi web** sec
 - **Auto-Entry Resolver**: Mendeteksi otomatis komponen utama dari `registerRoot(...)`, `<Composition component={...} />`, `export default`, atau komponen PascalCase utama.
 
 ### 1.3 `html-sandbox` (HTML / CSS / SVG / Tailwind + Deterministic Time Virtualizer)
-- Menerima dokumen `<!DOCTYPE html>`, potongan `<style> + <div> + <script>`, maupun `<svg>` animasi.
+- Menerima dokumen `<!DOCTYPE html>`, potongan `<style> + <div> + <script>`, maupun `<svg>` animasi dan otomatis membungkusnya (`normalizeHtmlSandboxDocument`) ke dalam kontainer `W × H` (`overflow: hidden`) dengan sanitasi `<script>` sebelum serialisasi SVG `<foreignObject>`.
 - **Deterministic Time Virtualizer (`time_virtualizer.js`)**: Membajak `performance.now()`, `Date.now()`, `requestAnimationFrame()`, `setTimeout()`, `setInterval()`, Web Animations API (`document.getAnimations()`), dan GSAP `globalTimeline` agar terkunci deterministik ke `tMs = (frame / fps) * 1000`.
 
 ### 1.4 `web-creative` (Vanilla Three.js / Canvas 2D / GSAP Offline)
@@ -40,9 +40,9 @@ OmniRouter otomatis mendeteksi dan mengeksekusi **6 jenis kode animasi web** sec
 
 ---
 
-## 2. Original DKV Masterpiece & Commercial Art Engine (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)
+## 2. Original DKV Masterpiece & Commercial Art Engine v7.0 (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)
 
-Alih-alih menggunakan template pasaran yang kaku, CodeToVideoStudio v6.0 menerapkan **Ilmu Seni Rupa Murni & Disiplin DKV Komersial**:
+Alih-alih menggunakan template pasaran yang kaku, CodeToVideoStudio v7.0 menerapkan **Ilmu Seni Rupa Murni, Disiplin DKV Komersial & Koreografi 4 Babak Penuh (`0.0s–15.0s`)**:
 - **Aturan Komposisi Warna 60-30-10 & WCAG Contrast >= 4.5:1**:
   - `60%` **Canvas / Gallery Void** (`canvas60` — contoh `#F3EDE1` Museum Rag atau `#12100E` Chiaroscuro Obsidian)
   - `30%` **Architectural Plinth / Secondary Surface** (`surface30` — contoh `#E5DCCB` atau `#2A2521`)
@@ -50,6 +50,11 @@ Alih-alih menggunakan template pasaran yang kaku, CodeToVideoStudio v6.0 menerap
   - **Primary Typographic Ink** (`inkText` — wajib rasio kontras WCAG >= 4.5:1 terhadap `canvas60`).
 - **Kurva Easing Standar Agensi (`dkv.EASE.agencyExpo`)**:
   - `dkv.EASE.agencyExpo(x)` (`cubic-bezier(0.16, 1, 0.3, 1)`): akselerasi awal tegas dengan pendaratan akhir sehalus sutra (0% gerak linear kaku).
+- **Mandatory 4-Act Continuous Motion Choreography (`0.0s–15.0s`)**:
+  - **Act 1 (`0.0s–3.5s`)**: Hook & Reveal Puitis (Ink-Bleed Mask / Shoji Aperture / Sundial Dawn / CMYK Misregistration -> Lock).
+  - **Act 2 (`3.5s–7.5s`)**: Callout Spesifikasi #1 & #2 + Orbit Kamera / Macro Sweep.
+  - **Act 3 (`7.5s–11.5s`)**: Callout Spesifikasi #3 + Kartu Bukti Klinis (*Live Count-Up Number* `0% -> 99.4%`).
+  - **Act 4 (`11.5s–15.0s`)**: Climax Spotlight, Continuous Breathing & Bottom-Locked Safe-Zone CTA.
 
 ### A. Fine-Art 2D Composition & Printmaking (`dkv.art`)
 - `dkv.art.goldenGrid(W, H, { drawGuides: true, guideColor, spiralTurns: 4 })`:
@@ -61,17 +66,17 @@ Alih-alih menggunakan template pasaran yang kaku, CodeToVideoStudio v6.0 menerap
 - `dkv.art.drawInkBleedMask(ctx, cx, cy, radius, progress, drawContentFn)`:
   - Masking reveal organik bertinta *Sumi-e / Watercolor Bloom* untuk membuka foto produk secara puitis.
 - `dkv.art.drawChromaticMisregister(ctx, offsetPx, { cyanColor, magentaColor }, drawFn)`:
-  - Simulasi cetak *Risograph / Silkscreen* di mana layer warna CMYK terpisah saat bergerak lalu mengunci tajam (`offsetPx -> 0.0px`) saat berhenti (*Registration Lock*).
+  - Simulasi cetak *Risograph / Silkscreen* di mana layer warna CMYK terpisah saat bergerak lalu mengunci tajam (`offsetPx -> 0.0px`) saat berhenti (*Registration Lock*). Mendukung baik `(ctx, offsetPx, opts, drawFn)` maupun `(ctx, offsetPx, drawFn)`.
 - `dkv.art.drawMoireField(ctx, cx, cy, w, h, { pattern: "concentric" | "radial" | "wave", rings, phase, offsetX, offsetY, colorA, colorB, lineWidth })`:
-  - Pola gelombang interferensi optik (*Bridget Riley / Victor Vasarely Op-Art*) yang mengarahkan mata ke pusat produk.
-- `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: "dropper_serum" | "bottle" | "jar" | "box", bodyColor, accentColor, labelColor, brand, subBrand })`:
-  - Fallback siluet produk 2D berestetika fine-art jika user belum mengunggah foto produk lokal.
+  - Pola gelombang interferensi optik (*Bridget Riley / Victor Vasarely Op-Art*) yang mengarahkan mata ke pusat produk. Mendukung baik `(ctx, cx, cy, w, h, opts)` maupun `(ctx, cx, cy, radius, opts)`.
+- `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: "dropper_serum" | "espresso_bottle" | "skincare_jar" | "botanical_spray" | "luxury_box" | "bottle" | "jar" | "box", bodyColor, accentColor, labelColor, brand, title, subtitle })`:
+  - Ilustrasi kemasan produk 3D-shaded megah (**38%–46% tinggi layar**) dengan pencahayaan silinder softbox, pipet/tutup metalik, bayangan kontak berlapis, dan label tipografi `P.brand` & `P.productName` jika user belum mengunggah foto produk lokal. Mendukung signature 5-arg `(ctx, cx, cy, scale, opts)` maupun 6-arg `(ctx, cx, cy, w, h, opts)`.
 
 ### B. Editorial Typography & Fine-Art Motion (`dkv.type` & `dkv.motion`)
 - `dkv.type.drawMaskedHeadline(ctx, text, x, y, { size, font, weight, color, maxWidth, progress, stagger })`:
   - Animasi judul *overflow-hidden baseline reveal* per baris dengan kurva `dkv.EASE.agencyExpo`.
 - `dkv.type.drawMuseumPlacard(ctx, x, y, { fig, title, taxonomy, batch, color, accent, width, progress })`:
-  - Header kartu katalog pameran museum (`FIG. 01 // ARCHIVE`, nomor batch, garis tipis `1px`, dan tanda registrasi cetak `+`).
+  - Header kartu katalog pameran museum (`FIG. 01 // ARCHIVE`, nomor batch, garis tipis `1px`, dan tanda registrasi cetak `+`) dengan Auto Viewport Clamping.
 - `dkv.type.drawVerticalKanjiAxis(ctx, text, x, y, { size, color, opacity, spacing, progress })`:
   - Tipografi aksis vertikal bergaya editorial Jepang/Swiss.
 - `dkv.motion.shojiAperture(ctx, W, H, openProgress, { panelColor, borderColor, latticeColor })`:
@@ -94,17 +99,17 @@ Di dalam scene `const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "
 - `sc.cam3D.commercialMove(preset, p, { target, radius, height })`:
   - Koreografi kamera komersial mewah: `"sculptural_pan"`, `"sundial_orbit"`, `"macro_tilt_reveal"`, `"rack_focus_push"`.
 
-### D. Anti-Slop Commercial & Affiliate Callout Kit (`ui.affiliate`)
+### D. Anti-Slop Commercial & Affiliate Callout Kit v7.0 (`ui.affiliate` — Auto Viewport Clamping & Bottom-Locked Safe-Zone)
 - `ui.affiliate.drawSpecCallout(ctx, targetX, targetY, cardX, cardY, title, subtitle, { progress, accent, textColor, bgColor })`:
-  - Pin titik fokus berdenyut halus pada produk dengan garis penunjuk *L-leader* yang tumbuh (`0 -> 1`) menuju kartu spesifikasi editorial.
+  - Pin titik fokus berdenyut halus pada produk dengan garis penunjuk *L-leader* yang tumbuh (`0 -> 1`) menuju kartu spesifikasi editorial. Mendukung signature 8-arg maupun 6-arg `(ctx, targetX, targetY, cardX, cardY, { label, value, ... })`, serta menerapkan **Auto Viewport Clamping** (`cardX = clamp(cardX, safe.left, safe.right - cardW)`) agar tidak pernah terpotong keluar batas layar.
 - `ui.affiliate.drawProofCard(ctx, x, y, w, h, { metric, title, subtitle, badge, progress, bgColor, textColor, accent })`:
-  - Kartu bukti klinis / klaim utama berdesain monospaced bersih dan lencana verifikasi.
+  - Kartu bukti klinis / klaim utama berdesain monospaced bersih dan lencana verifikasi dengan Auto Viewport Clamping. Mendukung signature 6-arg maupun 5-arg `(ctx, x, y, w, opts)`.
 - `ui.affiliate.drawBeforeAfterWipe(ctx, x, y, w, h, splitProgress, drawBeforeFn, drawAfterFn, { accent, labelBefore, labelAfter })`:
   - Komparasi *Before vs After* dengan garis pembagi emas yang menyapu mulus.
 - `ui.affiliate.drawMacroLens(ctx, cx, cy, radius, { zoom: 2.4, label, accent, bgColor, textColor }, drawZoomedContentFn)`:
   - Kaca pembesar optik melingkar untuk menonjolkan detail tekstur bahan/produk.
 - `ui.affiliate.drawSafeCta(ctx, safe, text, { progress, pulse, bgColor, textColor, accent, subtext })`:
-  - Footer Call-To-Action elegantes yang otomatis mematuhi **Platform Safe-Zone** (`ui.safeRect`) agar tidak pernah tertutup tombol TikTok/Reels/Shopee.
+  - Footer Call-To-Action elegan yang **terkunci ketat di zona aman bawah layar** (`[H * 0.74, H * 0.87 - cardH]` pada 9:16) sehingga tidak pernah menimpa judul di atas layar maupun tertutup tombol TikTok/Reels/Shopee. Mendukung signature `(ctx, safe, text, opts)` maupun `(ctx, { text, subtext, ... })`.
 
 ### E. Smart Product Media Tools (di Dialog `Media`)
 1. **1-Tap Smart Product Cutout (Border-Seeded Flood-Fill — Anti-Bolong)**:
@@ -117,14 +122,14 @@ Di dalam scene `const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "
 
 ## 3. Kontrak Metadata & Checklist Anti-Layar-Hitam
 
-### A. Contoh Canonical `/*<studio-meta>*/` (v6.0)
+### A. Contoh Canonical `/*<studio-meta>*/` (v7.0)
 ```js
 /*<studio-meta>
 {
-  "schemaVersion": 60,
+  "schemaVersion": 70,
   "title": "MP 01: Archival Herbarium & Lithograph",
   "defaultDurationSeconds": 15,
-  "seed": 601,
+  "seed": 701,
   "colorGrade": "none",
   "props": [
     { "key": "brand", "label": "Maison / Brand", "type": "text", "default": "ATELIER BOTANICA" },
@@ -141,8 +146,8 @@ Di dalam scene `const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "
     "ambienceVolume": 0.14,
     "cues": [
       { "at": 0.15, "sfx": "editorial_paper_fold", "gain": 0.72 },
-      { "at": 2.40, "sfx": "silk_swoosh", "gain": 0.65 },
-      { "at": 12.20, "sfx": "apple_pay_chime", "gain": 0.70 }
+      { "at": 3.50, "sfx": "silk_swoosh", "gain": 0.65 },
+      { "at": 11.60, "sfx": "apple_pay_chime", "gain": 0.70 }
     ]
   }
 }
@@ -155,13 +160,13 @@ Di dalam scene `const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "
 | **Kanvas & Dimensi** | `ctx`, `W`, `H`, `S` (`Math.min(W, H) / 1080`) |
 | **Waktu & Frame** | `t` (detik), `D` (total durasi), `p` (`0..1`), `frame`, `fps` |
 | **Properti & Math** | `P` (objek props), `ease`, `Easing`, `rand(i)`, `random(seed)`, `spring`, `interpolate`, `bezier`, `clamp`, `lerp`, `mix`, `smoothstep`, `clampNum`, `lerpNum` |
-| **DKV & Affiliate v6.0** | `dkv` (`dkv.EASE`, `dkv.art`, `dkv.type`, `dkv.motion`), `ui.affiliate`, `studio3D.art`, `studio3D.product`, `sc.cam3D.commercialMove` |
+| **DKV & Affiliate v7.0** | `dkv` (`dkv.EASE`, `dkv.art`, `dkv.type`, `dkv.motion`), `ui.affiliate`, `studio3D.art`, `studio3D.product`, `sc.cam3D.commercialMove` |
 | **Engine & Modul v5.0** | `cam`, `cam2D`, `ui`, `fx`, `rm`, `studio3D`, `rig2D`, `world2D`, `assets`, `audio`, `sfx`, `music`, `phys2D`, `phys3D` |
 | **Font Offline Preloaded** | `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'` |
 
 ---
 
-## 4. Fitur Inti Studio Craft v5.0 (100% Kompatibel di v6.0)
+## 4. Fitur Inti Studio Craft v5.0 (100% Kompatibel di v7.0 & v6.0)
 
 ### A. Safe-Zone Otomatis (`ui.safeRect`) & Smart Transitions (`rm.fx`)
 - `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, padX, padTop, padBottom, ratio }`.

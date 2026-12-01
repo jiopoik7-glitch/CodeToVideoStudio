@@ -15392,14 +15392,19 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
   }
 
   /**
-   * 5. Risograph Chromatic Misregistration & Registration Snap
+   * 5. Risograph Chromatic Misregistration & Registration Snap (v7.0 Dual-Signature Compatible)
+   * Supports both:
+   * - drawChromaticMisregister(ctx, offsetPx, drawLayerFn, opts)
+   * - drawChromaticMisregister(ctx, offsetPx, opts, drawLayerFn)
    */
-  function drawChromaticMisregister(ctxArg, offsetPx, drawLayerFn, opts = {}) {
+  function drawChromaticMisregister(ctxArg, offsetPx, arg3, arg4) {
     const c = ctxArg || targetCtx;
     const off = Number(offsetPx ?? 6 * S);
-    const colA = opts.channelA || "#FF3E6C"; // Fluorescent Pink
-    const colB = opts.channelB || "#0078BF"; // Risograph Blue
-    const colBase = opts.baseInk || "#181615";
+    const drawLayerFn = typeof arg3 === "function" ? arg3 : (typeof arg4 === "function" ? arg4 : null);
+    const opts = (arg3 && typeof arg3 === "object" ? arg3 : (arg4 && typeof arg4 === "object" ? arg4 : {})) || {};
+    const colA = opts.channelA || opts.colorA || "#FF3E6C"; // Fluorescent Pink
+    const colB = opts.channelB || opts.colorB || "#0078BF"; // Risograph Blue
+    const colBase = opts.baseInk || opts.colorBase || "#181615";
 
     if (typeof drawLayerFn !== "function") return;
 
@@ -15423,19 +15428,31 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
   }
 
   /**
-   * 6. Kinetic Moiré Interference Field (Victor Vasarely / Bridget Riley Op-Art)
+   * 6. Kinetic Moiré Interference Field (Victor Vasarely / Bridget Riley Op-Art, v7.0 Dual-Signature)
+   * Supports both:
+   * - drawMoireField(ctx, cx, cy, radius, phase, opts)
+   * - drawMoireField(ctx, x, y, w, h, opts)
    */
-  function drawMoireField(ctxArg, cx, cy, radius, phase, opts = {}) {
+  function drawMoireField(ctxArg, a1, a2, a3, a4, a5 = {}) {
     const c = ctxArg || targetCtx;
-    const rMax = Math.max(20 * S, Number(radius || 320 * S));
-    const rings = clampNum(Number(opts.rings || 28), 8, 64);
-    const colA = opts.colorA || "rgba(24, 22, 21, 0.28)";
-    const colB = opts.colorB || "rgba(255, 62, 108, 0.24)";
-    const shiftX = Math.cos(Number(phase || 0) * 1.4) * (opts.drift || 18 * S);
-    const shiftY = Math.sin(Number(phase || 0) * 1.1) * (opts.drift || 18 * S) * 0.7;
+    const isRectSig = a5 && typeof a5 === "object" && (a5.phase !== undefined || a5.spacing !== undefined || a3 > W * 0.55);
+    const opts = (a5 && typeof a5 === "object" ? a5 : {}) || {};
+    const cx = isRectSig ? Number(a1 || 0) + Number(a3 || W) * 0.5 : Number(a1 || W * 0.5);
+    const cy = isRectSig ? Number(a2 || 0) + Number(a4 || H) * 0.5 : Number(a2 || H * 0.46);
+    const rMax = Math.max(
+      28 * S,
+      isRectSig ? Math.min(Number(a3 || W), Number(a4 || H)) * 0.46 : Number(a3 || 320 * S)
+    );
+    const phase = isRectSig ? Number(opts.phase ?? t) : Number(a4 ?? t);
+    const rings = clampNum(Number(opts.rings || (opts.spacing ? Math.round(rMax / Math.max(4, Number(opts.spacing))) : 30)), 10, 68);
+    const colA = opts.colorA || opts.color || "rgba(24, 22, 21, 0.28)";
+    const colB = opts.colorB || opts.accentColor || "rgba(255, 62, 108, 0.24)";
+    const drift = Number(opts.drift ?? 20 * S);
+    const shiftX = Math.cos(phase * 1.4) * drift;
+    const shiftY = Math.sin(phase * 1.1) * drift * 0.72;
 
     c.save();
-    c.lineWidth = (opts.lineWidth || 1.35) * S;
+    c.lineWidth = (opts.lineWidth || 1.4) * S;
 
     // Primary concentric field
     c.strokeStyle = colA;
@@ -15458,21 +15475,45 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
   }
 
   /**
-   * 7. High-Craft Built-In Hero Product Illustration (2D Procedural Fallback when no photo asset is uploaded)
+   * 7. High-Craft 3D-Shaded Procedural Hero Product Engine v7.0
+   * Supports both signatures:
+   * - drawProceduralHeroProduct(ctx, cx, cy, scale, opts)
+   * - drawProceduralHeroProduct(ctx, cx, cy, w, h, opts)
+   * Always occupies 38%–46% of screen height by default so the hero product is unmistakable,
+   * or auto-swaps with user-uploaded media asset (`opts.asset` or `product`).
    */
-  function drawProceduralHeroProduct(ctxArg, cx, cy, scale = 1, opts = {}) {
+  function drawProceduralHeroProduct(ctxArg, cx, cy, arg4 = 1, arg5 = {}, arg6 = {}) {
     const c = ctxArg || targetCtx;
-    const sc = Number(scale || 1) * S;
-    const assetKey = opts.asset ? String(opts.asset).trim() : "";
+    let opts = {};
+    let targetH = H * 0.41; // 41% screen height default (within 38%–46% mandate)
+    let targetW = targetH * 0.54;
 
-    // If user uploaded a matching local media asset, draw it with natural shadow!
+    if (typeof arg5 === "number") {
+      // Called as (ctx, cx, cy, w, h, opts)
+      opts = (arg6 && typeof arg6 === "object" ? arg6 : {}) || {};
+      const rawW = Number(arg4 || 360 * S);
+      const rawH = Number(arg5 || H * 0.41);
+      targetH = Math.max(H * 0.36, rawH);
+      targetW = Math.max(targetH * 0.44, rawW);
+    } else {
+      // Called as (ctx, cx, cy, scale, opts)
+      opts = (arg5 && typeof arg5 === "object" ? arg5 : {}) || {};
+      const userScale = clampNum(Number(arg4 || 1), 0.55, 2.2);
+      targetH = H * 0.40 * userScale;
+      targetW = targetH * 0.54;
+    }
+
+    const sc = targetH / 540;
+    const assetKey = opts.asset ? String(opts.asset).trim() : "product";
+
+    // Auto-swap with uploaded photo if available in MediaAssetRepository
     if (assetKey && assets && typeof assets.has === "function" && assets.has(assetKey)) {
-      const imgW = (opts.width || 440) * sc;
-      const imgH = (opts.height || 560) * sc;
+      const imgW = targetW * 1.18;
+      const imgH = targetH * 1.06;
       c.save();
-      c.shadowColor = "rgba(12, 10, 8, 0.28)";
-      c.shadowBlur = 32 * sc;
-      c.shadowOffsetY = 18 * sc;
+      c.shadowColor = "rgba(10, 8, 6, 0.34)";
+      c.shadowBlur = 38 * sc;
+      c.shadowOffsetY = 20 * sc;
       assets.drawImage(c, assetKey, cx - imgW * 0.5, cy - imgH * 0.5, imgW, imgH, {
         fit: "contain",
         radius: (opts.radius || 0) * sc
@@ -15481,122 +15522,256 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
       return { isCustomAsset: true, cx, cy, w: imgW, h: imgH };
     }
 
-    // Otherwise render a museum-grade botanical elixir apothecary flacon
+    const variant = String(opts.variant || opts.type || "dropper_serum").toLowerCase();
     const accent = opts.accent || "#B85D38";
     const labelBg = opts.labelBg || "#F7F3EA";
-    const bottleCol = opts.bottleColor || "#231C16";
+    const labelInk = opts.labelInk || "#181512";
+    const bottleCol = opts.bottleColor || opts.bodyColor || "#221A14";
+    const capCol = opts.capColor || "#C5A059";
     const brand = String(opts.brand || "ATELIER BOTANICA").toUpperCase();
-    const title = String(opts.title || "ELIXIR N°01");
-    const subtitle = String(opts.subtitle || "COLD-PRESSED BOTANICAL CONCENTRATE");
+    const title = String(opts.title || opts.productName || "ELIXIR N°01");
+    const subtitle = String(opts.subtitle || opts.tagline || "COLD-PRESSED BOTANICAL CONCENTRATE").toUpperCase();
+    const volumeText = String(opts.volume || "50 ML · 1.7 FL.OZ. · ARCHIVAL GRADE").toUpperCase();
 
-    const bw = 236 * sc;
-    const bh = 340 * sc;
-    const bx = cx - bw * 0.5;
-    const by = cy - bh * 0.42;
+    const rrect = (x, y, w, h, r) => {
+      if (ui && typeof ui.rrect === "function") ui.rrect(c, x, y, w, h, r);
+      else if (ui && typeof ui.roundRect === "function") ui.roundRect(c, x, y, w, h, r);
+      else {
+        c.beginPath();
+        c.rect(x, y, w, h);
+      }
+    };
 
     c.save();
-    // Contact & cast shadow
-    const shGrad = c.createRadialGradient(cx + 18 * sc, by + bh + 12 * sc, 6 * sc, cx + 18 * sc, by + bh + 12 * sc, bw * 0.78);
-    shGrad.addColorStop(0, "rgba(18, 15, 12, 0.34)");
-    shGrad.addColorStop(0.6, "rgba(18, 15, 12, 0.12)");
-    shGrad.addColorStop(1, "rgba(18, 15, 12, 0)");
-    c.fillStyle = shGrad;
+
+    // Determine silhouette dimensions by packaging variant
+    const isJar = variant.includes("jar") || variant.includes("cream");
+    const isBox = variant.includes("box") || variant.includes("monolith") || variant.includes("carton");
+    const isSpray = variant.includes("spray") || variant.includes("parfum") || variant.includes("perfume");
+    const isBottle = variant.includes("bottle") || variant.includes("espresso") || variant.includes("coffee");
+
+    const bw = isJar ? 320 * sc : isBox ? 286 * sc : isBottle ? 248 * sc : 258 * sc;
+    const bh = isJar ? 270 * sc : isBox ? 430 * sc : isBottle ? 405 * sc : 378 * sc;
+    const bx = cx - bw * 0.5;
+    const by = isJar ? cy - bh * 0.35 : isBox ? cy - bh * 0.48 : cy - bh * 0.38;
+
+    // 1. Multi-layer ambient occlusion & directional contact shadow on floor
+    const shadowY = by + bh + 14 * sc;
+    const ambientGrad = c.createRadialGradient(cx + 12 * sc, shadowY, 8 * sc, cx + 12 * sc, shadowY, bw * 0.96);
+    ambientGrad.addColorStop(0, "rgba(12, 10, 8, 0.44)");
+    ambientGrad.addColorStop(0.48, "rgba(12, 10, 8, 0.18)");
+    ambientGrad.addColorStop(1, "rgba(12, 10, 8, 0)");
+    c.fillStyle = ambientGrad;
     c.beginPath();
-    c.ellipse(cx + 14 * sc, by + bh + 10 * sc, bw * 0.72, 24 * sc, 0, 0, Math.PI * 2);
+    c.ellipse(cx + 12 * sc, shadowY, bw * 0.88, 30 * sc, 0, 0, Math.PI * 2);
     c.fill();
 
-    // Amber glass body with specular volume
-    const bodyGrad = c.createLinearGradient(bx, by, bx + bw, by);
-    bodyGrad.addColorStop(0.0, "#140F0B");
-    bodyGrad.addColorStop(0.18, bottleCol);
-    bodyGrad.addColorStop(0.52, "#4A2E1B");
-    bodyGrad.addColorStop(0.84, bottleCol);
-    bodyGrad.addColorStop(1.0, "#110D0A");
+    // Tight contact core shadow
+    c.fillStyle = "rgba(8, 6, 5, 0.52)";
+    c.beginPath();
+    c.ellipse(cx + 4 * sc, by + bh + 5 * sc, bw * 0.48, 11 * sc, 0, 0, Math.PI * 2);
+    c.fill();
 
-    ui.roundRect(c, bx, by, bw, bh, 38 * sc);
+    // 2. Main 3D-shaded vessel body
+    const bodyGrad = c.createLinearGradient(bx, by, bx + bw, by);
+    bodyGrad.addColorStop(0.0, "#100C09");
+    bodyGrad.addColorStop(0.16, bottleCol);
+    bodyGrad.addColorStop(0.44, ui && ui.mixColor ? ui.mixColor(bottleCol, "#8A6240", 0.38) : "#4A3222");
+    bodyGrad.addColorStop(0.76, bottleCol);
+    bodyGrad.addColorStop(1.0, "#0D0A08");
+
+    const cornerR = isBox ? 12 * sc : isJar ? 34 * sc : 44 * sc;
+    rrect(bx, by, bw, bh, cornerR);
     c.fillStyle = bodyGrad;
     c.fill();
-    c.lineWidth = 1.6 * sc;
-    c.strokeStyle = "rgba(255, 236, 205, 0.28)";
+
+    // Outer specular glass/ceramic rim
+    c.lineWidth = 2.0 * sc;
+    c.strokeStyle = "rgba(255, 244, 224, 0.34)";
     c.stroke();
 
-    // Internal liquid glow
-    const liqGrad = c.createRadialGradient(cx, by + bh * 0.62, 10 * sc, cx, by + bh * 0.62, bw * 0.6);
-    liqGrad.addColorStop(0, "rgba(218, 132, 62, 0.38)");
-    liqGrad.addColorStop(1, "rgba(0,0,0,0)");
-    c.fillStyle = liqGrad;
-    ui.roundRect(c, bx + 8 * sc, by + 24 * sc, bw - 16 * sc, bh - 34 * sc, 30 * sc);
-    c.fill();
+    // Internal glowing liquid / sub-surface scatter
+    if (!isBox) {
+      const liqGrad = c.createRadialGradient(cx, by + bh * 0.62, 12 * sc, cx, by + bh * 0.62, bw * 0.68);
+      liqGrad.addColorStop(0, ui && ui.rgba ? ui.rgba(accent, 0.45) : "rgba(218, 132, 62, 0.42)");
+      liqGrad.addColorStop(1, "rgba(0,0,0,0)");
+      c.fillStyle = liqGrad;
+      rrect(bx + 10 * sc, by + 22 * sc, bw - 20 * sc, bh - 34 * sc, Math.max(8 * sc, cornerR - 8 * sc));
+      c.fill();
+    } else {
+      // Isometric right side depth bevel for luxury packaging box
+      c.fillStyle = "rgba(0, 0, 0, 0.28)";
+      c.fillRect(bx + bw - 24 * sc, by + 4 * sc, 20 * sc, bh - 8 * sc);
+      c.strokeStyle = accent;
+      c.lineWidth = 1.4 * sc;
+      c.strokeRect(bx + 12 * sc, by + 12 * sc, bw - 24 * sc, bh - 24 * sc);
+    }
 
-    // Left glass rim highlight
-    const hlGrad = c.createLinearGradient(bx + 14 * sc, by + 20 * sc, bx + 34 * sc, by + 20 * sc);
-    hlGrad.addColorStop(0, "rgba(255,255,255,0.02)");
-    hlGrad.addColorStop(0.5, "rgba(255,248,236,0.28)");
+    // Left Studio Softbox Specular Reflection Bar
+    const hlGrad = c.createLinearGradient(bx + 16 * sc, by + 20 * sc, bx + 44 * sc, by + 20 * sc);
+    hlGrad.addColorStop(0, "rgba(255,255,255,0.03)");
+    hlGrad.addColorStop(0.45, "rgba(255,250,240,0.34)");
     hlGrad.addColorStop(1, "rgba(255,255,255,0)");
     c.fillStyle = hlGrad;
-    ui.roundRect(c, bx + 14 * sc, by + 26 * sc, 20 * sc, bh - 52 * sc, 10 * sc);
+    rrect(bx + 16 * sc, by + 24 * sc, 26 * sc, bh - 48 * sc, 12 * sc);
     c.fill();
 
-    // Bottle neck & brushed brass collar + dropper bulb
-    const neckW = 68 * sc;
-    const neckH = 32 * sc;
-    c.fillStyle = "#1B1511";
-    c.fillRect(cx - neckW * 0.5, by - neckH + 4 * sc, neckW, neckH);
-
-    const collarW = 86 * sc;
-    const collarH = 44 * sc;
-    const brassGrad = c.createLinearGradient(cx - collarW * 0.5, 0, cx + collarW * 0.5, 0);
-    brassGrad.addColorStop(0, "#8C6D3B");
-    brassGrad.addColorStop(0.35, "#E8D09C");
-    brassGrad.addColorStop(0.65, "#C5A059");
-    brassGrad.addColorStop(1, "#6E5329");
-    ui.roundRect(c, cx - collarW * 0.5, by - neckH - collarH + 8 * sc, collarW, collarH, 6 * sc);
-    c.fillStyle = brassGrad;
+    // Right subtle bounce rim highlight
+    c.fillStyle = "rgba(255, 240, 218, 0.12)";
+    rrect(bx + bw - 24 * sc, by + 32 * sc, 8 * sc, bh - 64 * sc, 4 * sc);
     c.fill();
 
-    // Matte rubber pipette bulb
-    const bulbW = 52 * sc;
-    const bulbH = 58 * sc;
-    ui.roundRect(c, cx - bulbW * 0.5, by - neckH - collarH - bulbH + 18 * sc, bulbW, bulbH, 24 * sc);
-    c.fillStyle = "#191716";
-    c.fill();
+    // 3. Variant-specific Top Closure / Cap / Dropper / Atomizer
+    if (isJar) {
+      // Wide brushed gold/obsidian jar lid
+      const lidW = bw * 0.94;
+      const lidH = 64 * sc;
+      const lidX = cx - lidW * 0.5;
+      const lidY = by - lidH + 10 * sc;
+      const lidGrad = c.createLinearGradient(lidX, 0, lidX + lidW, 0);
+      lidGrad.addColorStop(0, "#5C4726");
+      lidGrad.addColorStop(0.28, "#F0D9A8");
+      lidGrad.addColorStop(0.55, capCol);
+      lidGrad.addColorStop(0.85, "#E5C88E");
+      lidGrad.addColorStop(1, "#4B391D");
+      rrect(lidX, lidY, lidW, lidH, 16 * sc);
+      c.fillStyle = lidGrad;
+      c.fill();
+      c.strokeStyle = "rgba(255,255,255,0.35)";
+      c.lineWidth = 1.4 * sc;
+      c.stroke();
+    } else if (isBox) {
+      // Top gold foil seal band on luxury box
+      c.fillStyle = accent;
+      c.fillRect(cx - 46 * sc, by, 92 * sc, 22 * sc);
+    } else if (isSpray) {
+      // Perfumery neck + metallic atomizer nozzle + crystal overcap
+      const neckW = 74 * sc;
+      const neckH = 54 * sc;
+      const brassGrad = c.createLinearGradient(cx - neckW * 0.5, 0, cx + neckW * 0.5, 0);
+      brassGrad.addColorStop(0, "#755A2F");
+      brassGrad.addColorStop(0.35, "#F2DCAC");
+      brassGrad.addColorStop(0.7, "#C29B53");
+      brassGrad.addColorStop(1, "#584220");
+      rrect(cx - neckW * 0.5, by - neckH + 6 * sc, neckW, neckH, 6 * sc);
+      c.fillStyle = brassGrad;
+      c.fill();
 
-    // Archival cotton paper label
-    const lw = bw * 0.78;
-    const lh = bh * 0.56;
+      // Nozzle eye
+      c.fillStyle = "#181512";
+      c.beginPath();
+      c.arc(cx, by - neckH * 0.52, 6 * sc, 0, Math.PI * 2);
+      c.fill();
+
+      // Translucent crystal overcap
+      const capW = 94 * sc;
+      const capH = 76 * sc;
+      rrect(cx - capW * 0.5, by - neckH - capH * 0.55, capW, capH, 10 * sc);
+      c.fillStyle = "rgba(255, 252, 245, 0.24)";
+      c.fill();
+      c.strokeStyle = "rgba(255, 252, 245, 0.55)";
+      c.lineWidth = 1.6 * sc;
+      c.stroke();
+    } else if (isBottle) {
+      // Cold brew / elixir bottle neck + ribbed metallic crown cap
+      const neckW = 76 * sc;
+      const neckH = 56 * sc;
+      c.fillStyle = "#18130F";
+      rrect(cx - neckW * 0.5, by - neckH + 8 * sc, neckW, neckH, 8 * sc);
+      c.fill();
+
+      const capW = 88 * sc;
+      const capH = 48 * sc;
+      const capGrad = c.createLinearGradient(cx - capW * 0.5, 0, cx + capW * 0.5, 0);
+      capGrad.addColorStop(0, "#6E5329");
+      capGrad.addColorStop(0.35, "#F0D8A6");
+      capGrad.addColorStop(0.7, accent);
+      capGrad.addColorStop(1, "#4A3518");
+      rrect(cx - capW * 0.5, by - neckH - capH + 16 * sc, capW, capH, 10 * sc);
+      c.fillStyle = capGrad;
+      c.fill();
+    } else {
+      // Default: Apothecary Dropper Serum (metallic collar + tactile rubber pipette bulb)
+      const neckW = 74 * sc;
+      const neckH = 34 * sc;
+      c.fillStyle = "#1A1410";
+      c.fillRect(cx - neckW * 0.5, by - neckH + 4 * sc, neckW, neckH);
+
+      const collarW = 96 * sc;
+      const collarH = 48 * sc;
+      const brassGrad = c.createLinearGradient(cx - collarW * 0.5, 0, cx + collarW * 0.5, 0);
+      brassGrad.addColorStop(0, "#7E6032");
+      brassGrad.addColorStop(0.32, "#F2DCAC");
+      brassGrad.addColorStop(0.65, "#C5A059");
+      brassGrad.addColorStop(1, "#5E4622");
+      rrect(cx - collarW * 0.5, by - neckH - collarH + 8 * sc, collarW, collarH, 8 * sc);
+      c.fillStyle = brassGrad;
+      c.fill();
+
+      // Pipette rubber bulb with specular highlight
+      const bulbW = 58 * sc;
+      const bulbH = 66 * sc;
+      const bulbY = by - neckH - collarH - bulbH + 18 * sc;
+      const bulbGrad = c.createLinearGradient(cx - bulbW * 0.5, 0, cx + bulbW * 0.5, 0);
+      bulbGrad.addColorStop(0, "#121110");
+      bulbGrad.addColorStop(0.35, "#322E2B");
+      bulbGrad.addColorStop(1, "#0E0D0C");
+      rrect(cx - bulbW * 0.5, bulbY, bulbW, bulbH, 28 * sc);
+      c.fillStyle = bulbGrad;
+      c.fill();
+    }
+
+    // 4. Archival Cotton Paper Front Label with Custom Brand & Product Typography
+    const lw = bw * 0.80;
+    const lh = bh * (isJar ? 0.56 : 0.58);
     const lx = cx - lw * 0.5;
-    const ly = by + bh * 0.23;
-    c.fillStyle = labelBg;
-    c.fillRect(lx, ly, lw, lh);
-    c.strokeStyle = accent;
-    c.lineWidth = 1.2 * sc;
-    c.strokeRect(lx + 7 * sc, ly + 7 * sc, lw - 14 * sc, lh - 14 * sc);
+    const ly = by + bh * (isJar ? 0.24 : 0.22);
 
-    // Label typography
-    c.fillStyle = "#5A5248";
+    c.fillStyle = labelBg;
+    c.shadowColor = "rgba(0,0,0,0.18)";
+    c.shadowBlur = 10 * sc;
+    c.fillRect(lx, ly, lw, lh);
+    c.shadowColor = "transparent";
+
+    // Inner double archival border
+    c.strokeStyle = accent;
+    c.lineWidth = 1.5 * sc;
+    c.strokeRect(lx + 7 * sc, ly + 7 * sc, lw - 14 * sc, lh - 14 * sc);
+    c.strokeStyle = "rgba(24, 21, 18, 0.22)";
+    c.lineWidth = 0.8 * sc;
+    c.strokeRect(lx + 11 * sc, ly + 11 * sc, lw - 22 * sc, lh - 22 * sc);
+
+    // Brand overline
+    c.fillStyle = accent;
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.font = `600 ${Math.max(8, Math.round(10 * sc))}px 'JetBrains Mono', monospace`;
-    c.fillText(brand, cx, ly + 28 * sc, lw - 24 * sc);
+    c.font = `700 ${Math.max(9, Math.round(11 * sc))}px 'JetBrains Mono', monospace`;
+    c.fillText(brand, cx, ly + lh * 0.18, lw - 26 * sc);
 
-    c.fillStyle = "#181512";
-    c.font = `700 ${Math.max(12, Math.round(23 * sc))}px 'Playfair Display', Georgia, serif`;
-    c.fillText(title, cx, ly + lh * 0.46, lw - 24 * sc);
+    // Main Product Name (auto-fitted editorial serif)
+    c.fillStyle = labelInk;
+    c.font = `700 ${Math.max(14, Math.round(24 * sc))}px 'Playfair Display', Georgia, serif`;
+    c.fillText(title, cx, ly + lh * 0.44, lw - 26 * sc);
 
+    // Hairline rule with diamond center tick
     c.strokeStyle = accent;
-    c.lineWidth = 1.1 * sc;
+    c.lineWidth = 1.2 * sc;
     c.beginPath();
-    c.moveTo(cx - lw * 0.28, ly + lh * 0.62);
-    c.lineTo(cx + lw * 0.28, ly + lh * 0.62);
+    c.moveTo(cx - lw * 0.30, ly + lh * 0.60);
+    c.lineTo(cx + lw * 0.30, ly + lh * 0.60);
     c.stroke();
 
-    c.fillStyle = "#4A433B";
-    c.font = `500 ${Math.max(7, Math.round(8.5 * sc))}px 'Plus Jakarta Sans', sans-serif`;
-    c.fillText(subtitle, cx, ly + lh * 0.75, lw - 24 * sc);
-    c.fillText("50 ML / 1.7 FL.OZ.", cx, ly + lh * 0.87, lw - 24 * sc);
+    // Subtitle & Volume specification
+    c.fillStyle = "rgba(24, 21, 18, 0.78)";
+    c.font = `600 ${Math.max(8, Math.round(9.5 * sc))}px 'Plus Jakarta Sans', sans-serif`;
+    c.fillText(subtitle, cx, ly + lh * 0.74, lw - 28 * sc);
+
+    c.fillStyle = "rgba(24, 21, 18, 0.56)";
+    c.font = `600 ${Math.max(7, Math.round(8.5 * sc))}px 'JetBrains Mono', monospace`;
+    c.fillText(volumeText, cx, ly + lh * 0.87, lw - 28 * sc);
 
     c.restore();
-    return { isCustomAsset: false, cx, cy, w: bw, h: bh + 110 * sc };
+    return { isCustomAsset: false, cx, cy, w: bw, h: bh + 120 * sc };
   }
 
   /**
@@ -15683,50 +15858,53 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
     const rowH = 26 * S;
     const totalH = (76 + specs.length * 26) * S;
 
+    const clampedX = clampNum(x, 16 * S, Math.max(16 * S, W - w - 16 * S));
+    const clampedY = clampNum(y, 16 * S, Math.max(16 * S, H - totalH - 16 * S));
+
     c.save();
     c.globalAlpha *= progress;
     c.translate(0, (1 - progress) * 18 * S);
 
     c.fillStyle = bg;
-    c.fillRect(x, y, w, totalH);
+    c.fillRect(clampedX, clampedY, w, totalH);
     c.strokeStyle = ink;
     c.lineWidth = Math.max(1, 1.15 * S);
-    c.strokeRect(x, y, w, totalH);
+    c.strokeRect(clampedX, clampedY, w, totalH);
 
     // Top index bar
     c.fillStyle = accent;
-    c.fillRect(x, y, w * progress, 3.5 * S);
+    c.fillRect(clampedX, clampedY, w * progress, 3.5 * S);
 
     const pad = 16 * S;
     c.textAlign = "left";
     c.textBaseline = "top";
     c.fillStyle = accent;
     c.font = `700 ${Math.round(11 * S)}px 'JetBrains Mono', monospace`;
-    c.fillText(figNo, x + pad, y + 13 * S, w - pad * 2);
+    c.fillText(figNo, clampedX + pad, clampedY + 13 * S, w - pad * 2);
 
     c.fillStyle = ink;
     c.font = `700 ${Math.round(21 * S)}px 'Playfair Display', Georgia, serif`;
-    c.fillText(title, x + pad, y + 32 * S, w - pad * 2);
+    c.fillText(title, clampedX + pad, clampedY + 32 * S, w - pad * 2);
 
     // Hairline divider
     c.strokeStyle = "rgba(24, 22, 21, 0.18)";
     c.beginPath();
-    c.moveTo(x + pad, y + 64 * S);
-    c.lineTo(x + w - pad, y + 64 * S);
+    c.moveTo(clampedX + pad, clampedY + 64 * S);
+    c.lineTo(clampedX + w - pad, clampedY + 64 * S);
     c.stroke();
 
     for (let i = 0; i < specs.length; i++) {
-      const ry = y + 73 * S + i * rowH;
+      const ry = clampedY + 73 * S + i * rowH;
       const [k, v] = specs[i];
       c.textAlign = "left";
       c.fillStyle = muted;
       c.font = `600 ${Math.round(10.5 * S)}px 'JetBrains Mono', monospace`;
-      c.fillText(String(k), x + pad, ry);
+      c.fillText(String(k), clampedX + pad, ry);
 
       c.textAlign = "right";
       c.fillStyle = ink;
       c.font = `600 ${Math.round(11 * S)}px 'Plus Jakarta Sans', sans-serif`;
-      c.fillText(String(v), x + w - pad, ry);
+      c.fillText(String(v), clampedX + w - pad, ry);
     }
 
     c.restore();
@@ -15906,27 +16084,68 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
 }
 
 // =======================================================
-// ANTI-SLOP COMMERCIAL & AFFILIATE CALLOUT KIT (ui.affiliate)
-// High-converting product callouts with 0% cheap starburst/emoji stickers
+// ANTI-SLOP COMMERCIAL & AFFILIATE CALLOUT KIT v7.0 (ui.affiliate)
+// High-converting product callouts with 0% cheap starburst/emoji stickers,
+// dual-signature support, Auto Viewport Clamping, and Bottom-Locked Safe CTA.
 // =======================================================
 function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
-  function drawSpecCallout(ctxArg, anchorX, anchorY, cardX, cardY, opts = {}) {
+  function getSafeBounds() {
+    if (ui && typeof ui.safeRect === "function") {
+      return ui.safeRect(W, H);
+    }
+    const left = W * 0.068;
+    const top = H * 0.11;
+    const w = W * 0.80;
+    const h = H * 0.71;
+    return { x: left, y: top, w, h, left, top, right: left + w, bottom: top + h };
+  }
+
+  /**
+   * Architectural Orthogonal Spec Callout (v7.0 Dual-Signature + Auto Viewport Clamping)
+   * Supports both:
+   * - drawSpecCallout(ctx, anchorX, anchorY, cardX, cardY, opts)
+   * - drawSpecCallout(ctx, anchorX, anchorY, cardX, cardY, title, sub, opts)
+   */
+  function drawSpecCallout(ctxArg, anchorX, anchorY, cardX, cardY, arg6 = {}, arg7, arg8) {
     const c = ctxArg || targetCtx;
+    let opts = {};
+    if (typeof arg6 === "string") {
+      // 8-arg signature: (ctx, ax, ay, lx, ly, title, sub, opts)
+      opts = Object.assign({}, (arg8 && typeof arg8 === "object" ? arg8 : {}), {
+        value: arg6,
+        sub: typeof arg7 === "string" ? arg7 : ((arg8 && arg8.sub) || "CLINICALLY CALIBRATED")
+      });
+    } else {
+      opts = (arg6 && typeof arg6 === "object" ? arg6 : {}) || {};
+    }
+
     const prog = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
     if (prog <= 0.001) return;
 
-    const label = String(opts.label || "ACTIVE CONCENTRATION");
-    const value = String(opts.value || "98.4% PURE EXTRACT");
-    const sub = String(opts.sub || "CLINICALLY CALIBRATED");
+    const safe = getSafeBounds();
+    const label = String(opts.label || "SPECIFICATION INDEX");
+    const value = String(opts.value || opts.title || "98.4% PURE EXTRACT");
+    const sub = String(opts.sub || opts.subtitle || "CLINICALLY CALIBRATED");
     const accent = opts.accent || "#B85D38";
     const ink = opts.color || "#181615";
-    const bg = opts.bg || "rgba(247, 243, 234, 0.94)";
-    const cardW = Number(opts.width || 292 * S);
+    const bg = opts.bg || "rgba(247, 243, 234, 0.95)";
+    const cardW = Math.min(Number(opts.width || 292 * S), safe.w - 24 * S);
     const cardH = Number(opts.height || 92 * S);
 
-    // Orthogonal architectural elbow leader line
-    const elbowX = anchorX + (cardX - anchorX) * 0.45;
-    const elbowY = cardY + cardH * 0.5;
+    // v7.0 Auto Viewport Clamping: never allow card to clip off left/right/top/bottom screen edges
+    const minX = Math.max(16 * S, safe.left);
+    const maxX = Math.min(W - cardW - 16 * S, safe.right - cardW);
+    const minY = Math.max(16 * S, safe.top);
+    const maxY = Math.min(H - cardH - 16 * S, safe.bottom - cardH);
+
+    const rawCx = opts.align === "right" ? (cardX - cardW) : (cardX >= anchorX ? cardX : cardX - cardW);
+    const cx = clampNum(rawCx, minX, Math.max(minX, maxX));
+    const cy = clampNum(cardY, minY, Math.max(minY, maxY));
+
+    // Connect leader line to the nearest horizontal edge of the clamped card
+    const connectX = (cx + cardW * 0.5 >= anchorX) ? cx : (cx + cardW);
+    const elbowX = anchorX + (connectX - anchorX) * 0.45;
+    const elbowY = cy + cardH * 0.5;
 
     c.save();
     // Anchor pulse ring
@@ -15949,7 +16168,7 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     c.lineTo(lerpNum(anchorX, elbowX, p1), lerpNum(anchorY, elbowY, p1));
     if (prog > 0.45) {
       const p2 = clampNum((prog - 0.45) / 0.55, 0, 1);
-      c.lineTo(lerpNum(elbowX, cardX, p2), elbowY);
+      c.lineTo(lerpNum(elbowX, connectX, p2), elbowY);
     }
     c.stroke();
 
@@ -15957,11 +16176,9 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     if (prog > 0.25) {
       const cardP = DKV_AGENCY_EXPO(clampNum((prog - 0.25) / 0.75, 0, 1));
       c.globalAlpha *= cardP;
-      const cx = cardX >= anchorX ? cardX : cardX - cardW;
-      const cy = cardY;
 
       c.fillStyle = bg;
-      c.shadowColor = "rgba(0,0,0,0.16)";
+      c.shadowColor = "rgba(0,0,0,0.18)";
       c.shadowBlur = 18 * S;
       c.shadowOffsetY = 6 * S;
       c.fillRect(cx, cy, cardW, cardH);
@@ -15980,74 +16197,98 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
       c.fillText(label.toUpperCase(), cx + 15 * S, cy + 12 * S, cardW - 24 * S);
 
       c.fillStyle = ink;
-      c.font = `700 ${Math.round(20 * S)}px 'Playfair Display', Georgia, serif`;
+      c.font = `700 ${Math.round(19 * S)}px 'Playfair Display', Georgia, serif`;
       c.fillText(value, cx + 15 * S, cy + 31 * S, cardW - 24 * S);
 
-      c.fillStyle = "rgba(24, 22, 21, 0.65)";
+      c.fillStyle = "rgba(24, 22, 21, 0.68)";
       c.font = `500 ${Math.round(10.5 * S)}px 'Plus Jakarta Sans', sans-serif`;
       c.fillText(sub, cx + 15 * S, cy + 63 * S, cardW - 24 * S);
     }
     c.restore();
   }
 
-  function drawProofCard(ctxArg, x, y, w, opts = {}) {
+  /**
+   * Clinical / Social Proof Card (v7.0 Dual-Signature + Auto Viewport Clamping)
+   * Supports both:
+   * - drawProofCard(ctx, x, y, w, opts)
+   * - drawProofCard(ctx, x, y, w, h, opts)
+   */
+  function drawProofCard(ctxArg, x, y, w, arg5 = {}, arg6 = {}) {
     const c = ctxArg || targetCtx;
+    const is6Arg = typeof arg5 === "number";
+    const opts = (is6Arg ? arg6 : arg5) || {};
+    const h = is6Arg ? Number(arg5 || 138 * S) : Number(opts.height || 138 * S);
+
     const prog = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
     if (prog <= 0.001) return 0;
 
-    const metric = String(opts.metric || "97.8%");
-    const headline = String(opts.headline || "TERUJI KLINIS DALAM 14 HARI");
-    const detail = String(opts.detail || "Tekstur kulit lebih halus, pori tampak rapat, dan hidrasi terkunci 24 jam.");
-    const source = String(opts.source || "DERMATOLOGICAL ARCHIVE REPORT N°402");
+    const safe = getSafeBounds();
+    const cardW = Math.min(Number(w || safe.w), W - 32 * S);
+    const cx = clampNum(Number(x || safe.x), 16 * S, Math.max(16 * S, W - cardW - 16 * S));
+    const cy = clampNum(Number(y || safe.y), 16 * S, Math.max(16 * S, H - h - 16 * S));
+
+    const metric = String(opts.metric || opts.score || opts.rating || "97.8%");
+    const headline = String(opts.headline || opts.title || "TERUJI KLINIS DALAM 14 HARI");
+    const detail = String(opts.detail || opts.quote || opts.sub || "Tekstur kulit lebih halus, pori tampak rapat, dan hidrasi terkunci 24 jam.");
+    const source = String(opts.source || opts.badge || "DERMATOLOGICAL ARCHIVE REPORT N°402");
     const accent = opts.accent || "#B85D38";
     const ink = opts.color || "#181615";
-    const bg = opts.bg || "rgba(247, 243, 234, 0.94)";
-    const h = Number(opts.height || 138 * S);
+    const bg = opts.bg || "rgba(247, 243, 234, 0.95)";
 
     c.save();
     c.globalAlpha *= prog;
     c.translate(0, (1 - prog) * 20 * S);
 
     c.fillStyle = bg;
-    c.fillRect(x, y, w, h);
+    c.shadowColor = "rgba(0,0,0,0.16)";
+    c.shadowBlur = 18 * S;
+    c.shadowOffsetY = 6 * S;
+    c.fillRect(cx, cy, cardW, h);
+    c.shadowColor = "transparent";
+
     c.strokeStyle = ink;
     c.lineWidth = 1.2 * S;
-    c.strokeRect(x, y, w, h);
+    c.strokeRect(cx, cy, cardW, h);
 
     // Left metric column
-    const leftW = w * 0.34;
+    const leftW = cardW * 0.34;
     c.fillStyle = ink;
-    c.fillRect(x, y, leftW, h);
+    c.fillRect(cx, cy, leftW, h);
 
     c.fillStyle = "#F7F3EA";
     c.textAlign = "center";
     c.textBaseline = "middle";
-    c.font = `700 ${Math.round(36 * S)}px 'Playfair Display', Georgia, serif`;
-    c.fillText(metric, x + leftW * 0.5, y + h * 0.44, leftW - 16 * S);
+    c.font = `700 ${Math.round(34 * S)}px 'Playfair Display', Georgia, serif`;
+    c.fillText(metric, cx + leftW * 0.5, cy + h * 0.44, leftW - 16 * S);
 
     c.fillStyle = accent;
     c.font = `700 ${Math.round(9.5 * S)}px 'JetBrains Mono', monospace`;
-    c.fillText("VERIFIED SCORE", x + leftW * 0.5, y + h * 0.74, leftW - 16 * S);
+    c.fillText("VERIFIED SCORE", cx + leftW * 0.5, cy + h * 0.74, leftW - 16 * S);
 
     // Right editorial copy
-    const rx = x + leftW + 18 * S;
-    const rw = w - leftW - 32 * S;
+    const rx = cx + leftW + 18 * S;
+    const rw = cardW - leftW - 32 * S;
     c.textAlign = "left";
     c.textBaseline = "top";
     c.fillStyle = accent;
     c.font = `700 ${Math.round(10 * S)}px 'JetBrains Mono', monospace`;
-    c.fillText(source, rx, y + 16 * S, rw);
+    c.fillText(source.toUpperCase(), rx, cy + 16 * S, rw);
 
     c.fillStyle = ink;
     c.font = `700 ${Math.round(16 * S)}px 'Plus Jakarta Sans', sans-serif`;
-    c.fillText(headline, rx, y + 36 * S, rw);
+    c.fillText(headline, rx, cy + 36 * S, rw);
 
-    c.fillStyle = "rgba(24, 22, 21, 0.75)";
+    c.fillStyle = "rgba(24, 22, 21, 0.78)";
     c.font = `400 ${Math.round(12 * S)}px 'Plus Jakarta Sans', sans-serif`;
     if (ui && typeof ui.wrapText === "function") {
-      ui.wrapText(c, detail, rx, y + 62 * S, rw, 17 * S, 2);
+      const wrapped = ui.wrapText(c, detail, rw);
+      if (Array.isArray(wrapped)) {
+        for (let i = 0; i < Math.min(2, wrapped.length); i++) {
+          c.fillText(wrapped[i], rx, cy + (62 + i * 17) * S, rw);
+        }
+      }
     } else {
-      c.fillText(detail, rx, y + 64 * S, rw);
+      c.fillText(detail, rx, cy + 64 * S, rw);
     }
 
     c.restore();
@@ -16069,7 +16310,7 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     if (typeof drawBeforeFn === "function") drawBeforeFn(c);
     c.restore();
 
-    // After layer clipped to right side (or left->right wipe)
+    // After layer clipped to left side
     c.save();
     c.beginPath();
     c.rect(x, y, w * split, h);
@@ -16161,28 +16402,51 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
   }
 
   /**
-   * Safe-Zone-Aware Editorial CTA pointing cleanly to the bottom-left yellow cart zone
+   * Bottom-Locked Safe-Zone Editorial CTA (v7.0 Dual-Signature)
+   * Supports both:
+   * - drawSafeCta(ctx, opts)
+   * - drawSafeCta(ctx, safeRect, text, opts)
+   * Strictly locks Y to the bottom safe zone ([H * 0.76, H * 0.86 - cardH] on 9:16) so it NEVER
+   * collides with top headlines even if a caller passes `safeRect` (`y = H * 0.11`).
    */
-  function drawSafeCta(ctxArg, opts = {}) {
+  function drawSafeCta(ctxArg, arg2 = {}, arg3, arg4) {
     const c = ctxArg || targetCtx;
+    let opts = {};
+    let passedSafe = null;
+
+    if (typeof arg3 === "string" || (arg2 && typeof arg2 === "object" && arg2.w !== undefined && arg2.h !== undefined)) {
+      // Called as drawSafeCta(ctx, safe, text, opts)
+      passedSafe = arg2;
+      opts = Object.assign({}, (arg4 && typeof arg4 === "object" ? arg4 : {}), {
+        text: typeof arg3 === "string" ? arg3 : ((arg4 && arg4.text) || "CEK KERANJANG KUNING SEKARANG")
+      });
+    } else {
+      opts = (arg2 && typeof arg2 === "object" ? arg2 : {}) || {};
+    }
+
     const prog = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
     if (prog <= 0.001) return;
 
-    const safe = ui && typeof ui.safeRect === "function"
-      ? ui.safeRect(W, H)
-      : { x: W * 0.068, y: H * 0.11, w: W * 0.77, h: H * 0.67 };
+    const safe = (passedSafe && passedSafe.w && passedSafe.h) ? passedSafe : getSafeBounds();
 
     const headline = String(opts.text || opts.headline || "CEK KERANJANG KUNING SEKARANG");
     const sub = String(opts.sub || "EDISI TERBATAS · JAMINAN ORISINAL RESMI");
     const badge = String(opts.badge || "OFFICIAL ARCHIVE SELECTION");
     const accent = opts.accent || "#B85D38";
     const bg = opts.bg || "#181615";
-    const fg = opts.color || "#F7F3EA";
+    const fg = opts.color || opts.textColor || "#F7F3EA";
 
-    const cardX = safe.x;
-    const cardW = Math.min(safe.w, W * 0.76);
-    const cardH = 108 * S;
-    const cardY = opts.y !== undefined ? Number(opts.y) : (safe.y + safe.h - cardH - 10 * S);
+    const cardH = 106 * S;
+    const cardW = Math.min(safe.w, W * 0.78);
+    const cardX = clampNum(safe.x || W * 0.07, 16 * S, Math.max(16 * S, W - cardW - 16 * S));
+
+    // Bottom Safe-Zone Lock: ensure CTA always sits near the bottom of the safe area, never at the top!
+    const isPortrait = H > W * 1.25;
+    const minBottomY = isPortrait ? H * 0.74 : H * 0.68;
+    const maxBottomY = isPortrait ? (H * 0.87 - cardH) : (H * 0.90 - cardH);
+    const defaultBottomY = (safe.y + safe.h) - cardH - 8 * S;
+    const rawY = opts.y !== undefined ? Number(opts.y) : defaultBottomY;
+    const cardY = clampNum(rawY, minBottomY, Math.max(minBottomY, maxBottomY));
 
     c.save();
     c.globalAlpha *= prog;
@@ -16231,14 +16495,15 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     c.fillText(badge.toUpperCase(), tx, cardY + 15 * S, tw);
 
     c.fillStyle = fg;
-    c.font = `700 ${Math.round(19 * S)}px 'Playfair Display', Georgia, serif`;
-    c.fillText(headline, tx, cardY + 36 * S, tw);
+    c.font = `700 ${Math.round(18.5 * S)}px 'Playfair Display', Georgia, serif`;
+    c.fillText(headline, tx, cardY + 35 * S, tw);
 
-    c.fillStyle = "rgba(247, 243, 234, 0.72)";
+    c.fillStyle = "rgba(247, 243, 234, 0.74)";
     c.font = `500 ${Math.round(11 * S)}px 'Plus Jakarta Sans', sans-serif`;
-    c.fillText(sub, tx, cardY + 72 * S, tw);
+    c.fillText(sub, tx, cardY + 70 * S, tw);
 
     c.restore();
+    return { x: cardX, y: cardY, w: cardW, h: cardH };
   }
 
   return Object.freeze({
@@ -16834,20 +17099,25 @@ let __omniWebCreativeCache = {
   state: null
 };
 
-function detectOmniRuntimeMode(rawSource, explicitMode) {
-  if (explicitMode && explicitMode !== "auto" && OMNI_MODES.includes(explicitMode)) {
-    return explicitMode;
-  }
+function detectIntrinsicOmniRuntimeMode(rawSource) {
   const src = sanitizeUserSourceJS(rawSource || "").trim();
   if (!src) return "studio-v6";
+
+  const withoutComments = src
+    .replace(/\/\*[\s\S]*?\*\//g, "")
+    .replace(/^\s*\/\/.*$/gm, "")
+    .trim();
 
   // 1. HTML / CSS / SVG Sandbox
   if (
     /^<!DOCTYPE/i.test(src) ||
     /^<html/i.test(src) ||
     /^<svg/i.test(src) ||
-    (/^<style/i.test(src) && /<\/style>/i.test(src)) ||
-    (/^<div/i.test(src) && !/\bimport\s+/.test(src) && !/\bexport\s+/.test(src))
+    /^<!DOCTYPE/i.test(withoutComments) ||
+    /^<html/i.test(withoutComments) ||
+    /^<svg/i.test(withoutComments) ||
+    (/^<style/i.test(withoutComments) && /<\/style>/i.test(withoutComments)) ||
+    (/^<div/i.test(withoutComments) && !/\bimport\s+/.test(withoutComments) && !/\bexport\s+/.test(withoutComments))
   ) {
     return "html-sandbox";
   }
@@ -16892,6 +17162,22 @@ function detectOmniRuntimeMode(rawSource, explicitMode) {
   }
 
   return "studio-v6";
+}
+
+function detectOmniRuntimeMode(rawSource, explicitMode) {
+  const intrinsic = detectIntrinsicOmniRuntimeMode(rawSource);
+  if (explicitMode && explicitMode !== "auto" && OMNI_MODES.includes(explicitMode)) {
+    if (explicitMode === intrinsic) return explicitMode;
+    // Allow web-creative <-> studio-v6 cross-execution, but auto-fallback when manual mode is incompatible with syntax
+    if (
+      (explicitMode === "web-creative" && intrinsic === "studio-v6") ||
+      (explicitMode === "studio-v6" && intrinsic === "web-creative")
+    ) {
+      return explicitMode;
+    }
+    return intrinsic;
+  }
+  return intrinsic;
 }
 
 function isDomBasedOmniMode(mode) {
@@ -17290,24 +17576,82 @@ function executeWebCreativeOnCanvas(targetCanvas, targetCtx, message, W, H, fram
 }
 
 /**
- * Mode 2: HTML / CSS / SVG / Tailwind Sandbox with Deterministic Time Virtualizer
+ * Mode 2: HTML / CSS / SVG / Tailwind Sandbox with Deterministic Time Virtualizer (v7.0)
  */
+function normalizeHtmlSandboxDocument(cleanHtml, W, H) {
+  let html = String(cleanHtml || "").trim();
+  let bodyAttrs = "";
+  let bodyStyleExtra = "";
+
+  // Extract any <head> styles so they survive innerHTML injection
+  let extractedStyles = "";
+  const styleMatches = html.match(/<style\b[^>]*>[\s\S]*?<\/style>/gi);
+  if (styleMatches && styleMatches.length) {
+    extractedStyles = styleMatches
+      .map((st) => st.replace(/\bbody\b/g, ".studio-html-body, #dom-stage"))
+      .join("\n");
+  }
+
+  // Extract <body> attributes (class, style) if full HTML document was pasted
+  const bodyOpenMatch = html.match(/<body([^>]*)>([\s\S]*?)<\/body>/i);
+  if (bodyOpenMatch) {
+    bodyAttrs = bodyOpenMatch[1] || "";
+    const styleAttrMatch = bodyAttrs.match(/\bstyle\s*=\s*["']([^"']*)["']/i);
+    if (styleAttrMatch) {
+      bodyStyleExtra = styleAttrMatch[1];
+    }
+    html = extractedStyles + "\n" + bodyOpenMatch[2];
+  } else {
+    html = html
+      .replace(/<!DOCTYPE[^>]*>/gi, "")
+      .replace(/<\/?(?:html|head|body)\b[^>]*>/gi, "")
+      .replace(/(<style\b[^>]*>[\s\S]*?<\/style>)/gi, (m) =>
+        m.replace(/\bbody\b/g, ".studio-html-body, #dom-stage")
+      );
+  }
+
+  // If standalone <svg> root without explicit width/height, ensure it fills W×H
+  if (/^<svg\b/i.test(html.trim())) {
+    html = html.replace(/^<svg\b([^>]*?)>/i, (full, attrs) => {
+      let nextAttrs = attrs;
+      if (!/\bwidth\s*=/i.test(nextAttrs)) nextAttrs += ` width="${W}"`;
+      if (!/\bheight\s*=/i.test(nextAttrs)) nextAttrs += ` height="${H}"`;
+      return `<svg${nextAttrs}>`;
+    });
+  }
+
+  const classMatch = bodyAttrs.match(/\bclass\s*=\s*["']([^"']*)["']/i);
+  const extraClass = classMatch ? " " + classMatch[1] : "";
+
+  return `<div class="studio-html-body${extraClass}" style="width:${W}px;height:${H}px;overflow:hidden;margin:0;padding:0;position:relative;box-sizing:border-box;${bodyStyleExtra}">${html}</div>`;
+}
+
 function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   if (!domStage) throw new Error("DOM stage container (#dom-stage) tidak tersedia.");
   const raw = sanitizeUserSourceJS(message.sourceBody || "");
   const cleanHtml = raw.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
+
+  if (!/<[a-zA-Z!][\s\S]*>/.test(cleanHtml)) {
+    throw new Error(
+      "Mode HTML/CSS/SVG aktif namun kode tidak memiliki elemen HTML atau SVG (<div...>, <svg...>, <style...>). " +
+      "Ubah Engine Mode ke Auto (Studio) untuk menjalankan skrip Studio JS."
+    );
+  }
 
   domStage.style.width = `${W}px`;
   domStage.style.height = `${H}px`;
   domStage.style.display = "block";
   domStage.style.overflow = "hidden";
 
-  if (__omniHtmlCache.source !== cleanHtml || !__omniHtmlCache.mounted) {
-    if (typeof window !== "undefined" && window.TimeVirtualizer) {
-      window.TimeVirtualizer.resetQueues();
-      window.TimeVirtualizer.installHooks();
+  if (__omniHtmlCache.source !== cleanHtml || __omniHtmlCache.w !== W || __omniHtmlCache.h !== H || !__omniHtmlCache.mounted) {
+    if (typeof window !== "undefined") {
+      window.onStudioFrame = null;
+      if (window.TimeVirtualizer) {
+        window.TimeVirtualizer.resetQueues();
+        window.TimeVirtualizer.installHooks();
+      }
     }
-    domStage.innerHTML = cleanHtml;
+    domStage.innerHTML = normalizeHtmlSandboxDocument(cleanHtml, W, H);
 
     // Execute any inline <script> tags inside domStage with virtual timers bound
     const scripts = domStage.querySelectorAll("script");
@@ -17346,14 +17690,14 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
     }
 
     __omniHtmlCache.source = cleanHtml;
+    __omniHtmlCache.w = W;
+    __omniHtmlCache.h = H;
     __omniHtmlCache.mounted = true;
   }
 
-  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t)
+  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t, P)
   if (typeof window !== "undefined" && typeof window.onStudioFrame === "function") {
-    try {
-      window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
-    } catch (_) {}
+    window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
   }
 
   if (typeof window !== "undefined" && window.TailwindOffline) {
@@ -17365,9 +17709,9 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
 }
 
 /**
- * Deterministic DOM-to-Canvas SVG ForeignObject / Computed DOM Rasterizer fallback
- * Used when copying #dom-stage onto the 2D export/preview canvas so subtitles & color grade
- * or ArrayBuffer export work seamlessly alongside Android Native PixelCopy.
+ * Deterministic DOM-to-Canvas SVG ForeignObject / Direct SVG & Canvas Rasterizer (v7.0)
+ * Strips <script> tags before XMLSerializer so <foreignObject> never fails on '<' or '&' inside scripts,
+ * converts nested <canvas> elements to data-URL <img>, and supports direct standalone <svg> rendering.
  */
 async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H) {
   if (!domStage || !targetCanvas || !targetCtx) return false;
@@ -17389,19 +17733,44 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
     }
   } catch (_) {}
 
-  // Collect inline styles (<style id="studio-tailwind-jit"> + any <style> in head/stage)
+  // Collect inline styles (<style id="studio-tailwind-jit"> + any <style> inside domStage)
   let cssText = `
     * { box-sizing: border-box; }
-    body, html { margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; }
+    body, html, .studio-html-body { margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; }
   `;
   if (typeof document !== "undefined") {
     const jitEl = document.getElementById("studio-tailwind-jit");
     if (jitEl) cssText += "\n" + (jitEl.textContent || "");
   }
 
-  // Clone and serialize to XHTML for crisp SVG <foreignObject> rasterization
+  // Clone and sanitize DOM before XML serialization
   const clone = domStage.cloneNode(true);
   clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+
+  // CRITICAL FIX: Remove all <script> tags from clone so XMLSerializer/Chromium SVG loader never fails
+  const cloneScripts = clone.querySelectorAll("script");
+  for (let i = 0; i < cloneScripts.length; i++) {
+    if (cloneScripts[i].parentNode) {
+      cloneScripts[i].parentNode.removeChild(cloneScripts[i]);
+    }
+  }
+
+  // Convert any live <canvas> elements inside domStage into <img> snapshots in the clone
+  const liveCanvases = domStage.querySelectorAll("canvas");
+  const cloneCanvases = clone.querySelectorAll("canvas");
+  for (let i = 0; i < liveCanvases.length && i < cloneCanvases.length; i++) {
+    try {
+      const snapImg = document.createElement("img");
+      snapImg.src = liveCanvases[i].toDataURL("image/png");
+      snapImg.style.cssText = cloneCanvases[i].style.cssText;
+      snapImg.width = liveCanvases[i].width || W;
+      snapImg.height = liveCanvases[i].height || H;
+      if (cloneCanvases[i].parentNode) {
+        cloneCanvases[i].parentNode.replaceChild(snapImg, cloneCanvases[i]);
+      }
+    } catch (_) {}
+  }
+
   const serializer = typeof XMLSerializer !== "undefined" ? new XMLSerializer() : null;
   if (!serializer) return false;
 
@@ -17412,7 +17781,7 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
   </svg>`;
 
   const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgXml);
-  return new Promise((resolve) => {
+  const loaded = await new Promise((resolve) => {
     const img = new Image();
     img.onload = () => {
       targetCtx.clearRect(0, 0, W, H);
@@ -17422,7 +17791,38 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
     img.onerror = () => resolve(false);
     img.src = dataUrl;
   });
+
+  if (loaded) return true;
+
+  // Fallback: If foreignObject fails and domStage contains a standalone <svg> or <canvas>, draw it directly
+  const directCanvas = domStage.querySelector("canvas");
+  if (directCanvas && directCanvas.width > 0 && directCanvas.height > 0) {
+    targetCtx.clearRect(0, 0, W, H);
+    targetCtx.drawImage(directCanvas, 0, 0, W, H);
+    return true;
+  }
+  const directSvg = domStage.querySelector("svg");
+  if (directSvg) {
+    const svgClone = directSvg.cloneNode(true);
+    svgClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+    if (!svgClone.getAttribute("width")) svgClone.setAttribute("width", String(W));
+    if (!svgClone.getAttribute("height")) svgClone.setAttribute("height", String(H));
+    const rawSvg = serializer.serializeToString(svgClone);
+    const fallbackUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(rawSvg);
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        targetCtx.clearRect(0, 0, W, H);
+        targetCtx.drawImage(img, 0, 0, W, H);
+        resolve(true);
+      };
+      img.onerror = () => resolve(false);
+      img.src = fallbackUrl;
+    });
+  }
+  return false;
 }
+
 
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
 // =======================================================
@@ -18712,7 +19112,7 @@ const StudioEngine = {
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v6.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v7.0…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -18795,6 +19195,7 @@ const StudioEngine = {
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
+      const hasDomVisuals = domStage.children.length > 0 && (domStage.textContent.trim().length > 0 || domStage.querySelector("div,svg,canvas,img,p,h1,h2,h3,span,section") !== null);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       recordPreviewRenderTime(renderMs);
       return {
@@ -18807,8 +19208,8 @@ const StudioEngine = {
         fontsLoaded: __fontsLoaded,
         threeLoaded: __threeReady,
         uses3d: false,
-        blankFrame: false,
-        blankReason: null,
+        blankFrame: !hasDomVisuals,
+        blankReason: hasDomVisuals ? null : "DOM Stage tidak memiliki elemen visual yang tampak.",
         softwareGpu: __gpuProfile.isSoftware
       };
     }
@@ -18877,8 +19278,7 @@ const StudioEngine = {
 
     // DOM-based export (remotion-native & html-sandbox):
     // 1. Flush DOM state at exact (W x H) and seek TimeVirtualizer
-    // 2. Await font ready + img.decode() + 2x rAF paint settlement
-    // 3. Also rasterize into expCanvas so subtitles/grade and ArrayBuffer fallback are always ready
+    // 2. Rasterize cleanly into expCanvas via sanitized SVG <foreignObject> / direct fallback
     if (mode === "remotion-native" || mode === "html-sandbox") {
       const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
@@ -18908,13 +19308,6 @@ const StudioEngine = {
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
-      if (typeof window !== "undefined" && window.TimeVirtualizer) {
-        await window.TimeVirtualizer.waitNextNativePaint(2);
-      } else {
-        await yieldAnimationFrame();
-        await yieldAnimationFrame();
-      }
-
       await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H);
 
       // Draw project-level Viral Subtitles if enabled
@@ -18931,7 +19324,9 @@ const StudioEngine = {
       }
 
       const pixels = expCtx.getImageData(0, 0, W, H).data;
-      const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+      const buffer = (pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength)
+        ? pixels.buffer
+        : pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       return {
         frame,
@@ -18974,7 +19369,6 @@ const StudioEngine = {
       const shutterSpan = 0.5;
       for (let s = 0; s < mbSamples; s++) {
         if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
-        if (s > 0) await yieldAnimationFrame();
         const subFrame = Math.max(0, frame - (s / mbSamples) * shutterSpan);
         runCanvasSample(subFrame);
         const px = expCtx.getImageData(0, 0, W, H).data;
@@ -18989,7 +19383,9 @@ const StudioEngine = {
 
     runCanvasSample(frame);
     const pixels = expCtx.getImageData(0, 0, W, H).data;
-    const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+    const buffer = (pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength)
+      ? pixels.buffer
+      : pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
     return { frame, token: message.token, width: W, height: H, buffer, renderMs, runtimeMode: mode };
   }

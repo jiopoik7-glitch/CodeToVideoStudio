@@ -236,6 +236,34 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 }.getOrNull()
             } else null
 
+            val total = settings.totalFrames()
+            runtime.invalidatePayloadCache()
+
+            // v7.0 Pre-Export Black-Frame Preflight Guard:
+            // Before allocating MediaStore file & MediaCodec encoder, test 2 sample frames (15% and 50%)
+            // to guarantee the user never waits for a 15-second pure-black MP4 export.
+            val preflightCache = mutableMapOf<Int, ByteArray>()
+            if (settings.overlayExportMode.lowercase() != "pure_black" && total >= 4) {
+                val f1 = (total * 0.15f).toInt().coerceIn(0, total - 1)
+                val f2 = (total * 0.50f).toInt().coerceIn(0, total - 1)
+                val rgba1 = runtime.requestExportFrame(project, f1, false).get(35, TimeUnit.SECONDS)
+                check(rgba1.size == width * height * 4) { "Ukuran payload preflight frame $f1 tidak valid." }
+                preflightCache[f1] = rgba1
+                val blank1 = isRgbaFrameMostlyBlack(rgba1)
+                if (blank1) {
+                    val rgba2 = runtime.requestExportFrame(project, f2, false).get(35, TimeUnit.SECONDS)
+                    check(rgba2.size == width * height * 4) { "Ukuran payload preflight frame $f2 tidak valid." }
+                    preflightCache[f2] = rgba2
+                    val blank2 = isRgbaFrameMostlyBlack(rgba2)
+                    if (blank2) {
+                        throw IllegalStateException(
+                            "Preflight Anti-Layar-Hitam: Frame sampel ($f1 & $f2) terdeteksi >98% hitam/kosong. " +
+                            "Pastikan Engine Mode sesuai (gunakan Auto Studio) dan kode menggambar visual ke kanvas."
+                        )
+                    }
+                }
+            }
+
             val aspectTag = settings.aspect.replace(":", "x")
             val displayName = "CodeToVideo_${aspectTag}_${System.currentTimeMillis()}.mp4"
             val values = ContentValues().apply {
@@ -260,11 +288,11 @@ class RenderController(private val context: Context, private val runtime: WebCan
             )
             encoder = activeEncoder
 
-            val total = settings.totalFrames()
-            val previewStep = if (settings.fps >= 60) 4 else 2
+            val previewStep = if (settings.fps >= 60) 6 else 4
             for (frame in 0 until total) {
                 check(!cancelled.get()) { "Render dibatalkan." }
-                val rgba = runtime.requestExportFrame(project, frame, false).get(35, TimeUnit.SECONDS)
+                val rgba = preflightCache.remove(frame)
+                    ?: runtime.requestExportFrame(project, frame, false).get(35, TimeUnit.SECONDS)
                 check(rgba.size == width * height * 4) { "Ukuran payload frame $frame tidak valid." }
                 activeEncoder.writeFrame(frame, rgba)
                 if (frame == 0 || frame == total - 1 || frame % previewStep == 0) {
@@ -289,6 +317,33 @@ class RenderController(private val context: Context, private val runtime: WebCan
             uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
             throw error
         }
+    }
+
+    /**
+     * Fast sparse grid check (256 sample points across the frame): returns true if >98% of sampled pixels
+     * are either completely transparent or pure black (R <= 4, G <= 4, B <= 4).
+     */
+    private fun isRgbaFrameMostlyBlack(rgba: ByteArray): Boolean {
+        val pixelCount = rgba.size / 4
+        if (pixelCount <= 0) return true
+        val samples = 256
+        val step = (pixelCount / samples).coerceAtLeast(1)
+        var nonBlack = 0
+        var tested = 0
+        var idx = 0
+        while (idx < pixelCount && tested < samples) {
+            val base = idx * 4
+            val r = rgba[base].toInt() and 0xFF
+            val g = rgba[base + 1].toInt() and 0xFF
+            val b = rgba[base + 2].toInt() and 0xFF
+            val a = rgba[base + 3].toInt() and 0xFF
+            if (a >= 10 && (r > 5 || g > 5 || b > 5)) {
+                nonBlack++
+            }
+            tested++
+            idx += step
+        }
+        return tested > 0 && (nonBlack.toFloat() / tested.toFloat()) < 0.02f
     }
 
     fun shutdown() {

@@ -67,6 +67,18 @@ class WebCanvasRuntime(private val context: Context) {
         private set
 
     @Volatile private var lastSourceBody: String = ""
+    @Volatile private var lastPreviewProject: StudioProject? = null
+    @Volatile private var lastPreviewFrame: Int = 30
+
+    private data class CachedProjectPayload(
+        val cacheKey: String,
+        val props: JSONObject,
+        val mediaArr: JSONArray,
+        val subtitlesJson: JSONObject,
+        val effectiveGrade: String,
+        val audioReactJson: JSONObject
+    )
+    @Volatile private var cachedPayload: CachedProjectPayload? = null
 
     private data class PendingFrame(
         val frame: Int,
@@ -81,6 +93,10 @@ class WebCanvasRuntime(private val context: Context) {
         blankFrameWarning = null
     }
 
+    fun invalidatePayloadCache() {
+        cachedPayload = null
+    }
+
     fun createWebView(): WebView {
         webView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it); return it }
         val loader = WebViewAssetLoader.Builder()
@@ -90,7 +106,7 @@ class WebCanvasRuntime(private val context: Context) {
             .addPathHandler("/media/", LocalMediaAssetHandler(context))
             .build()
         return WebView(context).apply {
-            setBackgroundColor(Color.rgb(8, 11, 18))
+            setBackgroundColor(Color.rgb(7, 10, 18))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
             settings.allowFileAccess = false
@@ -126,6 +142,9 @@ class WebCanvasRuntime(private val context: Context) {
                         threeLoaded = obj?.optBoolean("threeLoaded", false) ?: false
                         isSoftwareGpu = obj?.optBoolean("softwareGpu", false) ?: false
                         exportSupported = bridgeSupported && (obj?.optBoolean("exportSupported", true) ?: true)
+                        lastPreviewProject?.let { proj ->
+                            preview(proj, lastPreviewFrame)
+                        }
                     }
                 }
 
@@ -153,7 +172,9 @@ class WebCanvasRuntime(private val context: Context) {
         }
     }
 
-    fun preview(project: StudioProject, frame: Int = 0) {
+    fun preview(project: StudioProject, frame: Int = 30) {
+        lastPreviewProject = project
+        lastPreviewFrame = frame
         val view = webView ?: return
         lastSourceBody = project.sourceBody
         val settings = project.renderSettings
@@ -236,6 +257,9 @@ class WebCanvasRuntime(private val context: Context) {
                         fontsPreloaded = json.optBoolean("fontsLoaded", fontsPreloaded)
                         threeLoaded = json.optBoolean("threeLoaded", threeLoaded)
                         isSoftwareGpu = json.optBoolean("softwareGpu", isSoftwareGpu)
+                        lastPreviewProject?.let { proj ->
+                            preview(proj, lastPreviewFrame)
+                        }
                     }
                     "previewOk" -> {
                         engineInitializing = false
@@ -299,7 +323,12 @@ class WebCanvasRuntime(private val context: Context) {
         current?.future?.completeExceptionally(error)
     }
 
-    private fun framePayload(project: StudioProject, frame: Int, width: Int, height: Int, mode: String, token: String, livePreview: Boolean): String {
+    private fun resolveCachedProjectPayload(project: StudioProject, mode: String): CachedProjectPayload {
+        val key = "${project.hashCode()}:${project.updatedAtEpochMs}"
+        val existing = cachedPayload
+        if (mode == "export" && existing != null && existing.cacheKey == key) {
+            return existing
+        }
         val meta = ProjectMetadataParser.parse(project.sourceBody)
         val props = JSONObject()
         meta.props.forEach { prop ->
@@ -322,6 +351,18 @@ class WebCanvasRuntime(private val context: Context) {
         val effectiveGrade = project.effectiveColorGrade(meta)
         val effectiveAudio = project.effectiveAudioConfig(meta)
         val audioReactJson = AudioEnvelopeAnalyzer.getOrAnalyzeJson(context, project, effectiveAudio, effectiveSub)
+        return CachedProjectPayload(
+            cacheKey = key,
+            props = props,
+            mediaArr = mediaArr,
+            subtitlesJson = effectiveSub.toJson(),
+            effectiveGrade = effectiveGrade,
+            audioReactJson = audioReactJson
+        ).also { cachedPayload = it }
+    }
+
+    private fun framePayload(project: StudioProject, frame: Int, width: Int, height: Int, mode: String, token: String, livePreview: Boolean): String {
+        val session = resolveCachedProjectPayload(project, mode)
         return JSONObject().apply {
             put("sourceBody", project.sourceBody)
             put("W", width)
@@ -331,17 +372,17 @@ class WebCanvasRuntime(private val context: Context) {
             put("D", project.renderSettings.durationSeconds)
             put("totalFrames", project.renderSettings.totalFrames())
             put("seed", project.seed)
-            put("props", props)
+            put("props", session.props)
             put("mode", mode)
             put("runtimeMode", project.renderSettings.runtimeMode)
             put("token", token)
             put("livePreview", livePreview)
             put("motionBlurSamples", if (mode == "export") project.renderSettings.motionBlurSamples else 1)
-            put("mediaAssets", mediaArr)
-            put("subtitles", effectiveSub.toJson())
-            put("colorGradePreset", effectiveGrade)
+            put("mediaAssets", session.mediaArr)
+            put("subtitles", session.subtitlesJson)
+            put("colorGradePreset", session.effectiveGrade)
             put("overlayExportMode", project.renderSettings.overlayExportMode)
-            put("audioReact", audioReactJson)
+            put("audioReact", session.audioReactJson)
         }.toString()
     }
 
@@ -362,8 +403,8 @@ class WebCanvasRuntime(private val context: Context) {
         fun buildSmartError(rawMessage: String, line: Int?, col: Int?, sourceBody: String): RuntimeErrorInfo {
             val lower = rawMessage.lowercase()
             val explanation = when {
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v6.0 seperti dkv.art, dkv.type, dkv.motion, studio3D.art, studio3D.product, ui.affiliate, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md v6.0."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v7.0 seperti dkv.art, dkv.type, dkv.motion, studio3D.art, studio3D.product, ui.affiliate, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md v7.0."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."
