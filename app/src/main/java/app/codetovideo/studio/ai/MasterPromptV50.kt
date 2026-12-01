@@ -1,12 +1,13 @@
 package app.codetovideo.studio.ai
 
+import app.codetovideo.studio.core.StudioTemplatesV60
 import app.codetovideo.studio.render.SfxCatalog
 
 /**
- * Single source of truth for CodeToVideoStudio v5.0.0 ("Studio Craft"):
- * - 1-Tap Copy Master Prompt v5.0
- * - Visual Prompt Wizard v5.0 feature definitions & generator (zero truncated labels, zero emojis)
- * - Interactive Feature Explorer demos & copyable snippets for Studio Hub
+ * Single source of truth for CodeToVideoStudio v5.0 & v6.0.0 ("Omni-Engine + Original DKV Masterpiece Studio"):
+ * - 1-Tap Copy Master Prompt v6.0
+ * - Visual Prompt Wizard v6.0 including "DKV Masterpiece / Affiliate" mode (6 Original Art Directions + Commercial Affiliate Brief)
+ * - Interactive Feature Explorer demos & copyable snippets for Studio Hub (including MP 01 - MP 06)
  */
 object MasterPromptV50 {
 
@@ -14,6 +15,14 @@ object MasterPromptV50 {
         val id: String,
         val label: String,
         val shortDesc: String,
+        val promptRule: String
+    )
+
+    data class DkvArtDirection(
+        val id: String,
+        val codeTag: String,
+        val title: String,
+        val discipline: String,
         val promptRule: String
     )
 
@@ -27,7 +36,64 @@ object MasterPromptV50 {
         val demoScript: String
     )
 
+    val DKV_ART_DIRECTIONS: List<DkvArtDirection> = listOf(
+        DkvArtDirection(
+            id = "mp_01_archival_herbarium",
+            codeTag = "MP 01",
+            title = "Archival Herbarium & Lithograph",
+            discipline = "Golden Ratio Fibonacci Spiral + Copperplate Engraving + Organic Sumi-e Ink Bleed",
+            promptRule = "Gunakan dkv.art.drawTactileSubstrate('museum_rag'), dkv.art.goldenGrid(W, H, { drawGuides: true }), dkv.art.drawEngravedHatch, dkv.art.drawInkBleedMask untuk reveal produk utama, dkv.type.drawMuseumPlacard, dkv.type.drawMaskedHeadline, ui.affiliate.drawSpecCallout, ui.affiliate.drawProofCard, dan ui.affiliate.drawSafeCta."
+        ),
+        DkvArtDirection(
+            id = "mp_02_chiaroscuro_sundial",
+            codeTag = "MP 02",
+            title = "Chiaroscuro Sundial Sculpture (3D)",
+            discipline = "Caravaggio High-Contrast Lighting + 180-deg Sweeping Architectural Gobo Shadow",
+            promptRule = "Gunakan studio3D.createScene({ mode: 'pbr', lightingPreset: 'golden_hour' }), sc.art.addSundialRig({ progress: p, gobos: 'arch_colonnade' }), sc.product.addPackaging / addHeroCutout, sc.cam3D.commercialMove('sundial_orbit', p), dkv.type.drawMuseumPlacard, ui.affiliate.drawSpecCallout, dan ui.affiliate.drawSafeCta."
+        ),
+        DkvArtDirection(
+            id = "mp_03_kinetic_calder",
+            codeTag = "MP 03",
+            title = "Kinetic Calder Mobile & Prism (3D)",
+            discipline = "Alexander Calder Harmonic Pendulum Equilibrium + Optical Specular Hero",
+            promptRule = "Gunakan studio3D.createScene({ mode: 'pbr', lightingPreset: 'apple_keynote' }), sc.art.createCalderMobile(items, { time: t }), sc.product.addPackaging, sc.cam3D.commercialMove('sculptural_pan', p), dkv.type.drawMaskedHeadline, ui.affiliate.drawProofCard, dan ui.affiliate.drawSafeCta."
+        ),
+        DkvArtDirection(
+            id = "mp_04_risograph_op_art",
+            codeTag = "MP 04",
+            title = "Risograph Op-Art & Registration Snap",
+            discipline = "Bridget Riley Moiré Interference + Soy Ink Chromatic Misregistration Locking to 0.0px",
+            promptRule = "Gunakan dkv.art.drawTactileSubstrate('washi_fibers'), dkv.art.drawMoireField, dkv.art.drawChromaticMisregister(ctx, misregPx) yang mengunci ke 0.0px dengan dkv.EASE.agencyExpo, ui.affiliate.drawMacroLens, ui.affiliate.drawSpecCallout, dan ui.affiliate.drawSafeCta."
+        ),
+        DkvArtDirection(
+            id = "mp_05_kintsugi_liquid_silk",
+            codeTag = "MP 05",
+            title = "Kintsugi Fracture & Liquid Silk (3D)",
+            discipline = "24K Gold Lacquer Urushi Joinery + Vertical Kanji Editorial Axis",
+            promptRule = "Gunakan studio3D.createScene({ mode: 'pbr', lightingPreset: 'warm_editorial' }), sc.art.createKintsugiStage({ joinProgress }), sc.product.addPackaging('jar'), sc.cam3D.commercialMove('macro_tilt_reveal', p), dkv.type.drawVerticalKanjiAxis, ui.affiliate.drawProofCard, dan ui.affiliate.drawSafeCta."
+        ),
+        DkvArtDirection(
+            id = "mp_06_typographic_loom_remotion",
+            codeTag = "MP 06",
+            title = "Typographic Loom & Shoji (Real Remotion TSX)",
+            discipline = "Shoji Sliding Aperture + Counter-Scrolling Warp & Weft Typographic Ribbons in Real React/TSX",
+            promptRule = "Tulis dalam Real Remotion React/TSX (import React from 'react'; import { AbsoluteFill, Sequence, useCurrentFrame, useVideoConfig, spring, interpolate, Easing, staticFile, Img } from 'remotion'; import { Sparkles, ShieldCheck, ArrowUpRight } from 'lucide-react';) dengan pintu Shoji geser, pita tipografi yang menenun di belakang (zIndex: 10) dan di depan (zIndex: 25) produk utama (zIndex: 20), serta CTA Safe-Zone."
+        )
+    )
+
     val WIZARD_FEATURES: List<WizardFeature> = listOf(
+        WizardFeature(
+            id = "dkv_golden_ratio",
+            label = "DKV Golden Ratio & Printmaking",
+            shortDesc = "Grid Fibonacci 1:1.618, tekstur kertas arsip, ukiran hatch, dan bleed tinta Sumi-e.",
+            promptRule = "Gunakan dkv.art.goldenGrid(W, H, { drawGuides: true }), dkv.art.drawTactileSubstrate, dkv.art.drawEngravedHatch, dan dkv.type.drawMuseumPlacard."
+        ),
+        WizardFeature(
+            id = "affiliate_callout_kit",
+            label = "Affiliate Spec & Proof Kit",
+            shortDesc = "Pin spesifikasi L-leader presisi, kartu bukti klinis, kaca pembesar makro, dan CTA Safe-Zone.",
+            promptRule = "Gunakan ui.affiliate.drawSpecCallout, ui.affiliate.drawProofCard, ui.affiliate.drawMacroLens, dan ui.affiliate.drawSafeCta dengan easing dkv.EASE.agencyExpo."
+        ),
         WizardFeature(
             id = "safe_layout",
             label = "Safe-Zone Otomatis",
@@ -48,9 +114,9 @@ object MasterPromptV50 {
         ),
         WizardFeature(
             id = "studio3d_toon",
-            label = "3D Toon & PBR (Three.js)",
-            shortDesc = "Karakter 3D cel-shading, tinta outline, diorama, dan kamera 3D nyata.",
-            promptRule = "Gunakan studio3D.createScene({ mode: 'toon' | 'pbr' }), sc.actor, sc.kit, sc.cam3D.shotPreset, dan sc.renderTo(ctx) SEBELUM HUD 2D."
+            label = "3D Toon & Sculptural PBR",
+            shortDesc = "Panggung Chiaroscuro Sundial, Calder Mobile, Kintsugi, atau karakter 3D cel-shading.",
+            promptRule = "Gunakan studio3D.createScene({ mode: 'pbr' | 'toon' }), sc.art (addSundialRig / createCalderMobile / createKintsugiStage), sc.product.addPackaging, sc.cam3D.commercialMove, dan sc.renderTo(ctx) SEBELUM HUD 2D."
         ),
         WizardFeature(
             id = "lipsync_vo",
@@ -86,11 +152,17 @@ object MasterPromptV50 {
             id = "studio_sfx",
             label = "300+ SFX & Foley Studio",
             shortDesc = "Efek suara kertas editorial, klik haptik, alam, komedi, dan transisi sinema.",
-            promptRule = "Isi audio.cues di /*<studio-meta>*/ dengan ID SFX valid dari katalog v5.0 (seperti silk_swoosh, editorial_paper_fold, haptic_confirm_double, apple_pay_chime, cinema_impact_deep) dengan pan/pitch/reverb."
+            promptRule = "Isi audio.cues di /*<studio-meta>*/ dengan ID SFX valid dari katalog (seperti silk_swoosh, editorial_paper_fold, haptic_confirm_double, apple_pay_chime, cinema_impact_deep) dengan pan/pitch/reverb."
         )
     )
 
     val WIZARD_STYLES: List<Pair<String, String>> = listOf(
+        "DKV Masterpiece: Archival Herbarium (MP 01)" to "Aliran seni rupa murni Golden Ratio + Copperplate Lithograph + Sumi-e Ink Bleed + Callout Affiliate mewah.",
+        "DKV Masterpiece: Chiaroscuro Sundial 3D (MP 02)" to "Aliran pencahayaan kontras Caravaggio + bayangan arsitektur Gobo 180 derajat + orbit kamera komersial.",
+        "DKV Masterpiece: Kinetic Calder Mobile 3D (MP 03)" to "Patung kinetik keseimbangan pendulum Alexander Calder + kemasan 3D + Proof Card.",
+        "DKV Masterpiece: Risograph Op-Art (MP 04)" to "Interferensi optik Moiré Bridget Riley + Chromatic Misregistration yang mengunci presisi ke 0.0px.",
+        "DKV Masterpiece: Kintsugi & Liquid Silk 3D (MP 05)" to "Sambungan emas 24K Kintsugi Urushi + aksara vertikal Jepang + Macro Tilt Reveal.",
+        "DKV Masterpiece: Typographic Loom Remotion TSX (MP 06)" to "Kode Real Remotion React/TSX dengan pintu Shoji geser dan pita tipografi tenun depan-belakang produk.",
         "Swiss Editorial 2D (Bersih & Tajam)" to "Gaya Swiss Editorial / Apple Keynote 2D dengan grid presisi, tipografi kontras tinggi, palet tenang (tanpa neon norak), dan gerak rm.spring + cam2D.",
         "3D Toon Story & Karakter" to "Gaya 3D Toon Cel-Shaded memakai studio3D.createScene({ mode: 'toon', lightingPreset: 'toon_day' }), sc.enableSceneOutlines, sc.actor, dan HUD komik bersih.",
         "3D PBR Produk & Diorama" to "Gaya 3D PBR sinematik memakai studio3D.createScene({ mode: 'pbr', lightingPreset: 'apple_keynote' }), material studio3D.mat, dan callout teknis.",
@@ -99,6 +171,80 @@ object MasterPromptV50 {
     )
 
     val FEATURE_DEMOS: List<FeatureDemoItem> = listOf(
+        FeatureDemoItem(
+            id = "mp_01_archival_herbarium",
+            category = "DKV Masterpiece",
+            title = "MP 01: Archival Herbarium & Lithograph",
+            apiTag = "dkv.art.goldenGrid + drawInkBleedMask + ui.affiliate",
+            purpose = "Memadukan grid Fibonacci Golden Ratio (1:1.618), kertas arsip museum, ukiran copperplate cross-hatching, dan reveal tinta Sumi-e dengan pin spesifikasi affiliate.",
+            snippet = """dkv.art.drawTactileSubstrate(ctx, W, H, { preset: "museum_rag", bgColor: "#F3EDE1" });
+dkv.art.goldenGrid(W, H, { drawGuides: true });
+dkv.art.drawInkBleedMask(ctx, safe.cx, safe.cy, 420 * S, clamp(t / 1.5, 0, 1), () => {
+  dkv.art.drawProceduralHeroProduct(ctx, safe.cx, safe.cy, 240 * S, 340 * S, { variant: "dropper_serum" });
+});""",
+            demoScript = StudioTemplatesV60.MP_01_ARCHIVAL_HERBARIUM_2D
+        ),
+        FeatureDemoItem(
+            id = "mp_02_chiaroscuro_sundial",
+            category = "DKV Masterpiece",
+            title = "MP 02: Chiaroscuro Sundial Sculpture (3D)",
+            apiTag = "studio3D.art.addSundialRig + cam3D.commercialMove",
+            purpose = "Pencahayaan chiaroscuro Caravaggio 3D dengan bayangan gobo arsitektur yang menyapu 180 derajat mengelilingi produk utama di atas monolit travertine.",
+            snippet = """const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "golden_hour", shadows: true });
+sc.art.addSundialRig({ progress: p, gobos: "arch_colonnade" });
+sc.product.addPackaging("bottle", { position: [0, 0.42, 0] });
+sc.cam3D.commercialMove("sundial_orbit", p, { target: [0, 1.05, 0] });
+sc.renderTo(ctx);""",
+            demoScript = StudioTemplatesV60.MP_02_CHIAROSCURO_SUNDIAL_3D
+        ),
+        FeatureDemoItem(
+            id = "mp_03_kinetic_calder",
+            category = "DKV Masterpiece",
+            title = "MP 03: Kinetic Calder Mobile & Prism (3D)",
+            apiTag = "studio3D.art.createCalderMobile + studio3D.product",
+            purpose = "Instalasi patung kinetik Alexander Calder 3D yang berayun harmonis di sekitar kemasan produk dengan callout optik dan kartu bukti klinis.",
+            snippet = """const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "apple_keynote" });
+sc.art.createCalderMobile([{ label: "SPF 50+", color: "#C83E2B", radius: 0.42 }], { time: t });
+sc.product.addPackaging("spray_bottle", { position: [0, 0.15, 0] });
+sc.renderTo(ctx);""",
+            demoScript = StudioTemplatesV60.MP_03_KINETIC_CALDER_PRISM_3D
+        ),
+        FeatureDemoItem(
+            id = "mp_04_risograph_op_art",
+            category = "DKV Masterpiece",
+            title = "MP 04: Risograph Op-Art & Registration Snap",
+            apiTag = "dkv.art.drawMoireField + drawChromaticMisregister + drawMacroLens",
+            purpose = "Seni optik Moiré Bridget Riley berpadu dengan simulasi cetak Risograph CMYK yang mengunci presisi ke 0.0px (Registration Snap) dan kaca pembesar makro 2.4x.",
+            snippet = """dkv.art.drawMoireField(ctx, safe.cx, safe.cy, safe.w * 0.9, safe.h * 0.5, { pattern: "concentric", phase: t });
+const misregPx = (1 - dkv.EASE.agencyExpo(clamp(t / 1.35, 0, 1))) * 18 * S;
+dkv.art.drawChromaticMisregister(ctx, misregPx, {}, () => {
+  dkv.art.drawProceduralHeroProduct(ctx, safe.cx, safe.cy, 240 * S, 340 * S, { variant: "bottle" });
+});""",
+            demoScript = StudioTemplatesV60.MP_04_RISOGRAPH_OP_ART_2D
+        ),
+        FeatureDemoItem(
+            id = "mp_05_kintsugi_liquid_silk",
+            category = "DKV Masterpiece",
+            title = "MP 05: Kintsugi Fracture & Liquid Silk (3D)",
+            apiTag = "studio3D.art.createKintsugiStage + drawVerticalKanjiAxis",
+            purpose = "Filosofi Kintsugi Jepang 3D di mana fragmen keramik basalt menyatu kembali melalui urat emas 24K berkilau dengan aksara vertikal editorial.",
+            snippet = """const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "warm_editorial" });
+sc.art.createKintsugiStage({ joinProgress: dkv.EASE.agencyExpo(clamp(t / 3.2, 0, 1)), goldColor: "#DFB15B" });
+sc.product.addPackaging("jar", { position: [0, 0.35, 0] });
+sc.renderTo(ctx);""",
+            demoScript = StudioTemplatesV60.MP_05_KINTSUGI_LIQUID_SILK_3D
+        ),
+        FeatureDemoItem(
+            id = "mp_06_typographic_loom_remotion",
+            category = "DKV Masterpiece",
+            title = "MP 06: Typographic Loom & Shoji (Remotion TSX)",
+            apiTag = "Real Remotion React/TSX + staticFile + Lucide Proxy",
+            purpose = "Komposisi Real Remotion React/TSX 100% offline dengan pintu Shoji geser dan pita tipografi yang menenun secara bergantian di belakang dan di depan produk utama.",
+            snippet = """import React from 'react';
+import { AbsoluteFill, useCurrentFrame, useVideoConfig, spring, staticFile, Img } from 'remotion';
+import { Sparkles, ShieldCheck } from 'lucide-react';""",
+            demoScript = StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX
+        ),
         FeatureDemoItem(
             id = "swiss_editorial_safe",
             category = "Layout & Tipografi",
@@ -514,45 +660,63 @@ ui.captions(ctx, [
     )
 
     fun buildCopyablePrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Creative Technologist & Motion Graphics Director untuk **CodeToVideoStudio v5.0.0 (Studio Craft — 100% Offline Engine)**.")
+        appendLine("Kamu adalah Principal Creative Technologist, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v6.0.0 (Omni-Engine + Original DKV Masterpiece Studio — 100% Offline Engine)**.")
         appendLine()
-        appendLine("## 1. KONTRAK WAJIB & ANTI-BLACK-SCREEN CHECKLIST")
-        appendLine("1. Kembalikan **HANYA SATU blok kode JavaScript murni** siap tempel (tanpa HTML, React, `import`, atau `export`).")
-        appendLine("2. WAJIB awali dengan blok JSON valid `/*<studio-meta> ... </studio-meta>*/` menggunakan `\"schemaVersion\": 50`, `title` (singkat & jelas — otomatis menjadi judul proyek), `defaultDurationSeconds` (1..180), `seed`, `colorGrade` (gunakan `\"none\"` untuk 2D Editorial/Toon 3D agar warna 100% akurat), `props`, `scenes`, `audio` (`bgmPreset`, `bgmVolume`, `ambience`, `cues`), dan opsional `subtitles`.")
-        appendLine("3. **100% DETERMINISTIK & SCRUB-SAFE**: DILARANG memakai `Math.random()`, `Date.now()`, `performance.now()`, `setTimeout`, `requestAnimationFrame`, `window`, `document`, `fetch`, atau state mutable lintas frame (`let count = 0; count++`). Di dalam `rm.transitionSeries`, selalu pakai `sc.localFrame` / `sc.localTime` / `sc.progress`.")
-        appendLine("4. **ANTI LAYAR HITAM & ANTI-POWERPOINT**:")
-        appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);`) sebelum elemen lain.")
-        appendLine("   - Eksekusi gambar langsung di top-level skrip (atau panggil fungsi `render()` di bagian bawah skrip).")
-        appendLine("   - Terapkan 3 fase per elemen (Masuk -> Hidup/micro-motion -> Keluar) dan overlap gerak kamera 65%-84% (`rm.evalCamChain` + `rm.EZ`). Jangan biarkan subjek utama statis terlalu lama.")
-        appendLine("   - Urutan layer WAJIB: `[1] Background 2D -> [2] World 2D/3D (sc.renderTo(ctx)) -> [2b] Opsional fx.grade(ctx, ...) -> [3] HUD 2D (ui.*, ui.comic.*, rm.drawKineticRow, rm.drawTile) -> [4] Captions (ui.captions)`.")
-        appendLine("   - DILARANG memanggil `fx.grade()` / `fx.shader.postFx()` SETELAH HUD/teks. DILARANG memakai `ctx.filter` pada HUD/teks.")
-        appendLine("   - Variabel runtime bawaan: `ctx`, `W`, `H`, `S = Math.min(W,H)/1080`, `t`, `D`, `p` (0..1), `frame`, `fps`, `P` (props), `ease`, `rand(i)`, `spring`, `interpolate`, `bezier`, `clamp`, `lerp`, `clampNum`, `lerpNum`, `cam`, `cam2D`, `ui`, `fx`, `rm`, `Easing`, `studio3D`, `rig2D`, `world2D`, `assets`, `audio`, `sfx`, `music`, `phys2D`, `phys3D`.")
+        appendLine("## 1. OMNI-ENGINE v6.0 & KONTRAK WAJIB (ANTI-BLACK-SCREEN)")
+        appendLine("1. **6 Mode Runtime OmniRouter (100% Offline)**:")
+        appendLine("   - `studio-v6` (Default Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 60` (kompatibel penuh dengan 50/40/30/21/11).")
+        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX): Mendukung `import React from 'react'`, `import { AbsoluteFill, Sequence, Series, Loop, Freeze, Img, useCurrentFrame, useVideoConfig, spring, interpolate, interpolateColors, Easing, random, staticFile, Composition, registerRoot } from 'remotion'`, `'@remotion/transitions'`, `'@remotion/shapes'`, `'@remotion/paths'`, `'@remotion/noise'`, `'lucide-react'` (Proxy SVG penuh), `'@remotion/google-fonts/*'`, serta Tailwind CSS offline.")
+        appendLine("   - `html-sandbox` (HTML/CSS/SVG/Tailwind), `web-creative` (Vanilla Three.js / Canvas / GSAP), `p5-native` (p5.js deterministik), dan `glsl-shader` (Shadertoy `mainImage(out vec4, in vec2)`).")
+        appendLine("2. **Lexical Scope Isolation**: Helper bawaan (`clamp`, `lerp`, `mix`, `smoothstep`, `ease`, `random`, `spring`, `interpolate`, `bezier`) sudah terisolasi di outer scope — deklarasi lokal tidak akan pernah bentrok.")
+        appendLine("3. **100% DETERMINISTIK & SCRUB-SAFE**: Semua gerakan wajib merupakan fungsi murni dari `frame`, `t`, atau `p` (0..1). DILARANG memakai URL CDN eksternal (`http://` / `https://`) karena render berjalan 100% offline.")
+        appendLine("4. **ANTI LAYAR HITAM & ANTI-AI-SLOP**:")
+        appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);` atau `dkv.art.drawTactileSubstrate(...)`).")
+        appendLine("   - Urutan layer WAJIB: `[1] Background / Tactile Substrate -> [2] World 2D/3D (sc.renderTo(ctx)) -> [2b] Opsional fx.grade(ctx, ...) -> [3] DKV Typography & Affiliate HUD (dkv.type.*, ui.affiliate.*, ui.comic.*) -> [4] Captions (ui.captions)`.")
         appendLine("   - Font offline siap pakai: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'`.")
         appendLine()
-        appendLine("## 2. FITUR INTI STUDIO CRAFT v5.0")
-        appendLine("- **Safe-Zone Otomatis (`ui.safeRect`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`. Gunakan agar teks & kartu tidak tertutup UI Reels/TikTok/Shorts/YouTube.")
+        appendLine("## 2. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)")
+        appendLine("- **Aturan Warna 60-30-10 & WCAG >= 4.5:1**: Gunakan proporsi 60% Canvas (`canvas60`), 30% Secondary Plinth (`surface30`), 10% Focal Callout Accent (`accent10`), dan `inkText` kontras tinggi.")
+        appendLine("- **Fine-Art 2D & Printmaking (`dkv.art`)**:")
+        appendLine("  - `dkv.EASE.agencyExpo(x)` (`cubic-bezier(0.16, 1, 0.3, 1)` — gerak akselerasi tajam dan pendaratan sehalus sutra).")
+        appendLine("  - `dkv.art.goldenGrid(W, H, { drawGuides, guideColor })` (rasio emas Fibonacci 1:1.618 + titik fokus spiral).")
+        appendLine("  - `dkv.art.drawTactileSubstrate(ctx, W, H, { preset: 'museum_rag'|'washi_fibers'|'archival_cotton', bgColor, inkColor })`.")
+        appendLine("  - `dkv.art.drawEngravedHatch(ctx, x, y, w, h, { spacing, angleDeg, crossHatch, color })`.")
+        appendLine("  - `dkv.art.drawInkBleedMask(ctx, cx, cy, radius, progress, drawContentFn)`.")
+        appendLine("  - `dkv.art.drawChromaticMisregister(ctx, offsetPx, opts, drawFn)` (simulasi Risograph CMYK yang mengunci presisi ke `0.0px`).")
+        appendLine("  - `dkv.art.drawMoireField(ctx, cx, cy, w, h, { pattern: 'concentric'|'radial'|'wave', phase, offsetX, offsetY })`.")
+        appendLine("  - `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: 'dropper_serum'|'bottle'|'jar'|'box', bodyColor, accentColor, labelColor, brand, subBrand })`.")
+        appendLine("- **Editorial Typography & Motion (`dkv.type` & `dkv.motion`)**:")
+        appendLine("  - `dkv.type.drawMaskedHeadline(ctx, text, x, y, { size, font, weight, color, maxWidth, progress, stagger })`.")
+        appendLine("  - `dkv.type.drawMuseumPlacard(ctx, x, y, { fig, title, taxonomy, batch, color, accent, width, progress })`.")
+        appendLine("  - `dkv.type.drawVerticalKanjiAxis(ctx, text, x, y, { size, color, opacity, spacing, progress })`.")
+        appendLine("  - `dkv.motion.shojiAperture(ctx, W, H, openProgress, opts)` & `dkv.motion.loomWeave(ctx, ribbons, drawHeroFn)`.")
+        appendLine("- **Sculptural 3D Fine-Art & Commercial Packaging (`studio3D.art` & `studio3D.product`)**:")
+        appendLine("  - `sc.art.addSundialRig({ progress: p, gobos: 'arch_colonnade'|'venetian'|'botanical', plinthColor, keyColor, rimColor })`.")
+        appendLine("  - `sc.art.createCalderMobile(items, { time: t, rodColor, anchorY, armSpan })`.")
+        appendLine("  - `sc.art.createKintsugiStage({ joinProgress, stoneColor, goldColor, veinGlow, time: t })`.")
+        appendLine("  - `sc.product.addPackaging(type, { bodyColor, capColor, labelColor, position, scale })` (`'bottle'`, `'spray_bottle'`, `'dropper_serum'`, `'pouch'`, `'box'`, `'jar'`).")
+        appendLine("  - `sc.product.addHeroCutout(assetAlias, { position, width, height, floatAmp, time: t })`.")
+        appendLine("  - `sc.cam3D.commercialMove(preset, p, { target, radius, height })` (`'sculptural_pan'`, `'sundial_orbit'`, `'macro_tilt_reveal'`, `'rack_focus_push'`).")
+        appendLine("- **Anti-Slop Commercial & Affiliate Callout Kit (`ui.affiliate`)**:")
+        appendLine("  - `ui.affiliate.drawSpecCallout(ctx, targetX, targetY, cardX, cardY, title, subtitle, { progress, accent, textColor, bgColor })`.")
+        appendLine("  - `ui.affiliate.drawProofCard(ctx, x, y, w, h, { metric, title, subtitle, badge, progress, bgColor, textColor, accent })`.")
+        appendLine("  - `ui.affiliate.drawBeforeAfterWipe(ctx, x, y, w, h, splitProgress, drawBeforeFn, drawAfterFn, opts)`.")
+        appendLine("  - `ui.affiliate.drawMacroLens(ctx, cx, cy, radius, { zoom, label, accent }, drawZoomedContentFn)`.")
+        appendLine("  - `ui.affiliate.drawSafeCta(ctx, safe, text, { progress, pulse, bgColor, textColor, accent, subtext })`.")
+        appendLine()
+        appendLine("## 3. FITUR INTI STUDIO CRAFT v5.0 (100% UTUH)")
+        appendLine("- **Safe-Zone Otomatis (`ui.safeRect`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`.")
         appendLine("- **Smart Transitions (`rm.fx` & `rm.transitionSeries`)**: `whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`, plus `fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak` (semua anti black-flash).")
         appendLine("- **Kamera 2D Auto-Director (`cam2D`)**: `const c2 = cam2D.follow(x, y, zoom, smooth); ctx.save(); cam2D.apply(ctx, c2); ... ctx.restore();` + `cam2D.shake(amp, freq)`.")
         appendLine("- **Kinetic Mograph (`rm`)**: `rm.spring`, `rm.beatSpring(frame, { base, intensity })`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.EZ` (`amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`), `rm.add`, `rm.evalCamChain`, `rm.sequence`, `rm.series`, `rm.measureTextWidth`, `rm.fitText`, `rm.wrapText`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `rm.drawRibbon`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.drawKineticText`, `rm.noise2D`, `rm.noise3D`.")
+        appendLine("- **Engine 3D (`studio3D`)**: `studio3D.createScene({ mode: 'toon'|'pbr', lightingPreset, shadows: true, fov: 44 })`, `sc.mat.toon`, `studio3D.mat.*`, `sc.enableSceneOutlines`, `sc.addCutawayBlock`, `sc.actor.addChibiHuman/addCat/addSeaCreature`, `sc.actor.enableAutoLipSync`, `sc.weather.setTimeOfDay`, `sc.kit.addDeviceMockup`, `sc.cam3D.shotPreset`, `sc.cam3D.attachPovProp`, `sc.renderTo(ctx)`.")
+        appendLine("- **Audio 4-Track, Lip-Sync, Fisika & HUD**: `audio.react.vo(frame)`, `audio.react.bgm(frame)`, `music.bed(...)`, `phys2D.*`, `phys3D.createChain`, `phys3D.squashStretch`, `rig2D.*`, `world2D.*`, `fx.swarm`, `fx.grade`, `fx.glass`, `fx.cinema.drawPhotoParallax`, `ui.comic.drawBadgeHeader`, `ui.captions(..., { preset: 'toon_stroke' })`, `assets.drawImage(ctx, 'alias', x, y, w, h, { fit: 'contain'|'cover', shadow: true })`.")
         appendLine()
-        appendLine("## 3. ENGINE 3D OFFLINE (`studio3D` — Three.js r149 WebGL2)")
-        appendLine("- **Auto-Isolation**: Engine hanya mengaktifkan WebGL2 jika skrip memanggil `studio3D.*` / `g3d.*` (skrip 2D murni berjalan 100% di Canvas 2D tanpa overhead GPU).")
-        appendLine("- `const sc = studio3D.createScene({ mode: 'toon'|'pbr', lightingPreset, shadows: true, fov: 44 })`")
-        appendLine("  - Preset lighting: `'studio_soft'`, `'warm_room'`, `'toon_day'`, `'toon_night'`, `'underwater_soft'`, `'cutaway_flat'`, `'apple_keynote'`, `'sunlit_botanical'`, `'pixar_studio'`, `'golden_hour'`, `'moonlight_cinema'`, `'warm_editorial'`, `'neon_noir'`.")
-        appendLine("- Material & Outline: `sc.mat.toon`, `studio3D.toon.mat`, `studio3D.mat.*` (16 PBR: clay, pixarMatte, wood, marble, brass, gold, chrome, glass, frostedGlass, water, soil, moss, stone, fabric, concrete, emissiveGlow), `sc.enableSceneOutlines`, `sc.addOutline`, `sc.addEdgeLines`, `sc.addBlobShadow`, `sc.addContactShadow`.")
-        appendLine("- Primitif Pooled, Aktor, Tekstur & Diorama: `sc.addRoundedBox`, `sc.addBox`, `sc.addCylinder`, `sc.addSphere`, `sc.addExtrude`, `sc.addBeveledExtrude`, `sc.addTubePath`, `sc.addLathe`, `sc.addGlowOrb`, `sc.addVolumetricBeam`, `sc.addParticleField3D`, `sc.addFloatingCard3D`, `sc.actor.addChibiHuman`, `sc.actor.addCat`, `sc.actor.addSeaCreature({ type: 'shrimp'|'fish' })`, `sc.tex.*`, `sc.kit.room`, `sc.kit.ground`, `sc.kit.aquarium`, `sc.kit.addDeviceMockup`, `sc.kit.addAnimatedBook`, `sc.kit.addChart3D`, `sc.kit.addRoomStage`, `sc.kit.addSoilCrossSection`, `sc.weather.setTimeOfDay`, `sc.addPlant3D`, `sc.addCutawayBlock`, `sc.addTerrain`.")
-        appendLine("- Kamera 3D & Proyeksi: `sc.cam3D.shotPreset`, `sc.cam3D.sequence`, `sc.cam3D.setFocus`, `sc.cam3D.attachPovProp`, `sc.cam3D.beatPump`, `sc.cam3D.shake`, `sc.cam3D.handheld`, `sc.cam3D.autoFrame`, `sc.projectToScreen(anchor)`, `sc.worldToScreenRect(obj)`, `sc.renderTo(ctx)`.")
-        appendLine()
-        appendLine("## 4. AUDIO 4-TRACK, AUTO LIP-SYNC, FISIKA & HUD")
-        appendLine("- **Audio-Reactive & BGM**: `audio.react.vo(frame)` (`rms, peak, active, mouthOpen, syllablePulse`), `audio.react.bgm(frame)` (`rms, bass, mid, treble, beat, beatIntensity, onset`), `audio.react.energy(frame)`, `music.bed('lofi_warm_piano'|'editorial_minimal_pad'|'upbeat_explainer_marimba'|'dark_suspense_pulse'|'cinematic_emotional_strings'|'playful_toon_plucks')`.")
-        appendLine("- **Physics 2D/3D**: `phys2D.bounceY(t, opts)` (return `{ y, vy, bounceCount, impact }`), `phys2D.createChain`, `phys2D.pendulum`, `phys2D.projectile`, `phys2D.spring1D`, `phys2D.waveField`, `phys2D.world(opts)`; `phys3D.createChain`, `phys3D.squashStretch`, `phys3D.followSpring`, `phys3D.orbit`, `phys3D.gravityArc`, `phys3D.turbulence`, `phys3D.jiggle`, `phys3D.jellyPulse`, `phys3D.world(opts)`.")
-        appendLine("- **2D Rig, World & HUD**: `rig2D` (`drawCharacter`, `drawSpeechBubble`, `drawChecklist`, `drawHalftoneBg`, `enableAutoLipSync`), `world2D` (`keyframeCamera`, `applyCamera`, `drawOrganicTexture`, `drawTunnel`, `drawRoomLight`), `ui.drawCallout`, `ui.drawMagnifier`, `ui.drawTrimPath`, `ui.comic.drawBadgeHeader`, `ui.comic.drawFloatingAlert`, `ui.comic.drawDocumentCard`, `ui.comic.drawCrosshairHud`, `ui.comic.drawComparisonMeter(ctx, leftObj, rightObj, opts)`, `ui.comic.drawStamp`, `ui.comic.drawReplayBadge`, `ui.comic.drawSpeechBubble`, `ui.comic.drawNameTag`, `ui.captions(ctx, cues, t, { preset: 'pill_highlight'|'universe_bold'|'toon_stroke'|'editorial_glass' })`, `fx.chart.spline/bars`, `fx.text.*`, `fx.particles.*`, `fx.swarm.drawSwarm`, `fx.cinema.drawPhotoParallax`, `fx.glass.refract`, `fx.grade`, `assets.drawImage(ctx, 'alias', x, y, w, h, { fit: 'cover', radius })`.")
-        appendLine()
-        appendLine("## 5. KATALOG AUDIO STUDIO v5.0 (${SfxCatalog.ALL.size} SUARA: ${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} AMBIENCE + 6 BGM)")
+        appendLine("## 4. KATALOG AUDIO STUDIO (${SfxCatalog.ALL.size} SUARA: ${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} AMBIENCE + 6 BGM)")
         appendLine("Isi `audio` di `/*<studio-meta>*/` menggunakan HANYA ID valid di bawah ini:")
         append(SfxCatalog.compactPromptList())
         appendLine()
-        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v5.0 yang stabil, sinematik, dan bebas layar hitam berdasarkan permintaan saya berikut:")
+        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v6.0 yang artistik, sangat mulus, bebas klise, dan bebas layar hitam berdasarkan permintaan saya berikut:")
     }
 
     fun buildWizardPrompt(
@@ -567,19 +731,74 @@ ui.captions(ctx, [
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v5.0) ===")
-            appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer visual modern tentang teknologi & sains" }}")
+            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v6.0) ===")
+            appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer & showcase produk berestetika fine-art DKV" }}")
             appendLine("- Rasio Aspek: $aspect")
             appendLine("- Durasi Target: $durationSeconds detik (30 FPS, defaultDurationSeconds: $durationSeconds)")
             appendLine("- Gaya Visual: $styleTitle — $styleDetail")
             if (activeFeatures.isNotEmpty()) {
-                appendLine("- Fitur v5.0 yang WAJIB digunakan:")
+                appendLine("- Fitur yang WAJIB digunakan:")
                 activeFeatures.forEach { feat ->
                     appendLine("  * ${feat.label}: ${feat.promptRule}")
                 }
             }
             appendLine()
-            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v5.0 tanpa error dan tanpa layar hitam.")
+            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v6.0 tanpa error dan tanpa layar hitam.")
+        }
+    }
+
+    /**
+     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v6.0.
+     * Injects the chosen Original DKV Art Direction (MP 01 - MP 06), product details, 3 key benefits,
+     * local photo asset alias, safe-zone platform rules, and the Anti-Cliché Fine-Art DKV Manifesto.
+     */
+    fun buildDkvAffiliateWizardPrompt(
+        artDirectionId: String,
+        productName: String,
+        brandName: String,
+        hook15s: String,
+        benefit1: String,
+        benefit2: String,
+        benefit3: String,
+        photoAssetAlias: String,
+        ctaText: String,
+        platformSafeZone: String,
+        aspect: String,
+        durationSeconds: Int
+    ): String {
+        val direction = DKV_ART_DIRECTIONS.firstOrNull { it.id == artDirectionId } ?: DKV_ART_DIRECTIONS.first()
+        val cleanProduct = productName.ifBlank { "SERUM BOTANICAL ELIXIR" }
+        val cleanBrand = brandName.ifBlank { "ATELIER DKV" }
+        val cleanHook = hook15s.ifBlank { "Konsentrat Murni Standar Eksibisi Galeri" }
+        val cleanB1 = benefit1.ifBlank { "99.4% Bahan Aktif Murni Teruji Klinis" }
+        val cleanB2 = benefit2.ifBlank { "Tekstur Ultra-Ringan Meresap dalam 3 Detik" }
+        val cleanB3 = benefit3.ifBlank { "Perlindungan Barrier Kulit 72 Jam" }
+        val cleanAlias = photoAssetAlias.ifBlank { "produk" }
+        val cleanCta = ctaText.ifBlank { "CEK KERANJANG KUNING — VOUCHER EKSKLUSIF" }
+
+        return buildString {
+            appendLine(buildCopyablePrompt())
+            appendLine()
+            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v6.0 ===")
+            appendLine("1. DILARANG KERAS membuat desain seperti template Canva/TikTok murahan, kotak Bento generik, stiker diskon neon norak, atau gerak linear yang kaku.")
+            appendLine("2. WAJIB menerapkan proporsi Golden Ratio (1:1.618), palet warna 60-30-10 dengan kontras teks WCAG >= 4.5:1, dan kurva gerak agensi `dkv.EASE.agencyExpo` (`cubic-bezier(0.16, 1, 0.3, 1)`).")
+            appendLine("3. Tampilkan foto produk pengguna melalui alias aset lokal `\"$cleanAlias\"` (dengan fallback `dkv.art.drawProceduralHeroProduct` atau `sc.product.addPackaging` jika foto belum diunggah).")
+            appendLine()
+            appendLine("=== BRIEF KOMERSIAL & ALIRAN SENI RUPA (${direction.codeTag}: ${direction.title}) ===")
+            appendLine("- Aliran Art Direction: ${direction.codeTag} — ${direction.title} (${direction.discipline})")
+            appendLine("- Instruksi Teknis Aliran: ${direction.promptRule}")
+            appendLine("- Brand / Maison: $cleanBrand")
+            appendLine("- Nama Produk Utama: $cleanProduct")
+            appendLine("- Hook 1.5 Detik Pertama: $cleanHook")
+            appendLine("- 3 Keunggulan / Spesifikasi Utama:")
+            appendLine("  1) $cleanB1")
+            appendLine("  2) $cleanB2")
+            appendLine("  3) $cleanB3")
+            appendLine("- Nama Aset Foto Produk Lokal: \"$cleanAlias\"")
+            appendLine("- Teks Call-To-Action (CTA): $cleanCta")
+            appendLine("- Platform Safe-Zone: $platformSafeZone (Rasio $aspect, Durasi $durationSeconds detik / 30 FPS)")
+            appendLine()
+            appendLine("Hasilkan kode lengkap yang puitis, berkelas eksibisi museum namun berkonversi tinggi untuk affiliate, 100% deterministik dan siap render offline.")
         }
     }
 }

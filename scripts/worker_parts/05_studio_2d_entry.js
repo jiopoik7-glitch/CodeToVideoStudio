@@ -1021,7 +1021,18 @@ function inspectCanvasBlankness(targetCtx, W, H, overlayMode) {
   }
 }
 
-function compileUserBody(sourceBody) {
+function sanitizeUserSourceJS(raw) {
+  const s = String(raw || "").trim();
+  if (!s.includes("```")) return raw;
+  const m = s.match(/```(?:tsx|jsx|typescript|ts|javascript|js|html|glsl|shader|react|remotion)?\s*\n([\s\S]*?)```/i);
+  if (m && m[1] && m[1].trim().length >= 8) {
+    return m[1].trim();
+  }
+  return s.replace(/^\s*```[A-Za-z0-9_-]*\s*\n?/, "").replace(/\n?\s*```\s*$/, "");
+}
+
+function compileUserBody(rawSourceBody) {
+  const sourceBody = sanitizeUserSourceJS(rawSourceBody);
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
   }
@@ -1031,15 +1042,31 @@ function compileUserBody(sourceBody) {
     'draw: (typeof draw === "function" ? draw : null), ' +
     'renderFrame: (typeof renderFrame === "function" ? renderFrame : null) ' +
     '};';
+
+  // v6.0 Lexical Scope Isolation (Anti-Collision):
+  // Outer formal parameters live in the outer sandbox function scope;
+  // User sourceBody runs inside a nested arrow block so user declarations like
+  // `const clamp = ...`, `function lerp(...)`, `const spring = ...`, `const mix = ...`
+  // shadow the outer helpers cleanly with ZERO "Identifier has already been declared" SyntaxErrors.
+  const isolatedBody =
+    '"use strict";\n' +
+    'const mix = lerp;\n' +
+    'const random = rand;\n' +
+    'const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / Math.max(1e-9, e1 - e0), 0, 1); return u * u * (3 - 2 * u); };\n' +
+    'return (() => {\n' +
+    sourceBody +
+    trailer +
+    '\n})();';
+
   const fn = new Function(
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
-    "audio", "sfx", "music", "phys2D", "phys3D",
+    "audio", "sfx", "music", "phys2D", "phys3D", "dkv",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
-    '"use strict";\n' + sourceBody + trailer
+    isolatedBody
   );
   __compiledCacheSource = sourceBody;
   __compiledCacheFn = fn;
@@ -1084,9 +1111,14 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const cam2D = makeCam2DApi(W, H, S, t);
 
   const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
+  const assets = makeAssetsApi(S, baseUi);
   const comicApi = typeof makeComicHudApi === "function" ? makeComicHudApi(W, H, S, baseUi, t) : null;
+  const affiliateApi = typeof makeAffiliateUiApi === "function"
+    ? makeAffiliateUiApi(targetCtx, W, H, S, t, p, baseUi, assets)
+    : null;
   const ui = Object.freeze(Object.assign({}, baseUi, {
     comic: comicApi,
+    affiliate: affiliateApi,
     drawMagnifier(c, cx, cy, radius, opts) {
       if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
       return drawMagnifierCallout(c, W, H, S, baseUi, cx, cy, radius, opts);
@@ -1168,8 +1200,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const studio3D = makeStudio3DApi(W, H, t, p, clampedFrame, fps, rand, isExportMode);
   const rig2D = makeRig2DApi(W, H, S, t, clampedFrame, fps, ui);
   const world2D = makeWorld2DApi(W, H, S, t, rand);
-  const assets = makeAssetsApi(S, ui);
   const rm = makeRemotionApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui, fx);
+  const dkv = typeof makeDkvApi === "function"
+    ? makeDkvApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui, fx, assets)
+    : null;
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -1184,7 +1218,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D
+      audio, sfx, music, phys2D, phys3D, dkv
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -1251,7 +1285,7 @@ const StudioEngine = {
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Engine Studio…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v6.0…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -1264,6 +1298,12 @@ const StudioEngine = {
 
   needsWarmup(sourceBody) {
     return !__hasWarm3dStarted && scriptUses3d(sourceBody);
+  },
+
+  detectRuntimeMode(sourceBody, explicitMode) {
+    return typeof detectOmniRuntimeMode === "function"
+      ? detectOmniRuntimeMode(sourceBody, explicitMode)
+      : "studio-v6";
   },
 
   getStatus() {
@@ -1287,18 +1327,89 @@ const StudioEngine = {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    const is3d = scriptUses3d(message.sourceBody);
-    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
-    const body = compileUserBody(message.sourceBody);
+    const mode = typeof detectOmniRuntimeMode === "function"
+      ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
+      : "studio-v6";
+    const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
     const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
 
+    // DOM-based modes: remotion-native & html-sandbox
+    if (mode === "remotion-native" || mode === "html-sandbox") {
+      if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia.");
+      displayCanvas.style.display = "none";
+      domStage.style.display = "block";
+
+      if (mode === "remotion-native") {
+        if (typeof window === "undefined" || !window.RemotionOfflineEngine) {
+          throw new Error("Offline Remotion Engine belum dimuat.");
+        }
+        window.RemotionOfflineEngine.renderFrameToDom(domStage, {
+          ...message,
+          W,
+          H,
+          frame,
+          fps,
+          totalFrames
+        });
+      } else {
+        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+      }
+
+      // Scale #dom-stage proportionally inside #stage so preview fits the viewport cleanly
+      const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
+      if (stageEl) {
+        const availW = Math.max(64, stageEl.clientWidth - 12);
+        const availH = Math.max(64, stageEl.clientHeight - 12);
+        const scale = Math.min(availW / W, availH / H);
+        domStage.style.transformOrigin = "center center";
+        domStage.style.transform = `scale(${scale.toFixed(4)})`;
+      }
+
+      const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      recordPreviewRenderTime(renderMs);
+      return {
+        frame,
+        width: W,
+        height: H,
+        renderMs,
+        runtimeMode: mode,
+        isDomMode: true,
+        fontsLoaded: __fontsLoaded,
+        threeLoaded: __threeReady,
+        uses3d: false,
+        blankFrame: false,
+        blankReason: null,
+        softwareGpu: __gpuProfile.isSoftware
+      };
+    }
+
+    // Canvas-based modes: hide #dom-stage and show <canvas id="preview">
+    if (domStage) {
+      if (typeof window !== "undefined" && window.RemotionOfflineEngine && __omniHtmlCache) {
+        __omniHtmlCache.mounted = false;
+      }
+      domStage.style.display = "none";
+    }
+    displayCanvas.style.display = "block";
+
+    const is3d = mode === "glsl-shader" || mode === "web-creative" || scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
     const wasFirst3d = is3d && !__hasWarm3dStarted;
     if (is3d) __hasWarm3dStarted = true;
 
-    executeSingleSampleOn(displayCanvas, dCtx, body, message, W, H, frame, fps, D, totalFrames, false);
+    if (mode === "glsl-shader") {
+      executeGlslShaderOnCanvas(displayCanvas, dCtx, message, W, H, frame, fps, D, totalFrames);
+    } else if (mode === "p5-native") {
+      executeP5SketchOnCanvas(displayCanvas, dCtx, message, W, H, frame, fps, D, totalFrames);
+    } else if (mode === "web-creative") {
+      executeWebCreativeOnCanvas(displayCanvas, dCtx, message, W, H, frame, fps, D, totalFrames, false);
+    } else {
+      const body = compileUserBody(message.sourceBody);
+      executeSingleSampleOn(displayCanvas, dCtx, body, message, W, H, frame, fps, D, totalFrames, false);
+    }
 
     const overlayMode = message && message.overlayExportMode
       ? String(message.overlayExportMode).trim().toLowerCase()
@@ -1306,7 +1417,6 @@ const StudioEngine = {
     const blankCheck = inspectCanvasBlankness(dCtx, W, H, overlayMode);
 
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-    // Ignore one-time shader compile cost on the very first 3D frame when tracking slow frames
     if (!wasFirst3d) {
       recordPreviewRenderTime(renderMs);
     }
@@ -1315,6 +1425,8 @@ const StudioEngine = {
       width: W,
       height: H,
       renderMs,
+      runtimeMode: mode,
+      isDomMode: false,
       fontsLoaded: __fontsLoaded,
       threeLoaded: is3d ? __threeReady : false,
       uses3d: is3d,
@@ -1329,12 +1441,99 @@ const StudioEngine = {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    const is3d = scriptUses3d(message.sourceBody);
-    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
-    const body = compileUserBody(message.sourceBody);
+    const mode = typeof detectOmniRuntimeMode === "function"
+      ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
+      : "studio-v6";
     const { c: expCanvas, c2d: expCtx } = ensureExportCanvas(W, H);
+
+    // DOM-based export (remotion-native & html-sandbox):
+    // 1. Flush DOM state at exact (W x H) and seek TimeVirtualizer
+    // 2. Await font ready + img.decode() + 2x rAF paint settlement
+    // 3. Also rasterize into expCanvas so subtitles/grade and ArrayBuffer fallback are always ready
+    if (mode === "remotion-native" || mode === "html-sandbox") {
+      const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
+      if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
+      const displayCanvas = typeof document !== "undefined" ? document.getElementById("preview") : null;
+      if (displayCanvas) displayCanvas.style.display = "none";
+      domStage.style.display = "block";
+
+      if (mode === "remotion-native") {
+        window.RemotionOfflineEngine.renderFrameToDom(domStage, {
+          ...message,
+          W,
+          H,
+          frame,
+          fps,
+          totalFrames
+        });
+      } else {
+        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+      }
+
+      const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
+      if (stageEl) {
+        const availW = Math.max(64, stageEl.clientWidth - 12);
+        const availH = Math.max(64, stageEl.clientHeight - 12);
+        const scale = Math.min(availW / W, availH / H);
+        domStage.style.transformOrigin = "center center";
+        domStage.style.transform = `scale(${scale.toFixed(4)})`;
+      }
+
+      if (typeof window !== "undefined" && window.TimeVirtualizer) {
+        await window.TimeVirtualizer.waitNextNativePaint(2);
+      } else {
+        await yieldAnimationFrame();
+        await yieldAnimationFrame();
+      }
+
+      await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H);
+
+      // Draw project-level Viral Subtitles if enabled
+      const S = Math.min(W, H) / 1080;
+      const t = frame / fps;
+      const subs = message.subtitles;
+      if (subs && subs.enabled && Array.isArray(subs.cues) && subs.cues.length > 0) {
+        const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
+        drawViralCaptions(expCtx, W, H, S, t, baseUi, subs.cues, t, {
+          preset: subs.preset || "pill_highlight",
+          accent: subs.accentColor || "#FF3B5C",
+          yRatio: subs.yRatio !== undefined ? subs.yRatio : 0.82
+        });
+      }
+
+      const pixels = expCtx.getImageData(0, 0, W, H).data;
+      const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+      const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      return {
+        frame,
+        token: message.token,
+        width: W,
+        height: H,
+        buffer,
+        renderMs,
+        runtimeMode: mode,
+        isDomMode: true
+      };
+    }
+
+    const is3d = mode === "glsl-shader" || mode === "web-creative" || scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
+
+    const runCanvasSample = (subFrame) => {
+      if (mode === "glsl-shader") {
+        executeGlslShaderOnCanvas(expCanvas, expCtx, message, W, H, subFrame, fps, D, totalFrames);
+      } else if (mode === "p5-native") {
+        executeP5SketchOnCanvas(expCanvas, expCtx, message, W, H, subFrame, fps, D, totalFrames);
+      } else if (mode === "web-creative") {
+        executeWebCreativeOnCanvas(expCanvas, expCtx, message, W, H, subFrame, fps, D, totalFrames, true);
+      } else {
+        const body = compileUserBody(message.sourceBody);
+        executeSingleSampleOn(expCanvas, expCtx, body, message, W, H, subFrame, fps, D, totalFrames, true);
+      }
+    };
+
     const mbSamples = (message.motionBlurSamples === 4 ? 4 : message.motionBlurSamples === 2 ? 2 : 1);
 
     if (mbSamples > 1 && frame > 0) {
@@ -1350,7 +1549,7 @@ const StudioEngine = {
         if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
         if (s > 0) await yieldAnimationFrame();
         const subFrame = Math.max(0, frame - (s / mbSamples) * shutterSpan);
-        executeSingleSampleOn(expCanvas, expCtx, body, message, W, H, subFrame, fps, D, totalFrames, true);
+        runCanvasSample(subFrame);
         const px = expCtx.getImageData(0, 0, W, H).data;
         for (let i = 0; i < byteLen; i++) __accumBuf[i] += px[i];
       }
@@ -1358,14 +1557,14 @@ const StudioEngine = {
       const inv = 1 / mbSamples;
       for (let i = 0; i < byteLen; i++) out[i] = Math.round(__accumBuf[i] * inv);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-      return { frame, token: message.token, width: W, height: H, buffer: out.buffer, renderMs };
+      return { frame, token: message.token, width: W, height: H, buffer: out.buffer, renderMs, runtimeMode: mode };
     }
 
-    executeSingleSampleOn(expCanvas, expCtx, body, message, W, H, frame, fps, D, totalFrames, true);
+    runCanvasSample(frame);
     const pixels = expCtx.getImageData(0, 0, W, H).data;
     const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-    return { frame, token: message.token, width: W, height: H, buffer, renderMs };
+    return { frame, token: message.token, width: W, height: H, buffer, renderMs, runtimeMode: mode };
   }
 };
 

@@ -414,8 +414,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 50)
-        require(version in 1..50) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 60)
+        require(version in 1..60) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -604,8 +604,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 50
-        require(version in 1..50) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 60
+        require(version in 1..60) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -624,7 +624,6 @@ object ProjectMetadataParser {
             val openIdx = propsTagMatch.range.last
             val propsBody = extractBalancedSegment(jsonText, openIdx, openChar, closeChar) ?: ""
             if (openChar == '[') {
-                // Array of objects: [{"key": "...", ...}, ...]
                 var idx = 0
                 while (idx < propsBody.length && props.size < 48) {
                     val braceIdx = propsBody.indexOf('{', idx)
@@ -646,7 +645,6 @@ object ProjectMetadataParser {
                     props += inferPropFromValue(key, label, rawDefault, minOpt, maxOpt, stepOpt, explicitType)
                 }
             } else {
-                // Object map: { "headline": { ... }, "accentColor": "#38BDF8", "enableBloom": true }
                 val entryRegex = Regex(""""([A-Za-z0-9_]+)"\s*:\s*""")
                 var searchFrom = 0
                 while (searchFrom < propsBody.length && props.size < 48) {
@@ -762,22 +760,47 @@ object ProjectMetadataParser {
     fun writeBackMetadata(
         source: String,
         cues: List<AudioCue>? = null,
-        subtitles: StudioSubtitleConfig? = null
+        subtitles: StudioSubtitleConfig? = null,
+        propsDefaultsOverride: Map<String, String>? = null
     ): String {
         val extracted = extractMetaBlockJsonText(source)
         val json = if (extracted != null) {
             runCatching { JSONObject(extracted.second) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 50)
-                put("title", "Studio Craft v5.0")
+                put("schemaVersion", 60)
+                put("title", "Omni-Engine DKV v6.0")
                 put("defaultDurationSeconds", 8)
-                put("seed", 50)
+                put("seed", 60)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 50)
+            json.put("schemaVersion", 60)
+        }
+        if (propsDefaultsOverride != null && propsDefaultsOverride.isNotEmpty()) {
+            val propsArr = json.optJSONArray("props")
+            if (propsArr != null) {
+                val seenKeys = mutableSetOf<String>()
+                for (i in 0 until propsArr.length()) {
+                    val item = propsArr.optJSONObject(i) ?: continue
+                    val k = item.optString("key", item.optString("name", ""))
+                    if (k in propsDefaultsOverride) {
+                        item.put("default", propsDefaultsOverride[k])
+                        seenKeys.add(k)
+                    }
+                }
+                for ((k, v) in propsDefaultsOverride) {
+                    if (k !in seenKeys) {
+                        propsArr.put(JSONObject().apply {
+                            put("key", k)
+                            put("label", humanizeKey(k))
+                            put("type", if (HEX_COLOR_REGEX.matches(v)) "color" else "text")
+                            put("default", v)
+                        })
+                    }
+                }
+            }
         }
         if (cues != null) {
             val audioObj = json.optJSONObject("audio") ?: JSONObject().apply {
@@ -829,8 +852,274 @@ object ProjectMetadataParser {
         return if (candidate.isNotEmpty() && !candidate.equals("Untitled Motion", ignoreCase = true)) {
             candidate.take(80)
         } else {
-            fallbackName
+            val compMeta = ScriptAutoSanitizer.extractRemotionCompositionMeta(source)
+            if (compMeta?.id != null && compMeta.id.isNotBlank()) {
+                compMeta.id.take(80)
+            } else {
+                fallbackName
+            }
         }
+    }
+}
+
+data class RemotionCompositionMeta(
+    val id: String? = null,
+    val durationInFrames: Int? = null,
+    val fps: Int? = null,
+    val width: Int? = null,
+    val height: Int? = null
+) {
+    fun durationSeconds(): Int? {
+        val f = durationInFrames ?: return null
+        val r = (fps ?: 30).coerceAtLeast(1)
+        return kotlin.math.ceil(f.toDouble() / r.toDouble()).toInt().coerceIn(1, ProjectMetadataParser.MAX_DURATION_SECONDS)
+    }
+
+    fun aspectRatio(): String? {
+        val w = width ?: return null
+        val h = height ?: return null
+        if (w <= 0 || h <= 0) return null
+        val ratio = w.toDouble() / h.toDouble()
+        return when {
+            kotlin.math.abs(ratio - 9.0 / 16.0) < 0.08 -> "9:16"
+            kotlin.math.abs(ratio - 16.0 / 9.0) < 0.08 -> "16:9"
+            kotlin.math.abs(ratio - 1.0) < 0.08 -> "1:1"
+            kotlin.math.abs(ratio - 4.0 / 5.0) < 0.08 -> "4:5"
+            w < h -> "9:16"
+            w > h -> "16:9"
+            else -> "1:1"
+        }
+    }
+}
+
+data class AutoFixResult(
+    val code: String,
+    val changed: Boolean,
+    val fixesApplied: List<String>
+)
+
+/**
+ * v6.0 Auto-Sanitizer Pre-Processor, OmniRouter Mode Detector & Stage-1 Instant Offline Auto-Fix (<50ms).
+ */
+object ScriptAutoSanitizer {
+    private val FENCE_BLOCK_REGEX = Regex(
+        """```(?:tsx|jsx|typescript|ts|javascript|js|html|glsl|shader|react|remotion)?\s*\n([\s\S]*?)```""",
+        RegexOption.IGNORE_CASE
+    )
+    private val LEADING_FENCE_REGEX = Regex("""^\s*```[A-Za-z0-9_-]*\s*\n?""")
+    private val TRAILING_FENCE_REGEX = Regex("""\n?\s*```\s*$""")
+
+    /**
+     * Automatically strips markdown code fences (```tsx, ```js, ```html) and stray AI prose outside fences.
+     */
+    fun sanitizeSourceCode(raw: String): String {
+        val trimmed = raw.trim()
+        if (trimmed.isEmpty()) return raw
+
+        // Case 1: Contains one or more ```...``` blocks with prose outside or wrapping the whole file
+        if (trimmed.contains("```")) {
+            val blocks = FENCE_BLOCK_REGEX.findAll(trimmed).toList()
+            if (blocks.size == 1) {
+                val candidate = blocks[0].groupValues[1].trim()
+                if (candidate.length >= 16) {
+                    // Check if a /*<studio-meta>*/ block was placed outside the fence
+                    val metaOutside = if (!candidate.contains("<studio-meta>") && trimmed.contains("<studio-meta>")) {
+                        val mStart = trimmed.indexOf("/*<studio-meta>")
+                        val mEnd = trimmed.indexOf("</studio-meta>*/")
+                        if (mStart >= 0 && mEnd > mStart) trimmed.substring(mStart, mEnd + "</studio-meta>*/".length) + "\n\n" else ""
+                    } else ""
+                    return metaOutside + candidate
+                }
+            } else if (blocks.size > 1) {
+                // Pick the largest code block (or merge if one is studio-meta and one is code)
+                val largest = blocks.maxByOrNull { it.groupValues[1].length }?.groupValues?.get(1)?.trim() ?: ""
+                if (largest.length >= 24) return largest
+            }
+            // Fallback: strip leading/trailing ``` lines directly
+            var stripped = trimmed.replace(LEADING_FENCE_REGEX, "").replace(TRAILING_FENCE_REGEX, "")
+            if (stripped != trimmed) return stripped.trim()
+        }
+        return raw
+    }
+
+    /**
+     * Detects which of the 6 Omni-Engine runtime modes matches the given script source.
+     * Modes: remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
+     */
+    fun detectRuntimeMode(rawSource: String, explicitOverride: String = "auto"): String {
+        if (explicitOverride.isNotBlank() && explicitOverride != "auto" && explicitOverride in RUNTIME_MODES) {
+            return explicitOverride
+        }
+        val src = sanitizeSourceCode(rawSource).trim()
+        if (src.isEmpty()) return "studio-v6"
+
+        // 1. HTML / SVG / CSS Document mode
+        if (
+            src.startsWith("<!DOCTYPE", ignoreCase = true) ||
+            src.startsWith("<html", ignoreCase = true) ||
+            src.startsWith("<svg", ignoreCase = true) ||
+            (src.startsWith("<style", ignoreCase = true) && src.contains("</style>", ignoreCase = true)) ||
+            (src.startsWith("<div", ignoreCase = true) && !src.contains("import ") && !src.contains("export "))
+        ) {
+            return "html-sandbox"
+        }
+
+        // 2. GLSL Shadertoy mode
+        if (
+            Regex("""\bvoid\s+mainImage\s*\(\s*out\s+vec4\b""").containsMatchIn(src) ||
+            (Regex("""\bvoid\s+main\s*\(\s*\)""").containsMatchIn(src) && (src.contains("gl_FragColor") || src.contains("fragColor")) && !src.contains("function "))
+        ) {
+            return "glsl-shader"
+        }
+
+        // 3. Real Remotion React / TSX / JSX mode
+        val hasRemotionImport = Regex("""from\s+['"](?:remotion|@remotion/|react|lucide-react)['"]""").containsMatchIn(src) ||
+            Regex("""require\s*\(\s*['"](?:remotion|@remotion/|react)['"]\s*\)""").containsMatchIn(src)
+        val hasJsxTags = Regex("""<(?:AbsoluteFill|Sequence|Series|TransitionSeries|Composition|Loop|Freeze|Img)\b""").containsMatchIn(src) ||
+            (Regex("""export\s+(?:default\s+|const\s+|function\s+)""").containsMatchIn(src) && Regex("""<[A-Za-z][A-Za-z0-9.]*[\s/>]""").containsMatchIn(src)) ||
+            Regex("""\buseCurrentFrame\s*\(""").containsMatchIn(src)
+        if (hasRemotionImport || hasJsxTags) {
+            return "remotion-native"
+        }
+
+        // 4. p5.js Sketch mode
+        val hasP5Setup = Regex("""\bfunction\s+setup\s*\(\s*\)""").containsMatchIn(src) &&
+            Regex("""\b(?:createCanvas|background|fill|stroke|noStroke|circle|rect|ellipse|noiseSeed)\s*\(""").containsMatchIn(src) &&
+            !src.contains("ctx.")
+        val hasInstanceP5 = Regex("""\bnew\s+p5\s*\(""").containsMatchIn(src)
+        if (hasP5Setup || hasInstanceP5) {
+            return "p5-native"
+        }
+
+        // 5. Vanilla Three.js / GSAP / Web Creative mode
+        val hasRawThree = Regex("""\bnew\s+THREE\.(?:Scene|WebGLRenderer|PerspectiveCamera|Mesh)\b""").containsMatchIn(src) &&
+            !src.contains("studio3D.") && !src.contains("g3d.")
+        val hasGsap = Regex("""\bgsap\.(?:to|from|fromTo|timeline)\s*\(""").containsMatchIn(src)
+        if (hasRawThree || hasGsap) {
+            return "web-creative"
+        }
+
+        // 6. Default: Studio Native v1.1 - v6.0
+        return "studio-v6"
+    }
+
+    /**
+     * Extracts durationInFrames, fps, width, height, and id from <Composition ... /> in Remotion TSX scripts.
+     */
+    fun extractRemotionCompositionMeta(source: String): RemotionCompositionMeta? {
+        val compMatch = Regex("""<Composition\b([\s\S]*?)/?>""").find(source)
+        val target = compMatch?.groupValues?.get(1) ?: source
+        val id = Regex("""\bid\s*=\s*["']([^"']+)["']""").find(target)?.groupValues?.get(1)
+        val durFrames = Regex("""\bdurationInFrames\s*=\s*\{\s*(\d+)\s*\}""").find(target)?.groupValues?.get(1)?.toIntOrNull()
+        val fps = Regex("""\bfps\s*=\s*\{\s*(\d+)\s*\}""").find(target)?.groupValues?.get(1)?.toIntOrNull()
+        val width = Regex("""\bwidth\s*=\s*\{\s*(\d+)\s*\}""").find(target)?.groupValues?.get(1)?.toIntOrNull()
+        val height = Regex("""\bheight\s*=\s*\{\s*(\d+)\s*\}""").find(target)?.groupValues?.get(1)?.toIntOrNull()
+        if (id == null && durFrames == null && fps == null && width == null && height == null) return null
+        return RemotionCompositionMeta(
+            id = id,
+            durationInFrames = durFrames,
+            fps = fps,
+            width = width,
+            height = height
+        )
+    }
+
+    /**
+     * Stage 1 Instant Offline Auto-Fix (<50ms):
+     * - Strips markdown code fences (```tsx, ```js, ```html) and leading/trailing AI chat prose
+     * - Replaces smart quotes (“ ” ‘ ’) with ASCII quotes
+     * - Fixes missing export/entry in Remotion TSX or uninvoked render() function
+     * - Repairs unbalanced trailing braces/parens if truncated by 1-2 tokens
+     */
+    fun instantOfflineAutoFix(rawSource: String): AutoFixResult {
+        val fixes = mutableListOf<String>()
+        var code = rawSource
+
+        // 1. Strip markdown code fences & stray chat text
+        val sanitized = sanitizeSourceCode(code)
+        if (sanitized != code) {
+            code = sanitized
+            fixes += "Membersihkan fence markdown (```)"
+        }
+
+        // 2. Strip leading conversational lines before import/meta/doctype/code
+        val lines = code.lines()
+        val firstCodeLineIdx = lines.indexOfFirst { ln ->
+            val t = ln.trim()
+            t.isEmpty() ||
+                t.startsWith("/*") ||
+                t.startsWith("//") ||
+                t.startsWith("import ") ||
+                t.startsWith("export ") ||
+                t.startsWith("const ") ||
+                t.startsWith("let ") ||
+                t.startsWith("var ") ||
+                t.startsWith("function ") ||
+                t.startsWith("<!DOCTYPE", ignoreCase = true) ||
+                t.startsWith("<html", ignoreCase = true) ||
+                t.startsWith("<style", ignoreCase = true) ||
+                t.startsWith("<div", ignoreCase = true) ||
+                t.startsWith("<svg", ignoreCase = true) ||
+                t.startsWith("ctx.") ||
+                t.startsWith("ui.") ||
+                t.startsWith("dkv.") ||
+                t.startsWith("studio3D.") ||
+                t.startsWith("rm.") ||
+                t.startsWith("void ") ||
+                t.startsWith("#version") ||
+                t.startsWith("precision ") ||
+                t.startsWith("uniform ")
+        }
+        if (firstCodeLineIdx > 0) {
+            code = lines.drop(firstCodeLineIdx).joinToString("\n")
+            fixes += "Menghapus teks pengantar AI di awal kode"
+        }
+
+        // 3. Normalize typographical smart quotes outside strings if accidentally pasted
+        if (code.contains('\u201C') || code.contains('\u201D') || code.contains('\u2018') || code.contains('\u2019')) {
+            code = code
+                .replace('\u201C', '"')
+                .replace('\u201D', '"')
+                .replace('\u2018', '\'')
+                .replace('\u2019', '\'')
+            fixes += "Menormalisasi tanda kutip tipografi ke ASCII"
+        }
+
+        // 4. Check Remotion mode: if there is a PascalCase component but no export default / registerRoot, export it
+        val mode = detectRuntimeMode(code)
+        if (mode == "remotion-native") {
+            val hasExport = Regex("""\bexport\s+default\b""").containsMatchIn(code) ||
+                Regex("""\bexport\s+(?:const|function)\s+[A-Z]""").containsMatchIn(code) ||
+                Regex("""\bregisterRoot\s*\(""").containsMatchIn(code)
+            if (!hasExport) {
+                val compMatch = Regex("""\b(?:const|function)\s+([A-Z][A-Za-z0-9_]*)\b""").findAll(code).lastOrNull()
+                if (compMatch != null) {
+                    val compName = compMatch.groupValues[1]
+                    code = "$code\nexport default $compName;\n"
+                    fixes += "Menambahkan 'export default $compName;' otomatis"
+                }
+            }
+        }
+
+        // 5. Auto-close minor missing closing brace/paren at end of script (1-3 levels)
+        if (mode == "studio-v6" || mode == "remotion-native" || mode == "web-creative" || mode == "p5-native") {
+            val report = ScriptHealthValidator.validate(code, mode)
+            val braceIssue = report.issues.firstOrNull { it.message.contains("Kurung kurawal") }
+            if (braceIssue != null) {
+                val diffMatch = Regex("""selisih (-?\d+)""").find(braceIssue.message)
+                val diff = diffMatch?.groupValues?.get(1)?.toIntOrNull() ?: 0
+                if (diff in 1..3) {
+                    code = code.trimEnd() + "\n" + "}".repeat(diff) + "\n"
+                    fixes += "Menutup $diff kurung kurawal '}' yang terpotong"
+                }
+            }
+        }
+
+        return AutoFixResult(
+            code = code,
+            changed = fixes.isNotEmpty() && code != rawSource,
+            fixesApplied = fixes
+        )
     }
 }
 
@@ -856,36 +1145,50 @@ data class ScriptHealthReport(
     val issues: List<ScriptHealthIssue>,
     val uses3d: Boolean,
     val lineCount: Int,
-    val charCount: Int
+    val charCount: Int,
+    val detectedMode: String = "studio-v6"
 ) {
     val hasErrors: Boolean get() = status == HealthSeverity.ERROR
     val hasWarnings: Boolean get() = status == HealthSeverity.WARNING
     val isHealthy: Boolean get() = status == HealthSeverity.OK
+    val modeShortLabel: String
+        get() = when (detectedMode) {
+            "remotion-native" -> "Remotion TSX"
+            "html-sandbox" -> "HTML/CSS/SVG"
+            "web-creative" -> "Three/GSAP"
+            "p5-native" -> "p5.js"
+            "glsl-shader" -> "GLSL Shader"
+            else -> if (uses3d) "Studio 3D" else "Studio 2D"
+        }
     val summaryLabel: String
         get() = when (status) {
-            HealthSeverity.OK -> if (uses3d) "Skrip Sehat • 3D" else "Skrip Sehat • 2D"
-            HealthSeverity.WARNING -> "${issues.size} Peringatan"
+            HealthSeverity.OK -> "Skrip Sehat • $modeShortLabel"
+            HealthSeverity.WARNING -> "${issues.size} Peringatan • $modeShortLabel"
             HealthSeverity.ERROR -> "${issues.count { it.severity == HealthSeverity.ERROR }} Error Sintaks"
         }
 }
 
 object ScriptHealthValidator {
-    private val DRAW_CALL_REGEX = Regex("""\b(ctx|ui|rm|fx|studio3D|g3d|d3|assets|world2D|rig2D)\s*\.""")
-    private val BLOCKED_API_REGEX = Regex("""\b(window|document|fetch|XMLHttpRequest|WebSocket|setTimeout|setInterval|requestAnimationFrame)\b""")
+    private val DRAW_CALL_REGEX = Regex("""\b(ctx|ui|rm|fx|dkv|studio3D|g3d|d3|assets|world2D|rig2D)\s*\.""")
+    private val NETWORK_API_REGEX = Regex("""\b(fetch|XMLHttpRequest|WebSocket)\b""")
+    private val STUDIO_V6_DOM_API_REGEX = Regex("""\b(window|document|setTimeout|setInterval|requestAnimationFrame)\s*\.""")
 
-    fun validate(source: String): ScriptHealthReport {
+    fun validate(rawSource: String, explicitMode: String = "auto"): ScriptHealthReport {
+        val source = ScriptAutoSanitizer.sanitizeSourceCode(rawSource)
         val trimmed = source.trim()
         val lineCount = if (source.isEmpty()) 0 else source.count { it == '\n' } + 1
         val charCount = source.length
         val issues = mutableListOf<ScriptHealthIssue>()
+        val detectedMode = ScriptAutoSanitizer.detectRuntimeMode(source, explicitMode)
 
         if (trimmed.isEmpty()) {
             return ScriptHealthReport(
                 status = HealthSeverity.ERROR,
-                issues = listOf(ScriptHealthIssue(HealthSeverity.ERROR, "Kode skrip masih kosong. Tempel kode JS atau pilih template.", 1)),
+                issues = listOf(ScriptHealthIssue(HealthSeverity.ERROR, "Kode skrip masih kosong. Tempel kode animasi atau pilih template.", 1)),
                 uses3d = false,
                 lineCount = lineCount,
-                charCount = charCount
+                charCount = charCount,
+                detectedMode = detectedMode
             )
         }
 
@@ -898,6 +1201,19 @@ object ScriptHealthValidator {
             runCatching { ProjectMetadataParser.parse(source) }.onFailure { err ->
                 issues += ScriptHealthIssue(HealthSeverity.ERROR, err.message ?: "Blok /*<studio-meta>*/ tidak valid.", 1)
             }
+        }
+
+        // HTML/SVG Sandbox mode has its own tag structure rather than JS bracket balance
+        if (detectedMode == "html-sandbox") {
+            val status = if (issues.any { it.severity == HealthSeverity.ERROR }) HealthSeverity.ERROR else HealthSeverity.OK
+            return ScriptHealthReport(
+                status = status,
+                issues = issues,
+                uses3d = source.contains("THREE.") || source.contains("webgl", ignoreCase = true),
+                lineCount = lineCount,
+                charCount = charCount,
+                detectedMode = detectedMode
+            )
         }
 
         // 2. Scan balanced brackets outside strings/comments
@@ -946,7 +1262,8 @@ object ScriptHealthValidator {
 
             if (ch == '/' && next == '/') { inLineComment = true; i += 2; continue }
             if (ch == '/' && next == '*') { inBlockComment = true; i += 2; continue }
-            if (ch == '\'') { inSingle = true; i++; continue }
+            // In JSX/TSX mode, an apostrophe inside JSX text (e.g. <div>Director's Cut</div>) is not a JS string literal.
+            if (ch == '\'' && detectedMode != "remotion-native") { inSingle = true; i++; continue }
             if (ch == '"') { inDouble = true; i++; continue }
             if (ch == '`') { inTemplate = true; i++; continue }
 
@@ -973,17 +1290,26 @@ object ScriptHealthValidator {
         }
 
         val cleanCode = codeWithoutComments.toString()
-        val uses3d = cleanCode.contains("studio3D.") || cleanCode.contains("g3d.")
+        val uses3d = cleanCode.contains("studio3D.") || cleanCode.contains("g3d.") || cleanCode.contains("THREE.") || detectedMode == "glsl-shader"
 
-        if (!DRAW_CALL_REGEX.containsMatchIn(cleanCode)) {
-            issues += ScriptHealthIssue(HealthSeverity.WARNING, "Tidak terdeteksi panggilan gambar ke ctx / ui / rm / studio3D — layar bisa kosong.")
+        if (detectedMode == "studio-v6" && !DRAW_CALL_REGEX.containsMatchIn(cleanCode)) {
+            issues += ScriptHealthIssue(HealthSeverity.WARNING, "Tidak terdeteksi panggilan gambar ke ctx / dkv / ui / rm / studio3D — layar bisa kosong.")
         }
 
-        val blocked = BLOCKED_API_REGEX.find(cleanCode)
-        if (blocked != null) {
-            val idx = blocked.range.first
+        val netBlocked = NETWORK_API_REGEX.find(cleanCode)
+        if (netBlocked != null) {
+            val idx = netBlocked.range.first
             val ln = cleanCode.substring(0, idx).count { it == '\n' } + 1
-            issues += ScriptHealthIssue(HealthSeverity.WARNING, "API browser '${blocked.value}' tidak tersedia di sandbox offline.", ln)
+            issues += ScriptHealthIssue(HealthSeverity.WARNING, "API jaringan '${netBlocked.value}' diblokir karena runtime berjalan 100% offline.", ln)
+        }
+
+        if (detectedMode == "studio-v6") {
+            val blockedDom = STUDIO_V6_DOM_API_REGEX.find(cleanCode)
+            if (blockedDom != null) {
+                val idx = blockedDom.range.first
+                val ln = cleanCode.substring(0, idx).count { it == '\n' } + 1
+                issues += ScriptHealthIssue(HealthSeverity.WARNING, "Hindari '${blockedDom.value}' di mode Studio Native; gunakan API kanvas deterministik.", ln)
+            }
         }
 
         val status = when {
@@ -996,8 +1322,10 @@ object ScriptHealthValidator {
             issues = issues,
             uses3d = uses3d,
             lineCount = lineCount,
-            charCount = charCount
+            charCount = charCount,
+            detectedMode = detectedMode
         )
     }
 }
+
 

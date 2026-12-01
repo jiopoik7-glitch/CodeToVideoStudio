@@ -4,14 +4,23 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
   <meta name="color-scheme" content="dark">
-  <title>Code-to-Video Studio Runtime</title>
+  <title>Code-to-Video Studio Omni-Engine v6.0</title>
   <link rel="stylesheet" href="studio.css">
 </head>
 <body>
   <main id="stage" aria-label="Canvas preview">
     <canvas id="preview" width="540" height="960"></canvas>
+    <div id="dom-stage" aria-label="DOM and Remotion stage"></div>
   </main>
   <script src="/libs/three.min.js"></script>
+  <script src="/libs/react.production.min.js"></script>
+  <script src="/libs/react-dom.production.min.js"></script>
+  <script src="/libs/sucrase.min.js"></script>
+  <script src="/libs/gsap.min.js"></script>
+  <script src="/libs/p5.min.js"></script>
+  <script src="/libs/time_virtualizer.js"></script>
+  <script src="/libs/tailwind-offline.js"></script>
+  <script src="/libs/remotion_shim.js"></script>
   <script src="studio-engine.js"></script>
   <script src="studio.js"></script>
 </body>

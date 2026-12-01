@@ -23,6 +23,16 @@ val OVERLAY_EXPORT_MODES = listOf(
     "chroma_green"
 )
 
+val RUNTIME_MODES = listOf(
+    "auto",
+    "remotion-native",
+    "html-sandbox",
+    "web-creative",
+    "p5-native",
+    "glsl-shader",
+    "studio-v6"
+)
+
 data class RenderSettings(
     val longEdge: Int = 1080, // Standard Short-Edge Tier: 480p, 720p, 1080p, 1440p, 2160p
     val aspect: String = "9:16",
@@ -45,7 +55,8 @@ data class RenderSettings(
     val motionBlurSamples: Int = 1, // 1 = Off, 2 = 2x, 4 = 4x
     val showSafeZone: Boolean = false,
     val colorGradePreset: String = "none",
-    val overlayExportMode: String = "normal" // normal | pure_black | chroma_green
+    val overlayExportMode: String = "normal", // normal | pure_black | chroma_green
+    val runtimeMode: String = "auto" // auto | remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
 ) {
     /**
      * v3.0/v4.0 True Standard Video Resolution Tiers (Short-Edge Standard):
@@ -98,9 +109,9 @@ data class RenderSettings(
 
 data class StudioProject(
     val projectId: String = UUID.randomUUID().toString(),
-    val name: String = "Director's Cut OS v4.0",
+    val name: String = "Omni-Engine DKV v6.0",
     val sourceBody: String = DEFAULT_SOURCE,
-    val seed: Int = 40,
+    val seed: Int = 60,
     val propsValues: Map<String, String> = emptyMap(),
     val renderSettings: RenderSettings = RenderSettings(),
     val audioCueOverrides: List<AudioCue>? = null,
@@ -132,7 +143,7 @@ data class StudioProject(
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("schemaVersion", 40)
+        put("schemaVersion", 60)
         put("projectId", projectId)
         put("name", name)
         put("sourceBody", sourceBody)
@@ -161,6 +172,7 @@ data class StudioProject(
             put("showSafeZone", renderSettings.showSafeZone)
             put("colorGradePreset", renderSettings.colorGradePreset)
             put("overlayExportMode", renderSettings.overlayExportMode)
+            put("runtimeMode", renderSettings.runtimeMode)
         })
         if (audioCueOverrides != null) {
             put("audioCueOverrides", JSONArray().apply {
@@ -185,6 +197,7 @@ data class StudioProject(
     companion object {
         val COLOR_GRADE_PRESETS = app.codetovideo.studio.core.COLOR_GRADE_PRESETS
         val OVERLAY_EXPORT_MODES = app.codetovideo.studio.core.OVERLAY_EXPORT_MODES
+        val RUNTIME_MODES = app.codetovideo.studio.core.RUNTIME_MODES
 
         fun fromJson(json: JSONObject): StudioProject {
             val settings = json.optJSONObject("renderSettings") ?: JSONObject()
@@ -218,11 +231,12 @@ data class StudioProject(
             val mb = settings.optInt("motionBlurSamples", 1).let { if (it in setOf(1, 2, 4)) it else 1 }
             val grade = settings.optString("colorGradePreset", "none").let { if (it in COLOR_GRADE_PRESETS) it else "none" }
             val overlay = settings.optString("overlayExportMode", "normal").let { if (it in OVERLAY_EXPORT_MODES) it else "normal" }
+            val rtMode = settings.optString("runtimeMode", "auto").let { if (it in RUNTIME_MODES) it else "auto" }
             return StudioProject(
                 projectId = json.optString("projectId").ifBlank { UUID.randomUUID().toString() },
                 name = json.optString("name", "Imported Motion").take(80),
                 sourceBody = json.optString("sourceBody", DEFAULT_SOURCE).take(ProjectMetadataParser.MAX_SOURCE_CHARS),
-                seed = json.optInt("seed", 40),
+                seed = json.optInt("seed", 60),
                 propsValues = props,
                 renderSettings = RenderSettings(
                     longEdge = settings.optInt("longEdge", 1080).coerceIn(480, 2160),
@@ -246,7 +260,8 @@ data class StudioProject(
                     motionBlurSamples = mb,
                     showSafeZone = settings.optBoolean("showSafeZone", false),
                     colorGradePreset = grade,
-                    overlayExportMode = overlay
+                    overlayExportMode = overlay,
+                    runtimeMode = rtMode
                 ),
                 audioCueOverrides = cueOverrides,
                 subtitleConfig = subCfg,

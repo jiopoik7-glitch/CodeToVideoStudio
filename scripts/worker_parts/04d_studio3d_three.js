@@ -1865,6 +1865,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addGroup() { const g = new THREE.Group(); scene.add(g); return g; },
       renderTo
     };
+    if (typeof attachStudio3DDkvExtensions === "function") {
+      attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShadows, W, H, t, p, rand);
+    }
     return sceneApi;
   }
 

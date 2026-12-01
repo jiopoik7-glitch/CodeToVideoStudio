@@ -1,0 +1,370 @@
+package app.codetovideo.studio
+
+import app.codetovideo.studio.ai.MasterPromptV50
+import app.codetovideo.studio.core.HealthSeverity
+import app.codetovideo.studio.core.ProjectMetadataParser
+import app.codetovideo.studio.core.ScriptAutoSanitizer
+import app.codetovideo.studio.core.ScriptHealthValidator
+import app.codetovideo.studio.core.StudioProject
+import app.codetovideo.studio.core.StudioTemplatesV60
+import app.codetovideo.studio.storage.SmartProductMediaTools
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+
+/**
+ * Comprehensive verification suite for CodeToVideoStudio v6.0.0 ("Omni-Engine + Original DKV Masterpiece Studio"):
+ * 1. Scope Collision Immunity (`const clamp = ...`, `function lerp(...)`, `const spring = ...`)
+ * 2. Offline Zero-CDN Guard across `app/src/main/assets/web/` and `app/src/main/assets/libs/`
+ * 3. OmniRouter Auto-Detection for all 6 runtime modes (`remotion-native`, `html-sandbox`, `web-creative`, `p5-native`, `glsl-shader`, `studio-v6`)
+ * 4. Offline Remotion TSX Transpiler & Shim + Auto-Sanitizer markdown fence stripping & `<Composition>` extraction
+ * 5. Border-Seeded Flood-Fill Cutout (Anti-Bolong: interior white label inside product box stays 100% opaque while outer border background becomes transparent) & 60-30-10 Color Harmonizer (WCAG >= 4.5:1)
+ * 6. 6 Original DKV Masterpiece Templates (`MP 01` - `MP 06`) & `SKILL.md` v6.0 Docs-Drift Guard
+ */
+class OmniEngineV60Test {
+
+    private fun resolveRepoDir(relPath: String): File {
+        val candidates = listOf(
+            File(relPath),
+            File("app/$relPath"),
+            File("../$relPath")
+        )
+        return candidates.firstOrNull { it.exists() }
+            ?: error("Could not locate '$relPath' from ${File(".").absolutePath}")
+    }
+
+    @Test
+    fun scopeCollisionImmunity_userRedeclaringClampLerpSpringDoesNotCollide() {
+        val engineFile = resolveRepoDir("src/main/assets/web/studio-engine.js")
+        val engineCode = engineFile.readText()
+
+        // Verify outer/inner lexical scope isolation wrapper exists in built studio-engine.js
+        assertTrue(
+            "studio-engine.js must isolate user script in nested lexical scope 'return (() => {'",
+            engineCode.contains("return (() => {")
+        )
+
+        val userCollisionScript = """
+            /*<studio-meta>
+            { "schemaVersion": 60, "title": "Collision Test", "defaultDurationSeconds": 5 }
+            </studio-meta>*/
+            const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+            function lerp(a, b, t) { return a + (b - a) * t; }
+            const spring = 0.85;
+            const mix = (x, y, k) => x * (1 - k) + y * k;
+            const smoothstep = (a, b, x) => clamp((x - a) / (b - a), 0, 1);
+            ctx.fillStyle = "#12100E";
+            ctx.fillRect(0, 0, W, H);
+        """.trimIndent()
+
+        val report = ScriptHealthValidator.validate(userCollisionScript)
+        assertEquals(
+            "User script declaring const clamp / function lerp / const spring must validate as OK without collision errors: ${report.issues}",
+            HealthSeverity.OK,
+            report.status
+        )
+    }
+
+    @Test
+    fun offlineZeroCdnGuard_allVendoredLibsExistAndZeroExternalScriptLoads() {
+        val libsDir = resolveRepoDir("src/main/assets/libs")
+        val webDir = resolveRepoDir("src/main/assets/web")
+
+        val requiredLibs = listOf(
+            "three.min.js",
+            "react.production.min.js",
+            "react-dom.production.min.js",
+            "sucrase.min.js",
+            "gsap.min.js",
+            "p5.min.js",
+            "tailwind-offline.js",
+            "time_virtualizer.js",
+            "remotion_shim.js"
+        )
+        requiredLibs.forEach { libName ->
+            val f = File(libsDir, libName)
+            assertTrue("Missing offline vendored library: ${f.path}", f.exists() && f.length() > 1024)
+        }
+
+        val externalCdnRegex = Regex("""(src|href)\s*=\s*["']https?://|import\s*\(\s*["']https?://|fetch\s*\(\s*["']https?://""", RegexOption.IGNORE_CASE)
+        val filesToScan = (libsDir.listFiles()?.toList().orEmpty() + webDir.listFiles()?.toList().orEmpty())
+            .filter { it.isFile && (it.name.endsWith(".js") || it.name.endsWith(".html") || it.name.endsWith(".css")) }
+
+        filesToScan.forEach { file ->
+            val content = file.readText()
+            assertFalse(
+                "Zero-CDN violation: found external HTTP/HTTPS script/asset load in ${file.name}",
+                externalCdnRegex.containsMatchIn(content)
+            )
+            assertFalse(
+                "Forbidden html2canvas dependency found in ${file.name}",
+                content.contains("html2canvas", ignoreCase = true)
+            )
+        }
+    }
+
+    @Test
+    fun omniRouterAutoDetection_accuratelyClassifiesAll6RuntimeModes() {
+        assertTrue(StudioProject.RUNTIME_MODES.containsAll(listOf(
+            "auto", "remotion-native", "html-sandbox", "web-creative", "p5-native", "glsl-shader", "studio-v6"
+        )))
+
+        // 1. Remotion React / TSX
+        val remotionCode = """
+            import React from 'react';
+            import { AbsoluteFill, useCurrentFrame, useVideoConfig } from 'remotion';
+            export const MyVideo: React.FC = () => {
+              const frame = useCurrentFrame();
+              return <AbsoluteFill className="bg-[#12100E] text-white">{frame}</AbsoluteFill>;
+            };
+            export default MyVideo;
+        """.trimIndent()
+        assertEquals("remotion-native", ScriptAutoSanitizer.detectRuntimeMode(remotionCode))
+        assertEquals(HealthSeverity.OK, ScriptHealthValidator.validate(remotionCode).status)
+
+        // 2. HTML / CSS / SVG Sandbox
+        val htmlCode = """
+            <!DOCTYPE html>
+            <html>
+            <head><style>.card { background: #181512; color: #F4EFE6; }</style></head>
+            <body><div class="card">Hello HTML Sandbox</div></body>
+            </html>
+        """.trimIndent()
+        assertEquals("html-sandbox", ScriptAutoSanitizer.detectRuntimeMode(htmlCode))
+        assertEquals(HealthSeverity.OK, ScriptHealthValidator.validate(htmlCode).status)
+
+        // 3. GLSL Shadertoy
+        val glslCode = """
+            void mainImage(out vec4 fragColor, in vec2 fragCoord) {
+                vec2 uv = fragCoord / iResolution.xy;
+                fragColor = vec4(uv, 0.5 + 0.5 * sin(iTime), 1.0);
+            }
+        """.trimIndent()
+        assertEquals("glsl-shader", ScriptAutoSanitizer.detectRuntimeMode(glslCode))
+        assertEquals(HealthSeverity.OK, ScriptHealthValidator.validate(glslCode).status)
+
+        // 4. p5.js Sketch
+        val p5Code = """
+            function setup() {
+              createCanvas(1080, 1920);
+            }
+            function draw() {
+              background(20);
+              circle(width * 0.5, height * 0.5, 180);
+            }
+        """.trimIndent()
+        assertEquals("p5-native", ScriptAutoSanitizer.detectRuntimeMode(p5Code))
+        assertEquals(HealthSeverity.OK, ScriptHealthValidator.validate(p5Code).status)
+
+        // 5. Web Creative (Vanilla Three.js / GSAP)
+        val webCreativeCode = """
+            const scene = new THREE.Scene();
+            const camera = new THREE.PerspectiveCamera(45, W / H, 0.1, 100);
+            gsap.to(camera.position, { z: 5, duration: 2 });
+        """.trimIndent()
+        assertEquals("web-creative", ScriptAutoSanitizer.detectRuntimeMode(webCreativeCode))
+        assertEquals(HealthSeverity.OK, ScriptHealthValidator.validate(webCreativeCode).status)
+
+        // 6. Studio Native v6.0
+        val studioV6Code = StudioTemplatesV60.MP_01_ARCHIVAL_HERBARIUM_2D
+        assertEquals("studio-v6", ScriptAutoSanitizer.detectRuntimeMode(studioV6Code))
+        assertEquals(HealthSeverity.OK, ScriptHealthValidator.validate(studioV6Code).status)
+    }
+
+    @Test
+    fun autoSanitizerAndRemotionCompositionExtractor_stripsMarkdownFencesAndReadsComposition() {
+        val noisyAiOutput = """
+            Tentu! Berikut kode Remotion TSX untuk produk Anda:
+            ```tsx
+            import React from 'react';
+            import { AbsoluteFill, Composition, useCurrentFrame } from 'remotion';
+            import { Sparkles, NonExistentFutureIcon2099 } from 'lucide-react';
+
+            export const HeroComp: React.FC = () => {
+              const f = useCurrentFrame();
+              return (
+                <AbsoluteFill>
+                  <Sparkles />
+                  <NonExistentFutureIcon2099 />
+                  <span>Frame {f}</span>
+                </AbsoluteFill>
+              );
+            };
+
+            export const Root: React.FC = () => (
+              <Composition
+                id="PromoLuxury"
+                component={HeroComp}
+                durationInFrames={360}
+                fps={60}
+                width={1080}
+                height={1920}
+              />
+            );
+            ```
+            Semoga membantu!
+        """.trimIndent()
+
+        val fixRes = ScriptAutoSanitizer.instantOfflineAutoFix(noisyAiOutput)
+        assertTrue("Expected instantOfflineAutoFix to clean markdown fences", fixRes.changed)
+        assertFalse("Cleaned code must not contain ``` fence", fixRes.code.contains("```"))
+        assertFalse("Cleaned code must not contain conversational prefix", fixRes.code.contains("Tentu! Berikut"))
+
+        val compMeta = ScriptAutoSanitizer.extractRemotionCompositionMeta(fixRes.code)
+        assertNotNull("Expected Remotion <Composition> metadata to be extracted", compMeta)
+        assertEquals("PromoLuxury", compMeta?.id)
+        assertEquals(360, compMeta?.durationInFrames)
+        assertEquals(60, compMeta?.fps)
+        assertEquals(1080, compMeta?.width)
+        assertEquals(1920, compMeta?.height)
+    }
+
+    @Test
+    fun borderSeededFloodFillCutout_preservesInteriorWhiteLabelAndRemovesOuterBackground() {
+        val w = 32
+        val h = 32
+        val white = (0xFF shl 24) or (0xFA shl 16) or (0xFA shl 8) or 0xFA
+        val darkBottle = (0xFF shl 24) or (0x22 shl 16) or (0x1B shl 8) or 0x16
+        val pixels = IntArray(w * h) { white }
+
+        // Draw a dark product bottle box from x in 8..23, y in 6..25
+        for (y in 6..25) {
+            for (x in 8..23) {
+                pixels[y * w + x] = darkBottle
+            }
+        }
+        // Draw an INTERIOR WHITE LABEL inside the bottle (x in 12..19, y in 11..19)
+        // Because it is surrounded by darkBottle pixels and NOT connected to the outer border,
+        // Border-Seeded Flood-Fill MUST preserve it 100% opaque (Anti-Bolong)!
+        for (y in 11..19) {
+            for (x in 12..19) {
+                pixels[y * w + x] = white
+            }
+        }
+
+        val cutout = SmartProductMediaTools.removeBackgroundPixelsBorderFloodFill(
+            srcPixels = pixels,
+            width = w,
+            height = h,
+            tolerance = 0.22f,
+            featherPx = 0,
+            spillCleanup = 0.3f
+        )
+
+        // 1. Outer border background pixel (0, 0) and (3, 3) must be transparent (alpha == 0)
+        val outerAlpha = (cutout[3 * w + 3] ushr 24) and 0xFF
+        assertEquals("Outer background connected to border must become transparent (alpha 0)", 0, outerAlpha)
+
+        // 2. Dark product body pixel (10, 10) must remain 100% opaque (alpha == 255)
+        val bodyAlpha = (cutout[10 * w + 10] ushr 24) and 0xFF
+        assertEquals("Product body pixel must remain opaque (alpha 255)", 255, bodyAlpha)
+
+        // 3. Interior white label pixel (15, 15) inside the product MUST remain 100% opaque (alpha == 255, NOT hollowed out!)
+        val interiorWhiteLabelAlpha = (cutout[15 * w + 15] ushr 24) and 0xFF
+        assertEquals(
+            "Anti-Bolong invariant violated: interior white label inside product must remain 100% opaque (alpha 255)",
+            255,
+            interiorWhiteLabelAlpha
+        )
+
+        // 4. Test Auto 60-30-10 Fine-Art Color Harmonizer on the cutout
+        val palette = SmartProductMediaTools.extractHarmonizedPaletteFromPixels(cutout, w, h)
+        assertTrue("Expected valid hex canvas60", palette.canvas60.matches(Regex("^#[0-9A-F]{6}$")))
+        assertTrue("Expected valid hex surface30", palette.surface30.matches(Regex("^#[0-9A-F]{6}$")))
+        assertTrue("Expected valid hex accent10", palette.accent10.matches(Regex("^#[0-9A-F]{6}$")))
+        assertTrue("Expected valid hex inkText", palette.inkText.matches(Regex("^#[0-9A-F]{6}$")))
+        assertTrue(
+            "60-30-10 Harmonizer must guarantee WCAG contrast >= 4.5:1, got ${palette.contrastRatio}",
+            palette.contrastRatio >= 4.5
+        )
+    }
+
+    @Test
+    fun dkvMasterpieceTemplatesAndSkillMdV60_areValidAndZeroDocsDrift() {
+        val templates = listOf(
+            "MP_01" to StudioTemplatesV60.MP_01_ARCHIVAL_HERBARIUM_2D,
+            "MP_02" to StudioTemplatesV60.MP_02_CHIAROSCURO_SUNDIAL_3D,
+            "MP_03" to StudioTemplatesV60.MP_03_KINETIC_CALDER_PRISM_3D,
+            "MP_04" to StudioTemplatesV60.MP_04_RISOGRAPH_OP_ART_2D,
+            "MP_05" to StudioTemplatesV60.MP_05_KINTSUGI_LIQUID_SILK_3D,
+            "MP_06" to StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX
+        )
+
+        templates.forEach { (id, code) ->
+            val meta = ProjectMetadataParser.parse(code)
+            assertTrue("Template $id must have non-blank title", meta.title.isNotBlank())
+            val health = ScriptHealthValidator.validate(code)
+            assertFalse(
+                "Template $id failed health validation: ${health.issues}",
+                health.status == HealthSeverity.ERROR
+            )
+        }
+        assertEquals(
+            "MP 06 must be detected as Real Remotion TSX (remotion-native)",
+            "remotion-native",
+            ScriptAutoSanitizer.detectRuntimeMode(StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX)
+        )
+
+        // Verify SKILL.md v6.0 documents all required v6.0 capabilities
+        val skillFile = resolveRepoDir("src/main/assets/docs/skill.md")
+        val skillText = skillFile.readText()
+        val requiredDocTokens = listOf(
+            "v6.0.0",
+            "remotion-native",
+            "html-sandbox",
+            "web-creative",
+            "p5-native",
+            "glsl-shader",
+            "studio-v6",
+            "dkv.art.goldenGrid",
+            "dkv.art.drawTactileSubstrate",
+            "dkv.art.drawEngravedHatch",
+            "dkv.art.drawInkBleedMask",
+            "dkv.art.drawChromaticMisregister",
+            "dkv.art.drawMoireField",
+            "dkv.type.drawMaskedHeadline",
+            "dkv.type.drawMuseumPlacard",
+            "dkv.type.drawVerticalKanjiAxis",
+            "dkv.motion.shojiAperture",
+            "dkv.motion.loomWeave",
+            "sc.art.addSundialRig",
+            "sc.art.createCalderMobile",
+            "sc.art.createKintsugiStage",
+            "sc.product.addPackaging",
+            "sc.product.addHeroCutout",
+            "sc.cam3D.commercialMove",
+            "ui.affiliate.drawSpecCallout",
+            "ui.affiliate.drawProofCard",
+            "ui.affiliate.drawBeforeAfterWipe",
+            "ui.affiliate.drawMacroLens",
+            "ui.affiliate.drawSafeCta",
+            "60-30-10"
+        )
+        requiredDocTokens.forEach { token ->
+            assertTrue("SKILL.md v6.0 is missing documentation for '$token'", skillText.contains(token))
+        }
+
+        // Verify DKV Affiliate Wizard Prompt Builder
+        val dkvPrompt = MasterPromptV50.buildDkvAffiliateWizardPrompt(
+            artDirectionId = "mp_01_archival_herbarium",
+            productName = "SERUM NEROLI N°01",
+            brandName = "ATELIER BOTANICA",
+            hook15s = "Cold-Pressed Botanical Alchemy",
+            benefit1 = "99.4% Pure Neroli Distillate",
+            benefit2 = "Micro-Barrier Lipid Lock 72H",
+            benefit3 = "Dermatologist Archival Grade",
+            photoAssetAlias = "produk_cutout",
+            ctaText = "CEK KERANJANG KUNING",
+            platformSafeZone = "TikTok Affiliate",
+            aspect = "9:16",
+            durationSeconds = 15
+        )
+        assertTrue(dkvPrompt.contains("MP 01"))
+        assertTrue(dkvPrompt.contains("SERUM NEROLI N°01"))
+        assertTrue(dkvPrompt.contains("produk_cutout"))
+        assertTrue(dkvPrompt.contains("60-30-10"))
+    }
+}

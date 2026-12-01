@@ -104,6 +104,7 @@ import app.codetovideo.studio.core.StudioSubtitleConfig
 import app.codetovideo.studio.core.StudioTemplates
 import app.codetovideo.studio.core.StudioTemplatesV21
 import app.codetovideo.studio.core.StudioTemplatesV30
+import app.codetovideo.studio.core.StudioTemplatesV60
 import app.codetovideo.studio.render.AudioAuditionPlayer
 import app.codetovideo.studio.render.ProceduralAudioEngine
 import app.codetovideo.studio.render.RuntimeErrorInfo
@@ -617,7 +618,12 @@ fun StudioApp(activity: MainActivity) {
         pushUndo: Boolean = true,
         explicitName: String? = null
     ) {
-        val trimmed = newSource.take(ProjectMetadataParser.MAX_SOURCE_CHARS)
+        val rawTrimmed = newSource.take(ProjectMetadataParser.MAX_SOURCE_CHARS)
+        val trimmed = if (syncMetaFields) {
+            app.codetovideo.studio.core.ScriptAutoSanitizer.sanitizeSourceCode(rawTrimmed)
+        } else {
+            rawTrimmed
+        }
         if (pushUndo && trimmed != project.sourceBody) {
             codeUndoStack.add(project.sourceBody)
             if (codeUndoStack.size > 25) codeUndoStack.removeAt(0)
@@ -627,7 +633,12 @@ fun StudioApp(activity: MainActivity) {
             ?: ProjectMetadataParser.resolveSyncedTitle(trimmed, project.name)
         if (syncMetaFields) {
             val meta = runCatching { ProjectMetadataParser.parse(trimmed) }.getOrNull()
-            val nextDur = meta?.defaultDurationSeconds ?: project.renderSettings.durationSeconds
+            val compMeta = app.codetovideo.studio.core.ScriptAutoSanitizer.extractRemotionCompositionMeta(trimmed)
+            val nextDur = meta?.defaultDurationSeconds
+                ?: compMeta?.durationSeconds()
+                ?: project.renderSettings.durationSeconds
+            val nextFps = compMeta?.fps?.takeIf { it in setOf(24, 30, 60) } ?: project.renderSettings.fps
+            val nextAspect = compMeta?.aspectRatio() ?: project.renderSettings.aspect
             val nextGrade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: "none"
             val nextBgm = meta?.audio?.bgmPreset ?: "none"
             project = project.copy(
@@ -638,6 +649,8 @@ fun StudioApp(activity: MainActivity) {
                 subtitleConfig = StudioSubtitleConfig(),
                 renderSettings = project.renderSettings.copy(
                     durationSeconds = nextDur,
+                    fps = nextFps,
+                    aspect = nextAspect,
                     colorGradePreset = nextGrade,
                     bgmPreset = nextBgm
                 )
@@ -652,6 +665,30 @@ fun StudioApp(activity: MainActivity) {
                 sourceBody = trimmed
             )
         }
+    }
+
+    fun runTwoStageAutoFix() {
+        // Stage 1: Instant Offline Auto-Fix (<50ms)
+        val offlineFix = app.codetovideo.studio.core.ScriptAutoSanitizer.instantOfflineAutoFix(project.sourceBody)
+        if (offlineFix.changed) {
+            applySourceUpdate(offlineFix.code, syncMetaFields = true, pushUndo = true)
+            Toast.makeText(
+                activity,
+                "Auto-Fix Offline: ${offlineFix.fixesApplied.joinToString(", ")}",
+                Toast.LENGTH_SHORT
+            ).show()
+            return
+        }
+        if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
+            project = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
+            activity.canvasRuntime.clearError()
+            blankFrameWarning = null
+            previewTick++
+            Toast.makeText(activity, "Color Grade diatur ke 'none' untuk pemulihan kanvas", Toast.LENGTH_SHORT).show()
+            return
+        }
+        // Stage 2: AI Quick Revise fallback
+        showQuickRevise = true
     }
 
     LaunchedEffect(
@@ -718,7 +755,7 @@ fun StudioApp(activity: MainActivity) {
                 activity.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
                     ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
             }
-        }.onSuccess { Toast.makeText(activity, "SKILL.md v5.0 disimpan", Toast.LENGTH_SHORT).show() }
+        }.onSuccess { Toast.makeText(activity, "SKILL.md v6.0 disimpan", Toast.LENGTH_SHORT).show() }
             .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan SKILL.md", Toast.LENGTH_LONG).show() }
     }
 
@@ -778,7 +815,11 @@ fun StudioApp(activity: MainActivity) {
                                     onApplyGenerated = { updated ->
                                         aiHistory.add(project)
                                         if (aiHistory.size > 10) aiHistory.removeAt(0)
-                                        val synced = updated.copy(name = ProjectMetadataParser.resolveSyncedTitle(updated.sourceBody, updated.name))
+                                        val cleanBody = app.codetovideo.studio.core.ScriptAutoSanitizer.sanitizeSourceCode(updated.sourceBody)
+                                        val synced = updated.copy(
+                                            sourceBody = cleanBody,
+                                            name = ProjectMetadataParser.resolveSyncedTitle(cleanBody, updated.name)
+                                        )
                                         project = synced
                                         selectedTab = StudioTab.RENDER
                                         previewTick++
@@ -824,17 +865,7 @@ fun StudioApp(activity: MainActivity) {
                                         runtimeError = null
                                         blankFrameWarning = null
                                     },
-                                    onAutoFix = {
-                                        if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
-                                            project = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
-                                            activity.canvasRuntime.clearError()
-                                            blankFrameWarning = null
-                                            previewTick++
-                                            Toast.makeText(activity, "Color Grade diatur ke 'none' untuk pemulihan kanvas 2D", Toast.LENGTH_SHORT).show()
-                                        } else {
-                                            showQuickRevise = true
-                                        }
-                                    },
+                                    onAutoFix = { runTwoStageAutoFix() },
                                     onOpenTemplates = { showTemplatesModal = true },
                                     onOpenMedia = { showMediaManager = true },
                                     onOpenWizard = { showPromptWizard = true },
@@ -863,17 +894,7 @@ fun StudioApp(activity: MainActivity) {
                                     runtimeError = null
                                     blankFrameWarning = null
                                 },
-                                onAutoFix = {
-                                    if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
-                                        project = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
-                                        activity.canvasRuntime.clearError()
-                                        blankFrameWarning = null
-                                        previewTick++
-                                        Toast.makeText(activity, "Color Grade dinonaktifkan & preview dimuat ulang", Toast.LENGTH_SHORT).show()
-                                    } else {
-                                        showQuickRevise = true
-                                    }
-                                },
+                                onAutoFix = { runTwoStageAutoFix() },
                                 isRendering = isRendering,
                                 renderDone = renderDone,
                                 renderTotal = renderTotal,
@@ -1107,6 +1128,31 @@ fun StudioApp(activity: MainActivity) {
                 MediaAssetManagerDialog(
                     activity = activity,
                     onAssetsChanged = { previewTick++ },
+                    onApplyDkvPalette = { pal ->
+                        val nextProps = project.propsValues.toMutableMap()
+                        val metaProps = ProjectMetadataParser.parse(project.sourceBody).props.map { it.key }
+                        fun setIfPresentOrDefault(keys: List<String>, value: String, fallbackKey: String) {
+                            val matched = keys.filter { k -> metaProps.any { it.equals(k, ignoreCase = true) } }
+                            if (matched.isNotEmpty()) {
+                                matched.forEach { k ->
+                                    val exactKey = metaProps.first { it.equals(k, ignoreCase = true) }
+                                    nextProps[exactKey] = value
+                                }
+                            } else {
+                                nextProps[fallbackKey] = value
+                            }
+                        }
+                        setIfPresentOrDefault(listOf("canvas60", "bgColor", "bg", "backgroundColor"), pal.canvas60, "bgColor")
+                        setIfPresentOrDefault(listOf("surface30", "surfaceColor", "plinthColor", "cardColor", "secondaryColor"), pal.surface30, "surface30")
+                        setIfPresentOrDefault(listOf("accent10", "accentColor", "accent", "primaryColor", "goldColor"), pal.accent10, "accent")
+                        setIfPresentOrDefault(listOf("inkText", "textColor", "inkColor", "fgColor"), pal.inkText, "inkText")
+                        val updatedBody = ProjectMetadataParser.writeBackMetadata(
+                            source = project.sourceBody,
+                            propsDefaultsOverride = nextProps
+                        )
+                        project = project.copy(propsValues = nextProps, sourceBody = updatedBody)
+                        previewTick++
+                    },
                     onDismiss = { showMediaManager = false }
                 )
             }
@@ -1154,7 +1200,12 @@ private fun EditorScreen(
     val p = LocalStudioPalette.current
     val clipboard = LocalClipboardManager.current
     val parsed = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) } }
-    val health = remember(project.sourceBody) { ScriptHealthValidator.validate(project.sourceBody) }
+    val health = remember(project.sourceBody, project.renderSettings.runtimeMode) {
+        ScriptHealthValidator.validate(project.sourceBody, project.renderSettings.runtimeMode)
+    }
+    val compMeta = remember(project.sourceBody) {
+        app.codetovideo.studio.core.ScriptAutoSanitizer.extractRemotionCompositionMeta(project.sourceBody)
+    }
 
     var showAudition by remember { mutableStateOf(false) }
     var showHealthDialog by remember { mutableStateOf(false) }
@@ -1177,12 +1228,25 @@ private fun EditorScreen(
 
     val snippets = remember {
         listOf(
+            "dkv.art" to "\nconst grid = dkv.art.goldenGrid(W, H);\ndkv.art.drawTactileSubstrate(ctx, W, H, { preset: \"museum_rag\", grain: 0.04 });\ndkv.type.drawMaskedHeadline(ctx, \"THE GOLDEN RATIO\", grid.marginX, grid.phiTopY, { size: 76 * S, progress: p });\n",
             "ui.safeRect" to "\nconst safe = ui.safeRect(W, H);\n",
             "rm.fx" to "\nrm.transitionSeries([\n  { durationInSeconds: 3, transition: \"kineticSplit\", transitionFrames: 14, render: (sc) => { ctx.fillStyle = \"#0B0D11\"; ctx.fillRect(0, 0, W, H); } },\n  { durationInSeconds: 3, render: (sc) => { ctx.fillStyle = \"#F6F7F9\"; ctx.fillRect(0, 0, W, H); } }\n]);\n",
             "cam2D" to "\nconst camState = cam2D.follow(W * 0.5, H * 0.5, 1.25, 0.85);\nctx.save();\ncam2D.apply(ctx, camState);\n// Gambar objek di sini\nctx.restore();\n",
-            "studio3D" to "\nconst sc = studio3D.createScene({ mode: \"toon\", lightingPreset: \"toon_day\", shadows: true });\nsc.renderTo(ctx);\n",
+            "studio3D" to "\nconst sc = studio3D.createScene({ mode: \"pbr\", lightingPreset: \"apple_keynote\", shadows: true });\nsc.renderTo(ctx);\n",
             "audio.react" to "\nconst vo = audio.react.vo(frame);\nconst bgm = audio.react.bgm(frame);\nconst beat = rm.beatSpring(frame, { base: 1, intensity: 0.16 });\n",
             "assets" to "\nassets.drawImage(ctx, \"logo\", safe.x, safe.y, 260 * S, 260 * S, { radius: 20 * S, fit: \"cover\" });\n"
+        )
+    }
+
+    val runtimeModesList = remember {
+        listOf(
+            "auto" to "Auto",
+            "remotion-native" to "Remotion TSX",
+            "html-sandbox" to "HTML/CSS/SVG",
+            "web-creative" to "Three/GSAP",
+            "p5-native" to "p5.js",
+            "glsl-shader" to "GLSL Shader",
+            "studio-v6" to "Studio v6"
         )
     }
 
@@ -1220,7 +1284,7 @@ private fun EditorScreen(
                 val healthLabel = when {
                     health.hasErrors -> "${health.issues.count { it.severity == HealthSeverity.ERROR }} Error"
                     health.hasWarnings -> "${health.issues.size} Info"
-                    else -> "Sehat - ${if (health.uses3d) "3D" else "2D"}"
+                    else -> "Sehat - ${health.modeShortLabel}"
                 }
                 Row(
                     modifier = Modifier
@@ -1245,6 +1309,51 @@ private fun EditorScreen(
                         fontFamily = StudioMonoFamily,
                         maxLines = 1,
                         softWrap = false
+                    )
+                }
+            }
+
+            // OmniRouter Runtime Mode Chip Switcher (Auto + 6 Manual Modes)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val activeSetting = project.renderSettings.runtimeMode
+                runtimeModesList.forEach { (modeKey, modeLabel) ->
+                    val isSelected = activeSetting == modeKey
+                    val displayLabel = if (modeKey == "auto") "Auto (${health.modeShortLabel})" else modeLabel
+                    CraftActionChip(
+                        label = displayLabel,
+                        filled = isSelected,
+                        onClick = {
+                            onProjectChange(
+                                project.copy(renderSettings = project.renderSettings.copy(runtimeMode = modeKey))
+                            )
+                        }
+                    )
+                }
+                if (compMeta != null && (compMeta.durationInFrames != null || compMeta.fps != null || compMeta.width != null)) {
+                    CraftActionChip(
+                        label = "Sinkron <Composition>",
+                        icon = CraftIcon.REFRESH,
+                        onClick = {
+                            val nextDur = compMeta.durationSeconds() ?: project.renderSettings.durationSeconds
+                            val nextFps = compMeta.fps?.takeIf { it in setOf(24, 30, 60) } ?: project.renderSettings.fps
+                            val nextAspect = compMeta.aspectRatio() ?: project.renderSettings.aspect
+                            onProjectChange(
+                                project.copy(
+                                    renderSettings = project.renderSettings.copy(
+                                        durationSeconds = nextDur,
+                                        fps = nextFps,
+                                        aspect = nextAspect
+                                    )
+                                )
+                            )
+                            Toast.makeText(activity, "Disinkronkan dari <Composition>: ${nextDur}s, ${nextFps}fps, $nextAspect", Toast.LENGTH_SHORT).show()
+                        }
                     )
                 }
             }
@@ -1283,7 +1392,7 @@ private fun EditorScreen(
                     val clip = clipboard.getText()?.text.orEmpty()
                     if (clip.isNotBlank()) {
                         onSourceEdited(clip, true)
-                        Toast.makeText(activity, "Kode ditempel & judul proyek disinkronkan", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(activity, "Kode ditempel & dibersihkan otomatis", Toast.LENGTH_SHORT).show()
                     } else {
                         Toast.makeText(activity, "Clipboard kosong", Toast.LENGTH_SHORT).show()
                     }
@@ -1528,6 +1637,12 @@ private fun TemplatesPickerDialog(
     data class TplEntry(val group: String, val title: String, val code: String, val dur: Int, val grade: String, val bgm: String)
     val items = remember {
         listOf(
+            TplEntry("DKV MASTERPIECE", "MP 01: Archival Herbarium & Lithograph (15s)", StudioTemplatesV60.MP_01_ARCHIVAL_HERBARIUM_2D, 15, "none", "lofi_warm_piano"),
+            TplEntry("DKV MASTERPIECE", "MP 02: Chiaroscuro Sundial Sculpture 3D (15s)", StudioTemplatesV60.MP_02_CHIAROSCURO_SUNDIAL_3D, 15, "none", "cinematic_emotional_strings"),
+            TplEntry("DKV MASTERPIECE", "MP 03: Kinetic Calder Mobile & Prism 3D (15s)", StudioTemplatesV60.MP_03_KINETIC_CALDER_PRISM_3D, 15, "none", "editorial_minimal_pad"),
+            TplEntry("DKV MASTERPIECE", "MP 04: Risograph Op-Art & Registration Snap (15s)", StudioTemplatesV60.MP_04_RISOGRAPH_OP_ART_2D, 15, "none", "upbeat_explainer_marimba"),
+            TplEntry("DKV MASTERPIECE", "MP 05: Kintsugi Fracture & Liquid Silk 3D (15s)", StudioTemplatesV60.MP_05_KINTSUGI_LIQUID_SILK_3D, 15, "none", "lofi_warm_piano"),
+            TplEntry("DKV MASTERPIECE", "MP 06: Typographic Loom & Shoji (Remotion TSX 15s)", StudioTemplatesV60.MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX, 15, "none", "editorial_minimal_pad"),
             TplEntry("SHOWCASE v4.0 / v5.0", "Director's Cut: Lip-Sync & Physics Toon 3D (15s)", StudioTemplatesV30.V40_DIRECTORS_CUT_LIPSYNC_PHYSICS_3D, 15, "none", "playful_toon_plucks"),
             TplEntry("SHOWCASE v4.0 / v5.0", "Beat-Sync Liquid Glass & 3D Device Showcase (12s)", StudioTemplatesV30.V40_BEAT_SYNC_LIQUID_GLASS_DEVICE_3D, 12, "apple_clean", "upbeat_explainer_marimba"),
             TplEntry("SHOWCASE v4.0 / v5.0", "Botanical Cutaway & ASMR Foley (12s)", StudioTemplatesV30.V40_BOTANICAL_CUTAWAY_ASMR_FOLEY_3D, 12, "botanical_rich", "lofi_warm_piano"),

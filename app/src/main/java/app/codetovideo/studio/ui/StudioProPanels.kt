@@ -41,11 +41,14 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -77,7 +80,9 @@ import app.codetovideo.studio.ai.MasterPromptV50
 import app.codetovideo.studio.core.SrtSubtitleParser
 import app.codetovideo.studio.core.StudioSubtitleConfig
 import app.codetovideo.studio.render.RuntimeErrorInfo
+import app.codetovideo.studio.storage.DkvColorPalette
 import app.codetovideo.studio.storage.MediaAssetRepository
+import app.codetovideo.studio.storage.SmartProductMediaTools
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioInterFamily
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
@@ -191,6 +196,7 @@ fun PreviewInitLoadingPill(
  * Slim, calm diagnostic banner for both JS runtime errors and Blank-Frame warnings.
  * Never displays an oversized neon-red wall; offers 1-tap "Perbaiki Otomatis" and "Salin ke AI".
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun ErrorDiagnosticBanner(
     activity: MainActivity,
@@ -216,7 +222,7 @@ fun ErrorDiagnosticBanner(
 
     fun copyForAi() {
         val promptText = buildString {
-            appendLine("Tolong perbaiki skrip CodeToVideoStudio v5.0 ini agar bebas error dan tidak menghasilkan frame kosong:")
+            appendLine("Tolong perbaiki skrip CodeToVideoStudio v6.0 ini agar bebas error dan tidak menghasilkan frame kosong:")
             if (error != null) {
                 if (error.lineNumber != null) appendLine("- Baris error: ${error.lineNumber}")
                 appendLine("- Pesan teknis: ${error.rawMessage}")
@@ -231,7 +237,7 @@ fun ErrorDiagnosticBanner(
                 appendLine("- Peringatan Blank Frame: $blankFrameWarning")
                 appendLine("- Pastikan background penuh digambar (ctx.fillStyle + ctx.fillRect(0,0,W,H)) dan kode dijalankan di top-level atau memanggil render().")
             }
-            appendLine("Kembalikan satu blok kode JavaScript lengkap yang deterministik dan siap jalan.")
+            appendLine("Kembalikan satu blok kode lengkap yang deterministik dan siap jalan.")
         }
         clipboard.setText(AnnotatedString(promptText))
         Toast.makeText(activity, "Detail diagnostik disalin untuk AI", Toast.LENGTH_SHORT).show()
@@ -284,10 +290,10 @@ fun ErrorDiagnosticBanner(
             }
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             if (onAutoFix != null) {
                 CraftActionChip(
@@ -309,7 +315,8 @@ fun ErrorDiagnosticBanner(
                     label = "Detail",
                     icon = CraftIcon.CODE,
                     filled = false,
-                    onClick = { showDetail = true }
+                    onClick = { showDetail = true },
+                    modifier = Modifier.testTag("error_detail_button")
                 )
             }
         }
@@ -468,13 +475,18 @@ private fun decodeThumbnailSafe(filePath: String, targetSizePx: Int = 120): Bitm
 }.getOrNull()
 
 /**
- * Local Media Asset Manager Dialog with real downsampled image thumbnails, alias, snippet copy, and delete.
+ * Local Media Asset Manager Dialog v6.0:
+ * - Real downsampled image thumbnails, alias, snippet copy, and delete
+ * - 1-Tap Smart Product Cutout (100% Offline Border-Seeded Flood-Fill — Anti-Bolong) with Tolerance, Feathering, Spill Cleanup, Checkerboard Preview & Save as Transparent PNG
+ * - Auto 60-30-10 Fine-Art Color Harmonizer with WCAG contrast verification & 1-Tap Apply to Project Props
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun MediaAssetManagerDialog(
     activity: MainActivity,
     isLight: Boolean = false,
     onAssetsChanged: () -> Unit,
+    onApplyDkvPalette: ((DkvColorPalette) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val p = LocalStudioPalette.current
@@ -483,6 +495,15 @@ fun MediaAssetManagerDialog(
     var aliasInput by remember { mutableStateOf("") }
     var refreshTick by remember { mutableIntStateOf(0) }
     val assets = remember(refreshTick) { MediaAssetRepository.listAssets(activity) }
+
+    // Smart Cutout & 60-30-10 Harmonizer state
+    var activeToolAssetFileName by remember { mutableStateOf<String?>(null) }
+    var cutoutTolerance by remember { mutableFloatStateOf(0.22f) }
+    var cutoutFeatherPx by remember { mutableIntStateOf(1) }
+    var cutoutSpillCleanup by remember { mutableFloatStateOf(0.35f) }
+    var cutoutPreviewBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var extractedPalette by remember { mutableStateOf<DkvColorPalette?>(null) }
+    var isProcessingCutout by remember { mutableStateOf(false) }
 
     fun importUri(uri: Uri?) {
         if (uri == null) return
@@ -510,8 +531,8 @@ fun MediaAssetManagerDialog(
         containerColor = p.surfaceTier1,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                Text("Media Aset Lokal", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
-                Text("Impor Foto/PNG/SVG lalu panggil via assets.drawImage(ctx, 'alias', ...)", color = p.textSecondary, fontSize = 11.5.sp)
+                Text("Media Aset & Smart Product Studio", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
+                Text("Impor Foto/PNG/SVG, Hapus BG (Anti-Bolong), atau harmonisasi Palet 60-30-10", color = p.textSecondary, fontSize = 11.5.sp)
             }
         },
         text = {
@@ -570,7 +591,7 @@ fun MediaAssetManagerDialog(
                 }
 
                 Column(
-                    modifier = Modifier.fillMaxWidth().height(250.dp).verticalScroll(rememberScrollState()),
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 180.dp, max = 350.dp).verticalScroll(rememberScrollState()),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     if (assets.isEmpty()) {
@@ -583,7 +604,7 @@ fun MediaAssetManagerDialog(
                                 .padding(14.dp)
                         ) {
                             Text(
-                                "Belum ada aset gambar lokal. Impor logo atau foto produk agar bisa digambar 100% offline di kanvas.",
+                                "Belum ada aset gambar lokal. Impor logo atau foto produk untuk menggunakan Smart Product Cutout (Anti-Bolong) dan Auto 60-30-10 Fine-Art Color Harmonizer.",
                                 color = p.textSecondary,
                                 fontSize = 11.5.sp,
                                 lineHeight = 16.sp
@@ -593,75 +614,336 @@ fun MediaAssetManagerDialog(
                     assets.forEach { asset ->
                         var thumb by remember(asset.fileName, refreshTick) { mutableStateOf<Bitmap?>(null) }
                         val isSvg = asset.mimeType.contains("svg", ignoreCase = true) || asset.fileName.endsWith(".svg", true)
+                        val isToolExpanded = activeToolAssetFileName == asset.fileName
+
                         LaunchedEffect(asset.fileName, refreshTick) {
                             if (!isSvg) {
                                 thumb = withContext(Dispatchers.IO) {
-                                    MediaAssetRepository.resolveFile(activity, asset.fileName)?.let { decodeThumbnailSafe(it.absolutePath) }
+                                    MediaAssetRepository.resolveFile(activity, asset.fileName)?.let { decodeThumbnailSafe(it.absolutePath, 180) }
                                 }
                             }
                         }
-                        Row(
+
+                        LaunchedEffect(isToolExpanded, asset.fileName, cutoutTolerance, cutoutFeatherPx, cutoutSpillCleanup) {
+                            if (isToolExpanded && !isSvg) {
+                                isProcessingCutout = true
+                                val result = withContext(Dispatchers.IO) {
+                                    val file = MediaAssetRepository.resolveFile(activity, asset.fileName) ?: return@withContext null
+                                    val src = decodeThumbnailSafe(file.absolutePath, 420) ?: return@withContext null
+                                    val cut = SmartProductMediaTools.removeBackgroundBorderFloodFill(
+                                        source = src,
+                                        tolerance = cutoutTolerance,
+                                        featherPx = cutoutFeatherPx,
+                                        spillCleanup = cutoutSpillCleanup
+                                    )
+                                    val pal = SmartProductMediaTools.extractHarmonizedPalette60_30_10(cut)
+                                    cut to pal
+                                }
+                                cutoutPreviewBitmap = result?.first
+                                extractedPalette = result?.second
+                                isProcessingCutout = false
+                            }
+                        }
+
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(p.surfaceTier2)
-                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                                .border(1.dp, if (isToolExpanded) p.accent else p.hairlineBorder, RoundedCornerShape(10.dp))
                                 .padding(8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(44.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.codeBg)
-                                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp)),
-                                contentAlignment = Alignment.Center
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                val bmp = thumb
-                                if (bmp != null) {
-                                    Image(
-                                        bitmap = bmp.asImageBitmap(),
-                                        contentDescription = asset.alias,
-                                        contentScale = ContentScale.Crop,
-                                        modifier = Modifier.fillMaxSize()
-                                    )
-                                } else if (isSvg) {
-                                    Text("SVG", color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily)
-                                } else {
-                                    StudioIcon(CraftIcon.IMAGE, tint = p.textMuted, size = 18.dp)
+                                Box(
+                                    modifier = Modifier
+                                        .size(44.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.codeBg)
+                                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp)),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    val bmp = thumb
+                                    if (bmp != null) {
+                                        Image(
+                                            bitmap = bmp.asImageBitmap(),
+                                            contentDescription = asset.alias,
+                                            contentScale = ContentScale.Crop,
+                                            modifier = Modifier.fillMaxSize()
+                                        )
+                                    } else if (isSvg) {
+                                        Text("SVG", color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily)
+                                    } else {
+                                        StudioIcon(CraftIcon.IMAGE, tint = p.textMuted, size = 18.dp)
+                                    }
+                                }
+                                Column(Modifier.weight(1f)) {
+                                    Text(asset.alias, color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, fontFamily = StudioMonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text("${asset.fileName} - ${(asset.sizeBytes / 1024).coerceAtLeast(1)} KB", color = p.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                                if (!isSvg) {
+                                    Box(
+                                        modifier = Modifier
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(if (isToolExpanded) p.accent else p.surfaceTier1)
+                                            .border(1.dp, if (isToolExpanded) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                                            .clickable {
+                                                activeToolAssetFileName = if (isToolExpanded) null else asset.fileName
+                                            }
+                                            .padding(horizontal = 8.dp, vertical = 6.dp)
+                                            .testTag("smart_cutout_toggle_${asset.alias}")
+                                    ) {
+                                        Text(
+                                            if (isToolExpanded) "Tutup Studio" else "Cutout & Palet",
+                                            color = if (isToolExpanded) p.onAccent else p.textPrimary,
+                                            fontSize = 10.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            maxLines = 1,
+                                            softWrap = false
+                                        )
+                                    }
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.accentSoft)
+                                        .clickable {
+                                            val snippet = "assets.drawImage(ctx, \"${asset.alias}\", safe.x, safe.y + 80 * S, 360 * S, 360 * S, { radius: 24 * S, fit: \"cover\", shadow: true });"
+                                            clipboard.setText(AnnotatedString(snippet))
+                                            Toast.makeText(activity, "Snippet '${asset.alias}' disalin", Toast.LENGTH_SHORT).show()
+                                        }
+                                        .padding(horizontal = 9.dp, vertical = 6.dp)
+                                ) {
+                                    Text("Salin", color = p.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
+                                }
+                                Box(
+                                    modifier = Modifier
+                                        .size(30.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.errorRed.copy(alpha = 0.12f))
+                                        .clickable {
+                                            if (activeToolAssetFileName == asset.fileName) {
+                                                activeToolAssetFileName = null
+                                            }
+                                            MediaAssetRepository.delete(activity, asset.fileName)
+                                            refreshTick++
+                                            onAssetsChanged()
+                                        },
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    StudioIcon(CraftIcon.TRASH, tint = p.errorRed, size = 14.dp)
                                 }
                             }
-                            Column(Modifier.weight(1f)) {
-                                Text(asset.alias, color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 12.sp, fontFamily = StudioMonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                Text("${asset.fileName} - ${(asset.sizeBytes / 1024).coerceAtLeast(1)} KB", color = p.textSecondary, fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.accentSoft)
-                                    .clickable {
-                                        val snippet = "assets.drawImage(ctx, \"${asset.alias}\", safe.x, safe.y + 80 * S, 360 * S, 360 * S, { radius: 24 * S, fit: \"cover\", shadow: true });"
-                                        clipboard.setText(AnnotatedString(snippet))
-                                        Toast.makeText(activity, "Snippet '${asset.alias}' disalin", Toast.LENGTH_SHORT).show()
+
+                            if (isToolExpanded && !isSvg) {
+                                HorizontalDivider(color = p.hairlineBorder)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(p.surfaceTier1)
+                                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
+                                        .padding(10.dp),
+                                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                                ) {
+                                    Text(
+                                        "1-Tap Smart Product Cutout (Border-Seeded Flood-Fill Anti-Bolong)",
+                                        color = p.textPrimary,
+                                        fontSize = 11.5.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        fontFamily = StudioSansFamily
+                                    )
+                                    // Checkerboard Preview Canvas + Cutout Image
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .height(148.dp)
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp)),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Canvas(modifier = Modifier.fillMaxSize()) {
+                                            val cell = 12.dp.toPx()
+                                            val cols = (size.width / cell).toInt() + 1
+                                            val rows = (size.height / cell).toInt() + 1
+                                            val c1 = Color(0xFF26262A)
+                                            val c2 = Color(0xFF1A1A1E)
+                                            for (r in 0 until rows) {
+                                                for (c in 0 until cols) {
+                                                    drawRect(
+                                                        color = if ((r + c) % 2 == 0) c1 else c2,
+                                                        topLeft = Offset(c * cell, r * cell),
+                                                        size = Size(cell, cell)
+                                                    )
+                                                }
+                                            }
+                                        }
+                                        val cutBmp = cutoutPreviewBitmap
+                                        if (cutBmp != null) {
+                                            Image(
+                                                bitmap = cutBmp.asImageBitmap(),
+                                                contentDescription = "Cutout Preview",
+                                                contentScale = ContentScale.Fit,
+                                                modifier = Modifier.fillMaxSize().padding(8.dp)
+                                            )
+                                        } else {
+                                            Text(
+                                                if (isProcessingCutout) "Memproses flood-fill tepi..." else "Siap",
+                                                color = p.textSecondary,
+                                                fontSize = 11.sp
+                                            )
+                                        }
                                     }
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                            ) {
-                                Text("Salin", color = p.accent, fontSize = 10.5.sp, fontWeight = FontWeight.Bold)
-                            }
-                            Box(
-                                modifier = Modifier
-                                    .size(30.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                                    .background(p.errorRed.copy(alpha = 0.12f))
-                                    .clickable {
-                                        MediaAssetRepository.delete(activity, asset.fileName)
-                                        refreshTick++
-                                        onAssetsChanged()
-                                    },
-                                contentAlignment = Alignment.Center
-                            ) {
-                                StudioIcon(CraftIcon.TRASH, tint = p.errorRed, size = 14.dp)
+
+                                    // Sliders: Sensitivitas (Tolerance), Feathering, Color Spill Cleanup
+                                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                            Text("Sensitivitas Tepi (Tolerance)", color = p.textSecondary, fontSize = 10.5.sp)
+                                            Text("${(cutoutTolerance * 100).toInt()}%", color = p.accent, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, fontWeight = FontWeight.Bold)
+                                        }
+                                        Slider(
+                                            value = cutoutTolerance,
+                                            onValueChange = { cutoutTolerance = it },
+                                            valueRange = 0.05f..0.60f,
+                                            colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+                                        )
+                                    }
+                                    Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Feather Tepi", color = p.textSecondary, fontSize = 10.sp)
+                                                Text("${cutoutFeatherPx}px", color = p.textPrimary, fontSize = 10.sp, fontFamily = StudioMonoFamily)
+                                            }
+                                            Slider(
+                                                value = cutoutFeatherPx.toFloat(),
+                                                onValueChange = { cutoutFeatherPx = it.toInt().coerceIn(0, 3) },
+                                                valueRange = 0f..3f,
+                                                steps = 2,
+                                                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+                                            )
+                                        }
+                                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                                                Text("Spill Cleanup", color = p.textSecondary, fontSize = 10.sp)
+                                                Text("${(cutoutSpillCleanup * 100).toInt()}%", color = p.textPrimary, fontSize = 10.sp, fontFamily = StudioMonoFamily)
+                                            }
+                                            Slider(
+                                                value = cutoutSpillCleanup,
+                                                onValueChange = { cutoutSpillCleanup = it },
+                                                valueRange = 0f..1f,
+                                                colors = SliderDefaults.colors(thumbColor = p.accent, activeTrackColor = p.accent)
+                                            )
+                                        }
+                                    }
+
+                                    // Save Cutout PNG Button
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(8.dp))
+                                            .background(p.accent)
+                                            .clickable {
+                                                scope.launch {
+                                                    val saved = withContext(Dispatchers.IO) {
+                                                        val file = MediaAssetRepository.resolveFile(activity, asset.fileName) ?: return@withContext null
+                                                        val fullBmp = BitmapFactory.decodeFile(file.absolutePath) ?: return@withContext null
+                                                        val fullCut = SmartProductMediaTools.removeBackgroundBorderFloodFill(
+                                                            source = fullBmp,
+                                                            tolerance = cutoutTolerance,
+                                                            featherPx = cutoutFeatherPx,
+                                                            spillCleanup = cutoutSpillCleanup
+                                                        )
+                                                        SmartProductMediaTools.saveCutoutBitmapAsAsset(activity, fullCut, asset.alias)
+                                                    }
+                                                    if (saved != null) {
+                                                        refreshTick++
+                                                        onAssetsChanged()
+                                                        Toast.makeText(activity, "PNG Transparan '${saved.alias}' disimpan!", Toast.LENGTH_SHORT).show()
+                                                    }
+                                                }
+                                            }
+                                            .padding(vertical = 8.dp)
+                                            .testTag("save_cutout_png_button"),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text("Simpan PNG Transparan (${asset.alias}_cutout)", color = p.onAccent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                    }
+
+                                    // Auto 60-30-10 Fine-Art Color Harmonizer
+                                    val pal = extractedPalette
+                                    if (pal != null) {
+                                        HorizontalDivider(color = p.hairlineBorder)
+                                        Text(
+                                            "Auto 60-30-10 Fine-Art Color Harmonizer (WCAG ${pal.contrastRatio}:1)",
+                                            color = p.textPrimary,
+                                            fontSize = 11.5.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            fontFamily = StudioSansFamily
+                                        )
+                                        FlowRow(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            listOf(
+                                                "60% Canvas" to pal.canvas60,
+                                                "30% Plinth" to pal.surface30,
+                                                "10% Accent" to pal.accent10,
+                                                "Ink Text" to pal.inkText
+                                            ).forEach { (label, hex) ->
+                                                val swatchCol = runCatching { Color(android.graphics.Color.parseColor(hex)) }.getOrDefault(p.accent)
+                                                Row(
+                                                    modifier = Modifier
+                                                        .clip(RoundedCornerShape(6.dp))
+                                                        .background(p.surfaceTier2)
+                                                        .border(1.dp, p.hairlineBorder, RoundedCornerShape(6.dp))
+                                                        .clickable {
+                                                            clipboard.setText(AnnotatedString(hex))
+                                                            Toast.makeText(activity, "$label ($hex) disalin", Toast.LENGTH_SHORT).show()
+                                                        }
+                                                        .padding(horizontal = 7.dp, vertical = 4.dp),
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(5.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(13.dp)
+                                                            .clip(CircleShape)
+                                                            .background(swatchCol)
+                                                            .border(1.dp, p.textPrimary.copy(alpha = 0.45f), CircleShape)
+                                                    )
+                                                    Text("$label $hex", color = p.textPrimary, fontSize = 9.5.sp, fontFamily = StudioMonoFamily)
+                                                }
+                                            }
+                                        }
+                                        if (onApplyDkvPalette != null) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .clip(RoundedCornerShape(8.dp))
+                                                    .background(p.readyGreen.copy(alpha = 0.16f))
+                                                    .border(1.dp, p.readyGreen.copy(alpha = 0.55f), RoundedCornerShape(8.dp))
+                                                    .clickable {
+                                                        onApplyDkvPalette(pal)
+                                                        Toast.makeText(
+                                                            activity,
+                                                            "Palet 60-30-10 (${pal.canvas60} / ${pal.surface30} / ${pal.accent10}) diterapkan ke Props!",
+                                                            Toast.LENGTH_SHORT
+                                                        ).show()
+                                                    }
+                                                    .padding(vertical = 8.dp)
+                                                    .testTag("apply_palette_60_30_10_button"),
+                                                contentAlignment = Alignment.Center
+                                            ) {
+                                                Text("Terapkan Palet 60-30-10 ke Props", color = p.readyGreen, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -833,10 +1115,10 @@ fun ViralSubtitlePanel(
 }
 
 /**
- * Reusable Visual Prompt Wizard v5.0 content:
- * - Uses FlowRow multi-line wrapping so every single feature chip reads 100% without ellipsis truncation!
- * - Shows concise 1-line descriptions of the latest toggled feature
- * - Offers expandable prompt preview + 1-tap copy with confirmation toast
+ * Reusable Visual Prompt Wizard v6.0 content:
+ * - Mode 0: "DKV Masterpiece / Affiliate" (6 Original Art Directions MP 01 - MP 06 + Product/Hook/3 Benefits/Photo Alias/Safe-Zone Platform + Anti-Cliché Fine-Art DKV Manifesto)
+ * - Mode 1: "Studio Umum & 3D" (Full multi-line FlowRow feature selector, zero ellipsis truncation)
+ * - Expandable prompt preview + 1-tap copy with confirmation toast
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -849,64 +1131,335 @@ fun VisualPromptWizardContent(
     val p = LocalStudioPalette.current
     val clipboard = LocalClipboardManager.current
 
+    var wizardMode by remember { mutableIntStateOf(0) } // 0 = DKV Masterpiece / Affiliate, 1 = Studio Umum & 3D
+
     val styles = MasterPromptV50.WIZARD_STYLES
     val durations = remember { listOf(10, 15, 30, 45, 60, 90, 120, 180) }
     val aspects = remember { listOf("9:16", "16:9", "1:1", "4:5") }
     val allFeatures = MasterPromptV50.WIZARD_FEATURES
+    val dkvDirections = MasterPromptV50.DKV_ART_DIRECTIONS
+    val safePlatforms = remember {
+        listOf(
+            "TikTok Affiliate (Keranjang Kuning)",
+            "Instagram Reels / Trial Reels",
+            "Shopee Video Affiliate",
+            "YouTube Shorts / Landscape"
+        )
+    }
 
+    // DKV Masterpiece / Affiliate state
+    var selectedArtDirectionId by remember { mutableStateOf(dkvDirections.first().id) }
+    var dkvBrandName by remember { mutableStateOf("ATELIER BOTANICA") }
+    var dkvProductName by remember { mutableStateOf("SERUM NEROLI N°01") }
+    var dkvHook15s by remember { mutableStateOf("Cold-Pressed Botanical Alchemy") }
+    var dkvBenefit1 by remember { mutableStateOf("99.4% Pure Neroli Distillate") }
+    var dkvBenefit2 by remember { mutableStateOf("Micro-Barrier Lipid Lock 72H") }
+    var dkvBenefit3 by remember { mutableStateOf("Dermatologist Archival Grade") }
+    var dkvPhotoAlias by remember { mutableStateOf("produk") }
+    var dkvCtaText by remember { mutableStateOf("CEK KERANJANG KUNING — EDISI TERBATAS") }
+    var dkvSafePlatform by remember { mutableStateOf(safePlatforms.first()) }
+
+    // General Studio state
     var selectedStyle by remember { mutableStateOf(styles.first().first) }
     var selectedDuration by remember { mutableIntStateOf(defaultDurationSec.coerceIn(5, 180)) }
     var selectedAspect by remember { mutableStateOf(if (defaultAspect in aspects) defaultAspect else "9:16") }
     var selectedFeatureIds by remember {
-        mutableStateOf(setOf("safe_layout", "smart_transitions", "beatsync_bgm", "studio_sfx"))
+        mutableStateOf(setOf("dkv_golden_ratio", "affiliate_callout_kit", "safe_layout", "smart_transitions", "studio_sfx"))
     }
-    var lastFocusedFeatureId by remember { mutableStateOf("safe_layout") }
+    var lastFocusedFeatureId by remember { mutableStateOf("dkv_golden_ratio") }
     var customBrief by remember { mutableStateOf("") }
     var showPreview by remember { mutableStateOf(false) }
 
-    val builtPrompt = remember(customBrief, selectedAspect, selectedDuration, selectedStyle, selectedFeatureIds) {
-        MasterPromptV50.buildWizardPrompt(
-            topic = customBrief,
-            aspect = selectedAspect,
-            durationSeconds = selectedDuration,
-            styleTitle = selectedStyle,
-            selectedFeatureIds = selectedFeatureIds
-        )
+    val builtPrompt = remember(
+        wizardMode,
+        selectedArtDirectionId,
+        dkvBrandName,
+        dkvProductName,
+        dkvHook15s,
+        dkvBenefit1,
+        dkvBenefit2,
+        dkvBenefit3,
+        dkvPhotoAlias,
+        dkvCtaText,
+        dkvSafePlatform,
+        customBrief,
+        selectedAspect,
+        selectedDuration,
+        selectedStyle,
+        selectedFeatureIds
+    ) {
+        if (wizardMode == 0) {
+            MasterPromptV50.buildDkvAffiliateWizardPrompt(
+                artDirectionId = selectedArtDirectionId,
+                productName = dkvProductName,
+                brandName = dkvBrandName,
+                hook15s = dkvHook15s,
+                benefit1 = dkvBenefit1,
+                benefit2 = dkvBenefit2,
+                benefit3 = dkvBenefit3,
+                photoAssetAlias = dkvPhotoAlias,
+                ctaText = dkvCtaText,
+                platformSafeZone = dkvSafePlatform,
+                aspect = selectedAspect,
+                durationSeconds = selectedDuration
+            )
+        } else {
+            MasterPromptV50.buildWizardPrompt(
+                topic = customBrief,
+                aspect = selectedAspect,
+                durationSeconds = selectedDuration,
+                styleTitle = selectedStyle,
+                selectedFeatureIds = selectedFeatureIds
+            )
+        }
     }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 1. Gaya Visual
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("1. Gaya Visual Utama", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                styles.forEach { (title, _) ->
-                    val active = title == selectedStyle
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) p.accent else p.surfaceTier2)
-                            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
-                            .clickable { selectedStyle = title }
-                            .padding(horizontal = 10.dp, vertical = 7.dp)
-                    ) {
-                        Text(
-                            text = title,
-                            color = if (active) p.onAccent else p.textPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                        )
+        // Mode Switcher: DKV Masterpiece / Affiliate vs Studio Umum & 3D
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(p.surfaceTier2)
+                .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                .padding(3.dp),
+            horizontalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            listOf("DKV Masterpiece / Affiliate", "Studio Umum & 3D").forEachIndexed { idx, label ->
+                val active = wizardMode == idx
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (active) p.accent else Color.Transparent)
+                        .clickable { wizardMode = idx }
+                        .padding(vertical = 8.dp)
+                        .testTag("wizard_mode_tab_$idx"),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = label,
+                        color = if (active) p.onAccent else p.textPrimary,
+                        fontSize = 11.sp,
+                        fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
+            }
+        }
+
+        if (wizardMode == 0) {
+            // 1. Pilih 1 dari 6 Aliran Seni Rupa Orisinal (MP 01 - MP 06)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "1. Aliran Art Direction Orisinal (MP 01 - MP 06)",
+                    color = p.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = StudioSansFamily
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    dkvDirections.forEach { dir ->
+                        val active = dir.id == selectedArtDirectionId
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) p.accent else p.surfaceTier2)
+                                .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                                .clickable { selectedArtDirectionId = dir.id }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                                .testTag("dkv_direction_chip_${dir.codeTag.replace(" ", "_")}")
+                        ) {
+                            Text(
+                                text = "${dir.codeTag}: ${dir.title}",
+                                color = if (active) p.onAccent else p.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+                val activeDir = dkvDirections.firstOrNull { it.id == selectedArtDirectionId }
+                if (activeDir != null) {
+                    Text(
+                        text = "Disiplin Seni Rupa: ${activeDir.discipline}",
+                        color = p.accent,
+                        fontSize = 10.5.sp,
+                        fontFamily = StudioMonoFamily,
+                        lineHeight = 14.sp
+                    )
+                }
+            }
+
+            // 2. Identitas Produk, Hook 1.5s & Alias Foto Lokal
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "2. Identitas Produk, Hook 1.5 Detik & Aset Foto",
+                    color = p.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = StudioSansFamily
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    OutlinedTextField(
+                        value = dkvBrandName,
+                        onValueChange = { dkvBrandName = it.take(60) },
+                        singleLine = true,
+                        label = { Text("Maison / Brand", fontSize = 10.5.sp) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(9.dp),
+                        textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                    )
+                    OutlinedTextField(
+                        value = dkvPhotoAlias,
+                        onValueChange = { dkvPhotoAlias = it.take(36) },
+                        singleLine = true,
+                        label = { Text("Alias Foto (Media)", fontSize = 10.5.sp) },
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(9.dp),
+                        textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp, fontFamily = StudioMonoFamily)
+                    )
+                }
+                OutlinedTextField(
+                    value = dkvProductName,
+                    onValueChange = { dkvProductName = it.take(80) },
+                    singleLine = true,
+                    label = { Text("Nama Produk Utama", fontSize = 10.5.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                )
+                OutlinedTextField(
+                    value = dkvHook15s,
+                    onValueChange = { dkvHook15s = it.take(120) },
+                    singleLine = true,
+                    label = { Text("Hook 1.5 Detik Pertama", fontSize = 10.5.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                )
+            }
+
+            // 3. 3 Keunggulan Utama & Teks CTA Safe-Zone
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(
+                    "3. 3 Keunggulan Spesifikasi & CTA Safe-Zone",
+                    color = p.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = StudioSansFamily
+                )
+                OutlinedTextField(
+                    value = dkvBenefit1,
+                    onValueChange = { dkvBenefit1 = it.take(100) },
+                    singleLine = true,
+                    label = { Text("Keunggulan 1 (Spec Callout Pin)", fontSize = 10.5.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                )
+                OutlinedTextField(
+                    value = dkvBenefit2,
+                    onValueChange = { dkvBenefit2 = it.take(100) },
+                    singleLine = true,
+                    label = { Text("Keunggulan 2 (Spec Callout / Macro)", fontSize = 10.5.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                )
+                OutlinedTextField(
+                    value = dkvBenefit3,
+                    onValueChange = { dkvBenefit3 = it.take(100) },
+                    singleLine = true,
+                    label = { Text("Keunggulan 3 (Clinical Proof Card)", fontSize = 10.5.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                )
+                OutlinedTextField(
+                    value = dkvCtaText,
+                    onValueChange = { dkvCtaText = it.take(100) },
+                    singleLine = true,
+                    label = { Text("Teks Call-To-Action (CTA)", fontSize = 10.5.sp) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(9.dp),
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 11.5.sp)
+                )
+            }
+
+            // 4. Platform Safe-Zone, Durasi & Rasio
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "4. Platform Safe-Zone, Durasi (15-60s) & Rasio",
+                    color = p.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = StudioSansFamily
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    safePlatforms.forEach { plat ->
+                        val active = plat == dkvSafePlatform
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) p.accentSoft else p.surfaceTier2)
+                                .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                                .clickable { dkvSafePlatform = plat }
+                                .padding(horizontal = 9.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = plat,
+                                color = if (active) p.accent else p.textPrimary,
+                                fontSize = 10.5.sp,
+                                fontWeight = if (active) FontWeight.Bold else FontWeight.Normal
+                            )
+                        }
+                    }
+                }
+            }
+        } else {
+            // 1. Gaya Visual Umum
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("1. Gaya Visual Utama", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    styles.forEach { (title, _) ->
+                        val active = title == selectedStyle
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) p.accent else p.surfaceTier2)
+                                .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                                .clickable { selectedStyle = title }
+                                .padding(horizontal = 10.dp, vertical = 7.dp)
+                        ) {
+                            Text(
+                                text = title,
+                                color = if (active) p.onAccent else p.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     }
                 }
             }
         }
 
-        // 2. Durasi & Rasio Aspek
+        // Durasi & Rasio Aspek (Shared across both modes)
         Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("2. Durasi & Rasio Aspek", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+            Text("Durasi & Rasio Aspek", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -947,83 +1500,85 @@ fun VisualPromptWizardContent(
             }
         }
 
-        // 3. Fitur v5.0 Aktif (Multi-line FlowRow, 100% utuh tanpa elipsis terpotong!)
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "3. Fitur v5.0 Aktif (${selectedFeatureIds.size} dipilih)",
-                color = p.textPrimary,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
-                fontFamily = StudioSansFamily
-            )
-            FlowRow(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                allFeatures.forEach { feat ->
-                    val active = feat.id in selectedFeatureIds
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(if (active) p.accentSoft else p.surfaceTier2)
-                            .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
-                            .clickable {
-                                lastFocusedFeatureId = feat.id
-                                selectedFeatureIds = if (active) selectedFeatureIds - feat.id else selectedFeatureIds + feat.id
-                            }
-                            .padding(horizontal = 10.dp, vertical = 7.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        StudioIcon(
-                            icon = if (active) CraftIcon.CHECK else CraftIcon.PLUS,
-                            tint = if (active) p.accent else p.textMuted,
-                            size = 12.dp
-                        )
-                        Text(
-                            text = feat.label,
-                            color = if (active) p.accent else p.textPrimary,
-                            fontSize = 11.sp,
-                            fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
-                        )
+        if (wizardMode == 1) {
+            // 3. Fitur Aktif (Multi-line FlowRow, 100% utuh tanpa elipsis terpotong!)
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text(
+                    "3. Fitur v6.0 Aktif (${selectedFeatureIds.size} dipilih)",
+                    color = p.textPrimary,
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    fontFamily = StudioSansFamily
+                )
+                FlowRow(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    allFeatures.forEach { feat ->
+                        val active = feat.id in selectedFeatureIds
+                        Row(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (active) p.accentSoft else p.surfaceTier2)
+                                .border(1.dp, if (active) p.accent else p.hairlineBorder, RoundedCornerShape(8.dp))
+                                .clickable {
+                                    lastFocusedFeatureId = feat.id
+                                    selectedFeatureIds = if (active) selectedFeatureIds - feat.id else selectedFeatureIds + feat.id
+                                }
+                                .padding(horizontal = 10.dp, vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            StudioIcon(
+                                icon = if (active) CraftIcon.CHECK else CraftIcon.PLUS,
+                                tint = if (active) p.accent else p.textMuted,
+                                size = 12.dp
+                            )
+                            Text(
+                                text = feat.label,
+                                color = if (active) p.accent else p.textPrimary,
+                                fontSize = 11.sp,
+                                fontWeight = if (active) FontWeight.SemiBold else FontWeight.Normal
+                            )
+                        }
                     }
                 }
-            }
-            val focusedFeature = allFeatures.firstOrNull { it.id == lastFocusedFeatureId }
-            if (focusedFeature != null) {
-                Text(
-                    text = "${focusedFeature.label}: ${focusedFeature.shortDesc}",
-                    color = p.textSecondary,
-                    fontSize = 11.sp,
-                    lineHeight = 15.sp
-                )
-            }
-        }
-
-        // 4. Topik / Cerita Video
-        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("4. Topik / Cerita Video (Opsional)", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
-            OutlinedTextField(
-                value = customBrief,
-                onValueChange = { customBrief = it.take(400) },
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(10.dp),
-                placeholder = {
+                val focusedFeature = allFeatures.firstOrNull { it.id == lastFocusedFeatureId }
+                if (focusedFeature != null) {
                     Text(
-                        "Contoh: Explainer 30 detik tentang cara kerja baterai solid-state dengan diagram cutaway dan transisi cepat.",
+                        text = "${focusedFeature.label}: ${focusedFeature.shortDesc}",
+                        color = p.textSecondary,
                         fontSize = 11.sp,
-                        color = p.textMuted
+                        lineHeight = 15.sp
                     )
-                },
-                textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    focusedBorderColor = p.accent,
-                    unfocusedBorderColor = p.hairlineBorder,
-                    focusedContainerColor = p.surfaceTier2,
-                    unfocusedContainerColor = p.surfaceTier2
+                }
+            }
+
+            // 4. Topik / Cerita Video
+            Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Text("4. Topik / Cerita Video (Opsional)", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+                OutlinedTextField(
+                    value = customBrief,
+                    onValueChange = { customBrief = it.take(400) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(10.dp),
+                    placeholder = {
+                        Text(
+                            "Contoh: Explainer 30 detik tentang cara kerja baterai solid-state dengan diagram cutaway dan transisi cepat.",
+                            fontSize = 11.sp,
+                            color = p.textMuted
+                        )
+                    },
+                    textStyle = TextStyle(color = p.textPrimary, fontSize = 12.sp),
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = p.accent,
+                        unfocusedBorderColor = p.hairlineBorder,
+                        focusedContainerColor = p.surfaceTier2,
+                        unfocusedContainerColor = p.surfaceTier2
+                    )
                 )
-            )
+            }
         }
 
         // Preview & Copy row
@@ -1047,7 +1602,7 @@ fun VisualPromptWizardContent(
                     .background(p.accent)
                     .clickable {
                         clipboard.setText(AnnotatedString(builtPrompt))
-                        Toast.makeText(activity, "Prompt Wizard v5.0 disalin! Tempel ke Gemini/Claude.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "Prompt Wizard v6.0 disalin! Tempel ke Gemini/Claude.", Toast.LENGTH_LONG).show()
                         onCopied?.invoke()
                     }
                     .padding(vertical = 10.dp)
@@ -1056,7 +1611,12 @@ fun VisualPromptWizardContent(
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StudioIcon(CraftIcon.COPY, tint = p.onAccent, size = 14.dp)
-                    Text("Salin Prompt v5.0", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (wizardMode == 0) "Salin Prompt DKV v6.0" else "Salin Prompt v6.0",
+                        color = p.onAccent,
+                        fontSize = 11.5.sp,
+                        fontWeight = FontWeight.Bold
+                    )
                 }
             }
         }

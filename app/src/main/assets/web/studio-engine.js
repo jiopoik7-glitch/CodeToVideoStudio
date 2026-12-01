@@ -9843,6 +9843,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addGroup() { const g = new THREE.Group(); scene.add(g); return g; },
       renderTo
     };
+    if (typeof attachStudio3DDkvExtensions === "function") {
+      attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShadows, W, H, t, p, rand);
+    }
     return sceneApi;
   }
 
@@ -15024,6 +15027,2403 @@ function makePhysics2DApi(tSec = 0) {
   };
 }
 
+// ===== scripts/worker_parts/04j_dkv_masterpiece_engine.js =====
+// =======================================================
+// FINE-ART SCIENCE & ORIGINAL DKV MASTERPIECE ENGINE v6.0
+// Classical & Modernist Fine-Art Primitives + Anti-Slop Commercial Affiliate Kit:
+// - dkv.EASE.agencyExpo: cubic-bezier(0.16, 1, 0.3, 1)
+// - dkv.art: goldenGrid (Phi 1.618), drawEngravedHatch, drawInkBleedMask,
+//   drawChromaticMisregister, drawMoireField, drawTactileSubstrate, drawProceduralHeroProduct
+// - dkv.type: drawMaskedHeadline, drawMuseumPlacard, drawVerticalKanjiAxis
+// - dkv.motion: shojiAperture, loomWeave
+// - studio3D.art: addSundialRig, createCalderMobile, createKintsugiStage
+// - studio3D.product: addPackaging (bottle, spray_bottle, dropper_serum, pouch, box, jar), addHeroCutout
+// - cam3D.commercialMove: sculptural_pan, sundial_orbit, macro_tilt_reveal, rack_focus_push
+// - ui.affiliate: drawSpecCallout, drawProofCard, drawBeforeAfterWipe, drawMacroLens, drawSafeCta
+// =======================================================
+
+const DKV_PHI = 1.618033988749895;
+const DKV_INV_PHI = 0.6180339887498949;
+const DKV_AGENCY_EXPO = bezier(0.16, 1.0, 0.3, 1.0);
+const DKV_SILK_QUINT = bezier(0.22, 1.0, 0.36, 1.0);
+const DKV_SNAP_LOCK = bezier(0.34, 1.56, 0.64, 1.0);
+
+const __dkvSubstrateCache = new Map();
+
+function makeDkvSubstrateTile(preset, seed) {
+  const key = `${preset}_${seed}`;
+  if (__dkvSubstrateCache.has(key)) return __dkvSubstrateCache.get(key);
+  const sz = 160;
+  const c = makeCanvas(sz, sz);
+  const g = c.getContext("2d");
+  if (!g) return null;
+
+  const isLimestone = preset === "limestone";
+  const isLinen = preset === "archival_linen";
+  g.clearRect(0, 0, sz, sz);
+
+  // Subtle organic fibers / stone pores
+  for (let i = 0; i < 420; i++) {
+    const rx = seededRandom(seed + 11, i * 3) * sz;
+    const ry = seededRandom(seed + 23, i * 3 + 1) * sz;
+    const rv = seededRandom(seed + 37, i * 3 + 2);
+    if (isLinen) {
+      g.fillStyle = rv > 0.5 ? "rgba(255,255,255,0.045)" : "rgba(18,16,14,0.045)";
+      if (i % 2 === 0) g.fillRect(rx, 0, 1, sz);
+      else g.fillRect(0, ry, sz, 1);
+    } else if (isLimestone) {
+      const r = 0.6 + rv * 1.8;
+      g.fillStyle = rv > 0.45 ? "rgba(15,13,11,0.065)" : "rgba(255,252,246,0.055)";
+      g.beginPath();
+      g.arc(rx, ry, r, 0, Math.PI * 2);
+      g.fill();
+    } else {
+      // museum_rag cotton paper fibers
+      const len = 3 + rv * 8;
+      const ang = seededRandom(seed + 53, i) * Math.PI * 2;
+      g.strokeStyle = rv > 0.5 ? "rgba(35,30,24,0.045)" : "rgba(255,255,255,0.05)";
+      g.lineWidth = 0.7;
+      g.beginPath();
+      g.moveTo(rx, ry);
+      g.lineTo(rx + Math.cos(ang) * len, ry + Math.sin(ang) * len);
+      g.stroke();
+    }
+  }
+  __dkvSubstrateCache.set(key, c);
+  return c;
+}
+
+function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, ui, fx, assets) {
+  const safeRect = ui && typeof ui.safeRect === "function"
+    ? ui.safeRect(W, H)
+    : { x: W * 0.065, y: H * 0.11, w: W * 0.775, h: H * 0.67 };
+
+  const EASE = Object.freeze({
+    agencyExpo: DKV_AGENCY_EXPO,
+    silkQuint: DKV_SILK_QUINT,
+    snapLock: DKV_SNAP_LOCK,
+    inOutCubic: (x) => (x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2)
+  });
+
+  /**
+   * 1. Golden Ratio & Swiss Grid System (Phi = 1.6180339887)
+   */
+  function goldenGrid(wArg, hArg, opts = {}) {
+    const w = Number(wArg || W);
+    const h = Number(hArg || H);
+    const padX = opts.padX !== undefined ? Number(opts.padX) : w * 0.068;
+    const padTop = opts.padTop !== undefined ? Number(opts.padTop) : h * 0.115;
+    const padBot = opts.padBot !== undefined ? Number(opts.padBot) : h * 0.22;
+    const innerW = w - padX * 2;
+    const innerH = h - padTop - padBot;
+
+    const phiX1 = padX + innerW * (1 - DKV_INV_PHI);
+    const phiX2 = padX + innerW * DKV_INV_PHI;
+    const phiY1 = padTop + innerH * (1 - DKV_INV_PHI);
+    const phiY2 = padTop + innerH * DKV_INV_PHI;
+
+    const thirdX1 = padX + innerW / 3;
+    const thirdX2 = padX + (innerW * 2) / 3;
+    const thirdY1 = padTop + innerH / 3;
+    const thirdY2 = padTop + (innerH * 2) / 3;
+
+    const cols = Math.max(2, Number(opts.columns || 6));
+    const gutter = opts.gutter !== undefined ? Number(opts.gutter) : 16 * S;
+    const colW = (innerW - gutter * (cols - 1)) / cols;
+
+    function colX(index) {
+      const idx = clampNum(index | 0, 0, cols - 1);
+      return padX + idx * (colW + gutter);
+    }
+
+    function colSpanW(span) {
+      const sp = clampNum(span | 0, 1, cols);
+      return sp * colW + (sp - 1) * gutter;
+    }
+
+    function drawConstructionLines(ctxArg, progress = 1, lineOpts = {}) {
+      const c = ctxArg || targetCtx;
+      const prog = DKV_AGENCY_EXPO(clampNum(Number(progress ?? 1), 0, 1));
+      if (prog <= 0.001) return;
+      const col = lineOpts.color || "rgba(26, 24, 21, 0.16)";
+      const accentCol = lineOpts.accentColor || "rgba(184, 93, 56, 0.28)";
+      const lw = lineOpts.lineWidth || Math.max(1, 1.15 * S);
+
+      c.save();
+      c.strokeStyle = col;
+      c.lineWidth = lw;
+
+      // Outer archival frame
+      c.beginPath();
+      c.moveTo(padX, padTop);
+      c.lineTo(padX + innerW * prog, padTop);
+      c.moveTo(padX, padTop + innerH);
+      c.lineTo(padX + innerW * prog, padTop + innerH);
+      c.moveTo(padX, padTop);
+      c.lineTo(padX, padTop + innerH * prog);
+      c.moveTo(padX + innerW, padTop);
+      c.lineTo(padX + innerW, padTop + innerH * prog);
+      c.stroke();
+
+      // Phi golden section dividers
+      c.save();
+      c.setLineDash([4 * S, 6 * S]);
+      c.beginPath();
+      c.moveTo(phiX1, padTop);
+      c.lineTo(phiX1, padTop + innerH * prog);
+      c.moveTo(phiX2, padTop);
+      c.lineTo(phiX2, padTop + innerH * prog);
+      c.moveTo(padX, phiY1);
+      c.lineTo(padX + innerW * prog, phiY1);
+      c.moveTo(padX, phiY2);
+      c.lineTo(padX + innerW * prog, phiY2);
+      c.stroke();
+      c.restore();
+
+      // Fibonacci Golden Spiral Arc & Focal Crosshairs
+      if (lineOpts.showSpiral !== false) {
+        c.strokeStyle = accentCol;
+        c.lineWidth = lw * 1.15;
+        const cx = phiX2;
+        const cy = phiY1;
+        const maxR = Math.min(innerW, innerH) * 0.42;
+        c.beginPath();
+        const steps = Math.max(12, Math.floor(72 * prog));
+        for (let i = 0; i <= steps; i++) {
+          const u = (i / 72) * Math.PI * 2.5;
+          const r = maxR * Math.pow(DKV_INV_PHI, u / (Math.PI * 0.5));
+          const px = cx + Math.cos(u + Math.PI * 0.25) * r;
+          const py = cy + Math.sin(u + Math.PI * 0.25) * r;
+          if (i === 0) c.moveTo(px, py);
+          else c.lineTo(px, py);
+        }
+        c.stroke();
+
+        // Focal intersection precision ticks
+        const pts = [
+          [phiX1, phiY1],
+          [phiX2, phiY1],
+          [phiX1, phiY2],
+          [phiX2, phiY2]
+        ];
+        const tick = 7 * S;
+        c.beginPath();
+        for (let i = 0; i < pts.length; i++) {
+          const [px, py] = pts[i];
+          c.moveTo(px - tick, py);
+          c.lineTo(px + tick, py);
+          c.moveTo(px, py - tick);
+          c.lineTo(px, py + tick);
+        }
+        c.stroke();
+      }
+      c.restore();
+    }
+
+    return {
+      x: padX,
+      y: padTop,
+      w: innerW,
+      h: innerH,
+      marginX: padX,
+      marginTop: padTop,
+      marginBottom: padBot,
+      phiX1,
+      phiX2,
+      phiY1,
+      phiY2,
+      phiTopY: phiY1,
+      phiBottomY: phiY2,
+      thirdX1,
+      thirdX2,
+      thirdY1,
+      thirdY2,
+      focalTopLeft: { x: phiX1, y: phiY1 },
+      focalTopRight: { x: phiX2, y: phiY1 },
+      focalBottomLeft: { x: phiX1, y: phiY2 },
+      focalBottomRight: { x: phiX2, y: phiY2 },
+      colW,
+      gutter,
+      colX,
+      colSpanW,
+      drawConstructionLines
+    };
+  }
+
+  /**
+   * 2. Tactile Fine-Art Substrate & 35mm Optical Grain
+   */
+  function drawTactileSubstrate(ctxArg, wArg, hArg, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const w = Number(wArg || W);
+    const h = Number(hArg || H);
+    const preset = String(opts.preset || "museum_rag").toLowerCase();
+    const baseColor = opts.color || (
+      preset === "limestone" ? "#EAE4D8" :
+      preset === "archival_linen" ? "#F1ECE1" :
+      preset === "obsidian_slate" ? "#121316" :
+      "#F5F0E6"
+    );
+
+    c.save();
+    c.fillStyle = baseColor;
+    c.fillRect(0, 0, w, h);
+
+    // Subtle museum directional lighting vignette
+    const grad = c.createRadialGradient(w * 0.46, h * 0.36, w * 0.08, w * 0.5, h * 0.5, Math.max(w, h) * 0.78);
+    const isDark = baseColor.startsWith("#0") || baseColor.startsWith("#1") || baseColor.startsWith("#2");
+    grad.addColorStop(0, isDark ? "rgba(255,250,240,0.05)" : "rgba(255,253,248,0.32)");
+    grad.addColorStop(0.65, "rgba(0,0,0,0)");
+    grad.addColorStop(1, isDark ? "rgba(0,0,0,0.42)" : "rgba(38,32,24,0.11)");
+    c.fillStyle = grad;
+    c.fillRect(0, 0, w, h);
+
+    // Tileable physical paper / stone texture
+    const tile = makeDkvSubstrateTile(preset, seed);
+    if (tile) {
+      const pat = c.createPattern(tile, "repeat");
+      if (pat) {
+        c.globalAlpha = clampNum(Number(opts.textureAlpha ?? 0.85), 0, 1);
+        c.fillStyle = pat;
+        c.fillRect(0, 0, w, h);
+      }
+    }
+
+    // 35mm optical micro-grain
+    const grainAmt = clampNum(Number(opts.grain ?? 0.035), 0, 0.2);
+    if (grainAmt > 0.002) {
+      const count = Math.min(280, Math.round(180 * (grainAmt / 0.035)));
+      c.fillStyle = isDark ? "rgba(255,250,242,0.06)" : "rgba(24,20,16,0.045)";
+      const fSeed = (seed * 31 + (frame & 7) * 97) | 0;
+      for (let i = 0; i < count; i++) {
+        const gx = seededRandom(fSeed, i * 2) * w;
+        const gy = seededRandom(fSeed, i * 2 + 1) * h;
+        c.fillRect(gx, gy, 1.5 * S, 1.5 * S);
+      }
+    }
+    c.restore();
+  }
+
+  /**
+   * 3. Copperplate Engraving & Botanical Cross-Hatching
+   */
+  function drawEngravedHatch(ctxArg, x, y, w, h, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const angle = Number(opts.angle ?? -Math.PI / 4);
+    const spacing = Math.max(3 * S, Number(opts.spacing ?? 7 * S));
+    const color = opts.color || "rgba(26, 24, 21, 0.22)";
+    const cross = Boolean(opts.crossHatch);
+    const progress = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
+    if (progress <= 0.001) return;
+
+    c.save();
+    c.beginPath();
+    if (opts.shape === "circle") {
+      c.arc(x + w * 0.5, y + h * 0.5, Math.min(w, h) * 0.5, 0, Math.PI * 2);
+    } else {
+      c.rect(x, y, w, h);
+    }
+    c.clip();
+
+    const cx = x + w * 0.5;
+    const cy = y + h * 0.5;
+    const diag = Math.hypot(w, h) * 0.65;
+    const renderPass = (ang, alphaMul) => {
+      c.save();
+      c.translate(cx, cy);
+      c.rotate(ang);
+      c.strokeStyle = color;
+      c.globalAlpha *= alphaMul;
+      c.lineWidth = opts.lineWidth || Math.max(0.85, 1.05 * S);
+      c.beginPath();
+      for (let pos = -diag; pos <= diag; pos += spacing) {
+        const span = diag * 2 * progress;
+        c.moveTo(pos, -diag);
+        c.lineTo(pos, -diag + span);
+      }
+      c.stroke();
+      c.restore();
+    };
+
+    renderPass(angle, 1.0);
+    if (cross) {
+      renderPass(angle + Math.PI * 0.5, 0.65);
+    }
+    c.restore();
+  }
+
+  /**
+   * 4. Organic Sumi-e / Watercolor Ink Bleed Reveal Mask
+   */
+  function drawInkBleedMask(ctxArg, cx, cy, radius, progress, drawContentFn, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const prog = DKV_AGENCY_EXPO(clampNum(Number(progress ?? 1), 0, 1));
+    if (prog <= 0.001) return;
+    const rBase = Math.max(1, Number(radius || 240 * S) * prog);
+    const lobes = Math.max(16, Number(opts.lobes || 36));
+    const roughness = clampNum(Number(opts.roughness ?? 0.14), 0, 0.45);
+
+    c.save();
+    c.beginPath();
+    for (let i = 0; i <= lobes; i++) {
+      const a = (i / lobes) * Math.PI * 2;
+      const n1 = Math.sin(a * 5 + seed * 0.7) * 0.5 + Math.cos(a * 11 - prog * 2.2) * 0.5;
+      const r = rBase * (1 + n1 * roughness * (1 - prog * 0.45));
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (i === 0) c.moveTo(px, py);
+      else c.lineTo(px, py);
+    }
+    c.closePath();
+
+    if (opts.rimColor) {
+      c.save();
+      c.strokeStyle = opts.rimColor;
+      c.lineWidth = (opts.rimWidth || 3.5) * S;
+      c.stroke();
+      c.restore();
+    }
+
+    c.clip();
+    if (typeof drawContentFn === "function") {
+      drawContentFn(c, prog);
+    }
+    c.restore();
+  }
+
+  /**
+   * 5. Risograph Chromatic Misregistration & Registration Snap
+   */
+  function drawChromaticMisregister(ctxArg, offsetPx, drawLayerFn, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const off = Number(offsetPx ?? 6 * S);
+    const colA = opts.channelA || "#FF3E6C"; // Fluorescent Pink
+    const colB = opts.channelB || "#0078BF"; // Risograph Blue
+    const colBase = opts.baseInk || "#181615";
+
+    if (typeof drawLayerFn !== "function") return;
+
+    if (Math.abs(off) > 0.35) {
+      c.save();
+      c.globalAlpha = opts.channelAlpha ?? 0.72;
+      c.translate(-off, -off * 0.45);
+      drawLayerFn(c, colA, "channelA");
+      c.restore();
+
+      c.save();
+      c.globalAlpha = opts.channelAlpha ?? 0.72;
+      c.translate(off, off * 0.45);
+      drawLayerFn(c, colB, "channelB");
+      c.restore();
+    }
+
+    c.save();
+    drawLayerFn(c, colBase, "master");
+    c.restore();
+  }
+
+  /**
+   * 6. Kinetic Moiré Interference Field (Victor Vasarely / Bridget Riley Op-Art)
+   */
+  function drawMoireField(ctxArg, cx, cy, radius, phase, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const rMax = Math.max(20 * S, Number(radius || 320 * S));
+    const rings = clampNum(Number(opts.rings || 28), 8, 64);
+    const colA = opts.colorA || "rgba(24, 22, 21, 0.28)";
+    const colB = opts.colorB || "rgba(255, 62, 108, 0.24)";
+    const shiftX = Math.cos(Number(phase || 0) * 1.4) * (opts.drift || 18 * S);
+    const shiftY = Math.sin(Number(phase || 0) * 1.1) * (opts.drift || 18 * S) * 0.7;
+
+    c.save();
+    c.lineWidth = (opts.lineWidth || 1.35) * S;
+
+    // Primary concentric field
+    c.strokeStyle = colA;
+    for (let i = 1; i <= rings; i++) {
+      const r = (i / rings) * rMax;
+      c.beginPath();
+      c.arc(cx, cy, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+
+    // Displaced interference field
+    c.strokeStyle = colB;
+    for (let i = 1; i <= rings; i++) {
+      const r = (i / rings) * rMax;
+      c.beginPath();
+      c.arc(cx + shiftX, cy + shiftY, r, 0, Math.PI * 2);
+      c.stroke();
+    }
+    c.restore();
+  }
+
+  /**
+   * 7. High-Craft Built-In Hero Product Illustration (2D Procedural Fallback when no photo asset is uploaded)
+   */
+  function drawProceduralHeroProduct(ctxArg, cx, cy, scale = 1, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const sc = Number(scale || 1) * S;
+    const assetKey = opts.asset ? String(opts.asset).trim() : "";
+
+    // If user uploaded a matching local media asset, draw it with natural shadow!
+    if (assetKey && assets && typeof assets.has === "function" && assets.has(assetKey)) {
+      const imgW = (opts.width || 440) * sc;
+      const imgH = (opts.height || 560) * sc;
+      c.save();
+      c.shadowColor = "rgba(12, 10, 8, 0.28)";
+      c.shadowBlur = 32 * sc;
+      c.shadowOffsetY = 18 * sc;
+      assets.drawImage(c, assetKey, cx - imgW * 0.5, cy - imgH * 0.5, imgW, imgH, {
+        fit: "contain",
+        radius: (opts.radius || 0) * sc
+      });
+      c.restore();
+      return { isCustomAsset: true, cx, cy, w: imgW, h: imgH };
+    }
+
+    // Otherwise render a museum-grade botanical elixir apothecary flacon
+    const accent = opts.accent || "#B85D38";
+    const labelBg = opts.labelBg || "#F7F3EA";
+    const bottleCol = opts.bottleColor || "#231C16";
+    const brand = String(opts.brand || "ATELIER BOTANICA").toUpperCase();
+    const title = String(opts.title || "ELIXIR N°01");
+    const subtitle = String(opts.subtitle || "COLD-PRESSED BOTANICAL CONCENTRATE");
+
+    const bw = 236 * sc;
+    const bh = 340 * sc;
+    const bx = cx - bw * 0.5;
+    const by = cy - bh * 0.42;
+
+    c.save();
+    // Contact & cast shadow
+    const shGrad = c.createRadialGradient(cx + 18 * sc, by + bh + 12 * sc, 6 * sc, cx + 18 * sc, by + bh + 12 * sc, bw * 0.78);
+    shGrad.addColorStop(0, "rgba(18, 15, 12, 0.34)");
+    shGrad.addColorStop(0.6, "rgba(18, 15, 12, 0.12)");
+    shGrad.addColorStop(1, "rgba(18, 15, 12, 0)");
+    c.fillStyle = shGrad;
+    c.beginPath();
+    c.ellipse(cx + 14 * sc, by + bh + 10 * sc, bw * 0.72, 24 * sc, 0, 0, Math.PI * 2);
+    c.fill();
+
+    // Amber glass body with specular volume
+    const bodyGrad = c.createLinearGradient(bx, by, bx + bw, by);
+    bodyGrad.addColorStop(0.0, "#140F0B");
+    bodyGrad.addColorStop(0.18, bottleCol);
+    bodyGrad.addColorStop(0.52, "#4A2E1B");
+    bodyGrad.addColorStop(0.84, bottleCol);
+    bodyGrad.addColorStop(1.0, "#110D0A");
+
+    ui.roundRect(c, bx, by, bw, bh, 38 * sc);
+    c.fillStyle = bodyGrad;
+    c.fill();
+    c.lineWidth = 1.6 * sc;
+    c.strokeStyle = "rgba(255, 236, 205, 0.28)";
+    c.stroke();
+
+    // Internal liquid glow
+    const liqGrad = c.createRadialGradient(cx, by + bh * 0.62, 10 * sc, cx, by + bh * 0.62, bw * 0.6);
+    liqGrad.addColorStop(0, "rgba(218, 132, 62, 0.38)");
+    liqGrad.addColorStop(1, "rgba(0,0,0,0)");
+    c.fillStyle = liqGrad;
+    ui.roundRect(c, bx + 8 * sc, by + 24 * sc, bw - 16 * sc, bh - 34 * sc, 30 * sc);
+    c.fill();
+
+    // Left glass rim highlight
+    const hlGrad = c.createLinearGradient(bx + 14 * sc, by + 20 * sc, bx + 34 * sc, by + 20 * sc);
+    hlGrad.addColorStop(0, "rgba(255,255,255,0.02)");
+    hlGrad.addColorStop(0.5, "rgba(255,248,236,0.28)");
+    hlGrad.addColorStop(1, "rgba(255,255,255,0)");
+    c.fillStyle = hlGrad;
+    ui.roundRect(c, bx + 14 * sc, by + 26 * sc, 20 * sc, bh - 52 * sc, 10 * sc);
+    c.fill();
+
+    // Bottle neck & brushed brass collar + dropper bulb
+    const neckW = 68 * sc;
+    const neckH = 32 * sc;
+    c.fillStyle = "#1B1511";
+    c.fillRect(cx - neckW * 0.5, by - neckH + 4 * sc, neckW, neckH);
+
+    const collarW = 86 * sc;
+    const collarH = 44 * sc;
+    const brassGrad = c.createLinearGradient(cx - collarW * 0.5, 0, cx + collarW * 0.5, 0);
+    brassGrad.addColorStop(0, "#8C6D3B");
+    brassGrad.addColorStop(0.35, "#E8D09C");
+    brassGrad.addColorStop(0.65, "#C5A059");
+    brassGrad.addColorStop(1, "#6E5329");
+    ui.roundRect(c, cx - collarW * 0.5, by - neckH - collarH + 8 * sc, collarW, collarH, 6 * sc);
+    c.fillStyle = brassGrad;
+    c.fill();
+
+    // Matte rubber pipette bulb
+    const bulbW = 52 * sc;
+    const bulbH = 58 * sc;
+    ui.roundRect(c, cx - bulbW * 0.5, by - neckH - collarH - bulbH + 18 * sc, bulbW, bulbH, 24 * sc);
+    c.fillStyle = "#191716";
+    c.fill();
+
+    // Archival cotton paper label
+    const lw = bw * 0.78;
+    const lh = bh * 0.56;
+    const lx = cx - lw * 0.5;
+    const ly = by + bh * 0.23;
+    c.fillStyle = labelBg;
+    c.fillRect(lx, ly, lw, lh);
+    c.strokeStyle = accent;
+    c.lineWidth = 1.2 * sc;
+    c.strokeRect(lx + 7 * sc, ly + 7 * sc, lw - 14 * sc, lh - 14 * sc);
+
+    // Label typography
+    c.fillStyle = "#5A5248";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.font = `600 ${Math.max(8, Math.round(10 * sc))}px 'JetBrains Mono', monospace`;
+    c.fillText(brand, cx, ly + 28 * sc, lw - 24 * sc);
+
+    c.fillStyle = "#181512";
+    c.font = `700 ${Math.max(12, Math.round(23 * sc))}px 'Playfair Display', Georgia, serif`;
+    c.fillText(title, cx, ly + lh * 0.46, lw - 24 * sc);
+
+    c.strokeStyle = accent;
+    c.lineWidth = 1.1 * sc;
+    c.beginPath();
+    c.moveTo(cx - lw * 0.28, ly + lh * 0.62);
+    c.lineTo(cx + lw * 0.28, ly + lh * 0.62);
+    c.stroke();
+
+    c.fillStyle = "#4A433B";
+    c.font = `500 ${Math.max(7, Math.round(8.5 * sc))}px 'Plus Jakarta Sans', sans-serif`;
+    c.fillText(subtitle, cx, ly + lh * 0.75, lw - 24 * sc);
+    c.fillText("50 ML / 1.7 FL.OZ.", cx, ly + lh * 0.87, lw - 24 * sc);
+
+    c.restore();
+    return { isCustomAsset: false, cx, cy, w: bw, h: bh + 110 * sc };
+  }
+
+  /**
+   * 8. Editorial Typography Kit (dkv.type)
+   */
+  function drawMaskedHeadline(ctxArg, text, x, y, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const str = String(text || "");
+    if (!str) return 0;
+    const size = Number(opts.size || 68 * S);
+    const lineHeight = Number(opts.lineHeight || size * 1.08);
+    const maxWidth = Number(opts.maxWidth || W * 0.84);
+    const font = opts.font || "'Playfair Display', Georgia, serif";
+    const weight = opts.weight || "700";
+    const italic = opts.italic ? "italic " : "";
+    const color = opts.color || "#181615";
+    const align = opts.align || "left";
+    const progress = clampNum(Number(opts.progress ?? 1), 0, 1);
+    const stagger = Number(opts.stagger ?? 0.12);
+
+    c.save();
+    c.font = `${italic}${weight} ${Math.round(size)}px ${font}`;
+    c.textAlign = align;
+    c.textBaseline = "top";
+
+    // Word wrap into lines
+    const rawLines = str.split("\n");
+    const lines = [];
+    for (let r = 0; r < rawLines.length; r++) {
+      const words = rawLines[r].trim().split(/\s+/);
+      let currentLine = "";
+      for (let i = 0; i < words.length; i++) {
+        const test = currentLine ? `${currentLine} ${words[i]}` : words[i];
+        if (c.measureText(test).width > maxWidth && currentLine) {
+          lines.push(currentLine);
+          currentLine = words[i];
+        } else {
+          currentLine = test;
+        }
+      }
+      if (currentLine) lines.push(currentLine);
+    }
+
+    for (let i = 0; i < lines.length; i++) {
+      const localP = clampNum((progress - i * stagger) / Math.max(0.01, 1 - lines.length * stagger * 0.6), 0, 1);
+      const eased = DKV_AGENCY_EXPO(localP);
+      if (eased <= 0.001) continue;
+      const ly = y + i * lineHeight;
+
+      c.save();
+      c.beginPath();
+      const clipX = align === "center" ? x - maxWidth * 0.55 : align === "right" ? x - maxWidth * 1.05 : x - 8 * S;
+      c.rect(clipX, ly - size * 0.18, maxWidth * 1.15, lineHeight * 1.15);
+      c.clip();
+
+      const yOffset = (1 - eased) * lineHeight * 1.05;
+      c.fillStyle = color;
+      c.globalAlpha *= eased;
+      c.fillText(lines[i], x, ly + yOffset);
+      c.restore();
+    }
+    c.restore();
+    return lines.length * lineHeight;
+  }
+
+  function drawMuseumPlacard(ctxArg, x, y, w, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const progress = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
+    if (progress <= 0.001) return 0;
+
+    const figNo = String(opts.figure || "FIG. 01 // ARCHIVAL EDITION");
+    const title = String(opts.title || "BOTANICAL SPECIMEN");
+    const specs = Array.isArray(opts.specs)
+      ? opts.specs
+      : [
+          ["ORIGIN", String(opts.origin || "GRASSE, FRANCE")],
+          ["INDEX", String(opts.index || "PHI 1.618 / 60-30-10")],
+          ["BATCH", String(opts.batch || "LOT N° 06-2026")]
+        ];
+    const ink = opts.color || "#181615";
+    const muted = opts.mutedColor || "rgba(24, 22, 21, 0.64)";
+    const accent = opts.accent || "#B85D38";
+    const bg = opts.bg || "rgba(247, 243, 234, 0.90)";
+    const rowH = 26 * S;
+    const totalH = (76 + specs.length * 26) * S;
+
+    c.save();
+    c.globalAlpha *= progress;
+    c.translate(0, (1 - progress) * 18 * S);
+
+    c.fillStyle = bg;
+    c.fillRect(x, y, w, totalH);
+    c.strokeStyle = ink;
+    c.lineWidth = Math.max(1, 1.15 * S);
+    c.strokeRect(x, y, w, totalH);
+
+    // Top index bar
+    c.fillStyle = accent;
+    c.fillRect(x, y, w * progress, 3.5 * S);
+
+    const pad = 16 * S;
+    c.textAlign = "left";
+    c.textBaseline = "top";
+    c.fillStyle = accent;
+    c.font = `700 ${Math.round(11 * S)}px 'JetBrains Mono', monospace`;
+    c.fillText(figNo, x + pad, y + 13 * S, w - pad * 2);
+
+    c.fillStyle = ink;
+    c.font = `700 ${Math.round(21 * S)}px 'Playfair Display', Georgia, serif`;
+    c.fillText(title, x + pad, y + 32 * S, w - pad * 2);
+
+    // Hairline divider
+    c.strokeStyle = "rgba(24, 22, 21, 0.18)";
+    c.beginPath();
+    c.moveTo(x + pad, y + 64 * S);
+    c.lineTo(x + w - pad, y + 64 * S);
+    c.stroke();
+
+    for (let i = 0; i < specs.length; i++) {
+      const ry = y + 73 * S + i * rowH;
+      const [k, v] = specs[i];
+      c.textAlign = "left";
+      c.fillStyle = muted;
+      c.font = `600 ${Math.round(10.5 * S)}px 'JetBrains Mono', monospace`;
+      c.fillText(String(k), x + pad, ry);
+
+      c.textAlign = "right";
+      c.fillStyle = ink;
+      c.font = `600 ${Math.round(11 * S)}px 'Plus Jakarta Sans', sans-serif`;
+      c.fillText(String(v), x + w - pad, ry);
+    }
+
+    c.restore();
+    return totalH;
+  }
+
+  function drawVerticalKanjiAxis(ctxArg, text, x, y, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const chars = Array.from(String(text || "美・静寂・黄金比"));
+    const step = Number(opts.spacing || 32 * S);
+    const size = Number(opts.size || 22 * S);
+    const color = opts.color || "rgba(24, 22, 21, 0.72)";
+    const progress = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
+
+    c.save();
+    c.fillStyle = color;
+    c.font = `600 ${Math.round(size)}px 'Playfair Display', serif`;
+    c.textAlign = "center";
+    c.textBaseline = "top";
+
+    for (let i = 0; i < chars.length; i++) {
+      const charP = clampNum((progress * chars.length - i), 0, 1);
+      if (charP <= 0.01) continue;
+      c.save();
+      c.globalAlpha *= charP;
+      c.fillText(chars[i], x, y + i * step);
+      c.restore();
+    }
+    c.restore();
+  }
+
+  /**
+   * 9. Architectural Shoji Screen Aperture & Typographic Loom Weave (dkv.motion)
+   */
+  function shojiAperture(ctxArg, openProgress, drawInsideFn, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const prog = DKV_AGENCY_EXPO(clampNum(Number(openProgress ?? 1), 0, 1));
+    const frameColor = opts.frameColor || "#181512";
+    const paperColor = opts.paperColor || "#EFE9DC";
+    const accent = opts.accent || "#B85D38";
+
+    if (typeof drawInsideFn === "function") {
+      c.save();
+      drawInsideFn(c, prog);
+      c.restore();
+    }
+
+    const slideOffset = prog * W * 0.54;
+    const halfW = W * 0.5;
+    if (slideOffset >= halfW + 10 * S) return;
+
+    const drawPanel = (px, pw, isLeft) => {
+      c.save();
+      c.fillStyle = paperColor;
+      c.fillRect(px, 0, pw, H);
+
+      // Subtle shoji cedar lattice ribs
+      c.strokeStyle = "rgba(24, 21, 18, 0.14)";
+      c.lineWidth = 1.5 * S;
+      const rows = 8;
+      for (let r = 1; r < rows; r++) {
+        const ry = (r / rows) * H;
+        c.beginPath();
+        c.moveTo(px, ry);
+        c.lineTo(px + pw, ry);
+        c.stroke();
+      }
+      const midX = px + pw * 0.5;
+      c.beginPath();
+      c.moveTo(midX, 0);
+      c.lineTo(midX, H);
+      c.stroke();
+
+      // Inner vertical edge stiles
+      const edgeX = isLeft ? px + pw - 8 * S : px;
+      c.fillStyle = frameColor;
+      c.fillRect(edgeX, 0, 8 * S, H);
+      c.fillStyle = accent;
+      c.fillRect(isLeft ? edgeX - 2 * S : edgeX + 8 * S, H * 0.35, 2 * S, H * 0.3);
+      c.restore();
+    };
+
+    drawPanel(-slideOffset, halfW, true);
+    drawPanel(halfW + slideOffset, halfW, false);
+  }
+
+  function loomWeave(ctxArg, ribbons, drawCenterpieceFn, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const list = Array.isArray(ribbons) ? ribbons : [];
+
+    const renderRibbon = (rb, idx) => {
+      const y = Number(rb.y ?? H * (0.28 + idx * 0.14));
+      const bandH = Number(rb.height ?? 78 * S);
+      const angle = Number(rb.angle ?? (idx % 2 === 0 ? -0.07 : 0.06));
+      const bg = rb.bg || (idx % 2 === 0 ? "#181512" : "#B85D38");
+      const fg = rb.color || "#F7F3EA";
+      const text = String(rb.text || "ORIGINAL DKV LOOM WEAVE · ARCHIVAL PRECISION · ").toUpperCase();
+      const speed = Number(rb.speed ?? (idx % 2 === 0 ? 110 : -95)) * S;
+
+      c.save();
+      c.translate(W * 0.5, y);
+      c.rotate(angle);
+
+      const spanW = W * 1.45;
+      c.fillStyle = bg;
+      c.shadowColor = "rgba(0,0,0,0.22)";
+      c.shadowBlur = 18 * S;
+      c.shadowOffsetY = 6 * S;
+      c.fillRect(-spanW * 0.5, -bandH * 0.5, spanW, bandH);
+
+      // Top/bottom selvedge thread lines
+      c.shadowColor = "transparent";
+      c.strokeStyle = "rgba(247, 243, 234, 0.28)";
+      c.lineWidth = 1 * S;
+      c.beginPath();
+      c.moveTo(-spanW * 0.5, -bandH * 0.5 + 5 * S);
+      c.lineTo(spanW * 0.5, -bandH * 0.5 + 5 * S);
+      c.moveTo(-spanW * 0.5, bandH * 0.5 - 5 * S);
+      c.lineTo(spanW * 0.5, bandH * 0.5 - 5 * S);
+      c.stroke();
+
+      c.fillStyle = fg;
+      c.font = `700 ${Math.round(bandH * 0.44)}px ${rb.font || "'Playfair Display', Georgia, serif"}`;
+      c.textAlign = "left";
+      c.textBaseline = "middle";
+      const repeated = `${text}   ${text}   ${text}   ${text}`;
+      const singleW = Math.max(120 * S, c.measureText(`${text}   `).width);
+      const scrollX = ((t * speed) % singleW) - singleW;
+      c.fillText(repeated, -spanW * 0.5 + scrollX, 2 * S);
+      c.restore();
+    };
+
+    // Pass 1: Back ribbons (layer === "back" or even indices)
+    for (let i = 0; i < list.length; i++) {
+      const isFront = list[i].layer ? list[i].layer === "front" : i % 2 === 1;
+      if (!isFront) renderRibbon(list[i], i);
+    }
+
+    // Pass 2: Hero Centerpiece
+    if (typeof drawCenterpieceFn === "function") {
+      c.save();
+      drawCenterpieceFn(c);
+      c.restore();
+    }
+
+    // Pass 3: Front ribbons weaving over the hero product
+    for (let i = 0; i < list.length; i++) {
+      const isFront = list[i].layer ? list[i].layer === "front" : i % 2 === 1;
+      if (isFront) renderRibbon(list[i], i);
+    }
+  }
+
+  return Object.freeze({
+    PHI: DKV_PHI,
+    INV_PHI: DKV_INV_PHI,
+    EASE,
+    safeRect,
+    art: Object.freeze({
+      goldenGrid,
+      drawTactileSubstrate,
+      drawEngravedHatch,
+      drawInkBleedMask,
+      drawChromaticMisregister,
+      drawMoireField,
+      drawProceduralHeroProduct
+    }),
+    type: Object.freeze({
+      drawMaskedHeadline,
+      drawMuseumPlacard,
+      drawVerticalKanjiAxis
+    }),
+    motion: Object.freeze({
+      shojiAperture,
+      loomWeave
+    })
+  });
+}
+
+// =======================================================
+// ANTI-SLOP COMMERCIAL & AFFILIATE CALLOUT KIT (ui.affiliate)
+// High-converting product callouts with 0% cheap starburst/emoji stickers
+// =======================================================
+function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
+  function drawSpecCallout(ctxArg, anchorX, anchorY, cardX, cardY, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const prog = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
+    if (prog <= 0.001) return;
+
+    const label = String(opts.label || "ACTIVE CONCENTRATION");
+    const value = String(opts.value || "98.4% PURE EXTRACT");
+    const sub = String(opts.sub || "CLINICALLY CALIBRATED");
+    const accent = opts.accent || "#B85D38";
+    const ink = opts.color || "#181615";
+    const bg = opts.bg || "rgba(247, 243, 234, 0.94)";
+    const cardW = Number(opts.width || 292 * S);
+    const cardH = Number(opts.height || 92 * S);
+
+    // Orthogonal architectural elbow leader line
+    const elbowX = anchorX + (cardX - anchorX) * 0.45;
+    const elbowY = cardY + cardH * 0.5;
+
+    c.save();
+    // Anchor pulse ring
+    c.fillStyle = accent;
+    c.beginPath();
+    c.arc(anchorX, anchorY, 4.5 * S * prog, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = accent;
+    c.lineWidth = 1.4 * S;
+    c.beginPath();
+    c.arc(anchorX, anchorY, (9 + Math.sin(t * 4) * 2.5) * S * prog, 0, Math.PI * 2);
+    c.stroke();
+
+    // Leader line path
+    c.strokeStyle = ink;
+    c.lineWidth = 1.35 * S;
+    c.beginPath();
+    c.moveTo(anchorX, anchorY);
+    const p1 = clampNum(prog * 1.8, 0, 1);
+    c.lineTo(lerpNum(anchorX, elbowX, p1), lerpNum(anchorY, elbowY, p1));
+    if (prog > 0.45) {
+      const p2 = clampNum((prog - 0.45) / 0.55, 0, 1);
+      c.lineTo(lerpNum(elbowX, cardX, p2), elbowY);
+    }
+    c.stroke();
+
+    // Callout Card
+    if (prog > 0.25) {
+      const cardP = DKV_AGENCY_EXPO(clampNum((prog - 0.25) / 0.75, 0, 1));
+      c.globalAlpha *= cardP;
+      const cx = cardX >= anchorX ? cardX : cardX - cardW;
+      const cy = cardY;
+
+      c.fillStyle = bg;
+      c.shadowColor = "rgba(0,0,0,0.16)";
+      c.shadowBlur = 18 * S;
+      c.shadowOffsetY = 6 * S;
+      c.fillRect(cx, cy, cardW, cardH);
+      c.shadowColor = "transparent";
+
+      c.strokeStyle = ink;
+      c.lineWidth = 1.15 * S;
+      c.strokeRect(cx, cy, cardW, cardH);
+      c.fillStyle = accent;
+      c.fillRect(cx, cy, 4.5 * S, cardH);
+
+      c.textAlign = "left";
+      c.textBaseline = "top";
+      c.fillStyle = accent;
+      c.font = `700 ${Math.round(10 * S)}px 'JetBrains Mono', monospace`;
+      c.fillText(label.toUpperCase(), cx + 15 * S, cy + 12 * S, cardW - 24 * S);
+
+      c.fillStyle = ink;
+      c.font = `700 ${Math.round(20 * S)}px 'Playfair Display', Georgia, serif`;
+      c.fillText(value, cx + 15 * S, cy + 31 * S, cardW - 24 * S);
+
+      c.fillStyle = "rgba(24, 22, 21, 0.65)";
+      c.font = `500 ${Math.round(10.5 * S)}px 'Plus Jakarta Sans', sans-serif`;
+      c.fillText(sub, cx + 15 * S, cy + 63 * S, cardW - 24 * S);
+    }
+    c.restore();
+  }
+
+  function drawProofCard(ctxArg, x, y, w, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const prog = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
+    if (prog <= 0.001) return 0;
+
+    const metric = String(opts.metric || "97.8%");
+    const headline = String(opts.headline || "TERUJI KLINIS DALAM 14 HARI");
+    const detail = String(opts.detail || "Tekstur kulit lebih halus, pori tampak rapat, dan hidrasi terkunci 24 jam.");
+    const source = String(opts.source || "DERMATOLOGICAL ARCHIVE REPORT N°402");
+    const accent = opts.accent || "#B85D38";
+    const ink = opts.color || "#181615";
+    const bg = opts.bg || "rgba(247, 243, 234, 0.94)";
+    const h = Number(opts.height || 138 * S);
+
+    c.save();
+    c.globalAlpha *= prog;
+    c.translate(0, (1 - prog) * 20 * S);
+
+    c.fillStyle = bg;
+    c.fillRect(x, y, w, h);
+    c.strokeStyle = ink;
+    c.lineWidth = 1.2 * S;
+    c.strokeRect(x, y, w, h);
+
+    // Left metric column
+    const leftW = w * 0.34;
+    c.fillStyle = ink;
+    c.fillRect(x, y, leftW, h);
+
+    c.fillStyle = "#F7F3EA";
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.font = `700 ${Math.round(36 * S)}px 'Playfair Display', Georgia, serif`;
+    c.fillText(metric, x + leftW * 0.5, y + h * 0.44, leftW - 16 * S);
+
+    c.fillStyle = accent;
+    c.font = `700 ${Math.round(9.5 * S)}px 'JetBrains Mono', monospace`;
+    c.fillText("VERIFIED SCORE", x + leftW * 0.5, y + h * 0.74, leftW - 16 * S);
+
+    // Right editorial copy
+    const rx = x + leftW + 18 * S;
+    const rw = w - leftW - 32 * S;
+    c.textAlign = "left";
+    c.textBaseline = "top";
+    c.fillStyle = accent;
+    c.font = `700 ${Math.round(10 * S)}px 'JetBrains Mono', monospace`;
+    c.fillText(source, rx, y + 16 * S, rw);
+
+    c.fillStyle = ink;
+    c.font = `700 ${Math.round(16 * S)}px 'Plus Jakarta Sans', sans-serif`;
+    c.fillText(headline, rx, y + 36 * S, rw);
+
+    c.fillStyle = "rgba(24, 22, 21, 0.75)";
+    c.font = `400 ${Math.round(12 * S)}px 'Plus Jakarta Sans', sans-serif`;
+    if (ui && typeof ui.wrapText === "function") {
+      ui.wrapText(c, detail, rx, y + 62 * S, rw, 17 * S, 2);
+    } else {
+      c.fillText(detail, rx, y + 64 * S, rw);
+    }
+
+    c.restore();
+    return h;
+  }
+
+  function drawBeforeAfterWipe(ctxArg, x, y, w, h, splitProgress, drawBeforeFn, drawAfterFn, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const split = clampNum(Number(splitProgress ?? 0.5), 0.05, 0.95);
+    const splitX = x + w * split;
+    const accent = opts.accent || "#B85D38";
+
+    c.save();
+    // Before layer
+    c.save();
+    c.beginPath();
+    c.rect(x, y, w, h);
+    c.clip();
+    if (typeof drawBeforeFn === "function") drawBeforeFn(c);
+    c.restore();
+
+    // After layer clipped to right side (or left->right wipe)
+    c.save();
+    c.beginPath();
+    c.rect(x, y, w * split, h);
+    c.clip();
+    if (typeof drawAfterFn === "function") drawAfterFn(c);
+    c.restore();
+
+    // Precision optical divider bar
+    c.strokeStyle = "#F7F3EA";
+    c.lineWidth = 2.5 * S;
+    c.beginPath();
+    c.moveTo(splitX, y);
+    c.lineTo(splitX, y + h);
+    c.stroke();
+
+    // Center reticle handle
+    const handleY = y + h * 0.5;
+    c.fillStyle = "#181615";
+    c.beginPath();
+    c.arc(splitX, handleY, 18 * S, 0, Math.PI * 2);
+    c.fill();
+    c.strokeStyle = accent;
+    c.lineWidth = 2 * S;
+    c.stroke();
+
+    c.fillStyle = "#F7F3EA";
+    c.font = `700 ${Math.round(10 * S)}px 'JetBrains Mono', monospace`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText("<>", splitX, handleY);
+    c.restore();
+  }
+
+  function drawMacroLens(ctxArg, cx, cy, radius, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const r = Math.max(24 * S, Number(radius || 115 * S));
+    const zoom = clampNum(Number(opts.zoom || 1.75), 1.15, 3.5);
+    const accent = opts.accent || "#B85D38";
+    const label = String(opts.label || "MACRO TEXTURE 2.0X");
+
+    c.save();
+    // Magnified sample from current canvas
+    const srcW = (r * 2) / zoom;
+    const srcH = (r * 2) / zoom;
+    const sx = clampNum(cx - srcW * 0.5, 0, Math.max(0, W - srcW));
+    const sy = clampNum(cy - srcH * 0.5, 0, Math.max(0, H - srcH));
+
+    c.save();
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.clip();
+    try {
+      c.drawImage(c.canvas, sx, sy, srcW, srcH, cx - r, cy - r, r * 2, r * 2);
+    } catch (_) {}
+
+    // Subtle optical lens reflection gradient
+    const lensGrad = c.createLinearGradient(cx - r, cy - r, cx + r, cy + r);
+    lensGrad.addColorStop(0, "rgba(255,255,255,0.22)");
+    lensGrad.addColorStop(0.45, "rgba(255,255,255,0)");
+    lensGrad.addColorStop(1, "rgba(18,15,12,0.18)");
+    c.fillStyle = lensGrad;
+    c.fillRect(cx - r, cy - r, r * 2, r * 2);
+    c.restore();
+
+    // Precision optical brass bezel & degree ticks
+    c.strokeStyle = "#181615";
+    c.lineWidth = 3.5 * S;
+    c.beginPath();
+    c.arc(cx, cy, r, 0, Math.PI * 2);
+    c.stroke();
+
+    c.strokeStyle = accent;
+    c.lineWidth = 1.4 * S;
+    c.beginPath();
+    c.arc(cx, cy, r + 5 * S, -0.8, 1.8);
+    c.stroke();
+
+    // Label tag below lens
+    const tagW = 168 * S;
+    const tagH = 26 * S;
+    c.fillStyle = "#181615";
+    c.fillRect(cx - tagW * 0.5, cy + r - 10 * S, tagW, tagH);
+    c.fillStyle = "#F7F3EA";
+    c.font = `700 ${Math.round(9.5 * S)}px 'JetBrains Mono', monospace`;
+    c.textAlign = "center";
+    c.textBaseline = "middle";
+    c.fillText(label, cx, cy + r + 3 * S);
+    c.restore();
+  }
+
+  /**
+   * Safe-Zone-Aware Editorial CTA pointing cleanly to the bottom-left yellow cart zone
+   */
+  function drawSafeCta(ctxArg, opts = {}) {
+    const c = ctxArg || targetCtx;
+    const prog = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? 1), 0, 1));
+    if (prog <= 0.001) return;
+
+    const safe = ui && typeof ui.safeRect === "function"
+      ? ui.safeRect(W, H)
+      : { x: W * 0.068, y: H * 0.11, w: W * 0.77, h: H * 0.67 };
+
+    const headline = String(opts.text || opts.headline || "CEK KERANJANG KUNING SEKARANG");
+    const sub = String(opts.sub || "EDISI TERBATAS · JAMINAN ORISINAL RESMI");
+    const badge = String(opts.badge || "OFFICIAL ARCHIVE SELECTION");
+    const accent = opts.accent || "#B85D38";
+    const bg = opts.bg || "#181615";
+    const fg = opts.color || "#F7F3EA";
+
+    const cardX = safe.x;
+    const cardW = Math.min(safe.w, W * 0.76);
+    const cardH = 108 * S;
+    const cardY = opts.y !== undefined ? Number(opts.y) : (safe.y + safe.h - cardH - 10 * S);
+
+    c.save();
+    c.globalAlpha *= prog;
+    c.translate(0, (1 - prog) * 24 * S);
+
+    // Architectural dark monolith card
+    c.fillStyle = bg;
+    c.shadowColor = "rgba(0,0,0,0.28)";
+    c.shadowBlur = 24 * S;
+    c.shadowOffsetY = 10 * S;
+    c.fillRect(cardX, cardY, cardW, cardH);
+    c.shadowColor = "transparent";
+
+    c.strokeStyle = accent;
+    c.lineWidth = 1.5 * S;
+    c.strokeRect(cardX, cardY, cardW, cardH);
+
+    // Left directional vector block pointing toward bottom-left yellow cart anchor
+    const arrowBoxW = 74 * S;
+    c.fillStyle = accent;
+    c.fillRect(cardX, cardY, arrowBoxW, cardH);
+
+    // Animated diagonal arrow pointing bottom-left
+    const bob = Math.sin(t * 5.2) * 4.5 * S;
+    const ax = cardX + arrowBoxW * 0.5 - bob * 0.5;
+    const ay = cardY + cardH * 0.5 + bob * 0.5;
+    c.strokeStyle = "#F7F3EA";
+    c.lineWidth = 2.8 * S;
+    c.lineCap = "round";
+    c.lineJoin = "round";
+    c.beginPath();
+    c.moveTo(ax + 12 * S, ay - 12 * S);
+    c.lineTo(ax - 10 * S, ay + 10 * S);
+    c.moveTo(ax - 10 * S, ay - 4 * S);
+    c.lineTo(ax - 10 * S, ay + 10 * S);
+    c.lineTo(ax + 4 * S, ay + 10 * S);
+    c.stroke();
+
+    // Editorial CTA Copy
+    const tx = cardX + arrowBoxW + 18 * S;
+    const tw = cardW - arrowBoxW - 30 * S;
+    c.textAlign = "left";
+    c.textBaseline = "top";
+    c.fillStyle = accent;
+    c.font = `700 ${Math.round(9.5 * S)}px 'JetBrains Mono', monospace`;
+    c.fillText(badge.toUpperCase(), tx, cardY + 15 * S, tw);
+
+    c.fillStyle = fg;
+    c.font = `700 ${Math.round(19 * S)}px 'Playfair Display', Georgia, serif`;
+    c.fillText(headline, tx, cardY + 36 * S, tw);
+
+    c.fillStyle = "rgba(247, 243, 234, 0.72)";
+    c.font = `500 ${Math.round(11 * S)}px 'Plus Jakarta Sans', sans-serif`;
+    c.fillText(sub, tx, cardY + 72 * S, tw);
+
+    c.restore();
+  }
+
+  return Object.freeze({
+    drawSpecCallout,
+    drawProofCard,
+    drawBeforeAfterWipe,
+    drawMacroLens,
+    drawSafeCta
+  });
+}
+
+// =======================================================
+// SCULPTURAL 3D FINE-ART & COMMERCIAL ENGINE (studio3D.art & studio3D.product)
+// =======================================================
+function makeProductLabelCanvasTexture(opts = {}) {
+  if (typeof THREE === "undefined") return null;
+  const brand = String(opts.brand || "ATELIER DKV");
+  const title = String(opts.title || "EDITION N°06");
+  const sub = String(opts.subtitle || "SCULPTURAL FORMULATION");
+  const bg = opts.labelBg || "#F5EFE4";
+  const ink = opts.labelInk || "#181512";
+  const accent = opts.accent || "#B85D38";
+
+  const c = makeCanvas(512, 512);
+  const g = c.getContext("2d");
+  if (!g) return null;
+
+  g.fillStyle = bg;
+  g.fillRect(0, 0, 512, 512);
+
+  g.strokeStyle = accent;
+  g.lineWidth = 4;
+  g.strokeRect(24, 24, 464, 464);
+  g.strokeStyle = "rgba(24,21,18,0.22)";
+  g.lineWidth = 1.5;
+  g.strokeRect(36, 36, 440, 440);
+
+  g.fillStyle = accent;
+  g.textAlign = "center";
+  g.textBaseline = "middle";
+  g.font = "700 22px 'JetBrains Mono', monospace";
+  g.fillText(brand.toUpperCase(), 256, 110, 400);
+
+  g.fillStyle = ink;
+  g.font = "700 52px 'Playfair Display', Georgia, serif";
+  g.fillText(title, 256, 235, 410);
+
+  g.strokeStyle = accent;
+  g.lineWidth = 3;
+  g.beginPath();
+  g.moveTo(136, 300);
+  g.lineTo(376, 300);
+  g.stroke();
+
+  g.fillStyle = "rgba(24,21,18,0.75)";
+  g.font = "600 19px 'Plus Jakarta Sans', sans-serif";
+  g.fillText(sub.toUpperCase(), 256, 355, 400);
+  g.font = "500 16px 'JetBrains Mono', monospace";
+  g.fillText("PHI 1.618 · ARCHIVAL CRAFT", 256, 420, 400);
+
+  const tex = new THREE.CanvasTexture(c);
+  if (typeof applyColorTexEncoding === "function") applyColorTexEncoding(tex);
+  return tex;
+}
+
+function resolve3DAssetTexture(assetName, fallbackOpts) {
+  if (typeof THREE === "undefined") return null;
+  if (assetName && typeof __mediaAssetImages !== "undefined") {
+    const key = String(assetName).trim();
+    const clean = key.replace(/\.[a-z0-9]+$/i, "").toLowerCase();
+    let img = __mediaAssetImages.get(key) || __mediaAssetImages.get(clean);
+    if (!img) {
+      __mediaAssetImages.forEach((v, k) => {
+        if (!img && k.toLowerCase() === clean) img = v;
+      });
+    }
+    if (img && img.width > 0) {
+      const tex = new THREE.Texture(img);
+      tex.needsUpdate = true;
+      if (typeof applyColorTexEncoding === "function") applyColorTexEncoding(tex);
+      return { texture: tex, isCustom: true, width: img.width, height: img.height };
+    }
+  }
+  return { texture: makeProductLabelCanvasTexture(fallbackOpts), isCustom: false, width: 512, height: 512 };
+}
+
+function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShadows, W, H, t, p, rand) {
+  if (!sceneApi || typeof THREE === "undefined") return sceneApi;
+
+  const art3D = {
+    /**
+     * 1. Chiaroscuro Sundial Monolith & Architectural Gobo Light Rig
+     */
+    addSundialRig(opts = {}) {
+      const group = new THREE.Group();
+      const stoneCol = opts.stoneColor || "#DCD3C4";
+      const plinthCol = opts.plinthColor || "#C8BFA8";
+      const sunAngle = Number(opts.sunAngle ?? (p * Math.PI * 0.72 - 0.36));
+
+      const stoneMat = new THREE.MeshStandardMaterial({
+        color: stoneCol,
+        roughness: 0.88,
+        metalness: 0.04
+      });
+      const plinthMat = new THREE.MeshStandardMaterial({
+        color: plinthCol,
+        roughness: 0.82,
+        metalness: 0.06
+      });
+
+      // Stepped travertine floor & circular sundial dais
+      const floor = new THREE.Mesh(new THREE.PlaneGeometry(36, 36), stoneMat);
+      floor.rotation.x = -Math.PI * 0.5;
+      floor.receiveShadow = enableShadows;
+      group.add(floor);
+
+      const dais = new THREE.Mesh(new THREE.CylinderGeometry(2.35, 2.55, 0.42, 64), plinthMat);
+      dais.position.set(0, 0.21, 0);
+      dais.castShadow = enableShadows;
+      dais.receiveShadow = enableShadows;
+      group.add(dais);
+
+      const innerPlinth = new THREE.Mesh(new THREE.CylinderGeometry(1.35, 1.42, 0.56, 64), stoneMat);
+      innerPlinth.position.set(0, 0.68, 0);
+      innerPlinth.castShadow = enableShadows;
+      innerPlinth.receiveShadow = enableShadows;
+      group.add(innerPlinth);
+
+      // Architectural gobo colonnade fins that cast razor-sharp diagonal light slits
+      const goboGroup = new THREE.Group();
+      for (let i = -3; i <= 3; i++) {
+        const fin = new THREE.Mesh(new THREE.BoxGeometry(0.42, 9.5, 1.8), stoneMat);
+        fin.position.set(i * 1.45, 4.75, -3.6);
+        fin.rotation.y = 0.28;
+        fin.castShadow = enableShadows;
+        fin.receiveShadow = enableShadows;
+        goboGroup.add(fin);
+      }
+      // Arch lintel
+      const lintel = new THREE.Mesh(new THREE.BoxGeometry(12, 1.4, 2.0), stoneMat);
+      lintel.position.set(0, 8.8, -3.6);
+      lintel.castShadow = enableShadows;
+      goboGroup.add(lintel);
+      group.add(goboGroup);
+
+      // Rotating sundial brass degree ring
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: opts.accent || "#C8A25A",
+        roughness: 0.26,
+        metalness: 0.88
+      });
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(1.85, 0.025, 16, 96), brassMat);
+      ring.rotation.x = Math.PI * 0.5;
+      ring.position.y = 0.43;
+      group.add(ring);
+
+      // Dynamic sundial directional key light
+      const keyLight = new THREE.DirectionalLight(opts.lightColor || "#FFF3DC", Number(opts.lightIntensity ?? 1.45));
+      keyLight.position.set(Math.sin(sunAngle) * 8.5, 6.8, Math.cos(sunAngle) * 7.2 - 1.5);
+      if (enableShadows) {
+        keyLight.castShadow = true;
+        keyLight.shadow.mapSize.width = 1024;
+        keyLight.shadow.mapSize.height = 1024;
+        keyLight.shadow.bias = -0.0005;
+      }
+      group.add(keyLight);
+
+      scene.add(group);
+      return { root: group, dais, innerPlinth, keyLight, podiumTopY: 0.96 };
+    },
+
+    /**
+     * 2. Kinetic Calder Mobile & Optical Glass Prism Rig
+     */
+    createCalderMobile(items = [], opts = {}) {
+      const root = new THREE.Group();
+      const pos = opts.pos || [0, 3.8, 0];
+      root.position.set(pos[0], pos[1], pos[2]);
+
+      const brassMat = new THREE.MeshStandardMaterial({
+        color: opts.wireColor || "#D4AF37",
+        roughness: 0.22,
+        metalness: 0.92
+      });
+      const glassMat = new THREE.MeshPhysicalMaterial({
+        color: opts.glassColor || "#EBF4FF",
+        roughness: 0.08,
+        metalness: 0.05,
+        transmission: 0.78,
+        transparent: true,
+        opacity: 0.88,
+        ior: 1.5
+      });
+
+      // Primary suspension stem
+      const stem = new THREE.Mesh(new THREE.CylinderGeometry(0.022, 0.022, 2.2, 16), brassMat);
+      stem.position.y = 1.1;
+      root.add(stem);
+
+      // Primary balanced cross-arm with damped harmonic oscillation
+      const arm1 = new THREE.Group();
+      arm1.rotation.y = Math.sin(t * 0.85) * 0.42 + t * 0.22;
+      arm1.rotation.z = Math.sin(t * 1.35) * 0.08;
+      root.add(arm1);
+
+      const bar1 = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 4.4, 20), brassMat);
+      bar1.rotation.z = Math.PI * 0.5;
+      arm1.add(bar1);
+
+      // Left counterweight: Optical Glass Disc Lens
+      const lensPivot = new THREE.Group();
+      lensPivot.position.set(-2.1, -0.9, 0);
+      lensPivot.rotation.y = -t * 0.65;
+      const lensWire = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.015, 1.8, 12), brassMat);
+      lensWire.position.y = 0.9;
+      lensPivot.add(lensWire);
+
+      const lensDisc = new THREE.Mesh(new THREE.CylinderGeometry(0.82, 0.82, 0.12, 48), glassMat);
+      lensDisc.rotation.x = Math.PI * 0.5;
+      const lensRim = new THREE.Mesh(new THREE.TorusGeometry(0.82, 0.03, 16, 64), brassMat);
+      lensPivot.add(lensDisc);
+      lensPivot.add(lensRim);
+      arm1.add(lensPivot);
+
+      // Right sub-arm holding counterweight capsules
+      const arm2 = new THREE.Group();
+      arm2.position.set(2.1, -0.75, 0);
+      arm2.rotation.y = Math.cos(t * 1.1) * 0.55;
+      arm2.rotation.z = Math.cos(t * 1.6) * 0.11;
+      const wire2 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 1.5, 12), brassMat);
+      wire2.position.y = 0.75;
+      arm2.add(wire2);
+
+      const bar2 = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.016, 2.6, 16), brassMat);
+      bar2.rotation.z = Math.PI * 0.5;
+      arm2.add(bar2);
+
+      const palette = opts.colors || ["#B85D38", "#1E3A5F", "#E6D7C3"];
+      for (let i = 0; i < 2; i++) {
+        const side = i === 0 ? -1.25 : 1.25;
+        const pMat = new THREE.MeshStandardMaterial({
+          color: palette[i % palette.length],
+          roughness: 0.35,
+          metalness: 0.18
+        });
+        const drop = new THREE.Mesh(
+          i === 0 ? new THREE.SphereGeometry(0.42, 32, 32) : new THREE.OctahedronGeometry(0.46, 0),
+          pMat
+        );
+        drop.position.set(side, -0.85, 0);
+        drop.castShadow = enableShadows;
+        const w = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.012, 1.7, 10), brassMat);
+        w.position.set(side, -0.42, 0);
+        arm2.add(w);
+        arm2.add(drop);
+      }
+      arm1.add(arm2);
+
+      scene.add(root);
+      return { root, arm1, arm2, lensPivot };
+    },
+
+    /**
+     * 3. Wabi-Sabi Kintsugi Fracture Stage & Liquid Silk Wave
+     */
+    createKintsugiStage(opts = {}) {
+      const root = new THREE.Group();
+      const fractureProg = DKV_AGENCY_EXPO(clampNum(Number(opts.progress ?? p), 0, 1));
+      const goldCol = opts.goldColor || "#F2C96D";
+      const ceramicCol = opts.ceramicColor || "#18191D";
+
+      const ceramicMat = new THREE.MeshStandardMaterial({
+        color: ceramicCol,
+        roughness: 0.68,
+        metalness: 0.12
+      });
+      const goldMat = new THREE.MeshStandardMaterial({
+        color: goldCol,
+        emissive: goldCol,
+        emissiveIntensity: 0.55 + Math.sin(t * 3.2) * 0.18,
+        roughness: 0.18,
+        metalness: 0.96
+      });
+
+      // Flowing liquid silk floor mesh displaced by smooth harmonic waves
+      const silkGeo = new THREE.PlaneGeometry(26, 26, 44, 44);
+      const posAttr = silkGeo.attributes.position;
+      for (let i = 0; i < posAttr.count; i++) {
+        const vx = posAttr.getX(i);
+        const vy = posAttr.getY(i);
+        const dist = Math.hypot(vx, vy);
+        const wave = Math.sin(dist * 0.85 - t * 2.1) * 0.16 * Math.exp(-dist * 0.08);
+        posAttr.setZ(i, wave);
+      }
+      silkGeo.computeVertexNormals();
+      const silkMat = new THREE.MeshStandardMaterial({
+        color: opts.silkColor || "#121317",
+        roughness: 0.24,
+        metalness: 0.62
+      });
+      const silkFloor = new THREE.Mesh(silkGeo, silkMat);
+      silkFloor.rotation.x = -Math.PI * 0.5;
+      silkFloor.receiveShadow = enableShadows;
+      root.add(silkFloor);
+
+      // Fractured volcanic ceramic pedestal slabs with golden Kintsugi veins between them
+      const slabCount = 6;
+      const spread = (1 - fractureProg) * 0.45 + 0.04;
+      for (let i = 0; i < slabCount; i++) {
+        const ang = (i / slabCount) * Math.PI * 2;
+        const slab = new THREE.Mesh(new THREE.CylinderGeometry(1.45, 1.58, 0.82, 6, 1, false, ang, (Math.PI * 2) / slabCount - 0.04), ceramicMat);
+        slab.position.set(Math.cos(ang + 0.5) * spread, 0.42 + (1 - fractureProg) * (i % 2) * 0.18, Math.sin(ang + 0.5) * spread);
+        slab.castShadow = enableShadows;
+        slab.receiveShadow = enableShadows;
+        root.add(slab);
+
+        // Glowing Kintsugi gold vein along the seam
+        const vein = new THREE.Mesh(new THREE.BoxGeometry(0.055, 0.86, 1.48), goldMat);
+        vein.position.set(Math.cos(ang) * 0.72, 0.44, Math.sin(ang) * 0.72);
+        vein.rotation.y = -ang;
+        root.add(vein);
+      }
+
+      // Top golden Kintsugi crown ring
+      const crown = new THREE.Mesh(new THREE.TorusGeometry(1.42, 0.032, 16, 72), goldMat);
+      crown.rotation.x = Math.PI * 0.5;
+      crown.position.y = 0.84;
+      root.add(crown);
+
+      scene.add(root);
+      return { root, silkFloor, crown, podiumTopY: 0.86 };
+    }
+  };
+
+  const product3D = {
+    /**
+     * High-segment 3D Product Packaging Primitives with automatic UV label or local photo texture
+     * Types: bottle | spray_bottle | dropper_serum | pouch | box | jar
+     */
+    addPackaging(type = "dropper_serum", opts = {}) {
+      const kind = String(type || "dropper_serum").toLowerCase().trim();
+      const group = new THREE.Group();
+      const pos = opts.pos || [0, 0.9, 0];
+      const rot = opts.rot || [0, t * 0.45, 0];
+      const scale = Number(opts.scale ?? 1.0);
+      group.position.set(pos[0], pos[1], pos[2]);
+      group.rotation.set(rot[0], rot[1], rot[2]);
+      group.scale.setScalar(scale);
+
+      const bodyCol = opts.bodyColor || "#241C16";
+      const accentCol = opts.accent || "#C8A25A";
+      const resolvedTex = resolve3DAssetTexture(opts.asset, opts);
+
+      const bodyMat = new THREE.MeshPhysicalMaterial({
+        color: bodyCol,
+        roughness: Number(opts.roughness ?? 0.16),
+        metalness: Number(opts.metalness ?? 0.08),
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.12
+      });
+      const capMat = new THREE.MeshStandardMaterial({
+        color: accentCol,
+        roughness: 0.24,
+        metalness: 0.9
+      });
+      const labelMat = new THREE.MeshStandardMaterial({
+        map: resolvedTex ? resolvedTex.texture : null,
+        roughness: 0.42,
+        metalness: 0.04
+      });
+
+      if (kind === "box") {
+        const boxMesh = new THREE.Mesh(new THREE.BoxGeometry(1.35, 2.1, 0.85), bodyMat);
+        boxMesh.position.y = 1.05;
+        boxMesh.castShadow = enableShadows;
+        boxMesh.receiveShadow = enableShadows;
+        group.add(boxMesh);
+
+        const frontPlate = new THREE.Mesh(new THREE.PlaneGeometry(1.18, 1.75), labelMat);
+        frontPlate.position.set(0, 1.05, 0.432);
+        group.add(frontPlate);
+      } else if (kind === "jar") {
+        const jarBody = new THREE.Mesh(new THREE.CylinderGeometry(0.95, 0.88, 1.05, 48), bodyMat);
+        jarBody.position.y = 0.525;
+        jarBody.castShadow = enableShadows;
+        group.add(jarBody);
+
+        const jarLabel = new THREE.Mesh(new THREE.CylinderGeometry(0.96, 0.90, 0.62, 48, 1, true, -Math.PI * 0.45, Math.PI * 0.9), labelMat);
+        jarLabel.position.y = 0.525;
+        group.add(jarLabel);
+
+        const lid = new THREE.Mesh(new THREE.CylinderGeometry(0.98, 0.98, 0.34, 48), capMat);
+        lid.position.y = 1.18;
+        lid.castShadow = enableShadows;
+        group.add(lid);
+      } else if (kind === "pouch") {
+        const pouchGeo = new THREE.CylinderGeometry(0.68, 0.88, 2.15, 36);
+        pouchGeo.scale(1.15, 1.0, 0.48);
+        const pouchMesh = new THREE.Mesh(pouchGeo, bodyMat);
+        pouchMesh.position.y = 1.08;
+        pouchMesh.castShadow = enableShadows;
+        group.add(pouchMesh);
+
+        const frontLabel = new THREE.Mesh(new THREE.PlaneGeometry(1.05, 1.35), labelMat);
+        frontLabel.position.set(0, 1.05, 0.42);
+        group.add(frontLabel);
+
+        const cap = new THREE.Mesh(new THREE.CylinderGeometry(0.18, 0.22, 0.28, 24), capMat);
+        cap.position.y = 2.28;
+        group.add(cap);
+      } else {
+        // High-segment lathe silhouette for bottle / spray_bottle / dropper_serum
+        const pts = [
+          new THREE.Vector2(0.0, 0.0),
+          new THREE.Vector2(0.72, 0.0),
+          new THREE.Vector2(0.78, 0.12),
+          new THREE.Vector2(0.78, 1.45),
+          new THREE.Vector2(0.64, 1.72),
+          new THREE.Vector2(0.28, 1.88),
+          new THREE.Vector2(0.28, 2.08)
+        ];
+        const latheGeo = new THREE.LatheGeometry(pts, 56);
+        const bottleMesh = new THREE.Mesh(latheGeo, bodyMat);
+        bottleMesh.castShadow = enableShadows;
+        bottleMesh.receiveShadow = enableShadows;
+        group.add(bottleMesh);
+
+        // Cylindrical wrap-around label
+        const labelCyl = new THREE.Mesh(
+          new THREE.CylinderGeometry(0.788, 0.788, 1.08, 56, 1, true, -Math.PI * 0.55, Math.PI * 1.1),
+          labelMat
+        );
+        labelCyl.position.y = 0.82;
+        group.add(labelCyl);
+
+        // Metallic collar
+        const collar = new THREE.Mesh(new THREE.CylinderGeometry(0.34, 0.34, 0.32, 36), capMat);
+        collar.position.y = 2.16;
+        collar.castShadow = enableShadows;
+        group.add(collar);
+
+        if (kind === "dropper_serum") {
+          const bulbMat = new THREE.MeshStandardMaterial({ color: "#151413", roughness: 0.72, metalness: 0.05 });
+          const bulb = new THREE.Mesh(new THREE.SphereGeometry(0.24, 32, 24), bulbMat);
+          bulb.scale.set(1, 1.45, 1);
+          bulb.position.y = 2.48;
+          group.add(bulb);
+        } else if (kind === "spray_bottle") {
+          const nozzle = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 0.28, 32), capMat);
+          nozzle.position.y = 2.42;
+          group.add(nozzle);
+        }
+      }
+
+      scene.add(group);
+      return { root: group, isCustomAsset: Boolean(resolvedTex && resolvedTex.isCustom) };
+    },
+
+    /**
+     * 2.5D / 3D Hero Cutout Plane with volumetric rim backing (or automatic 3D packaging fallback if asset isn't uploaded yet)
+     */
+    addHeroCutout(assetName, opts = {}) {
+      const resolved = resolve3DAssetTexture(assetName, opts);
+      if (!resolved || !resolved.isCustom) {
+        return this.addPackaging(opts.fallbackType || "dropper_serum", opts);
+      }
+      const group = new THREE.Group();
+      const pos = opts.pos || [0, 1.1, 0];
+      group.position.set(pos[0], pos[1], pos[2]);
+
+      const aspectImg = resolved.width / Math.max(1, resolved.height);
+      const h = Number(opts.height ?? 2.35);
+      const w = h * aspectImg;
+
+      const mat = new THREE.MeshStandardMaterial({
+        map: resolved.texture,
+        transparent: true,
+        alphaTest: 0.05,
+        roughness: 0.32,
+        metalness: 0.06,
+        side: THREE.DoubleSide
+      });
+      const plane = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+      plane.position.y = h * 0.5;
+      plane.castShadow = enableShadows;
+      group.add(plane);
+
+      if (opts.rot) {
+        group.rotation.set(opts.rot[0] || 0, opts.rot[1] || 0, opts.rot[2] || 0);
+      }
+      scene.add(group);
+      return { root: group, isCustomAsset: true };
+    }
+  };
+
+  // Commercial Camera Choreography Presets on cam3D
+  if (cam3D) {
+    cam3D.commercialMove = function (presetName, progressArg, opts = {}) {
+      const mode = String(presetName || "sculptural_pan").toLowerCase().trim();
+      const prog = clampNum(Number(progressArg ?? p), 0, 1);
+      const eased = DKV_SILK_QUINT(prog);
+      const tgt = opts.target || [0, 1.35, 0];
+      const baseDist = Number(opts.distance ?? 5.4);
+
+      if (mode === "sundial_orbit") {
+        const az = lerpNum(-0.58, 0.64, eased);
+        const elev = lerpNum(0.36, 0.16, eased);
+        const dist = lerpNum(baseDist * 1.12, baseDist * 0.92, eased);
+        camera.position.set(
+          tgt[0] + Math.sin(az) * Math.cos(elev) * dist,
+          tgt[1] + Math.sin(elev) * dist,
+          tgt[2] + Math.cos(az) * Math.cos(elev) * dist
+        );
+        camera.lookAt(tgt[0], tgt[1], tgt[2]);
+      } else if (mode === "macro_tilt_reveal") {
+        const yPos = lerpNum(tgt[1] - 0.65, tgt[1] + 0.55, eased);
+        const lookY = lerpNum(tgt[1] - 0.35, tgt[1] + 0.25, eased);
+        const dist = lerpNum(baseDist * 0.78, baseDist * 0.96, eased);
+        camera.position.set(tgt[0] + Math.sin(prog * 0.8) * 0.6, yPos, tgt[2] + dist);
+        camera.lookAt(tgt[0], lookY, tgt[2]);
+      } else if (mode === "rack_focus_push") {
+        const dist = lerpNum(baseDist * 1.28, baseDist * 0.82, eased);
+        camera.position.set(tgt[0] + (1 - eased) * 0.8, tgt[1] + 0.35, tgt[2] + dist);
+        camera.lookAt(tgt[0], tgt[1], tgt[2]);
+        if (typeof cam3D.setFocus === "function") {
+          cam3D.setFocus(dist, lerpNum(0.14, 0.03, eased));
+        }
+      } else {
+        // sculptural_pan
+        const az = lerpNum(-0.38, 0.42, eased);
+        const dist = lerpNum(baseDist * 1.08, baseDist * 0.9, eased);
+        camera.position.set(
+          tgt[0] + Math.sin(az) * dist,
+          tgt[1] + lerpNum(0.55, 0.25, eased),
+          tgt[2] + Math.cos(az) * dist
+        );
+        camera.lookAt(tgt[0], tgt[1], tgt[2]);
+      }
+      camera.updateMatrixWorld(true);
+    };
+  }
+
+  sceneApi.art = Object.freeze(art3D);
+  sceneApi.product = Object.freeze(product3D);
+  return sceneApi;
+}
+
+// ===== scripts/worker_parts/04k_omni_router.js =====
+// =======================================================
+// OMNI-ENGINE UNIVERSAL RUNTIME ROUTER v6.0 (100% OFFLINE)
+// Routes any web animation code into 1 of 6 deterministic execution modes:
+// 1. remotion-native : Real Remotion React / TSX / JSX (Sucrase + React 18 + Tailwind + Remotion Shim)
+// 2. html-sandbox    : HTML / CSS / SVG / Tailwind + Deterministic Time Virtualizer
+// 3. web-creative    : Vanilla Three.js / Canvas 2D / GSAP Core
+// 4. p5-native       : p5.js Sketch (setup/draw or instance mode, deterministic frameCount & seeds)
+// 5. glsl-shader     : GLSL Shadertoy (mainImage(out vec4, in vec2) + iResolution/iTime/iFrame/iChannel0)
+// 6. studio-v6       : Studio Native Engine (schemaVersion 11..60, dkv.art, studio3D, rm, ui, fx)
+// =======================================================
+
+const OMNI_MODES = Object.freeze([
+  "auto",
+  "remotion-native",
+  "html-sandbox",
+  "web-creative",
+  "p5-native",
+  "glsl-shader",
+  "studio-v6"
+]);
+
+let __omniGlslState = {
+  canvas: null,
+  gl: null,
+  source: null,
+  program: null,
+  vao: null,
+  tex0: null,
+  tex0Key: null
+};
+
+let __omniHtmlCache = {
+  source: null,
+  mounted: false
+};
+
+let __omniP5Cache = {
+  source: null,
+  fn: null
+};
+
+let __omniWebCreativeCache = {
+  source: null,
+  fn: null,
+  state: null
+};
+
+function detectOmniRuntimeMode(rawSource, explicitMode) {
+  if (explicitMode && explicitMode !== "auto" && OMNI_MODES.includes(explicitMode)) {
+    return explicitMode;
+  }
+  const src = sanitizeUserSourceJS(rawSource || "").trim();
+  if (!src) return "studio-v6";
+
+  // 1. HTML / CSS / SVG Sandbox
+  if (
+    /^<!DOCTYPE/i.test(src) ||
+    /^<html/i.test(src) ||
+    /^<svg/i.test(src) ||
+    (/^<style/i.test(src) && /<\/style>/i.test(src)) ||
+    (/^<div/i.test(src) && !/\bimport\s+/.test(src) && !/\bexport\s+/.test(src))
+  ) {
+    return "html-sandbox";
+  }
+
+  // 2. GLSL Shadertoy
+  if (
+    /\bvoid\s+mainImage\s*\(\s*out\s+vec4\b/.test(src) ||
+    (/\bvoid\s+main\s*\(\s*\)/.test(src) && (src.includes("gl_FragColor") || src.includes("fragColor")) && !src.includes("function "))
+  ) {
+    return "glsl-shader";
+  }
+
+  // 3. Real Remotion React / TSX / JSX
+  const hasRemotionImport =
+    /from\s+['"](?:remotion|@remotion\/|react|lucide-react)['"]/.test(src) ||
+    /require\s*\(\s*['"](?:remotion|@remotion\/|react)['"]\s*\)/.test(src);
+  const hasJsxTags =
+    /<(?:AbsoluteFill|Sequence|Series|TransitionSeries|Composition|Loop|Freeze|Img)\b/.test(src) ||
+    (/\bexport\s+(?:default\s+|const\s+|function\s+)/.test(src) && /<[A-Za-z][A-Za-z0-9.]*[\s/>]/.test(src)) ||
+    /\buseCurrentFrame\s*\(/.test(src);
+  if (hasRemotionImport || hasJsxTags) {
+    return "remotion-native";
+  }
+
+  // 4. p5.js Sketch
+  const hasP5Setup =
+    /\bfunction\s+setup\s*\(\s*\)/.test(src) &&
+    /\b(?:createCanvas|background|fill|stroke|noStroke|circle|rect|ellipse|noiseSeed)\s*\(/.test(src) &&
+    !src.includes("ctx.");
+  if (hasP5Setup || /\bnew\s+p5\s*\(/.test(src)) {
+    return "p5-native";
+  }
+
+  // 5. Vanilla Three.js / GSAP Web Creative
+  const hasRawThree =
+    /\bnew\s+THREE\.(?:Scene|WebGLRenderer|PerspectiveCamera|Mesh)\b/.test(src) &&
+    !src.includes("studio3D.") &&
+    !src.includes("g3d.");
+  const hasGsap = /\bgsap\.(?:to|from|fromTo|timeline)\s*\(/.test(src);
+  if (hasRawThree || hasGsap) {
+    return "web-creative";
+  }
+
+  return "studio-v6";
+}
+
+function isDomBasedOmniMode(mode) {
+  return mode === "remotion-native" || mode === "html-sandbox";
+}
+
+/**
+ * Mode 5: GLSL Shadertoy WebGL2 / WebGL1 Fragment Shader Runner
+ */
+function executeGlslShaderOnCanvas(targetCanvas, targetCtx, message, W, H, frameFloat, fps, D, totalFrames) {
+  const rawCode = sanitizeUserSourceJS(message.sourceBody || "");
+  // Strip /*<studio-meta>...*/ header before GLSL compile
+  const shaderBody = rawCode.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
+
+  if (!__omniGlslState.canvas) {
+    __omniGlslState.canvas = makeCanvas(W, H);
+    __omniGlslState.gl =
+      __omniGlslState.canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true }) ||
+      __omniGlslState.canvas.getContext("webgl", { preserveDrawingBuffer: true, antialias: true });
+  }
+  const glCanvas = __omniGlslState.canvas;
+  const gl = __omniGlslState.gl;
+  if (!gl) {
+    throw new Error("WebGL context tidak tersedia untuk mode GLSL Shader.");
+  }
+  if (glCanvas.width !== W || glCanvas.height !== H) {
+    glCanvas.width = W;
+    glCanvas.height = H;
+  }
+
+  const isWebGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
+
+  if (__omniGlslState.source !== shaderBody || !__omniGlslState.program) {
+    if (__omniGlslState.program) {
+      try { gl.deleteProgram(__omniGlslState.program); } catch (_) {}
+      __omniGlslState.program = null;
+    }
+
+    const vsSource = isWebGL2
+      ? `#version 300 es
+         in vec2 a_pos;
+         void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`
+      : `attribute vec2 a_pos;
+         void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+
+    const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(shaderBody);
+    const fsSource = isWebGL2
+      ? `#version 300 es
+         precision highp float;
+         uniform vec3 iResolution;
+         uniform float iTime;
+         uniform float iTimeDelta;
+         uniform int iFrame;
+         uniform vec4 iMouse;
+         uniform sampler2D iChannel0;
+         out vec4 __ studioFragColor;
+         ${shaderBody}
+         ${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); __studioFragColor = col; }" : ""}`
+          .replace("__ studioFragColor", "__studioFragColor")
+      : `precision highp float;
+         uniform vec3 iResolution;
+         uniform float iTime;
+         uniform float iTimeDelta;
+         uniform int iFrame;
+         uniform vec4 iMouse;
+         uniform sampler2D iChannel0;
+         ${shaderBody}
+         ${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); gl_FragColor = col; }" : ""}`;
+
+    const compileShader = (type, src) => {
+      const sh = gl.createShader(type);
+      gl.shaderSource(sh, src);
+      gl.compileShader(sh);
+      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
+        const log = gl.getShaderInfoLog(sh) || "GLSL compile error";
+        gl.deleteShader(sh);
+        throw new Error("GLSL Shader Error: " + log);
+      }
+      return sh;
+    };
+
+    const vs = compileShader(gl.VERTEX_SHADER, vsSource);
+    const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
+    const prog = gl.createProgram();
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+    gl.deleteShader(vs);
+    gl.deleteShader(fs);
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      const log = gl.getProgramInfoLog(prog) || "GLSL link error";
+      gl.deleteProgram(prog);
+      throw new Error("GLSL Link Error: " + log);
+    }
+
+    const buf = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+    gl.bufferData(
+      gl.ARRAY_BUFFER,
+      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+      gl.STATIC_DRAW
+    );
+    const posLoc = gl.getAttribLocation(prog, "a_pos");
+    gl.enableVertexAttribArray(posLoc);
+    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+
+    __omniGlslState.program = prog;
+    __omniGlslState.source = shaderBody;
+  }
+
+  const prog = __omniGlslState.program;
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(prog);
+
+  const tSec = frameFloat / Math.max(1, fps);
+  const uRes = gl.getUniformLocation(prog, "iResolution");
+  const uTime = gl.getUniformLocation(prog, "iTime");
+  const uDelta = gl.getUniformLocation(prog, "iTimeDelta");
+  const uFrame = gl.getUniformLocation(prog, "iFrame");
+  const uMouse = gl.getUniformLocation(prog, "iMouse");
+
+  if (uRes) gl.uniform3f(uRes, W, H, 1.0);
+  if (uTime) gl.uniform1f(uTime, tSec);
+  if (uDelta) gl.uniform1f(uDelta, 1.0 / Math.max(1, fps));
+  if (uFrame) gl.uniform1i(uFrame, Math.round(frameFloat));
+  if (uMouse) gl.uniform4f(uMouse, W * 0.5, H * 0.5, 0, 0);
+
+  // Bind iChannel0 from first available local media asset
+  if (typeof __mediaAssetImages !== "undefined" && __mediaAssetImages.size > 0) {
+    const firstEntry = __mediaAssetImages.entries().next().value;
+    if (firstEntry) {
+      const [k, img] = firstEntry;
+      if (__omniGlslState.tex0Key !== k && img && img.width > 0) {
+        if (!__omniGlslState.tex0) __omniGlslState.tex0 = gl.createTexture();
+        gl.bindTexture(gl.TEXTURE_2D, __omniGlslState.tex0);
+        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+        __omniGlslState.tex0Key = k;
+      }
+      if (__omniGlslState.tex0) {
+        gl.activeTexture(gl.TEXTURE0);
+        gl.bindTexture(gl.TEXTURE_2D, __omniGlslState.tex0);
+        const uCh0 = gl.getUniformLocation(prog, "iChannel0");
+        if (uCh0) gl.uniform1i(uCh0, 0);
+      }
+    }
+  }
+
+  gl.drawArrays(gl.TRIANGLES, 0, 6);
+
+  if (targetCanvas.width !== W || targetCanvas.height !== H) {
+    targetCanvas.width = W;
+    targetCanvas.height = H;
+  }
+  targetCtx.clearRect(0, 0, W, H);
+  targetCtx.drawImage(glCanvas, 0, 0, W, H);
+}
+
+/**
+ * Mode 4: Deterministic p5.js Sketch Runner (2D Canvas Emulation + Global/Instance p5 Support)
+ */
+function executeP5SketchOnCanvas(targetCanvas, targetCtx, message, W, H, frameFloat, fps, D, totalFrames) {
+  const code = sanitizeUserSourceJS(message.sourceBody || "");
+  if (targetCanvas.width !== W || targetCanvas.height !== H) {
+    targetCanvas.width = W;
+    targetCanvas.height = H;
+  }
+  const c = targetCtx;
+  c.save();
+  c.setTransform(1, 0, 0, 1, 0, 0);
+
+  let fillActive = true;
+  let strokeActive = true;
+  let rectModeVal = "CORNER";
+  let angleModeVal = "RADIANS";
+  let p5Seed = message.seed | 0 || 42;
+  let p5RandIdx = (Math.round(frameFloat) * 997) | 0;
+
+  const toCssColor = (args) => {
+    if (!args || args.length === 0) return "#ffffff";
+    if (typeof args[0] === "string") return args[0];
+    if (args.length === 1) {
+      const v = clampNum(Math.round(Number(args[0]) || 0), 0, 255);
+      return `rgb(${v},${v},${v})`;
+    }
+    if (args.length === 2) {
+      const v = clampNum(Math.round(Number(args[0]) || 0), 0, 255);
+      const a = clampNum((Number(args[1]) ?? 255) / 255, 0, 1);
+      return `rgba(${v},${v},${v},${a.toFixed(3)})`;
+    }
+    const r = clampNum(Math.round(Number(args[0]) || 0), 0, 255);
+    const g = clampNum(Math.round(Number(args[1]) || 0), 0, 255);
+    const b = clampNum(Math.round(Number(args[2]) || 0), 0, 255);
+    const a = args.length >= 4 ? clampNum((Number(args[3]) ?? 255) / 255, 0, 1) : 1;
+    return a >= 0.999 ? `rgb(${r},${g},${b})` : `rgba(${r},${g},${b},${a.toFixed(3)})`;
+  };
+
+  const p5Api = {
+    width: W,
+    height: H,
+    frameCount: Math.round(frameFloat) + 1,
+    deltaTime: 1000 / Math.max(1, fps),
+    PI: Math.PI,
+    TWO_PI: Math.PI * 2,
+    HALF_PI: Math.PI * 0.5,
+    QUARTER_PI: Math.PI * 0.25,
+    CENTER: "CENTER",
+    CORNER: "CORNER",
+    RADIANS: "RADIANS",
+    DEGREES: "DEGREES",
+    CLOSE: "CLOSE",
+    createCanvas(w, h) {
+      return targetCanvas;
+    },
+    noLoop() {},
+    loop() {},
+    redraw() {},
+    frameRate() { return fps; },
+    randomSeed(s) { p5Seed = Number(s) | 0; },
+    noiseSeed(s) { p5Seed = Number(s) | 0; },
+    random(a, b) {
+      p5RandIdx = (p5RandIdx + 1) | 0;
+      const u = seededRandom(p5Seed, p5RandIdx);
+      if (Array.isArray(a)) return a[Math.floor(u * a.length)];
+      if (a === undefined) return u;
+      if (b === undefined) return u * Number(a);
+      return Number(a) + u * (Number(b) - Number(a));
+    },
+    noise(x = 0, y = 0, z = 0) {
+      const n = Math.sin(x * 12.9898 + y * 78.233 + z * 37.719 + p5Seed) * 43758.5453;
+      return n - Math.floor(n);
+    },
+    background(...args) {
+      c.save();
+      c.setTransform(1, 0, 0, 1, 0, 0);
+      c.fillStyle = toCssColor(args);
+      c.fillRect(0, 0, W, H);
+      c.restore();
+    },
+    clear() { c.clearRect(0, 0, W, H); },
+    fill(...args) { fillActive = true; c.fillStyle = toCssColor(args); },
+    noFill() { fillActive = false; },
+    stroke(...args) { strokeActive = true; c.strokeStyle = toCssColor(args); },
+    noStroke() { strokeActive = false; },
+    strokeWeight(w) { c.lineWidth = Math.max(0.5, Number(w) || 1); },
+    rectMode(m) { rectModeVal = m; },
+    angleMode(m) { angleModeVal = m; },
+    push() { c.save(); },
+    pop() { c.restore(); },
+    translate(x, y) { c.translate(Number(x) || 0, Number(y) || 0); },
+    rotate(a) {
+      const rad = angleModeVal === "DEGREES" ? ((Number(a) || 0) * Math.PI) / 180 : Number(a) || 0;
+      c.rotate(rad);
+    },
+    scale(sx, sy) { c.scale(Number(sx) || 1, sy !== undefined ? Number(sy) : Number(sx) || 1); },
+    circle(x, y, d) {
+      c.beginPath();
+      c.arc(x, y, (Number(d) || 0) * 0.5, 0, Math.PI * 2);
+      if (fillActive) c.fill();
+      if (strokeActive) c.stroke();
+    },
+    ellipse(x, y, w, h) {
+      const rx = (Number(w) || 0) * 0.5;
+      const ry = (h !== undefined ? Number(h) : Number(w) || 0) * 0.5;
+      c.beginPath();
+      c.ellipse(x, y, Math.max(0.1, rx), Math.max(0.1, ry), 0, 0, Math.PI * 2);
+      if (fillActive) c.fill();
+      if (strokeActive) c.stroke();
+    },
+    rect(x, y, w, h = w, r = 0) {
+      const rx = rectModeVal === "CENTER" ? x - w * 0.5 : x;
+      const ry = rectModeVal === "CENTER" ? y - h * 0.5 : y;
+      c.beginPath();
+      if (r > 0 && typeof c.roundRect === "function") c.roundRect(rx, ry, w, h, r);
+      else c.rect(rx, ry, w, h);
+      if (fillActive) c.fill();
+      if (strokeActive) c.stroke();
+    },
+    line(x1, y1, x2, y2) {
+      if (!strokeActive) return;
+      c.beginPath();
+      c.moveTo(x1, y1);
+      c.lineTo(x2, y2);
+      c.stroke();
+    },
+    triangle(x1, y1, x2, y2, x3, y3) {
+      c.beginPath();
+      c.moveTo(x1, y1);
+      c.lineTo(x2, y2);
+      c.lineTo(x3, y3);
+      c.closePath();
+      if (fillActive) c.fill();
+      if (strokeActive) c.stroke();
+    },
+    beginShape() { c.beginPath(); this.__firstVertex = true; },
+    vertex(x, y) {
+      if (this.__firstVertex) { c.moveTo(x, y); this.__firstVertex = false; }
+      else c.lineTo(x, y);
+    },
+    endShape(mode) {
+      if (mode === "CLOSE") c.closePath();
+      if (fillActive) c.fill();
+      if (strokeActive) c.stroke();
+    },
+    textSize(sz) {
+      this.__fontSize = Number(sz) || 24;
+      c.font = `600 ${Math.round(this.__fontSize)}px ${this.__fontFamily || "'Plus Jakarta Sans', sans-serif"}`;
+    },
+    textFont(f) {
+      this.__fontFamily = String(f || "'Plus Jakarta Sans', sans-serif");
+      c.font = `600 ${Math.round(this.__fontSize || 24)}px ${this.__fontFamily}`;
+    },
+    textAlign(h, v) {
+      c.textAlign = h === "CENTER" ? "center" : h === "RIGHT" ? "right" : "left";
+      if (v) c.textBaseline = v === "CENTER" ? "middle" : v === "TOP" ? "top" : "alphabetic";
+    },
+    text(str, x, y) {
+      if (fillActive) c.fillText(String(str ?? ""), x, y);
+    },
+    map(v, a1, b1, a2, b2, withinBounds) {
+      const u = (v - a1) / Math.max(1e-9, b1 - a1);
+      const cl = withinBounds ? clampNum(u, 0, 1) : u;
+      return a2 + (b2 - a2) * cl;
+    },
+    constrain: clampNum,
+    lerp: lerpNum,
+    dist: (x1, y1, x2, y2) => Math.hypot(x2 - x1, y2 - y1),
+    radians: (d) => (d * Math.PI) / 180,
+    degrees: (r) => (r * 180) / Math.PI,
+    sin: Math.sin,
+    cos: Math.cos,
+    tan: Math.tan,
+    atan2: Math.atan2,
+    sqrt: Math.sqrt,
+    pow: Math.pow,
+    abs: Math.abs,
+    floor: Math.floor,
+    ceil: Math.ceil,
+    round: Math.round,
+    min: Math.min,
+    max: Math.max,
+    color: (...args) => toCssColor(args)
+  };
+
+  try {
+    const keys = Object.keys(p5Api);
+    const vals = keys.map((k) => p5Api[k]);
+    const runner = new Function(
+      ...keys,
+      "P",
+      "t",
+      "p",
+      "frame",
+      "fps",
+      "W",
+      "H",
+      "ctx",
+      `"use strict";
+       ${code}
+       if (typeof setup === "function") setup();
+       if (typeof draw === "function") draw();`
+    );
+    runner(
+      ...vals,
+      Object.freeze(message.props || {}),
+      frameFloat / Math.max(1, fps),
+      frameFloat / Math.max(1, totalFrames - 1),
+      frameFloat,
+      fps,
+      W,
+      H,
+      c
+    );
+  } finally {
+    c.restore();
+  }
+}
+
+/**
+ * Mode 3: Vanilla Three.js / Canvas 2D / GSAP Web-Creative Runner
+ */
+function executeWebCreativeOnCanvas(targetCanvas, targetCtx, message, W, H, frameFloat, fps, D, totalFrames, isExportMode) {
+  ensureThreeLoaded();
+  const code = sanitizeUserSourceJS(message.sourceBody || "");
+  if (typeof window !== "undefined" && window.TimeVirtualizer) {
+    window.TimeVirtualizer.seekToFrame(frameFloat, fps);
+  }
+  const body = compileUserBody(code);
+  executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, frameFloat, fps, D, totalFrames, isExportMode);
+  if (typeof window !== "undefined" && window.TimeVirtualizer) {
+    window.TimeVirtualizer.seekToFrame(frameFloat, fps);
+  }
+}
+
+/**
+ * Mode 2: HTML / CSS / SVG / Tailwind Sandbox with Deterministic Time Virtualizer
+ */
+function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
+  if (!domStage) throw new Error("DOM stage container (#dom-stage) tidak tersedia.");
+  const raw = sanitizeUserSourceJS(message.sourceBody || "");
+  const cleanHtml = raw.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
+
+  domStage.style.width = `${W}px`;
+  domStage.style.height = `${H}px`;
+  domStage.style.display = "block";
+  domStage.style.overflow = "hidden";
+
+  if (__omniHtmlCache.source !== cleanHtml || !__omniHtmlCache.mounted) {
+    if (typeof window !== "undefined" && window.TimeVirtualizer) {
+      window.TimeVirtualizer.resetQueues();
+      window.TimeVirtualizer.installHooks();
+    }
+    domStage.innerHTML = cleanHtml;
+
+    // Execute any inline <script> tags inside domStage with virtual timers bound
+    const scripts = domStage.querySelectorAll("script");
+    const vTimers = typeof window !== "undefined" && window.TimeVirtualizer
+      ? window.TimeVirtualizer.createVirtualTimerAPI()
+      : null;
+
+    for (let i = 0; i < scripts.length; i++) {
+      const scText = scripts[i].textContent || "";
+      if (!scText.trim()) continue;
+      const fn = new Function(
+        "stage",
+        "P",
+        "W",
+        "H",
+        "requestAnimationFrame",
+        "cancelAnimationFrame",
+        "setTimeout",
+        "clearTimeout",
+        "setInterval",
+        "clearInterval",
+        scText
+      );
+      fn(
+        domStage,
+        Object.freeze(message.props || {}),
+        W,
+        H,
+        vTimers ? vTimers.requestAnimationFrame : requestAnimationFrame,
+        vTimers ? vTimers.cancelAnimationFrame : cancelAnimationFrame,
+        vTimers ? vTimers.setTimeout : setTimeout,
+        vTimers ? vTimers.clearTimeout : clearTimeout,
+        vTimers ? vTimers.setInterval : setInterval,
+        vTimers ? vTimers.clearInterval : clearInterval
+      );
+    }
+
+    __omniHtmlCache.source = cleanHtml;
+    __omniHtmlCache.mounted = true;
+  }
+
+  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t)
+  if (typeof window !== "undefined" && typeof window.onStudioFrame === "function") {
+    try {
+      window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
+    } catch (_) {}
+  }
+
+  if (typeof window !== "undefined" && window.TailwindOffline) {
+    window.TailwindOffline.refresh(domStage);
+  }
+  if (typeof window !== "undefined" && window.TimeVirtualizer) {
+    window.TimeVirtualizer.seekToFrame(frameFloat, fps, domStage);
+  }
+}
+
+/**
+ * Deterministic DOM-to-Canvas SVG ForeignObject / Computed DOM Rasterizer fallback
+ * Used when copying #dom-stage onto the 2D export/preview canvas so subtitles & color grade
+ * or ArrayBuffer export work seamlessly alongside Android Native PixelCopy.
+ */
+async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H) {
+  if (!domStage || !targetCanvas || !targetCtx) return false;
+  if (targetCanvas.width !== W || targetCanvas.height !== H) {
+    targetCanvas.width = W;
+    targetCanvas.height = H;
+  }
+
+  // Wait for fonts & any decoded <img> inside domStage
+  try {
+    if (typeof document !== "undefined" && document.fonts && document.fonts.ready) {
+      await document.fonts.ready;
+    }
+    const imgs = domStage.querySelectorAll("img");
+    for (let i = 0; i < imgs.length; i++) {
+      if (imgs[i].decode) {
+        try { await imgs[i].decode(); } catch (_) {}
+      }
+    }
+  } catch (_) {}
+
+  // Collect inline styles (<style id="studio-tailwind-jit"> + any <style> in head/stage)
+  let cssText = `
+    * { box-sizing: border-box; }
+    body, html { margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; }
+  `;
+  if (typeof document !== "undefined") {
+    const jitEl = document.getElementById("studio-tailwind-jit");
+    if (jitEl) cssText += "\n" + (jitEl.textContent || "");
+  }
+
+  // Clone and serialize to XHTML for crisp SVG <foreignObject> rasterization
+  const clone = domStage.cloneNode(true);
+  clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  const serializer = typeof XMLSerializer !== "undefined" ? new XMLSerializer() : null;
+  if (!serializer) return false;
+
+  const xhtml = serializer.serializeToString(clone);
+  const svgXml = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+    <style>${cssText.replace(/<\/style>/gi, "")}</style>
+    <foreignObject x="0" y="0" width="${W}" height="${H}">${xhtml}</foreignObject>
+  </svg>`;
+
+  const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgXml);
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      targetCtx.clearRect(0, 0, W, H);
+      targetCtx.drawImage(img, 0, 0, W, H);
+      resolve(true);
+    };
+    img.onerror = () => resolve(false);
+    img.src = dataUrl;
+  });
+}
+
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
 // =======================================================
 // SOFTWARE 3D FALLBACK (d3), 2D MOTION PRO SUITE (ui, fx) & WORKER ENTRY
@@ -16048,7 +18448,18 @@ function inspectCanvasBlankness(targetCtx, W, H, overlayMode) {
   }
 }
 
-function compileUserBody(sourceBody) {
+function sanitizeUserSourceJS(raw) {
+  const s = String(raw || "").trim();
+  if (!s.includes("```")) return raw;
+  const m = s.match(/```(?:tsx|jsx|typescript|ts|javascript|js|html|glsl|shader|react|remotion)?\s*\n([\s\S]*?)```/i);
+  if (m && m[1] && m[1].trim().length >= 8) {
+    return m[1].trim();
+  }
+  return s.replace(/^\s*```[A-Za-z0-9_-]*\s*\n?/, "").replace(/\n?\s*```\s*$/, "");
+}
+
+function compileUserBody(rawSourceBody) {
+  const sourceBody = sanitizeUserSourceJS(rawSourceBody);
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
   }
@@ -16058,15 +18469,31 @@ function compileUserBody(sourceBody) {
     'draw: (typeof draw === "function" ? draw : null), ' +
     'renderFrame: (typeof renderFrame === "function" ? renderFrame : null) ' +
     '};';
+
+  // v6.0 Lexical Scope Isolation (Anti-Collision):
+  // Outer formal parameters live in the outer sandbox function scope;
+  // User sourceBody runs inside a nested arrow block so user declarations like
+  // `const clamp = ...`, `function lerp(...)`, `const spring = ...`, `const mix = ...`
+  // shadow the outer helpers cleanly with ZERO "Identifier has already been declared" SyntaxErrors.
+  const isolatedBody =
+    '"use strict";\n' +
+    'const mix = lerp;\n' +
+    'const random = rand;\n' +
+    'const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / Math.max(1e-9, e1 - e0), 0, 1); return u * u * (3 - 2 * u); };\n' +
+    'return (() => {\n' +
+    sourceBody +
+    trailer +
+    '\n})();';
+
   const fn = new Function(
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
-    "audio", "sfx", "music", "phys2D", "phys3D",
+    "audio", "sfx", "music", "phys2D", "phys3D", "dkv",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
-    '"use strict";\n' + sourceBody + trailer
+    isolatedBody
   );
   __compiledCacheSource = sourceBody;
   __compiledCacheFn = fn;
@@ -16111,9 +18538,14 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const cam2D = makeCam2DApi(W, H, S, t);
 
   const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
+  const assets = makeAssetsApi(S, baseUi);
   const comicApi = typeof makeComicHudApi === "function" ? makeComicHudApi(W, H, S, baseUi, t) : null;
+  const affiliateApi = typeof makeAffiliateUiApi === "function"
+    ? makeAffiliateUiApi(targetCtx, W, H, S, t, p, baseUi, assets)
+    : null;
   const ui = Object.freeze(Object.assign({}, baseUi, {
     comic: comicApi,
+    affiliate: affiliateApi,
     drawMagnifier(c, cx, cy, radius, opts) {
       if (typeof __studioLayerState !== "undefined") __studioLayerState.markHud();
       return drawMagnifierCallout(c, W, H, S, baseUi, cx, cy, radius, opts);
@@ -16195,8 +18627,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const studio3D = makeStudio3DApi(W, H, t, p, clampedFrame, fps, rand, isExportMode);
   const rig2D = makeRig2DApi(W, H, S, t, clampedFrame, fps, ui);
   const world2D = makeWorld2DApi(W, H, S, t, rand);
-  const assets = makeAssetsApi(S, ui);
   const rm = makeRemotionApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui, fx);
+  const dkv = typeof makeDkvApi === "function"
+    ? makeDkvApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui, fx, assets)
+    : null;
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -16211,7 +18645,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D
+      audio, sfx, music, phys2D, phys3D, dkv
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -16278,7 +18712,7 @@ const StudioEngine = {
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Engine Studio…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v6.0…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -16291,6 +18725,12 @@ const StudioEngine = {
 
   needsWarmup(sourceBody) {
     return !__hasWarm3dStarted && scriptUses3d(sourceBody);
+  },
+
+  detectRuntimeMode(sourceBody, explicitMode) {
+    return typeof detectOmniRuntimeMode === "function"
+      ? detectOmniRuntimeMode(sourceBody, explicitMode)
+      : "studio-v6";
   },
 
   getStatus() {
@@ -16314,18 +18754,89 @@ const StudioEngine = {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    const is3d = scriptUses3d(message.sourceBody);
-    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
-    const body = compileUserBody(message.sourceBody);
+    const mode = typeof detectOmniRuntimeMode === "function"
+      ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
+      : "studio-v6";
+    const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
     const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
 
+    // DOM-based modes: remotion-native & html-sandbox
+    if (mode === "remotion-native" || mode === "html-sandbox") {
+      if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia.");
+      displayCanvas.style.display = "none";
+      domStage.style.display = "block";
+
+      if (mode === "remotion-native") {
+        if (typeof window === "undefined" || !window.RemotionOfflineEngine) {
+          throw new Error("Offline Remotion Engine belum dimuat.");
+        }
+        window.RemotionOfflineEngine.renderFrameToDom(domStage, {
+          ...message,
+          W,
+          H,
+          frame,
+          fps,
+          totalFrames
+        });
+      } else {
+        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+      }
+
+      // Scale #dom-stage proportionally inside #stage so preview fits the viewport cleanly
+      const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
+      if (stageEl) {
+        const availW = Math.max(64, stageEl.clientWidth - 12);
+        const availH = Math.max(64, stageEl.clientHeight - 12);
+        const scale = Math.min(availW / W, availH / H);
+        domStage.style.transformOrigin = "center center";
+        domStage.style.transform = `scale(${scale.toFixed(4)})`;
+      }
+
+      const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      recordPreviewRenderTime(renderMs);
+      return {
+        frame,
+        width: W,
+        height: H,
+        renderMs,
+        runtimeMode: mode,
+        isDomMode: true,
+        fontsLoaded: __fontsLoaded,
+        threeLoaded: __threeReady,
+        uses3d: false,
+        blankFrame: false,
+        blankReason: null,
+        softwareGpu: __gpuProfile.isSoftware
+      };
+    }
+
+    // Canvas-based modes: hide #dom-stage and show <canvas id="preview">
+    if (domStage) {
+      if (typeof window !== "undefined" && window.RemotionOfflineEngine && __omniHtmlCache) {
+        __omniHtmlCache.mounted = false;
+      }
+      domStage.style.display = "none";
+    }
+    displayCanvas.style.display = "block";
+
+    const is3d = mode === "glsl-shader" || mode === "web-creative" || scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
     const wasFirst3d = is3d && !__hasWarm3dStarted;
     if (is3d) __hasWarm3dStarted = true;
 
-    executeSingleSampleOn(displayCanvas, dCtx, body, message, W, H, frame, fps, D, totalFrames, false);
+    if (mode === "glsl-shader") {
+      executeGlslShaderOnCanvas(displayCanvas, dCtx, message, W, H, frame, fps, D, totalFrames);
+    } else if (mode === "p5-native") {
+      executeP5SketchOnCanvas(displayCanvas, dCtx, message, W, H, frame, fps, D, totalFrames);
+    } else if (mode === "web-creative") {
+      executeWebCreativeOnCanvas(displayCanvas, dCtx, message, W, H, frame, fps, D, totalFrames, false);
+    } else {
+      const body = compileUserBody(message.sourceBody);
+      executeSingleSampleOn(displayCanvas, dCtx, body, message, W, H, frame, fps, D, totalFrames, false);
+    }
 
     const overlayMode = message && message.overlayExportMode
       ? String(message.overlayExportMode).trim().toLowerCase()
@@ -16333,7 +18844,6 @@ const StudioEngine = {
     const blankCheck = inspectCanvasBlankness(dCtx, W, H, overlayMode);
 
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-    // Ignore one-time shader compile cost on the very first 3D frame when tracking slow frames
     if (!wasFirst3d) {
       recordPreviewRenderTime(renderMs);
     }
@@ -16342,6 +18852,8 @@ const StudioEngine = {
       width: W,
       height: H,
       renderMs,
+      runtimeMode: mode,
+      isDomMode: false,
       fontsLoaded: __fontsLoaded,
       threeLoaded: is3d ? __threeReady : false,
       uses3d: is3d,
@@ -16356,12 +18868,99 @@ const StudioEngine = {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
-    const is3d = scriptUses3d(message.sourceBody);
-    if (is3d) ensureThreeLoaded();
     await preloadMediaAssets(message.mediaAssets);
 
-    const body = compileUserBody(message.sourceBody);
+    const mode = typeof detectOmniRuntimeMode === "function"
+      ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
+      : "studio-v6";
     const { c: expCanvas, c2d: expCtx } = ensureExportCanvas(W, H);
+
+    // DOM-based export (remotion-native & html-sandbox):
+    // 1. Flush DOM state at exact (W x H) and seek TimeVirtualizer
+    // 2. Await font ready + img.decode() + 2x rAF paint settlement
+    // 3. Also rasterize into expCanvas so subtitles/grade and ArrayBuffer fallback are always ready
+    if (mode === "remotion-native" || mode === "html-sandbox") {
+      const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
+      if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
+      const displayCanvas = typeof document !== "undefined" ? document.getElementById("preview") : null;
+      if (displayCanvas) displayCanvas.style.display = "none";
+      domStage.style.display = "block";
+
+      if (mode === "remotion-native") {
+        window.RemotionOfflineEngine.renderFrameToDom(domStage, {
+          ...message,
+          W,
+          H,
+          frame,
+          fps,
+          totalFrames
+        });
+      } else {
+        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+      }
+
+      const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
+      if (stageEl) {
+        const availW = Math.max(64, stageEl.clientWidth - 12);
+        const availH = Math.max(64, stageEl.clientHeight - 12);
+        const scale = Math.min(availW / W, availH / H);
+        domStage.style.transformOrigin = "center center";
+        domStage.style.transform = `scale(${scale.toFixed(4)})`;
+      }
+
+      if (typeof window !== "undefined" && window.TimeVirtualizer) {
+        await window.TimeVirtualizer.waitNextNativePaint(2);
+      } else {
+        await yieldAnimationFrame();
+        await yieldAnimationFrame();
+      }
+
+      await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H);
+
+      // Draw project-level Viral Subtitles if enabled
+      const S = Math.min(W, H) / 1080;
+      const t = frame / fps;
+      const subs = message.subtitles;
+      if (subs && subs.enabled && Array.isArray(subs.cues) && subs.cues.length > 0) {
+        const baseUi = typeof enhanceProUi === "function" ? enhanceProUi(makeUiApi(S), W, H, S) : makeUiApi(S);
+        drawViralCaptions(expCtx, W, H, S, t, baseUi, subs.cues, t, {
+          preset: subs.preset || "pill_highlight",
+          accent: subs.accentColor || "#FF3B5C",
+          yRatio: subs.yRatio !== undefined ? subs.yRatio : 0.82
+        });
+      }
+
+      const pixels = expCtx.getImageData(0, 0, W, H).data;
+      const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
+      const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      return {
+        frame,
+        token: message.token,
+        width: W,
+        height: H,
+        buffer,
+        renderMs,
+        runtimeMode: mode,
+        isDomMode: true
+      };
+    }
+
+    const is3d = mode === "glsl-shader" || mode === "web-creative" || scriptUses3d(message.sourceBody);
+    if (is3d) ensureThreeLoaded();
+
+    const runCanvasSample = (subFrame) => {
+      if (mode === "glsl-shader") {
+        executeGlslShaderOnCanvas(expCanvas, expCtx, message, W, H, subFrame, fps, D, totalFrames);
+      } else if (mode === "p5-native") {
+        executeP5SketchOnCanvas(expCanvas, expCtx, message, W, H, subFrame, fps, D, totalFrames);
+      } else if (mode === "web-creative") {
+        executeWebCreativeOnCanvas(expCanvas, expCtx, message, W, H, subFrame, fps, D, totalFrames, true);
+      } else {
+        const body = compileUserBody(message.sourceBody);
+        executeSingleSampleOn(expCanvas, expCtx, body, message, W, H, subFrame, fps, D, totalFrames, true);
+      }
+    };
+
     const mbSamples = (message.motionBlurSamples === 4 ? 4 : message.motionBlurSamples === 2 ? 2 : 1);
 
     if (mbSamples > 1 && frame > 0) {
@@ -16377,7 +18976,7 @@ const StudioEngine = {
         if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
         if (s > 0) await yieldAnimationFrame();
         const subFrame = Math.max(0, frame - (s / mbSamples) * shutterSpan);
-        executeSingleSampleOn(expCanvas, expCtx, body, message, W, H, subFrame, fps, D, totalFrames, true);
+        runCanvasSample(subFrame);
         const px = expCtx.getImageData(0, 0, W, H).data;
         for (let i = 0; i < byteLen; i++) __accumBuf[i] += px[i];
       }
@@ -16385,14 +18984,14 @@ const StudioEngine = {
       const inv = 1 / mbSamples;
       for (let i = 0; i < byteLen; i++) out[i] = Math.round(__accumBuf[i] * inv);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-      return { frame, token: message.token, width: W, height: H, buffer: out.buffer, renderMs };
+      return { frame, token: message.token, width: W, height: H, buffer: out.buffer, renderMs, runtimeMode: mode };
     }
 
-    executeSingleSampleOn(expCanvas, expCtx, body, message, W, H, frame, fps, D, totalFrames, true);
+    runCanvasSample(frame);
     const pixels = expCtx.getImageData(0, 0, W, H).data;
     const buffer = pixels.buffer.slice(pixels.byteOffset, pixels.byteOffset + pixels.byteLength);
     const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-    return { frame, token: message.token, width: W, height: H, buffer, renderMs };
+    return { frame, token: message.token, width: W, height: H, buffer, renderMs, runtimeMode: mode };
   }
 };
 

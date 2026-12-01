@@ -15,10 +15,29 @@ ROOT_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS_DIR = os.path.join(ROOT_DIR, "app", "src", "main", "assets")
 APK_PATH = os.path.join(ROOT_DIR, ".build-outputs", "app-debug.apk")
 TEMPLATES_KT = os.path.join(ROOT_DIR, "app", "src", "main", "java", "app", "codetovideo", "studio", "core", "StudioTemplatesV30.kt")
+TEMPLATES_V60_KT = os.path.join(ROOT_DIR, "app", "src", "main", "java", "app", "codetovideo", "studio", "core", "StudioTemplatesV60.kt")
 
 
 def load_showcase_templates():
     templates = []
+    if os.path.exists(TEMPLATES_V60_KT):
+        content60 = open(TEMPLATES_V60_KT, "r", encoding="utf-8").read()
+        pattern60 = re.compile(r'const val ([A-Z0-9_]+)\s*=\s*"""([\s\S]*?)"""')
+        titles60 = {
+            "MP_01_ARCHIVAL_HERBARIUM_2D": "★ v6.0 MP 01: Archival Herbarium & Lithograph (15s)",
+            "MP_02_CHIAROSCURO_SUNDIAL_3D": "★ v6.0 MP 02: Chiaroscuro Sundial Sculpture 3D (15s)",
+            "MP_03_KINETIC_CALDER_PRISM_3D": "★ v6.0 MP 03: Kinetic Calder Mobile & Prism 3D (15s)",
+            "MP_04_RISOGRAPH_OP_ART_2D": "★ v6.0 MP 04: Risograph Op-Art & Registration Snap (15s)",
+            "MP_05_KINTSUGI_LIQUID_SILK_3D": "★ v6.0 MP 05: Kintsugi Fracture & Liquid Silk 3D (15s)",
+            "MP_06_TYPOGRAPHIC_LOOM_REMOTION_TSX": "★ v6.0 MP 06: Typographic Loom & Shoji (Real Remotion TSX 15s)",
+        }
+        for match in pattern60.finditer(content60):
+            key, code = match.group(1), match.group(2)
+            templates.append({
+                "id": key,
+                "title": titles60.get(key, key),
+                "code": code.replace("\\$", "$")
+            })
     if os.path.exists(TEMPLATES_KT):
         content = open(TEMPLATES_KT, "r", encoding="utf-8").read()
         pattern = re.compile(r'const val ([A-Z0-9_]+)\s*=\s*"""([\s\S]*?)"""')
@@ -264,27 +283,28 @@ INDEX_HTML = """<!doctype html>
   <header>
     <div class="brand">
       <strong>Render Video Code · CodeToVideoStudio</strong>
-      <span class="badge">v5.0.0 · Studio Craft</span>
+      <span class="badge">v6.0.0 · Omni-Engine + Original DKV Masterpiece Studio</span>
     </div>
     <div class="row">
-      <a class="apk-btn" href="/download/app-debug.apk">Unduh Android APK (v5.0.0)</a>
+      <a class="apk-btn" href="/download/app-debug.apk">Unduh Android APK (v6.0.0)</a>
     </div>
   </header>
   <main>
     <section class="panel">
-      <div class="label">Live WebGL2 + Director's Cut OS + Audio-Reactive + Physics 3D Preview</div>
+      <div class="label">Live Omni-Engine (Remotion TSX · HTML/SVG · Three.js · p5.js · GLSL · DKV Masterpiece v6.0)</div>
       <div class="canvas-wrap">
+        <div id="dom-stage" style="position:fixed;left:-9999px;top:0;width:540px;height:960px;overflow:hidden;pointer-events:none;"></div>
         <canvas id="preview" width="540" height="960"></canvas>
         <div class="hud" id="hud">READY · 1080×1920 (9:16)</div>
       </div>
       <div class="row" style="justify-content: space-between;">
         <span id="frameLabel" style="font-size:12px;font-family:monospace;">Frame 1 / 360 (0.00s)</span>
-        <span id="durBadge" class="badge">12s (00:12)</span>
+        <span id="durBadge" class="badge">15s (00:15)</span>
       </div>
-      <input id="scrubber" type="range" min="0" max="359" value="30" style="width:100%;">
+      <input id="scrubber" type="range" min="0" max="449" value="30" style="width:100%;">
       <div class="row" id="sceneBar"></div>
       <div class="row">
-        <button class="primary" id="playBtn">▶ Putar Preview</button>
+        <button class="primary" id="playBtn">Putar Preview</button>
         <select id="gradeSelect" title="Cinema Color Grading (fx.grade)">
           <option value="none">Grade: Script Default</option>
           <option value="cinema_teal_orange">cinema_teal_orange</option>
@@ -297,18 +317,26 @@ INDEX_HTML = """<!doctype html>
           <option value="botanical_rich">botanical_rich</option>
           <option value="noir_gold">noir_gold</option>
         </select>
-        <input id="durInput" type="text" value="12" placeholder="Detik / mm:ss (maks 180s)" style="width:92px;">
+        <input id="durInput" type="text" value="15" placeholder="Detik / mm:ss (maks 180s)" style="width:92px;">
       </div>
     </section>
     <section class="panel">
       <div class="row" style="justify-content: space-between;">
-        <span class="label">Showcase Templates v4.0 & SOURCE.JS (Maks 512 KB · Durasi s/d 180s)</span>
+        <span class="label">DKV Masterpiece v6.0 & Showcase Templates · SOURCE.JS / .TSX</span>
         <select id="templateSelect"></select>
       </div>
       <textarea id="codeEditor" spellcheck="false"></textarea>
     </section>
   </main>
+  <script src="/libs/time_virtualizer.js"></script>
+  <script src="/libs/tailwind-offline.js"></script>
   <script src="/libs/three.min.js"></script>
+  <script src="/libs/gsap.min.js"></script>
+  <script src="/libs/p5.min.js"></script>
+  <script src="/libs/react.production.min.js"></script>
+  <script src="/libs/react-dom.production.min.js"></script>
+  <script src="/libs/sucrase.min.js"></script>
+  <script src="/libs/remotion_shim.js"></script>
   <script src="/web/studio-engine.js"></script>
   <script>
     (async () => {

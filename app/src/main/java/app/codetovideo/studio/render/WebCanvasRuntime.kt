@@ -333,6 +333,7 @@ class WebCanvasRuntime(private val context: Context) {
             put("seed", project.seed)
             put("props", props)
             put("mode", mode)
+            put("runtimeMode", project.renderSettings.runtimeMode)
             put("token", token)
             put("livePreview", livePreview)
             put("motionBlurSamples", if (mode == "export") project.renderSettings.motionBlurSamples else 1)
@@ -361,14 +362,14 @@ class WebCanvasRuntime(private val context: Context) {
         fun buildSmartError(rawMessage: String, line: Int?, col: Int?, sourceBody: String): RuntimeErrorInfo {
             val lower = rawMessage.lowercase()
             val explanation = when {
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v5.0 seperti rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md v5.0."
-                "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript (kurung kurawal {}, tanda kurung (), atau koma yang tidak lengkap)."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v6.0 seperti dkv.art, dkv.type, dkv.motion, studio3D.art, studio3D.product, ui.affiliate, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md v6.0."
+                "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."
                 "timeout" in lower -> "Frame membutuhkan waktu render terlalu lama. Kurangi jumlah loop/partikel atau hindari ctx.shadowBlur berat di dalam loop."
                 "studio-meta" in lower || "metadata" in lower || "json" in lower -> "Format JSON di dalam blok /*<studio-meta> ... </studio-meta>*/ tidak valid. Periksa tanda kutip ganda dan koma terakhir."
-                else -> "Terjadi kesalahan saat mengeksekusi skrip animasi JavaScript pada frame ini."
+                else -> "Terjadi kesalahan saat mengeksekusi skrip animasi pada frame ini."
             }
             val lines = sourceBody.lines()
             val snippet = if (line != null && line in 1..lines.size) {
