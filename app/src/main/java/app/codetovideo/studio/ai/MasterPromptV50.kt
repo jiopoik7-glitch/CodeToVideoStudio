@@ -407,7 +407,7 @@ const cat = sc.actor.addCat({
   headYaw: Math.sin(t * 2.2) * 0.25,
   t
 });
-sc.addBlobShadow(cat.group, { radius: 0.9, opacity: 0.26 });
+sc.addBlobShadow(cat.root, { radius: 0.9, opacity: 0.26 });
 sc.cam3D.shotPreset("medium", cat.anchors.chest, { distance: 4.1, azimuth: Math.sin(t * 0.7) * 0.35, elevation: 0.24 });
 sc.renderTo(ctx);
 
@@ -540,7 +540,7 @@ ui.captions(ctx, [
         appendLine("- `const sc = studio3D.createScene({ mode: 'toon'|'pbr', lightingPreset, shadows: true, fov: 44 })`")
         appendLine("  - Preset lighting: `'studio_soft'`, `'warm_room'`, `'toon_day'`, `'toon_night'`, `'underwater_soft'`, `'cutaway_flat'`, `'apple_keynote'`, `'sunlit_botanical'`, `'pixar_studio'`, `'golden_hour'`, `'moonlight_cinema'`, `'warm_editorial'`, `'neon_noir'`.")
         appendLine("- Material & Outline: `sc.mat.toon`, `studio3D.toon.mat`, `studio3D.mat.*` (16 PBR: clay, pixarMatte, wood, marble, brass, gold, chrome, glass, frostedGlass, water, soil, moss, stone, fabric, concrete, emissiveGlow), `sc.enableSceneOutlines`, `sc.addOutline`, `sc.addEdgeLines`, `sc.addBlobShadow`, `sc.addContactShadow`.")
-        appendLine("- Primitif Pooled, Aktor, Tekstur & Diorama: `sc.addRoundedBox`, `sc.addBox`, `sc.addCylinder`, `sc.addSphere`, `sc.addExtrude`, `sc.addBeveledExtrude`, `sc.addTubePath`, `sc.addLathe`, `sc.addGlowOrb`, `sc.addVolumetricBeam`, `sc.addParticleField3D`, `sc.addFloatingCard3D`, `sc.actor.addChibiHuman`, `sc.actor.addCat`, `sc.actor.addSeaCreature('shrimp'|'fish')`, `sc.tex.*`, `sc.kit.*` (`room`, `ground`, `aquarium`, `addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`), `sc.weather.setTimeOfDay`, `sc.addPlant3D`, `sc.addCutawayBlock`, `sc.addTerrain`.")
+        appendLine("- Primitif Pooled, Aktor, Tekstur & Diorama: `sc.addRoundedBox`, `sc.addBox`, `sc.addCylinder`, `sc.addSphere`, `sc.addExtrude`, `sc.addBeveledExtrude`, `sc.addTubePath`, `sc.addLathe`, `sc.addGlowOrb`, `sc.addVolumetricBeam`, `sc.addParticleField3D`, `sc.addFloatingCard3D`, `sc.actor.addChibiHuman`, `sc.actor.addCat`, `sc.actor.addSeaCreature({ type: 'shrimp'|'fish' })`, `sc.tex.*`, `sc.kit.room`, `sc.kit.ground`, `sc.kit.aquarium`, `sc.kit.addDeviceMockup`, `sc.kit.addAnimatedBook`, `sc.kit.addChart3D`, `sc.kit.addRoomStage`, `sc.kit.addSoilCrossSection`, `sc.weather.setTimeOfDay`, `sc.addPlant3D`, `sc.addCutawayBlock`, `sc.addTerrain`.")
         appendLine("- Kamera 3D & Proyeksi: `sc.cam3D.shotPreset`, `sc.cam3D.sequence`, `sc.cam3D.setFocus`, `sc.cam3D.attachPovProp`, `sc.cam3D.beatPump`, `sc.cam3D.shake`, `sc.cam3D.handheld`, `sc.cam3D.autoFrame`, `sc.projectToScreen(anchor)`, `sc.worldToScreenRect(obj)`, `sc.renderTo(ctx)`.")
         appendLine()
         appendLine("## 4. AUDIO 4-TRACK, AUTO LIP-SYNC, FISIKA & HUD")

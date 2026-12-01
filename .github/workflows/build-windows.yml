@@ -7,11 +7,18 @@ on:
       - "desktop/**"
       - "scripts/worker_parts/**"
       - "app/src/main/assets/**"
+      - "app/src/main/java/app/codetovideo/studio/ai/**"
+      - "app/src/main/java/app/codetovideo/studio/core/StudioTemplates*.kt"
+      - "app/src/main/java/app/codetovideo/studio/render/SfxCatalog.kt"
       - ".github/workflows/build-windows.yml"
   pull_request:
     paths:
       - "desktop/**"
       - "scripts/worker_parts/**"
+      - "app/src/main/assets/**"
+      - "app/src/main/java/app/codetovideo/studio/ai/**"
+      - "app/src/main/java/app/codetovideo/studio/core/StudioTemplates*.kt"
+      - "app/src/main/java/app/codetovideo/studio/render/SfxCatalog.kt"
       - ".github/workflows/build-windows.yml"
   workflow_dispatch:
 
@@ -39,9 +46,12 @@ jobs:
 
       - name: Verify Android Monorepo Integrity (Shared Engine Parity Tests)
         working-directory: .
+        shell: pwsh
         run: |
           node --test tests/engine_v31.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           node --test tests/engine_v50.test.mjs
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Install Desktop Dependencies
         run: npm ci
@@ -53,18 +63,28 @@ jobs:
         run: node scripts/generate-icon.mjs
 
       - name: Fetch Windows x64 FFmpeg + FFprobe (NVENC / QSV / AMF / libx264)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: npm run fetch:ffmpeg
 
       - name: TypeScript Typecheck (Renderer + Electron Main)
         run: npm run typecheck
 
-      - name: Run Desktop Unit, Parity & End-to-End FFmpeg Tests
+      - name: Run Desktop Sync & Unit Tests
+        shell: pwsh
         run: |
           npm run test:sync
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           npm run test:unit
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run End-to-End FFmpeg Export Tests
+        shell: pwsh
+        run: |
           $env:CTVS_FFMPEG_PATH = "$PWD\resources\bin\win32-x64\ffmpeg.exe"
           $env:CTVS_FFPROBE_PATH = "$PWD\resources\bin\win32-x64\ffprobe.exe"
           npm run test:e2e
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build Production Renderer & Electron Main Bundles
         run: npm run build

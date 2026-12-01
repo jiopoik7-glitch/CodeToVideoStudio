@@ -17,11 +17,40 @@ const __dirname = path.dirname(__filename);
 const DESKTOP_ROOT = path.resolve(__dirname, '..');
 const BIN_DIR = path.join(DESKTOP_ROOT, 'resources', 'bin', 'win32-x64');
 
-// Default to BtbN FFmpeg 7.1 GPL static win64 build (includes NVENC, QSV, AMF, libx264, AAC, ffprobe)
+// Default to BtbN FFmpeg GPL static win64 build (includes NVENC, QSV, AMF, libx264, AAC, ffprobe)
 const DEFAULT_URL =
   process.env.CTVS_FFMPEG_WIN64_URL ||
-  'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-n7.1-latest-win64-gpl-7.1.zip';
+  'https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip';
+const RELEASES_API_URL = 'https://api.github.com/repos/BtbN/FFmpeg-Builds/releases/tags/latest';
 const EXPECTED_SHA256 = (process.env.CTVS_FFMPEG_WIN64_SHA256 || '').trim().toLowerCase();
+
+async function resolveFallbackWin64Url() {
+  const headers = { 'User-Agent': 'CodeToVideoStudio-Desktop-Build' };
+  if (process.env.GITHUB_TOKEN) {
+    headers.Authorization = `Bearer ${process.env.GITHUB_TOKEN}`;
+  }
+  const res = await fetch(RELEASES_API_URL, { headers, redirect: 'follow' });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status} querying ${RELEASES_API_URL}`);
+  }
+  const release = await res.json();
+  const assets = Array.isArray(release.assets) ? release.assets : [];
+  const staticZips = assets.filter(
+    (a) =>
+      typeof a.name === 'string' &&
+      a.name.includes('win64-gpl') &&
+      !a.name.includes('-shared') &&
+      a.name.endsWith('.zip') &&
+      typeof a.browser_download_url === 'string'
+  );
+  const preferred =
+    staticZips.find((a) => a.name === 'ffmpeg-master-latest-win64-gpl.zip') ||
+    staticZips.sort((a, b) => b.name.localeCompare(a.name))[0];
+  if (!preferred) {
+    throw new Error('Could not locate a static win64-gpl .zip asset in BtbN/FFmpeg-Builds latest release');
+  }
+  return preferred.browser_download_url;
+}
 
 async function downloadFile(url, dest) {
   const res = await fetch(url, { redirect: 'follow' });
@@ -63,8 +92,18 @@ async function main() {
 
   try {
     const zipPath = path.join(tmpDir, 'ffmpeg-win64.zip');
-    console.log(`Downloading Windows x64 FFmpeg build from: ${DEFAULT_URL}`);
-    const actualHash = await downloadFile(DEFAULT_URL, zipPath);
+    let sourceUrl = DEFAULT_URL;
+    let actualHash;
+    console.log(`Downloading Windows x64 FFmpeg build from: ${sourceUrl}`);
+    try {
+      actualHash = await downloadFile(sourceUrl, zipPath);
+    } catch (primaryErr) {
+      if (process.env.CTVS_FFMPEG_WIN64_URL) throw primaryErr;
+      console.warn(`Primary FFmpeg URL failed (${primaryErr.message}); resolving latest asset via GitHub API...`);
+      sourceUrl = await resolveFallbackWin64Url();
+      console.log(`Downloading fallback Windows x64 FFmpeg build from: ${sourceUrl}`);
+      actualHash = await downloadFile(sourceUrl, zipPath);
+    }
     console.log(`Downloaded archive SHA-256: ${actualHash}`);
 
     if (EXPECTED_SHA256 && actualHash !== EXPECTED_SHA256) {
@@ -103,7 +142,7 @@ async function main() {
     }
 
     const metadata = {
-      sourceUrl: DEFAULT_URL,
+      sourceUrl,
       archiveSha256: actualHash,
       ffmpegSha256: crypto.createHash('sha256').update(fs.readFileSync(ffmpegOut)).digest('hex'),
       ffprobeSha256: crypto.createHash('sha256').update(fs.readFileSync(ffprobeOut)).digest('hex'),
