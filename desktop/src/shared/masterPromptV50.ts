@@ -10,7 +10,12 @@ import {
   type WizardStyleItem,
 } from '../data/generated/templatesAndPrompts';
 import { SKILL_MD_DOC } from '../data/generated/skillDoc';
-import { buildCompactSfxPromptList } from './sfxCatalog';
+import {
+  AMBIENCE_ONLY,
+  SFX_ALL,
+  SFX_ONLY,
+  buildCompactSfxPromptList,
+} from './sfxCatalog';
 
 export type { FeatureDemoItem, StudioTemplateItem, WizardFeatureItem, WizardStyleItem };
 
@@ -22,8 +27,12 @@ export const SKILL_DOCUMENTATION = SKILL_MD_DOC;
 
 export function buildCopyableMasterPromptV50(): string {
   const compactList = buildCompactSfxPromptList();
-  // Resolve Kotlin interpolation `${SfxCatalog.compactPromptList()}` if present in extracted template
-  return MASTER_PROMPT_V50_RAW.replace(/\$\{SfxCatalog\.compactPromptList\(\)\}/g, compactList).trim();
+  return MASTER_PROMPT_V50_RAW
+    .replace(/\$\{SfxCatalog\.ALL\.size\}/g, String(SFX_ALL.length))
+    .replace(/\$\{SfxCatalog\.SFX_ONLY\.size\}/g, String(SFX_ONLY.length))
+    .replace(/\$\{SfxCatalog\.AMBIENCE_ONLY\.size\}/g, String(AMBIENCE_ONLY.length))
+    .replace(/\$\{SfxCatalog\.compactPromptList\(\)\}/g, compactList)
+    .trim();
 }
 
 export interface WizardPromptInput {

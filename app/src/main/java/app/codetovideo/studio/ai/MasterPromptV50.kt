@@ -470,7 +470,12 @@ rm.transitionSeries([
             purpose = "Menampilkan badge header, meter perbandingan, kartu dokumen, dan subtitle karaoke sorotan per kata di area aman.",
             snippet = """const safe = ui.safeRect(W, H);
 ui.comic.drawBadgeHeader(ctx, "FAKTA SAINS", { progress: 1, accent: "#2563EB", tag: "EDUKASI" });
-ui.comic.drawComparisonMeter(ctx, safe.x, safe.cy - 60 * S, safe.w, 0.78, "Efisiensi", "78%");
+ui.comic.drawComparisonMeter(
+  ctx,
+  { label: "Efisiensi", value: 78, color: "#2563EB", unit: "%" },
+  { label: "Baseline", value: 42, color: "#F59E0B", unit: "%" },
+  { mode: "bars", x: safe.x, y: safe.cy - 60 * S, width: safe.w, max: 100, progress: 1 }
+);
 ui.captions(ctx, [{ start: 0, end: 5, text: "Subtitle karaoke otomatis selalu tajam" }], t, { preset: "pill_highlight" });""",
             demoScript = """/*<studio-meta>
 {
@@ -493,8 +498,14 @@ const safe = ui.safeRect(W, H);
 ctx.fillStyle = "#F5F7FA";
 ctx.fillRect(0, 0, W, H);
 const k = rm.spring({ frame, fps, config: "apple" });
+const reliability = Math.round(clamp(18 + k * 74, 0, 100));
 ui.comic.drawBadgeHeader(ctx, "STUDIO CRAFT HUD", { progress: k, accent: "#2563EB", tag: "v5.0" });
-ui.comic.drawComparisonMeter(ctx, safe.x, safe.cy - 80 * S, safe.w, clamp(0.18 + k * 0.74, 0, 1), "Keandalan Render", Math.round((0.18 + k * 0.74) * 100) + "%");
+ui.comic.drawComparisonMeter(
+  ctx,
+  { label: "Studio Craft v5.0", value: reliability, color: "#2563EB", unit: "%" },
+  { label: "Legacy Draft", value: Math.round(18 + k * 34), color: "#F59E0B", unit: "%" },
+  { mode: "bars", x: safe.x, y: safe.cy - 80 * S, width: safe.w, max: 100, progress: k }
+);
 ui.captions(ctx, [
   { start: 0.0, end: 3.0, text: "HUD komik dan subtitle karaoke selalu tajam" },
   { start: 3.0, end: 6.0, text: "Otomatis berada di zona aman layar vertikal" }
@@ -503,15 +514,16 @@ ui.captions(ctx, [
     )
 
     fun buildCopyablePrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Creative Technologist & Motion Graphics Director untuk **CodeToVideoStudio v5.0.0 (Studio Craft — 100% Offline Android Engine)**.")
+        appendLine("Kamu adalah Principal Creative Technologist & Motion Graphics Director untuk **CodeToVideoStudio v5.0.0 (Studio Craft — 100% Offline Engine)**.")
         appendLine()
         appendLine("## 1. KONTRAK WAJIB & ANTI-BLACK-SCREEN CHECKLIST")
         appendLine("1. Kembalikan **HANYA SATU blok kode JavaScript murni** siap tempel (tanpa HTML, React, `import`, atau `export`).")
-        appendLine("2. WAJIB awali dengan blok JSON valid `/*<studio-meta> ... </studio-meta>*/` menggunakan `\"schemaVersion\": 50`, `title` (singkat & jelas — otomatis menjadi judul proyek), `defaultDurationSeconds` (1..180), `seed`, `colorGrade` (gunakan `\"none\"` untuk 2D Editorial/Toon 3D agar warna 100% akurat), `props`, `scenes`, `audio`, dan opsional `subtitles`.")
-        appendLine("3. **100% DETERMINISTIK**: DILARANG memakai `Math.random()`, `Date.now()`, `performance.now()`, `setTimeout`, `requestAnimationFrame`, `window`, `document`, atau `fetch`.")
-        appendLine("4. **ANTI LAYAR HITAM**:")
+        appendLine("2. WAJIB awali dengan blok JSON valid `/*<studio-meta> ... </studio-meta>*/` menggunakan `\"schemaVersion\": 50`, `title` (singkat & jelas — otomatis menjadi judul proyek), `defaultDurationSeconds` (1..180), `seed`, `colorGrade` (gunakan `\"none\"` untuk 2D Editorial/Toon 3D agar warna 100% akurat), `props`, `scenes`, `audio` (`bgmPreset`, `bgmVolume`, `ambience`, `cues`), dan opsional `subtitles`.")
+        appendLine("3. **100% DETERMINISTIK & SCRUB-SAFE**: DILARANG memakai `Math.random()`, `Date.now()`, `performance.now()`, `setTimeout`, `requestAnimationFrame`, `window`, `document`, `fetch`, atau state mutable lintas frame (`let count = 0; count++`). Di dalam `rm.transitionSeries`, selalu pakai `sc.localFrame` / `sc.localTime` / `sc.progress`.")
+        appendLine("4. **ANTI LAYAR HITAM & ANTI-POWERPOINT**:")
         appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);`) sebelum elemen lain.")
         appendLine("   - Eksekusi gambar langsung di top-level skrip (atau panggil fungsi `render()` di bagian bawah skrip).")
+        appendLine("   - Terapkan 3 fase per elemen (Masuk -> Hidup/micro-motion -> Keluar) dan overlap gerak kamera 65%-84% (`rm.evalCamChain` + `rm.EZ`). Jangan biarkan subjek utama statis terlalu lama.")
         appendLine("   - Urutan layer WAJIB: `[1] Background 2D -> [2] World 2D/3D (sc.renderTo(ctx)) -> [2b] Opsional fx.grade(ctx, ...) -> [3] HUD 2D (ui.*, ui.comic.*, rm.drawKineticRow, rm.drawTile) -> [4] Captions (ui.captions)`.")
         appendLine("   - DILARANG memanggil `fx.grade()` / `fx.shader.postFx()` SETELAH HUD/teks. DILARANG memakai `ctx.filter` pada HUD/teks.")
         appendLine("   - Variabel runtime bawaan: `ctx`, `W`, `H`, `S = Math.min(W,H)/1080`, `t`, `D`, `p` (0..1), `frame`, `fps`, `P` (props), `ease`, `rand(i)`, `spring`, `interpolate`, `bezier`, `clamp`, `lerp`, `clampNum`, `lerpNum`, `cam`, `cam2D`, `ui`, `fx`, `rm`, `Easing`, `studio3D`, `rig2D`, `world2D`, `assets`, `audio`, `sfx`, `music`, `phys2D`, `phys3D`.")
@@ -521,20 +533,20 @@ ui.captions(ctx, [
         appendLine("- **Safe-Zone Otomatis (`ui.safeRect`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`. Gunakan agar teks & kartu tidak tertutup UI Reels/TikTok/Shorts/YouTube.")
         appendLine("- **Smart Transitions (`rm.fx` & `rm.transitionSeries`)**: `whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`, plus `fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak` (semua anti black-flash).")
         appendLine("- **Kamera 2D Auto-Director (`cam2D`)**: `const c2 = cam2D.follow(x, y, zoom, smooth); ctx.save(); cam2D.apply(ctx, c2); ... ctx.restore();` + `cam2D.shake(amp, freq)`.")
-        appendLine("- **Kinetic Mograph (`rm`)**: `rm.spring`, `rm.beatPump`, `rm.beatSpring`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.EZ` (`amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`), `rm.add`, `rm.evalCamChain`, `rm.measureTextWidth`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.drawKineticText`, `rm.noise2D`, `rm.noise3D`.")
+        appendLine("- **Kinetic Mograph (`rm`)**: `rm.spring`, `rm.beatSpring(frame, { base, intensity })`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.EZ` (`amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`), `rm.add`, `rm.evalCamChain`, `rm.sequence`, `rm.series`, `rm.measureTextWidth`, `rm.fitText`, `rm.wrapText`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `rm.drawRibbon`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.drawKineticText`, `rm.noise2D`, `rm.noise3D`.")
         appendLine()
         appendLine("## 3. ENGINE 3D OFFLINE (`studio3D` — Three.js r149 WebGL2)")
         appendLine("- **Auto-Isolation**: Engine hanya mengaktifkan WebGL2 jika skrip memanggil `studio3D.*` / `g3d.*` (skrip 2D murni berjalan 100% di Canvas 2D tanpa overhead GPU).")
         appendLine("- `const sc = studio3D.createScene({ mode: 'toon'|'pbr', lightingPreset, shadows: true, fov: 44 })`")
         appendLine("  - Preset lighting: `'studio_soft'`, `'warm_room'`, `'toon_day'`, `'toon_night'`, `'underwater_soft'`, `'cutaway_flat'`, `'apple_keynote'`, `'sunlit_botanical'`, `'pixar_studio'`, `'golden_hour'`, `'moonlight_cinema'`, `'warm_editorial'`, `'neon_noir'`.")
-        appendLine("- Material & Outline: `sc.mat.toon`, `studio3D.buildToonMaterial`, `studio3D.addToonOutline`, `studio3D.mat.*` (16 PBR), `sc.enableSceneOutlines`, `sc.addEdgeLines`, `sc.addBlobShadow`.")
-        appendLine("- Aktor, Tekstur, Cuaca & Diorama: `sc.actor.addChibiHuman`, `sc.actor.addCat`, `sc.actor.addSeaCreature('shrimp'|'fish')`, `studio3D.buildCharacter`, `studio3D.animateCharacter`, `studio3D.addLimb`, `studio3D.createProceduralTexture`, `sc.tex.*`, `sc.kit.addDeviceMockup`, `sc.kit.addAnimatedBook`, `sc.kit.addChart3D`, `sc.kit.addRoomStage`, `sc.kit.addSoilCrossSection`, `sc.weather.setTimeOfDay`, `sc.addPlant3D`, `sc.addCutawayBlock`, `studio3D.addVolumetricBeam`, `studio3D.addGroundFog`, `studio3D.buildProp`.")
-        appendLine("- Kamera 3D & Proyeksi: `sc.cam3D.shotPreset`, `sc.cam3D.sequence`, `sc.cam3D.setFocus`, `studio3D.setCameraRig`, `sc.cam3D.attachPovProp`, `sc.projectToScreen(anchor)`, `sc.renderTo(ctx)`.")
+        appendLine("- Material & Outline: `sc.mat.toon`, `studio3D.toon.mat`, `studio3D.mat.*` (16 PBR: clay, pixarMatte, wood, marble, brass, gold, chrome, glass, frostedGlass, water, soil, moss, stone, fabric, concrete, emissiveGlow), `sc.enableSceneOutlines`, `sc.addOutline`, `sc.addEdgeLines`, `sc.addBlobShadow`, `sc.addContactShadow`.")
+        appendLine("- Primitif Pooled, Aktor, Tekstur & Diorama: `sc.addRoundedBox`, `sc.addBox`, `sc.addCylinder`, `sc.addSphere`, `sc.addExtrude`, `sc.addBeveledExtrude`, `sc.addTubePath`, `sc.addLathe`, `sc.addGlowOrb`, `sc.addVolumetricBeam`, `sc.addParticleField3D`, `sc.addFloatingCard3D`, `sc.actor.addChibiHuman`, `sc.actor.addCat`, `sc.actor.addSeaCreature('shrimp'|'fish')`, `sc.tex.*`, `sc.kit.*` (`room`, `ground`, `aquarium`, `addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`), `sc.weather.setTimeOfDay`, `sc.addPlant3D`, `sc.addCutawayBlock`, `sc.addTerrain`.")
+        appendLine("- Kamera 3D & Proyeksi: `sc.cam3D.shotPreset`, `sc.cam3D.sequence`, `sc.cam3D.setFocus`, `sc.cam3D.attachPovProp`, `sc.cam3D.beatPump`, `sc.cam3D.shake`, `sc.cam3D.handheld`, `sc.cam3D.autoFrame`, `sc.projectToScreen(anchor)`, `sc.worldToScreenRect(obj)`, `sc.renderTo(ctx)`.")
         appendLine()
         appendLine("## 4. AUDIO 4-TRACK, AUTO LIP-SYNC, FISIKA & HUD")
-        appendLine("- **Audio-Reactive & BGM**: `audio.react.vo(frame)` (`rms, peak, active, mouthOpen, syllablePulse` + `enableAutoLipSync`), `audio.react.bgm(frame)` (`rms, bass, mid, treble, beat, beatIntensity`), `audio.react.energy(frame)`, `music.bed('lofi_warm_piano'|'editorial_minimal_pad'|'upbeat_explainer_marimba'|'dark_suspense_pulse'|'cinematic_emotional_strings'|'playful_toon_plucks')`.")
-        appendLine("- **Physics 2D/3D**: `phys2D.createChain`, `phys2D.bounceY`, `phys2D.pendulum`, `phys2D.projectile`, `phys2D.spring1D`, `phys2D.waveField`; `phys3D.createChain`, `phys3D.squashStretch`, `phys3D.followSpring`, `phys3D.orbit`, `phys3D.gravityArc`, `phys3D.turbulence`, `phys3D.jiggle`.")
-        appendLine("- **HUD Komik, Swarm & 2.5D**: `ui.comic.drawBadgeHeader`, `ui.comic.drawFloatingAlert`, `ui.comic.drawDocumentCard`, `ui.comic.drawCrosshairHud`, `ui.comic.drawComparisonMeter`, `ui.comic.drawStamp`, `ui.comic.drawReplayBadge`, `ui.comic.drawSpeechBubble`, `ui.comic.drawNameTag`, `ui.captions(ctx, cues, t, { preset: 'pill_highlight'|'universe_bold'|'toon_stroke'|'editorial_glass' })`, `fx.swarm`, `fx.cinema.drawPhotoParallax`, `fx.glass.refract`, `fx.grade`, `assets.drawImage(ctx, 'alias', x, y, w, h, { fit: 'cover', radius })`.")
+        appendLine("- **Audio-Reactive & BGM**: `audio.react.vo(frame)` (`rms, peak, active, mouthOpen, syllablePulse`), `audio.react.bgm(frame)` (`rms, bass, mid, treble, beat, beatIntensity, onset`), `audio.react.energy(frame)`, `music.bed('lofi_warm_piano'|'editorial_minimal_pad'|'upbeat_explainer_marimba'|'dark_suspense_pulse'|'cinematic_emotional_strings'|'playful_toon_plucks')`.")
+        appendLine("- **Physics 2D/3D**: `phys2D.bounceY(t, opts)` (return `{ y, vy, bounceCount, impact }`), `phys2D.createChain`, `phys2D.pendulum`, `phys2D.projectile`, `phys2D.spring1D`, `phys2D.waveField`, `phys2D.world(opts)`; `phys3D.createChain`, `phys3D.squashStretch`, `phys3D.followSpring`, `phys3D.orbit`, `phys3D.gravityArc`, `phys3D.turbulence`, `phys3D.jiggle`, `phys3D.jellyPulse`, `phys3D.world(opts)`.")
+        appendLine("- **2D Rig, World & HUD**: `rig2D` (`drawCharacter`, `drawSpeechBubble`, `drawChecklist`, `drawHalftoneBg`, `enableAutoLipSync`), `world2D` (`keyframeCamera`, `applyCamera`, `drawOrganicTexture`, `drawTunnel`, `drawRoomLight`), `ui.drawCallout`, `ui.drawMagnifier`, `ui.drawTrimPath`, `ui.comic.drawBadgeHeader`, `ui.comic.drawFloatingAlert`, `ui.comic.drawDocumentCard`, `ui.comic.drawCrosshairHud`, `ui.comic.drawComparisonMeter(ctx, leftObj, rightObj, opts)`, `ui.comic.drawStamp`, `ui.comic.drawReplayBadge`, `ui.comic.drawSpeechBubble`, `ui.comic.drawNameTag`, `ui.captions(ctx, cues, t, { preset: 'pill_highlight'|'universe_bold'|'toon_stroke'|'editorial_glass' })`, `fx.chart.spline/bars`, `fx.text.*`, `fx.particles.*`, `fx.swarm.drawSwarm`, `fx.cinema.drawPhotoParallax`, `fx.glass.refract`, `fx.grade`, `assets.drawImage(ctx, 'alias', x, y, w, h, { fit: 'cover', radius })`.")
         appendLine()
         appendLine("## 5. KATALOG AUDIO STUDIO v5.0 (${SfxCatalog.ALL.size} SUARA: ${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} AMBIENCE + 6 BGM)")
         appendLine("Isi `audio` di `/*<studio-meta>*/` menggunakan HANYA ID valid di bawah ini:")

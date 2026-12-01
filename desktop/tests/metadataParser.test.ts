@@ -8,7 +8,7 @@ import {
   validateScriptHealth,
   writeBackMetadata,
 } from '../src/shared/metadataParser';
-import { ALL_TEMPLATES, FEATURE_DEMOS } from '../src/shared/masterPromptV50';
+import { ALL_TEMPLATES, FEATURE_DEMOS, buildCopyableMasterPromptV50 } from '../src/shared/masterPromptV50';
 
 test('parseFlexibleDurationSeconds parses numeric, suffixed, and MM:SS formats', () => {
   assert.equal(parseFlexibleDurationSeconds(30), 30);
@@ -111,3 +111,54 @@ test('validateScriptHealth detects unbalanced brackets, blocked APIs, and valida
     assert.notEqual(rep.status, 'ERROR', `Template ${tpl.id} failed health check`);
   }
 });
+
+test('parseProjectMetadata matches Android parity for audio.bgmPreset, audio.bgm, and object-format subtitles', () => {
+  const scriptWithParityMeta = `/*<studio-meta>
+{
+  "schemaVersion": 50,
+  "title": "Android Parity Check",
+  "defaultDurationSeconds": 10,
+  "audio": {
+    "bgmPreset": "editorial_minimal_pad",
+    "ambience": "warm_room_tone",
+    "cues": [{ "at": 0.5, "sfx": "editorial_paper_fold", "gain": 0.7 }]
+  },
+  "subtitles": {
+    "enabled": true,
+    "preset": "pill_highlight",
+    "accentColor": "#2563EB",
+    "yRatio": 0.84,
+    "cues": [
+      { "start": 0.2, "end": 3.5, "text": "Baris pertama sinkron" },
+      { "start": 3.6, "end": 7.0, "text": "Baris kedua sinkron" }
+    ]
+  }
+}
+</studio-meta>*/
+ctx.fillRect(0, 0, W, H);
+`;
+  const parsed = parseProjectMetadata(scriptWithParityMeta);
+  assert.equal(parsed.musicBed, 'editorial_minimal_pad');
+  assert.equal(parsed.audioAmbience, 'warm_room_tone');
+  assert.equal(parsed.subtitles.length, 2);
+  assert.equal(parsed.subtitles[0].startSec, 0.2);
+  assert.equal(parsed.subtitles[0].text, 'Baris pertama sinkron');
+  assert.equal(parsed.subtitles[1].endSec, 7.0);
+
+  const bgmAliasScript = `/*<studio-meta>{"audio":{"bgm":"lofi_warm_piano"}}</studio-meta>*/ctx.fillRect(0,0,W,H);`;
+  assert.equal(parseProjectMetadata(bgmAliasScript).musicBed, 'lofi_warm_piano');
+});
+
+test('buildCopyableMasterPromptV50 is populated from MasterPromptV50.kt with resolved SfxCatalog and zero ghost APIs', () => {
+  const prompt = buildCopyableMasterPromptV50();
+  assert.ok(prompt.length > 1000, `Expected populated Master Prompt v5.0, got length ${prompt.length}`);
+  assert.ok(!prompt.includes('${SfxCatalog.'), 'Unresolved Kotlin SfxCatalog interpolation found in desktop master prompt');
+  assert.ok(prompt.includes('ui.safeRect'), 'Master prompt must include ui.safeRect');
+  assert.ok(prompt.includes('rm.beatSpring'), 'Master prompt must include rm.beatSpring');
+  assert.ok(prompt.includes('sc.addRoundedBox'), 'Master prompt must include sc.addRoundedBox');
+  assert.ok(prompt.includes('editorial_paper_fold'), 'Master prompt must include resolved SfxCatalog IDs');
+  assert.ok(!prompt.includes('rm.beatPump'), 'Master prompt must not include ghost API rm.beatPump');
+  assert.ok(!prompt.includes('studio3D.buildToonMaterial'), 'Master prompt must not include ghost API studio3D.buildToonMaterial');
+  assert.ok(!prompt.includes('sc.addMesh'), 'Master prompt must not include ghost API sc.addMesh');
+});
+

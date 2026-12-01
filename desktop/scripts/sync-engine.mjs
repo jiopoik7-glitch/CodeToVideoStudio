@@ -231,6 +231,46 @@ function parseMasterPromptV50(ktPath) {
   const promptFnMatch = src.match(/fun buildCopyablePrompt\(\):\s*String\s*=\s*"""([\s\S]*?)"""\.trimIndent\(\)/);
   if (promptFnMatch) {
     copyablePromptTemplate = promptFnMatch[1];
+  } else {
+    const buildStringMatch = src.match(/fun buildCopyablePrompt\(\):\s*String\s*=\s*buildString\s*\{([\s\S]*?)\n\s*\}/);
+    if (buildStringMatch) {
+      const body = buildStringMatch[1];
+      const out = [];
+      for (const rawLine of body.split('\n')) {
+        const line = rawLine.trim();
+        if (!line) continue;
+        if (line === 'appendLine()') {
+          out.push('');
+          continue;
+        }
+        const strLineMatch = line.match(/^appendLine\("((?:\\.|[^"\\])*)"\)$/);
+        if (strLineMatch) {
+          out.push(
+            strLineMatch[1]
+              .replace(/\\"/g, '"')
+              .replace(/\\n/g, '\n')
+              .replace(/\\\$/g, '$')
+              .replace(/\\\\/g, '\\')
+          );
+          continue;
+        }
+        const appendStrMatch = line.match(/^append\("((?:\\.|[^"\\])*)"\)$/);
+        if (appendStrMatch) {
+          out.push(
+            appendStrMatch[1]
+              .replace(/\\"/g, '"')
+              .replace(/\\n/g, '\n')
+              .replace(/\\\$/g, '$')
+              .replace(/\\\\/g, '\\')
+          );
+          continue;
+        }
+        if (/^append\(SfxCatalog\.compactPromptList\(\)\)$/.test(line)) {
+          out.push('${SfxCatalog.compactPromptList()}');
+        }
+      }
+      copyablePromptTemplate = out.join('\n');
+    }
   }
 
   return { wizardFeatures, wizardStyles, featureDemos, copyablePromptTemplate };

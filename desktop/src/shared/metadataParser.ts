@@ -390,8 +390,16 @@ export function parseProjectMetadata(script: string): ParsedProjectMetadata {
             colorHex: String(s.colorHex ?? s.color ?? SCENE_PALETTE[idx % SCENE_PALETTE.length]),
           }));
       }
-      if (Array.isArray(parsed.subtitles)) {
-        subtitles = parsed.subtitles
+      const rawSubtitleArray = Array.isArray(parsed.subtitles)
+        ? parsed.subtitles
+        : parsed.subtitles &&
+            typeof parsed.subtitles === 'object' &&
+            Array.isArray((parsed.subtitles as Record<string, unknown>).cues)
+          ? ((parsed.subtitles as Record<string, unknown>).cues as unknown[])
+          : null;
+
+      if (rawSubtitleArray) {
+        subtitles = rawSubtitleArray
           .filter((s): s is Record<string, unknown> => Boolean(s && typeof s === 'object'))
           .map((s, idx) => ({
             id: String(s.id ?? `sub_${idx}`),
@@ -419,8 +427,13 @@ export function parseProjectMetadata(script: string): ParsedProjectMetadata {
         if (typeof audioObj.ambience === 'string' && audioObj.ambience.trim()) {
           audioAmbience = audioObj.ambience.trim();
         }
-        if (typeof audioObj.musicBed === 'string' && audioObj.musicBed.trim()) {
-          musicBed = audioObj.musicBed.trim();
+        const audioBgm =
+          (typeof audioObj.musicBed === 'string' && audioObj.musicBed.trim()) ||
+          (typeof audioObj.bgmPreset === 'string' && audioObj.bgmPreset.trim()) ||
+          (typeof audioObj.bgm === 'string' && audioObj.bgm.trim()) ||
+          '';
+        if (audioBgm) {
+          musicBed = audioBgm;
         }
         const cues = Array.isArray(audioObj.cues)
           ? audioObj.cues

@@ -555,3 +555,60 @@ test("v5.0 all MasterPromptV50.FEATURE_DEMOS scripts render non-blank across mul
   assert.equal(errors.length, 0, `Feature demo runtime errors: ${errors.join(" | ")}`);
 });
 
+test("v5.0 Zero Ghost APIs: skill.md and MasterPromptV50.kt contain no non-existent engine methods", () => {
+  const ghostApis = [
+    "sc.addMesh",
+    "rm.beatPump",
+    "studio3D.buildToonMaterial",
+    "studio3D.addToonOutline",
+    "studio3D.buildCharacter",
+    "studio3D.animateCharacter",
+    "studio3D.addLimb",
+    "studio3D.createProceduralTexture",
+    "studio3D.addGroundFog",
+    "studio3D.buildProp",
+    "studio3D.setCameraRig",
+    "studio3D.addVolumetricBeam"
+  ];
+  for (const ghost of ghostApis) {
+    assert.ok(!SKILL_MD.includes(ghost), `skill.md must NOT document ghost API: ${ghost}`);
+    assert.ok(!MASTER_PROMPT_V50.includes(ghost), `MasterPromptV50.kt must NOT document ghost API: ${ghost}`);
+  }
+});
+
+test("v5.0 all 5 quick production recipes in skill.md execute cleanly and render non-blank frames", async () => {
+  const recipeSection = SKILL_MD.split("## 5. 5 Resep Produksi Cepat")[1] || "";
+  const recipesSectionOnly = recipeSection.split("## 6.")[0] || "";
+  const codeBlockRe = /###\s+(Resep\s+\d+[^\n]*)\n```js\n([\s\S]*?)```/g;
+  const recipes = [];
+  let m;
+  while ((m = codeBlockRe.exec(recipesSectionOnly)) !== null) {
+    recipes.push({ name: m[1].trim(), code: m[2].trim() });
+  }
+  assert.equal(recipes.length, 5, `Expected 5 production recipes in skill.md, got ${recipes.length}`);
+
+  const { sandbox, errors } = createV50Sandbox({ simulateBlackGl: true });
+  for (const recipe of recipes) {
+    const target = createPixelAwareCanvas(540, 960, { simulateBlackGl: true });
+    const res = await sandbox.StudioEngine.renderPreviewToCanvas(target, {
+      sourceBody: recipe.code,
+      width: 540,
+      height: 960,
+      frame: 24,
+      fps: 30,
+      durationSec: 6,
+      totalFrames: 180,
+      colorGradePreset: "none",
+      seed: 505,
+      props: {}
+    });
+    assert.equal(
+      res.blankFrame,
+      false,
+      `Recipe '${recipe.name}' rendered blank: ${res.blankReason}`
+    );
+  }
+  assert.equal(errors.length, 0, `Recipe runtime errors: ${errors.join(" | ")}`);
+});
+
+
