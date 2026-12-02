@@ -100,6 +100,337 @@ data class StudioSubtitleConfig(
     }
 }
 
+data class OnlinePbrRequest(
+    val id: String,
+    val resolution: String = "1k"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("id", id)
+        put("resolution", resolution)
+    }
+}
+
+data class OnlineModelRequest(
+    val alias: String,
+    val id: String,
+    val resolution: String = "1k"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("alias", alias)
+        put("id", id)
+        put("resolution", resolution)
+    }
+}
+
+data class OnlinePhotoRequest(
+    val alias: String,
+    val query: String,
+    val orientation: String = "portrait"
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("alias", alias)
+        put("query", query)
+        put("orientation", orientation)
+    }
+}
+
+data class OnlineFontRequest(
+    val family: String,
+    val weights: List<Int> = listOf(400, 700)
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("family", family)
+        put("weights", JSONArray(weights))
+    }
+}
+
+data class OnlineLottieRequest(
+    val alias: String,
+    val urlOrId: String
+) {
+    fun toJson(): JSONObject = JSONObject().apply {
+        put("alias", alias)
+        put("url", urlOrId)
+    }
+}
+
+/**
+ * Declarative `onlineAssets` configuration block inside `/*<studio-meta>*/` (Section 5 & 7.2).
+ */
+data class StudioOnlineAssetsConfig(
+    val hdri: String = "",
+    val hdriResolution: String = "1k",
+    val pbr: List<OnlinePbrRequest> = emptyList(),
+    val models: List<OnlineModelRequest> = emptyList(),
+    val photos: List<OnlinePhotoRequest> = emptyList(),
+    val fonts: List<OnlineFontRequest> = emptyList(),
+    val icons: List<String> = emptyList(),
+    val lotties: List<OnlineLottieRequest> = emptyList()
+) {
+    fun isEmpty(): Boolean {
+        return hdri.isBlank() &&
+            pbr.isEmpty() &&
+            models.isEmpty() &&
+            photos.isEmpty() &&
+            fonts.isEmpty() &&
+            icons.isEmpty() &&
+            lotties.isEmpty()
+    }
+
+    fun totalAssetCount(): Int {
+        var count = 0
+        if (hdri.isNotBlank()) count++
+        count += pbr.size
+        count += models.size
+        count += photos.size
+        count += fonts.size
+        count += icons.size
+        count += lotties.size
+        return count
+    }
+
+    fun toJson(): JSONObject = JSONObject().apply {
+        if (hdri.isNotBlank()) {
+            put("hdri", hdri)
+            if (hdriResolution != "1k") {
+                put("hdriResolution", hdriResolution)
+            }
+        }
+        if (pbr.isNotEmpty()) {
+            put("pbr", JSONArray().apply { pbr.forEach { put(it.toJson()) } })
+        }
+        if (models.isNotEmpty()) {
+            put("models", JSONArray().apply { models.forEach { put(it.toJson()) } })
+        }
+        if (photos.isNotEmpty()) {
+            put("photos", JSONArray().apply { photos.forEach { put(it.toJson()) } })
+        }
+        if (fonts.isNotEmpty()) {
+            put("fonts", JSONArray().apply { fonts.forEach { put(it.toJson()) } })
+        }
+        if (icons.isNotEmpty()) {
+            put("icons", JSONArray(icons))
+        }
+        if (lotties.isNotEmpty()) {
+            put("lotties", JSONArray().apply { lotties.forEach { put(it.toJson()) } })
+        }
+    }
+
+    companion object {
+        val EMPTY = StudioOnlineAssetsConfig()
+        private val SAFE_ID_REGEX = Regex("""^[A-Za-z0-9_\-./:]+$""")
+
+        fun fromJson(json: JSONObject?): StudioOnlineAssetsConfig {
+            if (json == null) return EMPTY
+
+            var hdriId = ""
+            var hdriRes = json.optString("hdriResolution", "1k").lowercase().let {
+                if (it in setOf("1k", "2k")) it else "1k"
+            }
+            val hdriRaw = json.opt("hdri")
+            when (hdriRaw) {
+                is JSONObject -> {
+                    hdriId = hdriRaw.optString("id", "").trim()
+                    val r = hdriRaw.optString("resolution", hdriRaw.optString("res", hdriRes)).lowercase()
+                    if (r in setOf("1k", "2k")) hdriRes = r
+                }
+                is String -> {
+                    val trimmed = hdriRaw.trim()
+                    if (trimmed.contains(":")) {
+                        val parts = trimmed.split(":", limit = 2)
+                        hdriId = parts[0].trim()
+                        val r = parts[1].trim().lowercase()
+                        if (r in setOf("1k", "2k")) hdriRes = r
+                    } else {
+                        hdriId = trimmed
+                    }
+                }
+            }
+            if (hdriId.isNotEmpty() && !SAFE_ID_REGEX.matches(hdriId)) {
+                hdriId = ""
+            }
+
+            val pbrList = mutableListOf<OnlinePbrRequest>()
+            json.optJSONArray("pbr")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 12)) {
+                    val item = arr.opt(i)
+                    when (item) {
+                        is String -> {
+                            val id = item.trim()
+                            if (id.isNotEmpty() && SAFE_ID_REGEX.matches(id)) {
+                                pbrList += OnlinePbrRequest(id = id, resolution = "1k")
+                            }
+                        }
+                        is JSONObject -> {
+                            val id = item.optString("id", "").trim()
+                            val res = item.optString("resolution", item.optString("res", "1k")).lowercase().let {
+                                if (it in setOf("1k", "2k")) it else "1k"
+                            }
+                            if (id.isNotEmpty() && SAFE_ID_REGEX.matches(id)) {
+                                pbrList += OnlinePbrRequest(id = id, resolution = res)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val modelsList = mutableListOf<OnlineModelRequest>()
+            json.optJSONArray("models")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 12)) {
+                    val item = arr.opt(i)
+                    when (item) {
+                        is String -> {
+                            val id = item.trim()
+                            if (id.isNotEmpty() && SAFE_ID_REGEX.matches(id)) {
+                                modelsList += OnlineModelRequest(alias = id, id = id, resolution = "1k")
+                            }
+                        }
+                        is JSONObject -> {
+                            val id = item.optString("id", "").trim()
+                            val alias = item.optString("alias", id).trim().ifBlank { id }
+                            val res = item.optString("resolution", item.optString("res", "1k")).lowercase().let {
+                                if (it in setOf("1k", "2k")) it else "1k"
+                            }
+                            if (id.isNotEmpty() && SAFE_ID_REGEX.matches(id) && SAFE_ID_REGEX.matches(alias)) {
+                                modelsList += OnlineModelRequest(alias = alias, id = id, resolution = res)
+                            }
+                        }
+                    }
+                }
+            }
+
+            val photosList = mutableListOf<OnlinePhotoRequest>()
+            val photosNode = json.opt("photos")
+            when (photosNode) {
+                is JSONArray -> {
+                    for (i in 0 until minOf(photosNode.length(), 16)) {
+                        val item = photosNode.optJSONObject(i) ?: continue
+                        val alias = item.optString("alias", item.optString("id", "")).trim()
+                        val query = item.optString("query", item.optString("q", "")).trim().take(120)
+                        val orientation = item.optString("orientation", "portrait").trim().lowercase().let {
+                            if (it in setOf("portrait", "landscape", "squarish", "square")) it else "portrait"
+                        }
+                        if (alias.isNotEmpty() && query.isNotEmpty() && SAFE_ID_REGEX.matches(alias)) {
+                            photosList += OnlinePhotoRequest(alias = alias, query = query, orientation = orientation)
+                        }
+                    }
+                }
+                is JSONObject -> {
+                    val keys = photosNode.keys()
+                    while (keys.hasNext() && photosList.size < 16) {
+                        val alias = keys.next().trim()
+                        if (alias.isEmpty() || !SAFE_ID_REGEX.matches(alias)) continue
+                        when (val v = photosNode.opt(alias)) {
+                            is String -> {
+                                val q = v.trim().take(120)
+                                if (q.isNotEmpty()) {
+                                    photosList += OnlinePhotoRequest(alias = alias, query = q)
+                                }
+                            }
+                            is JSONObject -> {
+                                val q = v.optString("query", v.optString("q", "")).trim().take(120)
+                                val ori = v.optString("orientation", "portrait").trim().lowercase().let {
+                                    if (it in setOf("portrait", "landscape", "squarish", "square")) it else "portrait"
+                                }
+                                if (q.isNotEmpty()) {
+                                    photosList += OnlinePhotoRequest(alias = alias, query = q, orientation = ori)
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            val fontsList = mutableListOf<OnlineFontRequest>()
+            json.optJSONArray("fonts")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 12)) {
+                    when (val item = arr.opt(i)) {
+                        is String -> {
+                            val raw = item.trim()
+                            if (raw.contains(":")) {
+                                val parts = raw.split(":", limit = 2)
+                                val fam = parts[0].trim()
+                                val weights = parts[1].split(',', ';')
+                                    .mapNotNull { it.trim().toIntOrNull()?.coerceIn(100, 900) }
+                                    .ifEmpty { listOf(400, 700) }
+                                if (fam.isNotEmpty()) {
+                                    fontsList += OnlineFontRequest(family = fam.take(64), weights = weights)
+                                }
+                            } else if (raw.isNotEmpty()) {
+                                fontsList += OnlineFontRequest(family = raw.take(64), weights = listOf(400, 700))
+                            }
+                        }
+                        is JSONObject -> {
+                            val fam = item.optString("family", item.optString("name", "")).trim().take(64)
+                            val weightsArr = item.optJSONArray("weights")
+                            val weights = mutableListOf<Int>()
+                            if (weightsArr != null) {
+                                for (wIdx in 0 until weightsArr.length()) {
+                                    val w = weightsArr.optInt(wIdx, 0)
+                                    if (w in 100..900) weights += w
+                                }
+                            } else if (item.has("weight")) {
+                                val w = item.optInt("weight", 400).coerceIn(100, 900)
+                                weights += w
+                            }
+                            if (fam.isNotEmpty()) {
+                                fontsList += OnlineFontRequest(
+                                    family = fam,
+                                    weights = weights.ifEmpty { listOf(400, 700) }
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+
+            val iconsList = mutableListOf<String>()
+            json.optJSONArray("icons")?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 32)) {
+                    val iconId = arr.optString(i, "").trim()
+                    if (iconId.contains(":") && SAFE_ID_REGEX.matches(iconId)) {
+                        iconsList += iconId
+                    }
+                }
+            }
+
+            val lottiesList = mutableListOf<OnlineLottieRequest>()
+            val lottiesNode = json.optJSONArray("lotties") ?: json.optJSONArray("lottie")
+            lottiesNode?.let { arr ->
+                for (i in 0 until minOf(arr.length(), 12)) {
+                    when (val item = arr.opt(i)) {
+                        is JSONObject -> {
+                            val alias = item.optString("alias", item.optString("id", "")).trim()
+                            val urlOrId = item.optString("url", item.optString("src", alias)).trim()
+                            if (alias.isNotEmpty() && urlOrId.isNotEmpty() && SAFE_ID_REGEX.matches(alias)) {
+                                lottiesList += OnlineLottieRequest(alias = alias, urlOrId = urlOrId)
+                            }
+                        }
+                        is String -> {
+                            val raw = item.trim()
+                            if (raw.isNotEmpty()) {
+                                val alias = raw.substringAfterLast('/').substringBeforeLast('.').ifBlank { "lottie_$i" }
+                                lottiesList += OnlineLottieRequest(alias = alias, urlOrId = raw)
+                            }
+                        }
+                    }
+                }
+            }
+
+            return StudioOnlineAssetsConfig(
+                hdri = hdriId,
+                hdriResolution = hdriRes,
+                pbr = pbrList,
+                models = modelsList,
+                photos = photosList,
+                fonts = fontsList,
+                icons = iconsList,
+                lotties = lottiesList
+            )
+        }
+    }
+}
+
 data class StudioMetadata(
     val title: String,
     val defaultDurationSeconds: Int,
@@ -108,7 +439,8 @@ data class StudioMetadata(
     val audio: StudioAudioConfig = StudioAudioConfig(),
     val subtitles: StudioSubtitleConfig = StudioSubtitleConfig(),
     val scenes: List<StudioSceneMarker> = emptyList(),
-    val colorGrade: String = "none"
+    val colorGrade: String = "none",
+    val onlineAssets: StudioOnlineAssetsConfig = StudioOnlineAssetsConfig.EMPTY
 )
 
 object SrtSubtitleParser {
@@ -474,8 +806,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 80)
-        require(version in 1..80) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 90)
+        require(version in 1..90) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -584,6 +916,7 @@ object ProjectMetadataParser {
         val durSec = json.optInt("defaultDurationSeconds", json.optInt("durationSeconds", 5)).coerceIn(1, MAX_DURATION_SECONDS)
         val scenes = parseScenes(json, source, durSec)
         val colorGrade = json.optString("colorGrade", json.optString("grade", "none")).trim().lowercase().ifBlank { "none" }
+        val onlineAssets = StudioOnlineAssetsConfig.fromJson(json.optJSONObject("onlineAssets"))
 
         return StudioMetadata(
             title = json.optString("title", "Untitled Motion").take(80),
@@ -593,7 +926,8 @@ object ProjectMetadataParser {
             audio = audioConfig,
             subtitles = subtitles,
             scenes = scenes,
-            colorGrade = colorGrade
+            colorGrade = colorGrade,
+            onlineAssets = onlineAssets
         )
     }
 
@@ -646,8 +980,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 80
-        require(version in 1..80) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 90
+        require(version in 1..90) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -1382,7 +1716,7 @@ data class ScriptHealthReport(
 }
 
 object ScriptHealthValidator {
-    private val DRAW_CALL_REGEX = Regex("""\b(ctx|ui|rm|fx|dkv|studio3D|g3d|d3|assets|world2D|rig2D)\s*\.""")
+    private val DRAW_CALL_REGEX = Regex("""\b(ctx|ui|rm|fx|dkv|studio3D|g3d|d3|assets|world2D|rig2D|online)\s*\.""")
     private val NETWORK_API_REGEX = Regex("""\b(fetch|XMLHttpRequest|WebSocket)\b""")
     private val STUDIO_V6_DOM_API_REGEX = Regex("""\b(window|document|setTimeout|setInterval|requestAnimationFrame)\s*\.""")
     private val HTML_TAG_REGEX = Regex("""<\s*(?:!DOCTYPE|html|head|body|style|svg|div|section|main|canvas|span|p|h[1-6])\b""", RegexOption.IGNORE_CASE)

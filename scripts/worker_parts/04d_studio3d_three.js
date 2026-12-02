@@ -28,6 +28,9 @@ function ensureThreeLoaded() {
     if (typeof THREE === "undefined" && typeof importScripts === "function") {
       importScripts("/libs/three.min.js");
     }
+    if (typeof THREE !== "undefined" && typeof THREE.RGBELoader === "undefined" && typeof importScripts === "function") {
+      try { importScripts("/libs/three-loaders.min.js"); } catch (_) {}
+    }
     __threeReady = typeof THREE !== "undefined" && typeof THREE.WebGLRenderer === "function";
   } catch (_) {
     __threeReady = false;
@@ -1868,6 +1871,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     if (typeof attachStudio3DDkvExtensions === "function") {
       attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShadows, W, H, t, p, rand);
     }
+    if (typeof makeStudio3DOnlineApi === "function") {
+      sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, renderer, enableShadows, t);
+    }
     return sceneApi;
   }
 
@@ -1876,6 +1882,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     mat: STUDIO3D_MAT_FACTORY,
     geo: STUDIO3D_GEO_FACTORY,
     tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
+    online: typeof makeStudio3DOnlineApi === "function"
+      ? makeStudio3DOnlineApi(null, null, __threeRenderer, !shouldUseLightPreview(!!isExportMode), t)
+      : Object.freeze({ setHDRI: () => false, loadPBR: (id, o) => createPbrMaterial(id, o), addModel: () => null }),
     post: Object.freeze({
       presets: Object.keys(STUDIO3D_POST_PRESETS),
       preset: (name, opts) => {

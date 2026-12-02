@@ -3,15 +3,14 @@ package app.codetovideo.studio.ai
 import android.content.Context
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.StudioProject
+import app.codetovideo.studio.net.HttpStatusException
+import app.codetovideo.studio.net.SecureAssetDownloader
+import app.codetovideo.studio.security.ApiKeyProvider
+import app.codetovideo.studio.security.SecureKeyVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
-import java.io.BufferedReader
-import java.io.InputStreamReader
-import java.io.OutputStreamWriter
-import java.net.HttpURLConnection
-import java.net.URL
 import java.net.URLEncoder
 
 enum class AiMode { INSTANT_PROXY, BYOK }
@@ -31,6 +30,7 @@ object AiConfigStore {
     private const val PREFS = "ctv_ai_director_prefs_v1"
 
     fun load(context: Context): AiConfig {
+        val vault = SecureKeyVault.getInstance(context)
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         val mode = runCatching { AiMode.valueOf(p.getString("mode", AiMode.BYOK.name) ?: AiMode.BYOK.name) }
             .getOrDefault(AiMode.BYOK)
@@ -40,21 +40,33 @@ object AiConfigStore {
             mode = mode,
             proxyUrl = p.getString("proxyUrl", "") ?: "",
             provider = prov,
-            geminiKey = p.getString("geminiKey", "") ?: "",
+            geminiKey = vault.getKey(ApiKeyProvider.GEMINI).orEmpty(),
             geminiModel = p.getString("geminiModel", "gemini-2.5-flash")?.ifBlank { "gemini-2.5-flash" } ?: "gemini-2.5-flash",
-            openRouterKey = p.getString("openRouterKey", "") ?: "",
+            openRouterKey = vault.getKey(ApiKeyProvider.OPENROUTER).orEmpty(),
             openRouterModel = p.getString("openRouterModel", "google/gemini-2.5-flash")?.ifBlank { "google/gemini-2.5-flash" } ?: "google/gemini-2.5-flash"
         )
     }
 
     fun save(context: Context, cfg: AiConfig) {
+        val vault = SecureKeyVault.getInstance(context)
+        if (cfg.geminiKey.isBlank()) {
+            vault.deleteKey(ApiKeyProvider.GEMINI)
+        } else {
+            vault.saveKey(ApiKeyProvider.GEMINI, cfg.geminiKey.trim())
+        }
+        if (cfg.openRouterKey.isBlank()) {
+            vault.deleteKey(ApiKeyProvider.OPENROUTER)
+        } else {
+            vault.saveKey(ApiKeyProvider.OPENROUTER, cfg.openRouterKey.trim())
+        }
+
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .putString("mode", cfg.mode.name)
             .putString("provider", cfg.provider.name)
             .putString("proxyUrl", cfg.proxyUrl.trim())
-            .putString("geminiKey", cfg.geminiKey.trim())
+            .remove("geminiKey")
             .putString("geminiModel", cfg.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
-            .putString("openRouterKey", cfg.openRouterKey.trim())
+            .remove("openRouterKey")
             .putString("openRouterModel", cfg.openRouterModel.trim().ifBlank { "google/gemini-2.5-flash" })
             .apply()
     }
@@ -237,17 +249,18 @@ object AiVideoDirector {
     }
 
     private fun callProvider(cfg: AiConfig, systemPrompt: String, userPrompt: String): String {
+        val downloader = SecureAssetDownloader.getInstance()
         return when (cfg.mode) {
             AiMode.INSTANT_PROXY -> {
                 val url = cfg.proxyUrl.trim()
-                if (url.isBlank() || !url.startsWith("http")) {
-                    throw IllegalStateException("Alamat Server Mode Instan belum diisi. Buka Pengaturan AI di kanan atas untuk isi URL Proxy atau pindah ke Mode Kunci Sendiri (Gratis).")
+                if (url.isBlank() || !url.startsWith("https://")) {
+                    throw IllegalStateException("Alamat Server Mode Instan wajib HTTPS dan termasuk domain resmi, atau pindah ke Mode Kunci Sendiri (BYOK).")
                 }
                 val payload = JSONObject().apply {
                     put("systemPrompt", systemPrompt)
                     put("userPrompt", userPrompt)
                 }
-                val body = httpPostJson(url, payload.toString(), emptyMap())
+                val body = executeAiPost(downloader, url, payload.toString(), emptyMap())
                 val json = JSONObject(body)
                 json.optString("text").ifBlank {
                     throw IllegalStateException(json.optString("error").ifBlank { "Server Mode Instan tidak mengembalikan kode." })
@@ -260,8 +273,8 @@ object AiVideoDirector {
                         throw IllegalStateException("API Key Gemini belum diisi. Ketuk ikon Pengaturan AI di kanan atas, pilih Kunci Sendiri, lalu tempel API Key gratis dari Google AI Studio.")
                     }
                     val modelEnc = URLEncoder.encode(cfg.geminiModel.trim().ifBlank { "gemini-2.5-flash" }, "UTF-8")
-                    val keyEnc = URLEncoder.encode(key, "UTF-8")
-                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelEnc:generateContent?key=$keyEnc"
+                    // Invariant I5: Send Gemini API key via x-goog-api-key header, NEVER in URL query string
+                    val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelEnc:generateContent"
 
                     val payload = JSONObject().apply {
                         put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
@@ -271,7 +284,8 @@ object AiVideoDirector {
                         }))
                         put("generationConfig", JSONObject().put("temperature", 0.52))
                     }
-                    val body = httpPostJson(url, payload.toString(), emptyMap())
+                    val headers = mapOf("x-goog-api-key" to key)
+                    val body = executeAiPost(downloader, url, payload.toString(), headers)
                     val json = JSONObject(body)
                     val parts = json.optJSONArray("candidates")
                         ?.optJSONObject(0)
@@ -303,7 +317,12 @@ object AiVideoDirector {
                         "HTTP-Referer" to "https://codetovideostudio.app",
                         "X-Title" to "Code-to-Video Studio"
                     )
-                    val body = httpPostJson("https://openrouter.ai/api/v1/chat/completions", payload.toString(), headers)
+                    val body = executeAiPost(
+                        downloader = downloader,
+                        url = "https://openrouter.ai/api/v1/chat/completions",
+                        jsonBody = payload.toString(),
+                        headers = headers
+                    )
                     val json = JSONObject(body)
                     json.optJSONArray("choices")
                         ?.optJSONObject(0)
@@ -316,32 +335,19 @@ object AiVideoDirector {
         }
     }
 
-    private fun httpPostJson(urlString: String, jsonBody: String, headers: Map<String, String>): String {
-        val conn = (URL(urlString).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"
-            connectTimeout = 20_000
-            readTimeout = 95_000
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=UTF-8")
-            setRequestProperty("Accept", "application/json")
-            headers.forEach { (k, v) -> setRequestProperty(k, v) }
-        }
-        try {
-            OutputStreamWriter(conn.outputStream, Charsets.UTF_8).use { it.write(jsonBody) }
-            val code = conn.responseCode
-            val stream = if (code in 200..299) conn.inputStream else (conn.errorStream ?: conn.inputStream)
-            val text = if (stream != null) BufferedReader(InputStreamReader(stream, Charsets.UTF_8)).use { it.readText() } else ""
-            if (code !in 200..299) {
-                val parsedErr = runCatching {
-                    val j = JSONObject(text)
-                    j.optJSONObject("error")?.optString("message")?.ifBlank { null }
-                        ?: j.optString("error").ifBlank { null }
-                }.getOrNull()
-                throw IllegalStateException(parsedErr ?: "Koneksi AI gagal (HTTP $code). Cek koneksi internet atau API Key.")
-            }
-            return text
-        } finally {
-            conn.disconnect()
+    private fun executeAiPost(
+        downloader: SecureAssetDownloader,
+        url: String,
+        jsonBody: String,
+        headers: Map<String, String>
+    ): String {
+        return try {
+            downloader.postJson(url = url, jsonBody = jsonBody, headers = headers)
+        } catch (e: HttpStatusException) {
+            throw IllegalStateException(
+                SecureKeyVault.redactSecrets(e.message),
+                e
+            )
         }
     }
 }

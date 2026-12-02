@@ -758,6 +758,20 @@
         }
       }
     }
+
+    // Check Hybrid v9.0 Pre-Flight onlineAssetMap (/vault/ photos & icons)
+    var onlineMap = global.__STUDIO_ONLINE_ASSET_MAP__;
+    if (onlineMap && typeof onlineMap === 'object') {
+      var photos = onlineMap.photos || {};
+      var icons = onlineMap.icons || {};
+      var lookupKeys = [clean, baseNoExt, fileNameOnly, fileNameNoExt, clean.toLowerCase(), fileNameNoExt.toLowerCase()];
+      for (var k = 0; k < lookupKeys.length; k++) {
+        var keyCandidate = lookupKeys[k];
+        if (photos[keyCandidate]) return String(photos[keyCandidate]);
+        if (icons[keyCandidate]) return String(icons[keyCandidate]);
+      }
+    }
+
     return createFallbackSvgDataUri(fileNameNoExt || clean);
   }
 
@@ -1951,7 +1965,25 @@
     }
     if (modName.startsWith('@remotion/google-fonts/')) {
       var rawFont = modName.split('/').pop() || 'PlusJakartaSans';
-      if (/playfair|serif/i.test(rawFont)) return makeFontLoader('Playfair Display');
+      var spacedFont = rawFont.replace(/([a-z])([A-Z])/g, '$1 $2').trim();
+      var onlineMap = global.__STUDIO_ONLINE_ASSET_MAP__;
+      var loadedFams = (onlineMap && Array.isArray(onlineMap.fontFamilies)) ? onlineMap.fontFamilies : [];
+      var isOnlineLoaded = false;
+      for (var fIdx = 0; fIdx < loadedFams.length; fIdx++) {
+        var lf = String(loadedFams[fIdx] || '').toLowerCase();
+        if (lf === spacedFont.toLowerCase() || lf.replace(/\s+/g, '') === rawFont.toLowerCase()) {
+          spacedFont = String(loadedFams[fIdx]);
+          isOnlineLoaded = true;
+          break;
+        }
+      }
+      if (isOnlineLoaded) {
+        var fallbackBase = /playfair|serif|cinzel|cormorant|lora|bodoni|fraunces/i.test(rawFont)
+          ? "'Playfair Display'"
+          : (/mono|code|jetbrains/i.test(rawFont) ? "'JetBrains Mono'" : "'Plus Jakarta Sans'");
+        return makeFontLoader("'" + spacedFont + "', " + fallbackBase);
+      }
+      if (/playfair|serif|cinzel|cormorant|lora|bodoni|fraunces/i.test(rawFont)) return makeFontLoader('Playfair Display');
       if (/instrument/i.test(rawFont)) return makeFontLoader('Instrument Serif');
       if (/mono|code|jetbrains/i.test(rawFont)) return makeFontLoader('JetBrains Mono');
       if (/inter/i.test(rawFont)) return makeFontLoader('Inter');

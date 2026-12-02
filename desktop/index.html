@@ -5,9 +5,12 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self' studio-asset:; script-src 'self' 'unsafe-eval' 'unsafe-inline' studio-asset:; style-src 'self' 'unsafe-inline' studio-asset:; font-src 'self' data: studio-asset:; img-src 'self' data: blob: studio-asset:; media-src 'self' blob: studio-asset:; connect-src 'self' studio-asset: ws: http:;"
+      content="default-src 'self' studio-asset:; script-src 'self' 'unsafe-eval' 'unsafe-inline' blob: studio-asset:; style-src 'self' 'unsafe-inline' studio-asset:; font-src 'self' data: blob: studio-asset:; img-src 'self' data: blob: studio-asset:; media-src 'self' blob: studio-asset:; connect-src 'self' blob: data: studio-asset: ws: wss: http: https:;"
     />
-    <title>CodeToVideoStudio v5.0 — Desktop Video Production Suite</title>
+    <title>CodeToVideoStudio</title>
+    <meta name="description" content="Hybrid Cloud-Asset Studio & Zero-Trust Deterministic Video Production Suite (Three.js + Remotion TSX + 4-Track Audio)" />
+    <meta property="og:title" content="CodeToVideoStudio" />
+    <meta property="og:description" content="Hybrid Cloud-Asset Studio & Zero-Trust Deterministic Video Production Suite (Three.js + Remotion TSX + 4-Track Audio)" />
     <script src="./libs/three.min.js"></script>
     <script src="./engine/studio-engine.js"></script>
   </head>

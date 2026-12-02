@@ -1,0 +1,16 @@
+{
+  "name": "codetovideostudio-monorepo",
+  "version": "9.0.0",
+  "private": true,
+  "description": "CodeToVideoStudio — Hybrid Cloud-Asset Studio & Zero-Trust Video Production Suite",
+  "workspaces": [
+    "desktop"
+  ],
+  "scripts": {
+    "dev": "npm run dev --workspace=desktop",
+    "build": "npm run build:renderer --workspace=desktop",
+    "lint": "npm run typecheck --workspace=desktop",
+    "preview": "npm run preview:renderer --workspace=desktop",
+    "start": "npm run preview:renderer --workspace=desktop"
+  }
+}

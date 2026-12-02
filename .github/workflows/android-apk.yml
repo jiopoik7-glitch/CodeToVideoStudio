@@ -39,7 +39,7 @@ jobs:
       - name: Validate and build debug APK
         run: |
           gradle --no-daemon --stacktrace help
-          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug
+          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v7

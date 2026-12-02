@@ -156,6 +156,7 @@ class StudioCraftV50Test {
             File(uiDir, "StudioProPanels.kt"),
             File(uiDir, "SfxStudioModal.kt"),
             File(uiDir, "AiCreatorScreen.kt"),
+            File(uiDir, "SecurityCenterModal.kt"),
             File(uiDir, "StudioIcons.kt"),
             File(uiDir, "theme/Theme.kt")
         )

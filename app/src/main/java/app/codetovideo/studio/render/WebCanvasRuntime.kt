@@ -2,26 +2,49 @@ package app.codetovideo.studio.render
 
 import android.content.Context
 import android.graphics.Color
+import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.webkit.GeolocationPermissions
+import android.webkit.JsPromptResult
+import android.webkit.JsResult
+import android.webkit.PermissionRequest
+import android.webkit.ValueCallback
+import android.webkit.WebChromeClient
 import android.webkit.WebResourceRequest
 import android.webkit.WebResourceResponse
+import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import androidx.webkit.ServiceWorkerClientCompat
+import androidx.webkit.ServiceWorkerControllerCompat
 import androidx.webkit.WebMessageCompat
 import androidx.webkit.WebViewAssetLoader
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
+import app.codetovideo.studio.BuildConfig
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.StudioProject
+import app.codetovideo.studio.net.PreFlightPlan
+import app.codetovideo.studio.net.PreFlightResolutionResult
+import app.codetovideo.studio.net.PreFlightResolver
+import app.codetovideo.studio.net.VaultCacheManager
+import app.codetovideo.studio.net.providers.StockPhotoCandidate
+import app.codetovideo.studio.security.NetworkMode
+import app.codetovideo.studio.security.NetworkModeController
+import app.codetovideo.studio.security.NetworkModeManager
+import app.codetovideo.studio.security.SecureKeyVault
 import app.codetovideo.studio.storage.MediaAssetRepository
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
+import java.io.File
 import java.io.FileInputStream
+import java.net.URI
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
-
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.roundToInt
 
 data class RuntimeErrorInfo(
@@ -33,7 +56,204 @@ data class RuntimeErrorInfo(
     val timestampMs: Long = System.currentTimeMillis()
 )
 
-/** Local, offline-only Main WebView hardware Canvas + WebGL2 Three.js runtime with Adaptive Preview & Clean Error Diagnostics. */
+/**
+ * Pure, testable Zero-Trust WebView Sandbox Policy (Section 6.1, Threat T1 Mitigation, Invariant I1).
+ *
+ * Enforces:
+ * - Local-origin-only allowlisting (`https://appassets.androidplatform.net/<path>`)
+ * - Calibrated Strict Content-Security-Policy via HTTP response headers
+ * - Complete MIME mapping for WebAssembly, ES Modules, WOFF2, GLB/GLTF, HDR, and SVG
+ * - Anti-path-traversal validation for `/assets/`, `/media/`, and `/vault/`
+ * - JS Bridge origin, frame, payload size (64 KB), and message type validation
+ */
+object WebViewSandboxPolicy {
+    const val ALLOWED_SCHEME = "https"
+    const val ALLOWED_HOST = WebViewAssetLoader.DEFAULT_DOMAIN
+    const val ALLOWED_ORIGIN = "https://${WebViewAssetLoader.DEFAULT_DOMAIN}"
+    const val VAULT_DIR_NAME = "online_vault"
+    const val MAX_BRIDGE_PAYLOAD_CHARS = 65_536
+    const val FRAME_WATCHDOG_TIMEOUT_MS = 6_000L
+
+    /**
+     * Calibrated Strict CSP delivered via HTTP Response Header so `frame-ancestors 'none'` is active.
+     * `connect-src 'self' blob: data:` allows local Three.js GLTFLoader/RGBELoader fetches to `/vault/`
+     * while blocking 100% of external internet origins.
+     */
+    const val CALIBRATED_STRICT_CSP =
+        "default-src 'none'; " +
+            "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob:; " +
+            "style-src 'self' 'unsafe-inline'; " +
+            "img-src 'self' data: blob:; " +
+            "media-src 'self' blob:; " +
+            "font-src 'self' data: blob:; " +
+            "worker-src 'self' blob:; " +
+            "connect-src 'self' blob: data:; " +
+            "object-src 'none'; " +
+            "frame-src 'none'; " +
+            "frame-ancestors 'none'; " +
+            "base-uri 'none'; " +
+            "form-action 'none';"
+
+    private val ALLOWED_PATH_PREFIXES = listOf("/assets/", "/libs/", "/fonts/", "/media/", "/vault/")
+    private val ALLOWED_BRIDGE_MESSAGE_TYPES = setOf(
+        "initProgress",
+        "ready",
+        "status",
+        "previewOk",
+        "frame",
+        "userError",
+        "error"
+    )
+    private val SAFE_RELATIVE_PATH_REGEX = Regex("""^[A-Za-z0-9._\-/]+$""")
+
+    private val blockedEgressCounter = AtomicInteger(0)
+
+    val totalBlockedRequests: Int
+        get() = blockedEgressCounter.get()
+
+    fun resetBlockedCounterForTest() {
+        blockedEgressCounter.set(0)
+    }
+
+    fun recordBlockedRequest() {
+        blockedEgressCounter.incrementAndGet()
+    }
+
+    /**
+     * Validates whether a request URL string is strictly inside the local `appassets.androidplatform.net` origin.
+     * Blocks external `http`/`https`, `ws`/`wss`, `file`, `content`, `ftp`, `intent`, `javascript`,
+     * custom ports, userInfo (`user@appassets.androidplatform.net`), and path traversal (`..`).
+     */
+    fun isAllowedLocalAssetUrl(rawUrl: String?): Boolean {
+        if (rawUrl.isNullOrBlank()) return false
+        val trimmed = rawUrl.trim()
+        val parsed = runCatching { URI(trimmed) }.getOrNull() ?: return false
+        val scheme = parsed.scheme?.lowercase() ?: return false
+        if (scheme != ALLOWED_SCHEME) return false
+        if (parsed.rawUserInfo != null || parsed.userInfo != null) return false
+        val host = parsed.host?.lowercase() ?: return false
+        if (host != ALLOWED_HOST) return false
+        if (parsed.port != -1 && parsed.port != 443) return false
+        val rawPath = parsed.rawPath ?: return false
+        val decodedPath = parsed.path ?: return false
+        if (!isSafeRelativePath(rawPath.removePrefix("/")) || !isSafeRelativePath(decodedPath.removePrefix("/"))) {
+            return false
+        }
+        return ALLOWED_PATH_PREFIXES.any { decodedPath.startsWith(it) }
+    }
+
+    fun isAllowedAndroidUri(uri: Uri?): Boolean {
+        if (uri == null) return false
+        return isAllowedLocalAssetUrl(uri.toString())
+    }
+
+    fun isSafeRelativePath(path: String?): Boolean {
+        if (path.isNullOrBlank()) return false
+        if (path.contains('\\') || path.contains('\u0000')) return false
+        val lower = path.lowercase()
+        if (lower.contains("%2e") || lower.contains("%2f") || lower.contains("%5c") || lower.contains("%00")) {
+            return false
+        }
+        if (path.startsWith("/") || path.contains("..")) return false
+        if (!SAFE_RELATIVE_PATH_REGEX.matches(path)) return false
+        val segments = path.split('/')
+        return segments.all { seg -> seg.isNotEmpty() && seg != "." && seg != ".." }
+    }
+
+    fun isCanonicalChildOf(rootDir: File, targetFile: File): Boolean {
+        return runCatching {
+            val canonicalRoot = rootDir.canonicalFile
+            val canonicalTarget = targetFile.canonicalFile
+            val rootPath = canonicalRoot.toPath()
+            val targetPath = canonicalTarget.toPath()
+            targetPath.startsWith(rootPath) && canonicalTarget != canonicalRoot
+        }.getOrDefault(false)
+    }
+
+    fun resolveSafeFileInDirectory(rootDir: File, relativePath: String): File? {
+        val cleanRel = relativePath.replace('\\', '/').trim()
+        if (!isSafeRelativePath(cleanRel)) return null
+        return runCatching {
+            val canonicalRoot = rootDir.canonicalFile
+            val candidate = File(canonicalRoot, cleanRel).canonicalFile
+            val rootPath = canonicalRoot.toPath()
+            val candidatePath = candidate.toPath()
+            if (candidatePath.startsWith(rootPath) && candidate != canonicalRoot && candidate.isFile) {
+                candidate
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    fun guessVaultMimeType(path: String): String = resolveMimeType(path)
+
+    fun resolveMimeType(path: String): String {
+        val lower = path.lowercase()
+        return when {
+            lower.endsWith(".html") || lower.endsWith(".htm") -> "text/html"
+            lower.endsWith(".js") || lower.endsWith(".mjs") || lower.endsWith(".cjs") -> "application/javascript"
+            lower.endsWith(".css") -> "text/css"
+            lower.endsWith(".json") -> "application/json"
+            lower.endsWith(".wasm") -> "application/wasm"
+            lower.endsWith(".woff2") -> "font/woff2"
+            lower.endsWith(".ttf") -> "font/ttf"
+            lower.endsWith(".otf") -> "font/otf"
+            lower.endsWith(".glb") -> "model/gltf-binary"
+            lower.endsWith(".gltf") -> "model/gltf+json"
+            lower.endsWith(".hdr") -> "image/vnd.radiance"
+            lower.endsWith(".svg") -> "image/svg+xml"
+            lower.endsWith(".png") -> "image/png"
+            lower.endsWith(".jpg") || lower.endsWith(".jpeg") -> "image/jpeg"
+            lower.endsWith(".webp") -> "image/webp"
+            lower.endsWith(".wav") -> "audio/wav"
+            lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".mp4") -> "video/mp4"
+            lower.endsWith(".bin") -> "application/octet-stream"
+            else -> "application/octet-stream"
+        }
+    }
+
+    fun buildSecurityHeaders(): Map<String, String> = mapOf(
+        "Content-Security-Policy" to CALIBRATED_STRICT_CSP,
+        "X-Content-Type-Options" to "nosniff",
+        "Cross-Origin-Resource-Policy" to "same-origin",
+        "Cross-Origin-Opener-Policy" to "same-origin",
+        "Referrer-Policy" to "no-referrer",
+        "Cache-Control" to "no-store",
+        "Access-Control-Allow-Origin" to ALLOWED_ORIGIN
+    )
+
+    fun createBlockedResponse(): WebResourceResponse {
+        recordBlockedRequest()
+        return WebResourceResponse(
+            "text/plain",
+            "UTF-8",
+            403,
+            "Blocked by Zero-Trust Sandbox",
+            buildSecurityHeaders(),
+            ByteArrayInputStream(ByteArray(0))
+        )
+    }
+
+    fun validateBridgeOriginAndPayload(
+        isMainFrame: Boolean,
+        sourceScheme: String?,
+        sourceHost: String?,
+        rawPayload: String?
+    ): JSONObject? {
+        if (!isMainFrame) return null
+        if (!ALLOWED_SCHEME.equals(sourceScheme, ignoreCase = true)) return null
+        if (!ALLOWED_HOST.equals(sourceHost, ignoreCase = true)) return null
+        if (rawPayload.isNullOrBlank() || rawPayload.length > MAX_BRIDGE_PAYLOAD_CHARS) return null
+        val json = runCatching { JSONObject(rawPayload) }.getOrNull() ?: return null
+        val type = json.optString("type", "")
+        if (type !in ALLOWED_BRIDGE_MESSAGE_TYPES) return null
+        return json
+    }
+}
+
+/** Local, Zero-Trust Sandboxed Main WebView hardware Canvas + WebGL2 Three.js runtime. */
 class WebCanvasRuntime(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var webView: WebView? = null
@@ -66,9 +286,27 @@ class WebCanvasRuntime(private val context: Context) {
     @Volatile var lastError: RuntimeErrorInfo? = null
         private set
 
+    @Volatile var webViewSandboxLocked: Boolean = false
+        private set
+
     @Volatile private var lastSourceBody: String = ""
     @Volatile private var lastPreviewProject: StudioProject? = null
     @Volatile private var lastPreviewFrame: Int = 30
+
+    val vaultCacheManager: VaultCacheManager by lazy {
+        VaultCacheManager(File(context.cacheDir, WebViewSandboxPolicy.VAULT_DIR_NAME).apply { mkdirs() })
+    }
+
+    val preFlightResolver: PreFlightResolver by lazy {
+        PreFlightResolver(
+            vaultCacheManager = vaultCacheManager,
+            keyVault = runCatching { SecureKeyVault.getInstance(context) }.getOrNull()
+        )
+    }
+
+    @Volatile var lastPreFlightResult: PreFlightResolutionResult? = null
+        private set
+    @Volatile private var lastPreFlightSourceHash: Int = 0
 
     private data class CachedProjectPayload(
         val cacheKey: String,
@@ -76,7 +314,8 @@ class WebCanvasRuntime(private val context: Context) {
         val mediaArr: JSONArray,
         val subtitlesJson: JSONObject,
         val effectiveGrade: String,
-        val audioReactJson: JSONObject
+        val audioReactJson: JSONObject,
+        val onlineAssetMapJson: JSONObject
     )
     @Volatile private var cachedPayload: CachedProjectPayload? = null
 
@@ -97,39 +336,118 @@ class WebCanvasRuntime(private val context: Context) {
         cachedPayload = null
     }
 
+    /**
+     * Builds a Pre-Flight asset plan for the given [project], checking `/vault/` cache and `ProjectAssetLock`.
+     */
+    fun buildPreFlightPlan(
+        project: StudioProject,
+        discoverPhotoCandidates: Boolean = false
+    ): PreFlightPlan {
+        return preFlightResolver.buildPlan(
+            sourceCode = project.sourceBody,
+            currentLock = project.assetLock,
+            discoverPhotoCandidates = discoverPhotoCandidates
+        )
+    }
+
+    /**
+     * Runs Pre-Flight resolution before Frame 0 (Invariant I3) and caches the resulting `onlineAssetMap`
+     * for subsequent preview and export frames. Should be invoked from an IO/background thread when
+     * `NetworkMode.ONLINE` is active.
+     */
+    fun executePreFlightResolution(
+        project: StudioProject,
+        photoCandidateOverrides: Map<String, StockPhotoCandidate> = emptyMap(),
+        onProgress: ((completed: Int, total: Int, currentLabel: String) -> Unit)? = null
+    ): PreFlightResolutionResult {
+        val res = preFlightResolver.resolveAll(
+            sourceCode = project.sourceBody,
+            currentLock = project.assetLock,
+            photoCandidateOverrides = photoCandidateOverrides,
+            onProgress = onProgress
+        )
+        lastPreFlightResult = res
+        lastPreFlightSourceHash = project.sourceBody.hashCode()
+        cachedPayload = null
+        return res
+    }
+
     fun createWebView(): WebView {
         webView?.let { (it.parent as? android.view.ViewGroup)?.removeView(it); return it }
+
+        // Ensure WebView debugging is strictly tied to BuildConfig.DEBUG (disabled in release)
+        runCatching { WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG) }
+
+        val vaultDir = File(context.cacheDir, WebViewSandboxPolicy.VAULT_DIR_NAME).apply { mkdirs() }
         val loader = WebViewAssetLoader.Builder()
+            .setDomain(WebViewSandboxPolicy.ALLOWED_HOST)
             .addPathHandler("/assets/", SecureStudioAssetHandler(context, "web"))
             .addPathHandler("/libs/", SecureStudioAssetHandler(context, "libs"))
             .addPathHandler("/fonts/", SecureStudioAssetHandler(context, "fonts"))
             .addPathHandler("/media/", LocalMediaAssetHandler(context))
+            .addPathHandler("/vault/", VaultAssetHandler(vaultDir))
             .build()
+
+        // Lock down ServiceWorker requests to local origin only if supported by device WebView
+        if (WebViewFeature.isFeatureSupported(WebViewFeature.SERVICE_WORKER_BASIC_USAGE)) {
+            runCatching {
+                ServiceWorkerControllerCompat.getInstance().setServiceWorkerClient(
+                    object : ServiceWorkerClientCompat() {
+                        override fun shouldInterceptRequest(request: WebResourceRequest): WebResourceResponse? {
+                            if (!WebViewSandboxPolicy.isAllowedAndroidUri(request.url)) {
+                                return WebViewSandboxPolicy.createBlockedResponse()
+                            }
+                            return loader.shouldInterceptRequest(request.url)
+                                ?: WebViewSandboxPolicy.createBlockedResponse()
+                        }
+                    }
+                )
+            }
+        }
+
         return WebView(context).apply {
             setBackgroundColor(Color.rgb(7, 10, 18))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
+            settings.databaseEnabled = false
             settings.allowFileAccess = false
             settings.allowContentAccess = false
+            @Suppress("DEPRECATION")
             settings.allowFileAccessFromFileURLs = false
+            @Suppress("DEPRECATION")
             settings.allowUniversalAccessFromFileURLs = false
             settings.javaScriptCanOpenWindowsAutomatically = false
             settings.setSupportMultipleWindows(false)
-            settings.blockNetworkLoads = false
-            settings.mixedContentMode = android.webkit.WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            webChromeClient = android.webkit.WebChromeClient()
-            webViewClient = object : WebViewClient() {
-                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? =
-                    loader.shouldInterceptRequest(request.url) ?: WebResourceResponse(
-                        "text/plain", "UTF-8", 403, "Blocked", emptyMap(), ByteArrayInputStream(ByteArray(0))
-                    )
+            @Suppress("DEPRECATION")
+            settings.saveFormData = false
+            settings.setGeolocationEnabled(false)
+            // Invariant I1: Block all Chromium network socket loads at the WebSettings layer
+            settings.blockNetworkLoads = true
+            settings.cacheMode = WebSettings.LOAD_NO_CACHE
+            settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                settings.safeBrowsingEnabled = false
+            }
 
-                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean =
-                    request.url.host != WebViewAssetLoader.DEFAULT_DOMAIN
+            webChromeClient = ZeroTrustWebChromeClient()
+            webViewClient = object : WebViewClient() {
+                override fun shouldInterceptRequest(view: WebView?, request: WebResourceRequest): WebResourceResponse? {
+                    val url = request.url
+                    if (!WebViewSandboxPolicy.isAllowedAndroidUri(url)) {
+                        return WebViewSandboxPolicy.createBlockedResponse()
+                    }
+                    return loader.shouldInterceptRequest(url) ?: WebViewSandboxPolicy.createBlockedResponse()
+                }
+
+                override fun shouldOverrideUrlLoading(view: WebView?, request: WebResourceRequest): Boolean {
+                    // Reject all top-level or iframe navigation outside local appassets origin
+                    return !WebViewSandboxPolicy.isAllowedAndroidUri(request.url)
+                }
 
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     ready = true
+                    webViewSandboxLocked = settings.blockNetworkLoads && !settings.allowFileAccess && !settings.allowContentAccess
                     val bridgeSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                         WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
                     exportSupported = bridgeSupported
@@ -162,13 +480,23 @@ class WebCanvasRuntime(private val context: Context) {
             val supported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                 WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
             if (supported) {
-                WebViewCompat.addWebMessageListener(this, "studioNative", setOf("https://${WebViewAssetLoader.DEFAULT_DOMAIN}")) { _, message, sourceOrigin, isMainFrame, _ ->
-                    if (!isMainFrame || sourceOrigin.host != WebViewAssetLoader.DEFAULT_DOMAIN) return@addWebMessageListener
-                    handleNativeMessage(message)
+                WebViewCompat.addWebMessageListener(
+                    this,
+                    "studioNative",
+                    setOf(WebViewSandboxPolicy.ALLOWED_ORIGIN)
+                ) { _, message, sourceOrigin, isMainFrame, _ ->
+                    if (!isMainFrame ||
+                        !WebViewSandboxPolicy.ALLOWED_SCHEME.equals(sourceOrigin.scheme, ignoreCase = true) ||
+                        !WebViewSandboxPolicy.ALLOWED_HOST.equals(sourceOrigin.host, ignoreCase = true)
+                    ) {
+                        return@addWebMessageListener
+                    }
+                    handleNativeMessage(message, isMainFrame, sourceOrigin.scheme, sourceOrigin.host)
                 }
             }
+            webViewSandboxLocked = settings.blockNetworkLoads && !settings.allowFileAccess && !settings.allowContentAccess
             webView = this
-            loadUrl("https://${WebViewAssetLoader.DEFAULT_DOMAIN}/assets/index.html")
+            loadUrl("${WebViewSandboxPolicy.ALLOWED_ORIGIN}/assets/index.html")
         }
     }
 
@@ -212,14 +540,35 @@ class WebCanvasRuntime(private val context: Context) {
             pending = PendingFrame(frame, token, result)
         }
         val payload = framePayload(project, frame, width, height, "export", token, livePreview)
+        val watchdogRunnable = Runnable {
+            val timedOut = synchronized(this) {
+                if (pending?.token == token && !result.isDone) {
+                    pending = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (timedOut) {
+                val timeoutMsg = "Render frame #$frame melampaui batas waktu watchdog (${WebViewSandboxPolicy.FRAME_WATCHDOG_TIMEOUT_MS}ms). Periksa potensi infinite loop."
+                lastError = buildSmartError(timeoutMsg, null, null, project.sourceBody)
+                result.completeExceptionally(IllegalStateException(timeoutMsg))
+                webView?.evaluateJavascript("window.cancelStudioRender && window.cancelStudioRender()", null)
+            }
+        }
+        main.postDelayed(watchdogRunnable, WebViewSandboxPolicy.FRAME_WATCHDOG_TIMEOUT_MS)
         main.post {
             if (!ready) {
+                main.removeCallbacks(watchdogRunnable)
                 clearPending(IllegalStateException("Web runtime belum siap."))
             } else {
                 view.evaluateJavascript("window.renderExportFrame && window.renderExportFrame(${payload})", null)
             }
         }
-        result.whenComplete { _, _ -> synchronized(this) { if (pending?.future === result) pending = null } }
+        result.whenComplete { _, _ ->
+            main.removeCallbacks(watchdogRunnable)
+            synchronized(this) { if (pending?.future === result) pending = null }
+        }
         return result
     }
 
@@ -233,6 +582,7 @@ class WebCanvasRuntime(private val context: Context) {
         ready = false
         engineInitializing = true
         exportSupported = false
+        webViewSandboxLocked = false
         cancelPending()
         main.post {
             webView?.stopLoading()
@@ -241,15 +591,24 @@ class WebCanvasRuntime(private val context: Context) {
         }
     }
 
-    private fun handleNativeMessage(message: WebMessageCompat) {
+    private fun handleNativeMessage(
+        message: WebMessageCompat,
+        isMainFrame: Boolean,
+        sourceScheme: String?,
+        sourceHost: String?
+    ) {
         when (message.type) {
             WebMessageCompat.TYPE_STRING -> {
-                val text = message.data ?: return
-                val json = runCatching { JSONObject(text) }.getOrNull() ?: return
+                val json = WebViewSandboxPolicy.validateBridgeOriginAndPayload(
+                    isMainFrame = isMainFrame,
+                    sourceScheme = sourceScheme,
+                    sourceHost = sourceHost,
+                    rawPayload = message.data
+                ) ?: return
                 when (json.optString("type")) {
                     "initProgress" -> {
                         engineInitializing = true
-                        val stage = json.optString("stage", "").trim()
+                        val stage = json.optString("stage", "").trim().take(120)
                         if (stage.isNotEmpty()) initStageMessage = stage
                     }
                     "ready", "status" -> {
@@ -275,7 +634,7 @@ class WebCanvasRuntime(private val context: Context) {
                             lastPreviewHeight = h
                         }
                         val isBlank = json.optBoolean("blankFrame", false)
-                        val reason = json.optString("blankReason", "").trim()
+                        val reason = json.optString("blankReason", "").trim().take(240)
                         blankFrameWarning = if (isBlank) {
                             reason.ifBlank { "Frame terlihat kosong/hitam polos. Pastikan kode menggambar ke ctx." }
                         } else {
@@ -295,7 +654,7 @@ class WebCanvasRuntime(private val context: Context) {
                     }
                     "userError", "error" -> {
                         engineInitializing = false
-                        val errMsg = json.optString("message", "Skrip gagal menggambar frame.")
+                        val errMsg = json.optString("message", "Skrip gagal menggambar frame.").take(512)
                         val line = if (json.has("line") && !json.isNull("line")) json.optInt("line", -1).takeIf { it > 0 } else null
                         val col = if (json.has("column") && !json.isNull("column")) json.optInt("column", -1).takeIf { it > 0 } else null
                         lastError = buildSmartError(errMsg, line, col, lastSourceBody)
@@ -344,20 +703,42 @@ class WebCanvasRuntime(private val context: Context) {
         MediaAssetRepository.listAssets(context).forEach { asset ->
             mediaArr.put(JSONObject().apply {
                 put("alias", asset.alias)
-                put("url", "https://${WebViewAssetLoader.DEFAULT_DOMAIN}/media/${asset.fileName}")
+                put("url", "${WebViewSandboxPolicy.ALLOWED_ORIGIN}/media/${asset.fileName}")
             })
         }
         val effectiveSub = project.effectiveSubtitles(meta)
         val effectiveGrade = project.effectiveColorGrade(meta)
         val effectiveAudio = project.effectiveAudioConfig(meta)
         val audioReactJson = AudioEnvelopeAnalyzer.getOrAnalyzeJson(context, project, effectiveAudio, effectiveSub)
+
+        val srcHash = project.sourceBody.hashCode()
+        val cachedPreFlight = lastPreFlightResult?.takeIf { lastPreFlightSourceHash == srcHash }
+        val preFlightResult = when {
+            cachedPreFlight != null -> cachedPreFlight
+            Looper.myLooper() == Looper.getMainLooper() && NetworkModeManager.currentController.isOnlineAllowed -> {
+                // Main thread safety: resolve already-locked /vault/ hits & procedural fallbacks without network IO on UI thread
+                val localOnlyResolver = PreFlightResolver(
+                    vaultCacheManager = vaultCacheManager,
+                    networkModeController = NetworkModeController(preferences = null, initialFeatureFlagUnlocked = false)
+                )
+                localOnlyResolver.resolveAll(project.sourceBody, project.assetLock)
+            }
+            else -> {
+                preFlightResolver.resolveAll(project.sourceBody, project.assetLock).also {
+                    lastPreFlightResult = it
+                    lastPreFlightSourceHash = srcHash
+                }
+            }
+        }
+
         return CachedProjectPayload(
             cacheKey = key,
             props = props,
             mediaArr = mediaArr,
             subtitlesJson = effectiveSub.toJson(),
             effectiveGrade = effectiveGrade,
-            audioReactJson = audioReactJson
+            audioReactJson = audioReactJson,
+            onlineAssetMapJson = preFlightResult.toWebRuntimeJson()
         ).also { cachedPayload = it }
     }
 
@@ -383,6 +764,7 @@ class WebCanvasRuntime(private val context: Context) {
             put("colorGradePreset", session.effectiveGrade)
             put("overlayExportMode", project.renderSettings.overlayExportMode)
             put("audioReact", session.audioReactJson)
+            put("onlineAssetMap", session.onlineAssetMapJson)
         }.toString()
     }
 
@@ -403,12 +785,13 @@ class WebCanvasRuntime(private val context: Context) {
         fun buildSmartError(rawMessage: String, line: Int?, col: Int?, sourceBody: String): RuntimeErrorInfo {
             val lower = rawMessage.lowercase()
             val explanation = when {
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v7.0 seperti dkv.art, dkv.type, dkv.motion, studio3D.art, studio3D.product, ui.affiliate, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md v7.0."
+                "zerotrustsandboxerror" in lower -> "Panggilan jaringan langsung (fetch/XHR/WebSocket) diblokir oleh Zero-Trust Sandbox (Invarian I1). Gunakan API deklaratif online.* atau studio3D.online.*."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API seperti online, studio3D.online, dkv.art, dkv.type, dkv.motion, studio3D.art, studio3D.product, ui.affiliate, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."
-                "timeout" in lower -> "Frame membutuhkan waktu render terlalu lama. Kurangi jumlah loop/partikel atau hindari ctx.shadowBlur berat di dalam loop."
+                "timeout" in lower || "watchdog" in lower -> "Frame membutuhkan waktu render terlalu lama. Kurangi jumlah loop/partikel atau hindari infinite loop."
                 "studio-meta" in lower || "metadata" in lower || "json" in lower -> "Format JSON di dalam blok /*<studio-meta> ... </studio-meta>*/ tidak valid. Periksa tanda kutip ganda dan koma terakhir."
                 else -> "Terjadi kesalahan saat mengeksekusi skrip animasi pada frame ini."
             }
@@ -434,34 +817,67 @@ class WebCanvasRuntime(private val context: Context) {
     }
 }
 
-private class SecureStudioAssetHandler(
+/**
+ * Hardened WebChromeClient that denies all hardware permission prompts (camera, microphone, MIDI),
+ * denies geolocation, blocks popup window creation, blocks unaudited file choosers, and auto-dismisses
+ * modal JS alerts/prompts so malicious user scripts cannot hang the UI thread.
+ */
+internal class ZeroTrustWebChromeClient : WebChromeClient() {
+    override fun onPermissionRequest(request: PermissionRequest?) {
+        runCatching { request?.deny() }
+    }
+
+    override fun onGeolocationPermissionsShowPrompt(origin: String?, callback: GeolocationPermissions.Callback?) {
+        runCatching { callback?.invoke(origin, false, false) }
+    }
+
+    override fun onCreateWindow(
+        view: WebView?,
+        isDialog: Boolean,
+        isUserGesture: Boolean,
+        resultMsg: android.os.Message?
+    ): Boolean = false
+
+    override fun onShowFileChooser(
+        webView: WebView?,
+        filePathCallback: ValueCallback<Array<Uri>>?,
+        fileChooserParams: FileChooserParams?
+    ): Boolean {
+        runCatching { filePathCallback?.onReceiveValue(null) }
+        return false
+    }
+
+    override fun onJsAlert(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+        result?.cancel()
+        return true
+    }
+
+    override fun onJsConfirm(view: WebView?, url: String?, message: String?, result: JsResult?): Boolean {
+        result?.cancel()
+        return true
+    }
+
+    override fun onJsPrompt(
+        view: WebView?,
+        url: String?,
+        message: String?,
+        defaultValue: String?,
+        result: JsPromptResult?
+    ): Boolean {
+        result?.cancel()
+        return true
+    }
+}
+
+internal class SecureStudioAssetHandler(
     private val context: Context,
     private val assetSubDir: String
 ) : WebViewAssetLoader.PathHandler {
     override fun handle(path: String): WebResourceResponse? {
-        val safePath = path.replace("\\", "/")
-        if (safePath.contains("..") || safePath.startsWith("/")) return null
-        val mime = when {
-            safePath.endsWith(".html") -> "text/html"
-            safePath.endsWith(".js") -> "application/javascript"
-            safePath.endsWith(".css") -> "text/css"
-            safePath.endsWith(".ttf") -> "font/ttf"
-            safePath.endsWith(".woff2") -> "font/woff2"
-            safePath.endsWith(".png") -> "image/png"
-            safePath.endsWith(".svg") -> "image/svg+xml"
-            else -> "application/octet-stream"
-        }
-        val csp = if (safePath == "renderer-worker.js") {
-            "default-src 'none'; script-src 'self' 'unsafe-eval'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'"
-        } else {
-            "default-src 'none'; script-src 'self' 'unsafe-eval'; style-src 'self' 'unsafe-inline'; font-src 'self'; img-src 'self' data: blob:; connect-src 'self'; object-src 'none'; base-uri 'none'; worker-src 'self'"
-        }
-        val headers = mapOf(
-            "Content-Security-Policy" to csp,
-            "X-Content-Type-Options" to "nosniff",
-            "Cache-Control" to "no-store",
-            "Access-Control-Allow-Origin" to "https://${WebViewAssetLoader.DEFAULT_DOMAIN}"
-        )
+        val safePath = path.replace('\\', '/').trim()
+        if (!WebViewSandboxPolicy.isSafeRelativePath(safePath)) return null
+        val mime = WebViewSandboxPolicy.resolveMimeType(safePath)
+        val headers = WebViewSandboxPolicy.buildSecurityHeaders()
         return try {
             WebResourceResponse(mime, "UTF-8", 200, "OK", headers, context.assets.open("$assetSubDir/$safePath"))
         } catch (_: Exception) {
@@ -470,18 +886,33 @@ private class SecureStudioAssetHandler(
     }
 }
 
-private class LocalMediaAssetHandler(private val context: Context) : WebViewAssetLoader.PathHandler {
+internal class LocalMediaAssetHandler(private val context: Context) : WebViewAssetLoader.PathHandler {
     override fun handle(path: String): WebResourceResponse? {
-        val safeName = path.replace("\\", "/").substringAfterLast('/')
-        val file = MediaAssetRepository.resolveFile(context, safeName) ?: return null
-        val mime = MediaAssetRepository.guessMime(file.name)
-        val headers = mapOf(
-            "X-Content-Type-Options" to "nosniff",
-            "Cache-Control" to "no-store",
-            "Access-Control-Allow-Origin" to "https://${WebViewAssetLoader.DEFAULT_DOMAIN}"
-        )
+        val cleanPath = path.replace('\\', '/').trim()
+        if (!WebViewSandboxPolicy.isSafeRelativePath(cleanPath) || cleanPath.contains('/')) {
+            return null
+        }
+        val file = MediaAssetRepository.resolveFile(context, cleanPath) ?: return null
+        val mime = WebViewSandboxPolicy.resolveMimeType(file.name)
+        val headers = WebViewSandboxPolicy.buildSecurityHeaders()
         return runCatching {
             WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(file))
+        }.getOrNull()
+    }
+}
+
+/**
+ * Serves SHA-256 validated local cache assets from `context.cacheDir/online_vault/`
+ * at `https://appassets.androidplatform.net/vault/<path>` with strict canonical path traversal checks
+ * and Calibrated Strict CSP headers.
+ */
+internal class VaultAssetHandler(private val vaultRootDir: File) : WebViewAssetLoader.PathHandler {
+    override fun handle(path: String): WebResourceResponse? {
+        val resolvedFile = WebViewSandboxPolicy.resolveSafeFileInDirectory(vaultRootDir, path) ?: return null
+        val mime = WebViewSandboxPolicy.resolveMimeType(resolvedFile.name)
+        val headers = WebViewSandboxPolicy.buildSecurityHeaders()
+        return runCatching {
+            WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(resolvedFile))
         }.getOrNull()
     }
 }

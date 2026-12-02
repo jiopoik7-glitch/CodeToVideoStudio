@@ -1,5 +1,6 @@
 package app.codetovideo.studio.core
 
+import app.codetovideo.studio.net.ProjectAssetLock
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.UUID
@@ -116,6 +117,7 @@ data class StudioProject(
     val renderSettings: RenderSettings = RenderSettings(),
     val audioCueOverrides: List<AudioCue>? = null,
     val subtitleConfig: StudioSubtitleConfig = StudioSubtitleConfig(),
+    val assetLock: ProjectAssetLock = ProjectAssetLock.EMPTY,
     val createdAtEpochMs: Long = System.currentTimeMillis(),
     val updatedAtEpochMs: Long = System.currentTimeMillis()
 ) {
@@ -190,6 +192,9 @@ data class StudioProject(
             })
         }
         put("subtitleConfig", subtitleConfig.toJson())
+        if (!assetLock.isEmpty()) {
+            put("assetLock", assetLock.toJson())
+        }
         put("createdAtEpochMs", createdAtEpochMs)
         put("updatedAtEpochMs", updatedAtEpochMs)
     }
@@ -228,6 +233,7 @@ data class StudioProject(
                 list
             }
             val subCfg = StudioSubtitleConfig.fromJson(json.optJSONObject("subtitleConfig"))
+            val assetLock = ProjectAssetLock.fromJson(json.optJSONObject("assetLock"))
             val mb = settings.optInt("motionBlurSamples", 1).let { if (it in setOf(1, 2, 4)) it else 1 }
             val grade = settings.optString("colorGradePreset", "none").let { if (it in COLOR_GRADE_PRESETS) it else "none" }
             val overlay = settings.optString("overlayExportMode", "normal").let { if (it in OVERLAY_EXPORT_MODES) it else "normal" }
@@ -265,6 +271,7 @@ data class StudioProject(
                 ),
                 audioCueOverrides = cueOverrides,
                 subtitleConfig = subCfg,
+                assetLock = assetLock,
                 createdAtEpochMs = json.optLong("createdAtEpochMs", System.currentTimeMillis()),
                 updatedAtEpochMs = json.optLong("updatedAtEpochMs", System.currentTimeMillis())
             )

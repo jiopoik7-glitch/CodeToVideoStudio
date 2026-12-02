@@ -62,6 +62,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
@@ -105,11 +106,16 @@ import app.codetovideo.studio.core.StudioTemplates
 import app.codetovideo.studio.core.StudioTemplatesV21
 import app.codetovideo.studio.core.StudioTemplatesV30
 import app.codetovideo.studio.core.StudioTemplatesV60
+import app.codetovideo.studio.net.PreFlightPlan
 import app.codetovideo.studio.render.AudioAuditionPlayer
 import app.codetovideo.studio.render.ProceduralAudioEngine
 import app.codetovideo.studio.render.RuntimeErrorInfo
 import app.codetovideo.studio.render.SfxCatalog
 import app.codetovideo.studio.render.WebCanvasRuntime
+import app.codetovideo.studio.security.NetworkMode
+import app.codetovideo.studio.security.NetworkModeManager
+import app.codetovideo.studio.security.ScriptScanReport
+import app.codetovideo.studio.security.ScriptSecurityScanner
 import app.codetovideo.studio.storage.GalleryRepository
 import app.codetovideo.studio.storage.GalleryVideo
 import app.codetovideo.studio.ui.theme.AmbientAuroraBackdrop
@@ -412,9 +418,12 @@ private fun CraftTopBar(
     projectName: String,
     webReady: Boolean,
     isDark: Boolean,
-    onToggleTheme: () -> Unit,
+    networkMode: NetworkMode,
+    onToggleNetworkMode: (NetworkMode) -> Unit,
+    onOpenSecurityCenter: () -> Unit,
     onOpenAiSettings: () -> Unit,
-    onOpenGuide: () -> Unit
+    onOpenGuide: () -> Unit,
+    onToggleTheme: () -> Unit
 ) {
     val p = LocalStudioPalette.current
     Row(
@@ -422,7 +431,7 @@ private fun CraftTopBar(
             .fillMaxWidth()
             .padding(horizontal = 16.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
+        horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Minimalist Pro Studio App Badge
         Box(
@@ -442,7 +451,7 @@ private fun CraftTopBar(
                     color = p.textPrimary,
                     fontWeight = FontWeight.Bold,
                     fontFamily = StudioSansFamily,
-                    fontSize = 14.sp,
+                    fontSize = 13.5.sp,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.weight(1f, fill = false)
@@ -473,7 +482,7 @@ private fun CraftTopBar(
                 Text(
                     text = if (webReady) "Render Video Code • Liquid Glass Pro" else "Menyiapkan Engine...",
                     color = p.textMuted,
-                    fontSize = 10.5.sp,
+                    fontSize = 10.sp,
                     fontFamily = StudioSansFamily,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
@@ -481,8 +490,13 @@ private fun CraftTopBar(
             }
         }
 
-        // Compact icon action cluster: Theme, AI Settings, Help Guide
-        Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Compact icon action cluster: Hybrid Offline/Online Pill + Security Shield, Theme, AI Settings, Help Guide
+        Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
+            NetworkModeTopBarPill(
+                networkMode = networkMode,
+                onToggleMode = onToggleNetworkMode,
+                onOpenSecurityCenter = onOpenSecurityCenter
+            )
             TopIconButton(icon = if (isDark) CraftIcon.SUN else CraftIcon.MOON, onClick = onToggleTheme)
             TopIconButton(icon = CraftIcon.SETTINGS, onClick = onOpenAiSettings)
             TopIconButton(icon = CraftIcon.HELP, onClick = onOpenGuide)
@@ -599,11 +613,15 @@ fun StudioApp(activity: MainActivity) {
     var previewTick by remember { mutableIntStateOf(0) }
     var creatorMode by remember { mutableStateOf(false) }
 
+    val networkMode by NetworkModeManager.modeFlow.collectAsState()
     var showAiSettings by remember { mutableStateOf(false) }
     var showQuickRevise by remember { mutableStateOf(false) }
     var showMediaManager by remember { mutableStateOf(false) }
     var showPromptWizard by remember { mutableStateOf(false) }
     var showTemplatesModal by remember { mutableStateOf(false) }
+    var showSecurityCenter by remember { mutableStateOf(false) }
+    var showPreFlightModal by remember { mutableStateOf(false) }
+    var pendingSecurityScanScript by remember { mutableStateOf<Triple<String, String?, ScriptScanReport>?>(null) }
     var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("ctv_v50_onboarding_seen", false)) }
 
     var runtimeError by remember { mutableStateOf<RuntimeErrorInfo?>(null) }
@@ -616,6 +634,10 @@ fun StudioApp(activity: MainActivity) {
     val aiHistory = remember { mutableStateListOf<StudioProject>() }
     val codeUndoStack = remember { mutableStateListOf<String>() }
     val codeRedoStack = remember { mutableStateListOf<String>() }
+
+    val preFlightPlan = remember(project.sourceBody, project.assetLock, previewTick) {
+        activity.canvasRuntime.buildPreFlightPlan(project)
+    }
 
     // Synchronize project title & metadata fields automatically whenever source code changes
     fun applySourceUpdate(
@@ -673,6 +695,16 @@ fun StudioApp(activity: MainActivity) {
         }
     }
 
+    fun handleScriptPasteOrImport(candidateCode: String, explicitName: String? = null) {
+        val scan = ScriptSecurityScanner.scan(candidateCode)
+        if (scan.findings.isNotEmpty()) {
+            pendingSecurityScanScript = Triple(candidateCode, explicitName, scan)
+        } else {
+            applySourceUpdate(candidateCode, syncMetaFields = true, explicitName = explicitName)
+            Toast.makeText(activity, "Kode ditempel & lolos ScriptSecurityScanner", Toast.LENGTH_SHORT).show()
+        }
+    }
+
     fun runTwoStageAutoFix() {
         // Stage 1: Instant Offline Auto-Fix (<50ms)
         val offlineFix = app.codetovideo.studio.core.ScriptAutoSanitizer.instantOfflineAutoFix(project.sourceBody)
@@ -704,7 +736,8 @@ fun StudioApp(activity: MainActivity) {
         project.propsValues,
         project.renderSettings,
         project.audioCueOverrides,
-        project.subtitleConfig
+        project.subtitleConfig,
+        project.assetLock
     ) {
         delay(600)
         runCatching { repository.save(project) }
@@ -729,9 +762,16 @@ fun StudioApp(activity: MainActivity) {
         if (uri != null) runCatching {
             val loaded = repository.importFrom(activity.contentResolver, uri)
             val syncedName = ProjectMetadataParser.resolveSyncedTitle(loaded.sourceBody, loaded.name)
-            project = loaded.copy(name = syncedName)
-            selectedTab = StudioTab.EDITOR
-            Toast.makeText(activity, "Proyek berhasil diimpor", Toast.LENGTH_SHORT).show()
+            val scan = ScriptSecurityScanner.scan(loaded.sourceBody)
+            if (scan.findings.isNotEmpty()) {
+                project = loaded.copy(name = syncedName)
+                pendingSecurityScanScript = Triple(loaded.sourceBody, syncedName, scan)
+                selectedTab = StudioTab.EDITOR
+            } else {
+                project = loaded.copy(name = syncedName)
+                selectedTab = StudioTab.EDITOR
+                Toast.makeText(activity, "Proyek berhasil diimpor", Toast.LENGTH_SHORT).show()
+            }
         }.onFailure { Toast.makeText(activity, it.message ?: "Import gagal", Toast.LENGTH_LONG).show() }
     }
     val exportProject = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri: Uri? ->
@@ -783,9 +823,21 @@ fun StudioApp(activity: MainActivity) {
                     projectName = project.name,
                     webReady = renderReady,
                     isDark = !isLightTheme,
-                    onToggleTheme = { isLightTheme = !isLightTheme },
+                    networkMode = networkMode,
+                    onToggleNetworkMode = { nextMode ->
+                        NetworkModeManager.setMode(nextMode)
+                        previewTick++
+                        val msg = if (nextMode == NetworkMode.ONLINE) {
+                            "Mode Online aktif: Pre-Flight Cloud Studio siap"
+                        } else {
+                            "Mode Offline aktif: Hard Kill-Switch memutus jaringan (0 byte)"
+                        }
+                        Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                    },
+                    onOpenSecurityCenter = { showSecurityCenter = true },
                     onOpenAiSettings = { showAiSettings = true },
-                    onOpenGuide = { showOnboarding = true }
+                    onOpenGuide = { showOnboarding = true },
+                    onToggleTheme = { isLightTheme = !isLightTheme }
                 )
 
                 CraftModeSwitcherBar(
@@ -850,6 +902,14 @@ fun StudioApp(activity: MainActivity) {
                                 EditorScreen(
                                     activity = activity,
                                     project = project,
+                                    preFlightPlan = preFlightPlan,
+                                    networkMode = networkMode,
+                                    onSwitchToOnline = {
+                                        NetworkModeManager.setMode(NetworkMode.ONLINE)
+                                        previewTick++
+                                    },
+                                    onOpenPreFlightSheet = { showPreFlightModal = true },
+                                    onOpenSecurityCenter = { showSecurityCenter = true },
                                     runtimeError = runtimeError,
                                     blankFrameWarning = blankFrameWarning,
                                     canUndo = codeUndoStack.isNotEmpty(),
@@ -877,6 +937,7 @@ fun StudioApp(activity: MainActivity) {
                                     onOpenTemplates = { showTemplatesModal = true },
                                     onOpenMedia = { showMediaManager = true },
                                     onOpenWizard = { showPromptWizard = true },
+                                    onPasteWithSecurityCheck = { pasted -> handleScriptPasteOrImport(pasted) },
                                     onSourceEdited = { newSrc, syncMeta -> applySourceUpdate(newSrc, syncMetaFields = syncMeta) },
                                     onProjectChange = { project = it },
                                     onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
@@ -887,6 +948,14 @@ fun StudioApp(activity: MainActivity) {
                             StudioTab.RENDER -> RenderScreen(
                                 activity = activity,
                                 project = project,
+                                preFlightPlan = preFlightPlan,
+                                networkMode = networkMode,
+                                onSwitchToOnline = {
+                                    NetworkModeManager.setMode(NetworkMode.ONLINE)
+                                    previewTick++
+                                },
+                                onOpenPreFlightSheet = { showPreFlightModal = true },
+                                onOpenSecurityCenter = { showSecurityCenter = true },
                                 onProjectChange = { project = it },
                                 runtime = activity.canvasRuntime,
                                 ready = renderReady,
@@ -1182,6 +1251,56 @@ fun StudioApp(activity: MainActivity) {
                     }
                 )
             }
+            if (showSecurityCenter) {
+                SecurityCenterModal(
+                    activity = activity,
+                    project = project,
+                    onProjectUpdated = { updated ->
+                        project = updated
+                        previewTick++
+                    },
+                    onOpenPreFlightSheet = { showPreFlightModal = true },
+                    onOpenAiSettings = { showAiSettings = true },
+                    onDismiss = { showSecurityCenter = false }
+                )
+            }
+            if (showPreFlightModal) {
+                PreFlightApprovalModal(
+                    activity = activity,
+                    project = project,
+                    onProjectUpdated = { updated ->
+                        project = updated
+                        previewTick++
+                    },
+                    onOpenSecurityCenter = { showSecurityCenter = true },
+                    onDismiss = { showPreFlightModal = false }
+                )
+            }
+            pendingSecurityScanScript?.let { (rawCode, explicitTitle, scanResult) ->
+                ScriptSecurityScanModal(
+                    rawScript = rawCode,
+                    scanResult = scanResult,
+                    onApplySanitized = { sanitizedCode ->
+                        pendingSecurityScanScript = null
+                        applySourceUpdate(sanitizedCode, syncMetaFields = true, explicitName = explicitTitle)
+                        Toast.makeText(
+                            activity,
+                            "Skrip disanitasi (${scanResult.findings.size} pola berbahaya dinetralkan)",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onApplyOriginalSandboxed = { originalCode ->
+                        pendingSecurityScanScript = null
+                        applySourceUpdate(originalCode, syncMetaFields = true, explicitName = explicitTitle)
+                        Toast.makeText(
+                            activity,
+                            "Skrip ditempel dalam isolasi Zero-Trust WebView Sandbox",
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    onCancel = { pendingSecurityScanScript = null }
+                )
+            }
         }
     }
 }
@@ -1191,6 +1310,11 @@ fun StudioApp(activity: MainActivity) {
 private fun EditorScreen(
     activity: MainActivity,
     project: StudioProject,
+    preFlightPlan: PreFlightPlan,
+    networkMode: NetworkMode,
+    onSwitchToOnline: () -> Unit,
+    onOpenPreFlightSheet: () -> Unit,
+    onOpenSecurityCenter: () -> Unit,
     runtimeError: RuntimeErrorInfo?,
     blankFrameWarning: String?,
     canUndo: Boolean,
@@ -1202,6 +1326,7 @@ private fun EditorScreen(
     onOpenTemplates: () -> Unit,
     onOpenMedia: () -> Unit,
     onOpenWizard: () -> Unit,
+    onPasteWithSecurityCheck: (String) -> Unit,
     onSourceEdited: (String, Boolean) -> Unit,
     onProjectChange: (StudioProject) -> Unit,
     onImport: () -> Unit,
@@ -1239,11 +1364,12 @@ private fun EditorScreen(
 
     val snippets = remember {
         listOf(
+            "online.v9" to "\nonline.drawPhoto(ctx, \"hero_bg\", safe.x, safe.y, safe.w, 420 * S, { radius: 24 * S, fit: \"cover\" });\nonline.drawIcon(ctx, \"lucide:sparkles\", safe.x + 24 * S, safe.y + 24 * S, 48 * S, \"#FFFFFF\");\nctx.font = online.fontSpec(56 * S, \"Syne\", 700);\n",
             "dkv.art" to "\nconst grid = dkv.art.goldenGrid(W, H);\ndkv.art.drawTactileSubstrate(ctx, W, H, { preset: \"museum_rag\", grain: 0.04 });\ndkv.type.drawMaskedHeadline(ctx, \"THE GOLDEN RATIO\", grid.marginX, grid.phiTopY, { size: 76 * S, progress: p });\n",
             "ui.safeRect" to "\nconst safe = ui.safeRect(W, H);\n",
             "rm.fx" to "\nrm.transitionSeries([\n  { durationInSeconds: 3, transition: \"kineticSplit\", transitionFrames: 14, render: (sc) => { ctx.fillStyle = \"#0B0D11\"; ctx.fillRect(0, 0, W, H); } },\n  { durationInSeconds: 3, render: (sc) => { ctx.fillStyle = \"#F6F7F9\"; ctx.fillRect(0, 0, W, H); } }\n]);\n",
             "cam2D" to "\nconst camState = cam2D.follow(W * 0.5, H * 0.5, 1.25, 0.85);\nctx.save();\ncam2D.apply(ctx, camState);\n// Gambar objek di sini\nctx.restore();\n",
-            "studio3D" to "\nconst sc = studio3D.createScene({ mode: \"pbr\", lightingPreset: \"apple_keynote\", shadows: true });\nsc.renderTo(ctx);\n",
+            "studio3D" to "\nconst sc = studio3D.createScene({ mode: \"pbr\", lightingPreset: \"apple_keynote\", shadows: true });\nstudio3D.online.setHDRI(sc, \"studio_small_09\", { exposure: 1.1 });\nsc.renderTo(ctx);\n",
             "audio.react" to "\nconst vo = audio.react.vo(frame);\nconst bgm = audio.react.bgm(frame);\nconst beat = rm.beatSpring(frame, { base: 1, intensity: 0.16 });\n",
             "assets" to "\nassets.drawImage(ctx, \"logo\", safe.x, safe.y, 260 * S, 260 * S, { radius: 20 * S, fit: \"cover\" });\n"
         )
@@ -1263,6 +1389,16 @@ private fun EditorScreen(
     }
 
     PageColumn {
+        if (preFlightPlan.items.isNotEmpty()) {
+            HybridPreFlightBannerCard(
+                plan = preFlightPlan,
+                networkMode = networkMode,
+                onSwitchToOnline = onSwitchToOnline,
+                onOpenPreFlightSheet = onOpenPreFlightSheet,
+                onOpenSecurityCenter = onOpenSecurityCenter
+            )
+        }
+
         CraftPanel {
             // Header Row 1: Single-line SOURCE.JS + Live Script Health Badge
             Row(
@@ -1464,11 +1600,11 @@ private fun EditorScreen(
                 CraftActionChip("Templates", icon = CraftIcon.LAYERS, onClick = onOpenTemplates)
                 CraftActionChip("Wizard", icon = CraftIcon.WAND, onClick = onOpenWizard)
                 CraftActionChip("Media", icon = CraftIcon.IMAGE, onClick = onOpenMedia)
+                CraftActionChip("Pre-Flight", icon = CraftIcon.GLOBE, onClick = onOpenPreFlightSheet)
                 CraftActionChip("Tempel", icon = CraftIcon.PASTE, onClick = {
                     val clip = clipboard.getText()?.text.orEmpty()
                     if (clip.isNotBlank()) {
-                        onSourceEdited(clip, true)
-                        Toast.makeText(activity, "Kode ditempel & dibersihkan otomatis", Toast.LENGTH_SHORT).show()
+                        onPasteWithSecurityCheck(clip)
                     } else {
                         Toast.makeText(activity, "Clipboard kosong", Toast.LENGTH_SHORT).show()
                     }
@@ -2181,6 +2317,11 @@ private fun PropsPanel(
 private fun RenderScreen(
     activity: MainActivity,
     project: StudioProject,
+    preFlightPlan: PreFlightPlan,
+    networkMode: NetworkMode,
+    onSwitchToOnline: () -> Unit,
+    onOpenPreFlightSheet: () -> Unit,
+    onOpenSecurityCenter: () -> Unit,
     onProjectChange: (StudioProject) -> Unit,
     runtime: WebCanvasRuntime,
     ready: Boolean,
@@ -2279,6 +2420,7 @@ private fun RenderScreen(
         project.propsValues,
         project.renderSettings,
         project.subtitleConfig,
+        project.assetLock,
         previewFrame,
         ready,
         engineInitializing,
@@ -2330,6 +2472,16 @@ private fun RenderScreen(
     }
 
     PageColumn(scrollState = renderScroll) {
+        if (preFlightPlan.items.isNotEmpty()) {
+            HybridPreFlightBannerCard(
+                plan = preFlightPlan,
+                networkMode = networkMode,
+                onSwitchToOnline = onSwitchToOnline,
+                onOpenPreFlightSheet = onOpenPreFlightSheet,
+                onOpenSecurityCenter = onOpenSecurityCenter
+            )
+        }
+
         if (renderHealth.isModeMismatch) {
             Row(
                 modifier = Modifier

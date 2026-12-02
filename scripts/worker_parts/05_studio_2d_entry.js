@@ -1064,7 +1064,7 @@ function compileUserBody(rawSourceBody) {
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
-    "audio", "sfx", "music", "phys2D", "phys3D", "dkv",
+    "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -1206,6 +1206,12 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const dkv = typeof makeDkvApi === "function"
     ? makeDkvApi(targetCtx, W, H, S, t, D, p, clampedFrame, fps, totalFrames, message.seed | 0, ui, fx, assets)
     : null;
+  const online = typeof makeOnline2DApi === "function"
+    ? makeOnline2DApi(targetCtx, W, H, S, t, p, ui, assets)
+    : null;
+  if (typeof window !== "undefined") {
+    window.online = online;
+  }
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -1220,7 +1226,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D, dkv
+      audio, sfx, music, phys2D, phys3D, dkv, online
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -1330,6 +1336,9 @@ const StudioEngine = {
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
     await preloadMediaAssets(message.mediaAssets);
+    if (typeof prepareOnlineAssetsForJob === "function") {
+      await prepareOnlineAssetsForJob(message.onlineAssetMap);
+    }
 
     const mode = typeof detectOmniRuntimeMode === "function"
       ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
@@ -1455,6 +1464,9 @@ const StudioEngine = {
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
     await preloadMediaAssets(message.mediaAssets);
+    if (typeof prepareOnlineAssetsForJob === "function") {
+      await prepareOnlineAssetsForJob(message.onlineAssetMap);
+    }
 
     const mode = typeof detectOmniRuntimeMode === "function"
       ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)

@@ -24,7 +24,7 @@ enum class CraftIcon {
     SUN, MOON, SETTINGS, HELP, COPY, PASTE, UNDO, REDO, CHECK, CLOSE, TRASH,
     EDIT, SHARE, SEARCH, WARNING, SAFE_ZONE, EXPAND, COLLAPSE, PLUS, DOWNLOAD,
     UPLOAD, AUDIO_WAVE, SLIDERS, TIMELINE, EXPORT, SUBTITLES, CAMERA, LAYERS,
-    ARROW_LEFT, CHEVRON_RIGHT, SHIELD_OK
+    ARROW_LEFT, CHEVRON_RIGHT, SHIELD_OK, LOCK, GLOBE, KEY, EYE, EYE_OFF, DATABASE
 }
 
 @Composable
@@ -403,6 +403,65 @@ fun StudioIcon(
                     lineTo(w * 0.66f, h * 0.40f)
                 }
                 drawPath(chk, tint, style = stroke)
+            }
+            CraftIcon.LOCK -> {
+                drawRoundRect(
+                    color = tint,
+                    topLeft = Offset(w * 0.22f, h * 0.44f),
+                    size = Size(w * 0.56f, h * 0.42f),
+                    cornerRadius = CornerRadius(w * 0.10f),
+                    style = stroke
+                )
+                val shackle = Path().apply {
+                    moveTo(w * 0.34f, h * 0.44f)
+                    lineTo(w * 0.34f, h * 0.30f)
+                    cubicTo(w * 0.34f, h * 0.16f, w * 0.66f, h * 0.16f, w * 0.66f, h * 0.30f)
+                    lineTo(w * 0.66f, h * 0.44f)
+                }
+                drawPath(shackle, tint, style = stroke)
+                drawCircle(tint, radius = sw * 0.7f, center = Offset(w * 0.50f, h * 0.64f))
+            }
+            CraftIcon.GLOBE -> {
+                drawCircle(tint, radius = w * 0.36f, center = Offset(w * 0.50f, h * 0.50f), style = stroke)
+                drawLine(tint, Offset(w * 0.15f, h * 0.50f), Offset(w * 0.85f, h * 0.50f), sw * 0.85f, StrokeCap.Round)
+                val meridian = Path().apply {
+                    moveTo(w * 0.50f, h * 0.14f)
+                    cubicTo(w * 0.32f, h * 0.32f, w * 0.32f, h * 0.68f, w * 0.50f, h * 0.86f)
+                    moveTo(w * 0.50f, h * 0.14f)
+                    cubicTo(w * 0.68f, h * 0.32f, w * 0.68f, h * 0.68f, w * 0.50f, h * 0.86f)
+                }
+                drawPath(meridian, tint, style = stroke)
+            }
+            CraftIcon.KEY -> {
+                drawCircle(tint, radius = w * 0.18f, center = Offset(w * 0.34f, h * 0.50f), style = stroke)
+                drawLine(tint, Offset(w * 0.52f, h * 0.50f), Offset(w * 0.84f, h * 0.50f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.70f, h * 0.50f), Offset(w * 0.70f, h * 0.66f), sw, StrokeCap.Round)
+                drawLine(tint, Offset(w * 0.82f, h * 0.50f), Offset(w * 0.82f, h * 0.68f), sw, StrokeCap.Round)
+            }
+            CraftIcon.EYE -> {
+                val eye = Path().apply {
+                    moveTo(w * 0.14f, h * 0.50f)
+                    cubicTo(w * 0.32f, h * 0.24f, w * 0.68f, h * 0.24f, w * 0.86f, h * 0.50f)
+                    cubicTo(w * 0.68f, h * 0.76f, w * 0.32f, h * 0.76f, w * 0.14f, h * 0.50f)
+                    close()
+                }
+                drawPath(eye, tint, style = stroke)
+                drawCircle(tint, radius = w * 0.10f, center = Offset(w * 0.50f, h * 0.50f), style = stroke)
+            }
+            CraftIcon.EYE_OFF -> {
+                val eye = Path().apply {
+                    moveTo(w * 0.14f, h * 0.50f)
+                    cubicTo(w * 0.32f, h * 0.26f, w * 0.68f, h * 0.26f, w * 0.86f, h * 0.50f)
+                    cubicTo(w * 0.68f, h * 0.74f, w * 0.32f, h * 0.74f, w * 0.14f, h * 0.50f)
+                    close()
+                }
+                drawPath(eye, tint, style = stroke)
+                drawLine(tint, Offset(w * 0.20f, h * 0.80f), Offset(w * 0.80f, h * 0.20f), sw, StrokeCap.Round)
+            }
+            CraftIcon.DATABASE -> {
+                drawRoundRect(tint, Offset(w * 0.20f, h * 0.18f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
+                drawRoundRect(tint, Offset(w * 0.20f, h * 0.42f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
+                drawRoundRect(tint, Offset(w * 0.20f, h * 0.66f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
             }
         }
     }

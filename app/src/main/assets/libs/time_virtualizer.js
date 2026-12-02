@@ -211,12 +211,150 @@
     });
   }
 
+  /**
+   * Zero-Trust Sandbox Egress Lock (v9.0 — Mitigates V4 & Threat T1 / Invariant I1).
+   * Loaded before any user script or library in index.html.
+   * Blocks WebSocket, EventSource, WebRTC (RTCPeerConnection), navigator.sendBeacon,
+   * window.open, and enforces local-origin-only allowlisting on fetch() and XMLHttpRequest.
+   */
+  const LOCAL_ASSET_ORIGIN = "https://appassets.androidplatform.net";
+  let blockedEgressAttempts = 0;
+
+  function isAllowedSandboxUrl(rawUrl) {
+    if (rawUrl === undefined || rawUrl === null) return false;
+    const str = String(rawUrl).trim();
+    if (!str) return false;
+    const lower = str.toLowerCase();
+    if (lower.startsWith("data:") || lower.startsWith("blob:")) return true;
+    if (lower.startsWith("ws:") || lower.startsWith("wss:") ||
+        lower.startsWith("ftp:") || lower.startsWith("file:") ||
+        lower.startsWith("content:") || lower.startsWith("intent:") ||
+        lower.startsWith("javascript:")) {
+      return false;
+    }
+    if (str.startsWith("//")) return false;
+    if (str.startsWith("/") || str.startsWith("./") || str.startsWith("../")) {
+      return true;
+    }
+    if (lower.startsWith("http://") || lower.startsWith("https://")) {
+      return lower === LOCAL_ASSET_ORIGIN || lower.startsWith(LOCAL_ASSET_ORIGIN + "/");
+    }
+    // Relative path without scheme (e.g. "vault/abc.hdr" or "libs/three.min.js")
+    return !/^[a-z][a-z0-9+.-]*:/i.test(str);
+  }
+
+  function recordBlockedAttempt(apiName, targetUrl) {
+    blockedEgressAttempts++;
+    if (typeof globalThis !== "undefined") {
+      globalThis.__studioBlockedEgressAttempts = blockedEgressAttempts;
+    }
+    return new Error(
+      "ZeroTrustSandboxError: Direct external network call via " +
+        apiName +
+        " (" +
+        String(targetUrl || "").slice(0, 80) +
+        ") is blocked by Invariant I1. Use declarative online.* or studio3D.online.* APIs."
+    );
+  }
+
+  function installZeroTrustEgressLock(scope) {
+    if (!scope) return;
+    try {
+      const origFetch = typeof scope.fetch === "function" ? scope.fetch.bind(scope) : null;
+      const lockedFetch = function (input, init) {
+        const url = typeof input === "string"
+          ? input
+          : (input && typeof input.url === "string" ? input.url : String(input || ""));
+        if (!isAllowedSandboxUrl(url)) {
+          return Promise.reject(recordBlockedAttempt("fetch", url));
+        }
+        if (!origFetch) {
+          return Promise.reject(recordBlockedAttempt("fetch", url));
+        }
+        return origFetch(input, init);
+      };
+      Object.defineProperty(scope, "fetch", {
+        configurable: false,
+        writable: false,
+        value: lockedFetch
+      });
+    } catch (_) {}
+
+    try {
+      if (scope.XMLHttpRequest && scope.XMLHttpRequest.prototype) {
+        const origOpen = scope.XMLHttpRequest.prototype.open;
+        Object.defineProperty(scope.XMLHttpRequest.prototype, "open", {
+          configurable: false,
+          writable: false,
+          value: function (method, url, ...rest) {
+            if (!isAllowedSandboxUrl(url)) {
+              throw recordBlockedAttempt("XMLHttpRequest", url);
+            }
+            return origOpen.call(this, method, url, ...rest);
+          }
+        });
+      }
+    } catch (_) {}
+
+    const blockedConstructors = [
+      "WebSocket",
+      "EventSource",
+      "RTCPeerConnection",
+      "webkitRTCPeerConnection",
+      "RTCDataChannel"
+    ];
+    for (let i = 0; i < blockedConstructors.length; i++) {
+      const name = blockedConstructors[i];
+      try {
+        const BlockedCtor = function (target) {
+          throw recordBlockedAttempt(name, target);
+        };
+        Object.defineProperty(scope, name, {
+          configurable: false,
+          writable: false,
+          value: BlockedCtor
+        });
+      } catch (_) {}
+    }
+
+    try {
+      if (scope.navigator) {
+        Object.defineProperty(scope.navigator, "sendBeacon", {
+          configurable: false,
+          writable: false,
+          value: function (url) {
+            recordBlockedAttempt("navigator.sendBeacon", url);
+            return false;
+          }
+        });
+      }
+    } catch (_) {}
+
+    try {
+      Object.defineProperty(scope, "open", {
+        configurable: false,
+        writable: false,
+        value: function (url) {
+          recordBlockedAttempt("window.open", url);
+          return null;
+        }
+      });
+    } catch (_) {}
+  }
+
+  if (typeof window !== "undefined") installZeroTrustEgressLock(window);
+  if (typeof globalThis !== "undefined") installZeroTrustEgressLock(globalThis);
+
   const TimeVirtualizer = {
     installHooks,
     resetQueues,
     createVirtualTimerAPI,
     seekToFrame,
     waitNextNativePaint,
+    isAllowedSandboxUrl,
+    getBlockedEgressAttempts() {
+      return blockedEgressAttempts;
+    },
     getCurrentMs() {
       return currentVirtualMs;
     },

@@ -7,6 +7,8 @@ import androidx.activity.enableEdgeToEdge
 import app.codetovideo.studio.core.ProjectRepository
 import app.codetovideo.studio.render.RenderController
 import app.codetovideo.studio.render.WebCanvasRuntime
+import app.codetovideo.studio.security.NetworkModeManager
+import app.codetovideo.studio.security.SecureKeyVault
 import app.codetovideo.studio.ui.StudioApp
 import app.codetovideo.studio.ui.theme.StudioTheme
 
@@ -21,6 +23,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        NetworkModeManager.initialize(this)
+        SecureKeyVault.getInstance(this)
         projects = ProjectRepository(filesDir)
         canvasRuntime = WebCanvasRuntime(this)
         renderController = RenderController(this, canvasRuntime)
