@@ -29,8 +29,9 @@ object AudioAuditionPlayer {
         reverb: String = "room"
     ) {
         val appCtx = context.applicationContext
+        val resolved = SfxCatalog.resolveAlias(sfx)
         executor.execute {
-            playPcmInternal(ProceduralAudioEngine.synthesizeSingleSfxPcm(appCtx, sfx, pitch, pan, reverb))
+            playPcmInternal(ProceduralAudioEngine.synthesizeSingleSfxPcm(appCtx, resolved, pitch, pan, reverb))
         }
     }
 

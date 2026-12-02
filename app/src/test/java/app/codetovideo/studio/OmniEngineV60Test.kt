@@ -422,4 +422,138 @@ class OmniEngineV60Test {
             assertTrue("Built studio-engine.js is missing v7.0 symbol '$sym'", engineCode.contains(sym))
         }
     }
+
+    @Test
+    fun v80RemotionOfflineMastery_dualFormatMetadataShimAndTemplatesAreValid() {
+        // 1. Verify Smart SFX Alias Resolver maps all Remotion SKILL v8.0 aliases to real catalog IDs
+        val remotionAliases = mapOf(
+            "whoosh-cinematic" to "whip_pan",
+            "impact-sub" to "sub_drop",
+            "ui-pop" to "bubble_pop",
+            "riser-hit" to "cinema_riser_braam",
+            "click-soft" to "haptic_tick",
+            "shutter-snap" to "camera_shutter_pro",
+            "chime-resolve" to "chime_resolve"
+        )
+        remotionAliases.forEach { (alias, expectedCatalogId) ->
+            val resolved = app.codetovideo.studio.render.SfxCatalog.resolveAlias(alias)
+            assertEquals("Alias '$alias' must resolve to '$expectedCatalogId'", expectedCatalogId, resolved)
+            assertTrue(
+                "Resolved SFX ID '$resolved' must exist in SfxCatalog",
+                app.codetovideo.studio.render.SfxCatalog.ALL.any { it.id == resolved }
+            )
+        }
+
+        // 2. Verify Dual-Format Metadata Parser (shorthand props object + top-level sfxCues)
+        val dualFormatScript = """
+            // @studio-meta {"schemaVersion":80,"title":"Test V8 Dual Format","engineMode":"remotion-native","aspect":"9:16","fps":30,"durationSeconds":10,"props":{"headline":"KINETIC V8","accentColor":"#2563EB","heroScale":1.15,"showBadge":true},"sfxCues":[{"atSeconds":0.15,"cue":"whoosh-cinematic","intensity":0.85},{"at":1.4,"sfx":"impact-sub","gain":0.95}]}
+            import React from 'react';
+            import { AbsoluteFill, useCurrentFrame } from 'remotion';
+            export default function Video(rawProps) {
+              const frame = useCurrentFrame();
+              return <AbsoluteFill>{rawProps.headline} {frame}</AbsoluteFill>;
+            }
+        """.trimIndent()
+
+        val parsedDual = ProjectMetadataParser.parse(dualFormatScript)
+        assertEquals("Test V8 Dual Format", parsedDual.title)
+        assertEquals(10, parsedDual.defaultDurationSeconds)
+        assertEquals(4, parsedDual.props.size)
+        assertEquals("KINETIC V8", parsedDual.props.first { it.key == "headline" }.defaultValue)
+        assertEquals(app.codetovideo.studio.core.PropType.COLOR, parsedDual.props.first { it.key == "accentColor" }.type)
+        assertEquals(app.codetovideo.studio.core.PropType.RANGE, parsedDual.props.first { it.key == "heroScale" }.type)
+        assertEquals(app.codetovideo.studio.core.PropType.BOOLEAN, parsedDual.props.first { it.key == "showBadge" }.type)
+        assertEquals(2, parsedDual.audio.cues.size)
+        assertEquals("whip_pan", parsedDual.audio.cues[0].sfx)
+        assertEquals(0.15, parsedDual.audio.cues[0].atSeconds, 0.001)
+        assertEquals("sub_drop", parsedDual.audio.cues[1].sfx)
+        assertEquals(1.40, parsedDual.audio.cues[1].atSeconds, 0.001)
+
+        // Verify writeBackMetadata preserves shorthand object props format when updated
+        val updatedScript = ProjectMetadataParser.writeBackMetadata(
+            source = dualFormatScript,
+            propsDefaultsOverride = mapOf("headline" to "UPDATED V8 HEADLINE", "heroScale" to "1.35")
+        )
+        val reparsed = ProjectMetadataParser.parse(updatedScript)
+        assertEquals("UPDATED V8 HEADLINE", reparsed.props.first { it.key == "headline" }.defaultValue)
+        assertEquals(2, reparsed.audio.cues.size)
+
+        // 3. Verify Stage 1 Instant Offline Auto-Fix & Forbidden-Import Diagnostic Guard
+        val dirtyRemotionCode = """
+            import React from 'react';
+            import { z } from 'zod';
+            import { OffthreadVideo } from '@remotion/media';
+            import { AbsoluteFill } from 'remotion';
+            export default function Comp() {
+              return <AbsoluteFill><OffthreadVideo src="product.mp4" /></AbsoluteFill>;
+            }
+        """.trimIndent()
+        val autoFixed = ScriptAutoSanitizer.instantOfflineAutoFix(dirtyRemotionCode)
+        assertFalse("Stage 1 Auto-Fix must strip zod import", autoFixed.code.contains("from 'zod'"))
+        assertTrue("Stage 1 Auto-Fix must rewrite OffthreadVideo to Video", autoFixed.code.contains("<Video"))
+
+        val forbiddenRelativeImportCode = """
+            import React from 'react';
+            import { AbsoluteFill } from 'remotion';
+            import { SubScene } from './SubScene';
+            export default function Comp() { return <AbsoluteFill><SubScene /></AbsoluteFill>; }
+        """.trimIndent()
+        val forbiddenReport = ScriptHealthValidator.validate(forbiddenRelativeImportCode)
+        assertTrue(
+            "Relative multi-file import must be flagged by Forbidden-Import Diagnostic Guard",
+            forbiddenReport.issues.any { it.message.contains("Relative import") }
+        )
+
+        // 4. Verify all 3 new Remotion v8 Showcase Templates
+        val remotionV8Templates = listOf(
+            "REMOTION_V8_01" to StudioTemplatesV60.REMOTION_V8_01_KINETIC_PRODUCT_LAUNCH_TSX,
+            "REMOTION_V8_02" to StudioTemplatesV60.REMOTION_V8_02_EDITORIAL_DATA_STORY_TSX,
+            "REMOTION_V8_03" to StudioTemplatesV60.REMOTION_V8_03_HYBRID_THREE_3D_STAGE_TSX
+        )
+        remotionV8Templates.forEach { (id, code) ->
+            assertEquals(
+                "Template $id must be detected as remotion-native",
+                "remotion-native",
+                ScriptAutoSanitizer.detectRuntimeMode(code)
+            )
+            val report = ScriptHealthValidator.validate(code)
+            assertEquals(
+                "Template $id failed health validation: ${report.issues}",
+                HealthSeverity.OK,
+                report.status
+            )
+            val meta = ProjectMetadataParser.parse(code)
+            assertTrue("Template $id must define editable props", meta.props.size >= 4)
+            assertTrue("Template $id must define synchronized audio cues", meta.audio.cues.size >= 4)
+        }
+
+        // 5. Verify remotion_shim.js v8.0 & SKILL.md v8.0 Zero Docs-Drift and 100% Offline compliance
+        val shimFile = resolveRepoDir("src/main/assets/libs/remotion_shim.js")
+        val shimCode = shimFile.readText()
+        val requiredShimSymbols = listOf(
+            "clockWipe",
+            "interpolatePath",
+            "evolvePath",
+            "noise4D",
+            "measureSpring",
+            "__REMOTION_AWAIT_DECODES__",
+            "OffthreadVideo",
+            "@remotion/transitions/clock-wipe",
+            "@remotion/shapes",
+            "@remotion/paths",
+            "@remotion/noise"
+        )
+        requiredShimSymbols.forEach { sym ->
+            assertTrue("remotion_shim.js v8.0 is missing required symbol '$sym'", shimCode.contains(sym))
+        }
+
+        val skillFile = resolveRepoDir("src/main/assets/docs/skill.md")
+        val skillText = skillFile.readText()
+        assertTrue("SKILL.md must be updated to v8.0.0", skillText.contains("v8.0.0"))
+        assertFalse(
+            "SKILL.md v8.0 must be 100% offline with zero external http:// or https:// URLs",
+            Regex("""https?://[a-zA-Z0-9]""").containsMatchIn(skillText)
+        )
+    }
 }
+

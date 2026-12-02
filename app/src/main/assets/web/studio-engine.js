@@ -17708,20 +17708,41 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   }
 }
 
+function computeCanonicalLogicalDims(W, H) {
+  const wNum = Math.max(2, Number(W || 1080));
+  const hNum = Math.max(2, Number(H || 1920));
+  const shortEdge = Math.min(wNum, hNum);
+  // If already >= 1080 on short edge (e.g., 1080p or 4K), keep exact W x H
+  if (shortEdge >= 1080) {
+    return { logicalW: Math.round(wNum), logicalH: Math.round(hNum) };
+  }
+  const scale = 1080 / shortEdge;
+  return {
+    logicalW: Math.round(wNum * scale),
+    logicalH: Math.round(hNum * scale)
+  };
+}
+
 /**
- * Deterministic DOM-to-Canvas SVG ForeignObject / Direct SVG & Canvas Rasterizer (v7.0)
- * Strips <script> tags before XMLSerializer so <foreignObject> never fails on '<' or '&' inside scripts,
- * converts nested <canvas> elements to data-URL <img>, and supports direct standalone <svg> rendering.
+ * Deterministic DOM-to-Canvas SVG ForeignObject / Direct SVG & Canvas Rasterizer (v8.0)
+ * Supports canonical 1080p logical DOM dimensions (`logicalW` x `logicalH`) scaled onto (`W` x `H`),
+ * awaits `<Img>` decode promises via `window.__REMOTION_AWAIT_DECODES__`, strips `<script>` tags before
+ * XMLSerializer, and converts nested Three.js/2D `<canvas>` elements to data-URL `<img>` snapshots.
  */
-async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H) {
+async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H, optLogicalW, optLogicalH) {
   if (!domStage || !targetCanvas || !targetCtx) return false;
   if (targetCanvas.width !== W || targetCanvas.height !== H) {
     targetCanvas.width = W;
     targetCanvas.height = H;
   }
+  const domW = Math.max(2, Number(optLogicalW || parseInt(domStage.style.width, 10) || W));
+  const domH = Math.max(2, Number(optLogicalH || parseInt(domStage.style.height, 10) || H));
 
-  // Wait for fonts & any decoded <img> inside domStage
+  // Wait for fonts & any decoded <img> / Remotion <Img> inside domStage
   try {
+    if (typeof window !== "undefined" && typeof window.__REMOTION_AWAIT_DECODES__ === "function") {
+      await window.__REMOTION_AWAIT_DECODES__(180);
+    }
     if (typeof document !== "undefined" && document.fonts && document.fonts.ready) {
       await document.fonts.ready;
     }
@@ -17735,7 +17756,7 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
 
   // Collect inline styles (<style id="studio-tailwind-jit"> + any <style> inside domStage)
   let cssText = `
-    * { box-sizing: border-box; }
+    * { box-sizing: border-box; -webkit-font-smoothing: antialiased; }
     body, html, .studio-html-body { margin: 0; padding: 0; font-family: 'Plus Jakarta Sans', 'Inter', sans-serif; }
   `;
   if (typeof document !== "undefined") {
@@ -17746,6 +17767,9 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
   // Clone and sanitize DOM before XML serialization
   const clone = domStage.cloneNode(true);
   clone.setAttribute("xmlns", "http://www.w3.org/1999/xhtml");
+  clone.style.transform = "none";
+  clone.style.width = `${domW}px`;
+  clone.style.height = `${domH}px`;
 
   // CRITICAL FIX: Remove all <script> tags from clone so XMLSerializer/Chromium SVG loader never fails
   const cloneScripts = clone.querySelectorAll("script");
@@ -17755,7 +17779,7 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
     }
   }
 
-  // Convert any live <canvas> elements inside domStage into <img> snapshots in the clone
+  // Convert any live <canvas> elements (e.g., Three.js WebGL or 2D Canvas inside React) into <img> snapshots in the clone
   const liveCanvases = domStage.querySelectorAll("canvas");
   const cloneCanvases = clone.querySelectorAll("canvas");
   for (let i = 0; i < liveCanvases.length && i < cloneCanvases.length; i++) {
@@ -17763,8 +17787,10 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
       const snapImg = document.createElement("img");
       snapImg.src = liveCanvases[i].toDataURL("image/png");
       snapImg.style.cssText = cloneCanvases[i].style.cssText;
-      snapImg.width = liveCanvases[i].width || W;
-      snapImg.height = liveCanvases[i].height || H;
+      if (!snapImg.style.width) snapImg.style.width = `${liveCanvases[i].width || domW}px`;
+      if (!snapImg.style.height) snapImg.style.height = `${liveCanvases[i].height || domH}px`;
+      snapImg.width = liveCanvases[i].width || domW;
+      snapImg.height = liveCanvases[i].height || domH;
       if (cloneCanvases[i].parentNode) {
         cloneCanvases[i].parentNode.replaceChild(snapImg, cloneCanvases[i]);
       }
@@ -17775,9 +17801,9 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
   if (!serializer) return false;
 
   const xhtml = serializer.serializeToString(clone);
-  const svgXml = `<svg xmlns="http://www.w3.org/2000/svg" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}">
+  const svgXml = `<svg xmlns="http://www.w3.org/2000/svg" width="${domW}" height="${domH}" viewBox="0 0 ${domW} ${domH}">
     <style>${cssText.replace(/<\/style>/gi, "")}</style>
-    <foreignObject x="0" y="0" width="${W}" height="${H}">${xhtml}</foreignObject>
+    <foreignObject x="0" y="0" width="${domW}" height="${domH}">${xhtml}</foreignObject>
   </svg>`;
 
   const dataUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(svgXml);
@@ -17785,6 +17811,8 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
     const img = new Image();
     img.onload = () => {
       targetCtx.clearRect(0, 0, W, H);
+      targetCtx.imageSmoothingEnabled = true;
+      targetCtx.imageSmoothingQuality = "high";
       targetCtx.drawImage(img, 0, 0, W, H);
       resolve(true);
     };
@@ -17805,8 +17833,8 @@ async function rasterizeDomStageToCanvas(domStage, targetCanvas, targetCtx, W, H
   if (directSvg) {
     const svgClone = directSvg.cloneNode(true);
     svgClone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-    if (!svgClone.getAttribute("width")) svgClone.setAttribute("width", String(W));
-    if (!svgClone.getAttribute("height")) svgClone.setAttribute("height", String(H));
+    if (!svgClone.getAttribute("width")) svgClone.setAttribute("width", String(domW));
+    if (!svgClone.getAttribute("height")) svgClone.setAttribute("height", String(domH));
     const rawSvg = serializer.serializeToString(svgClone);
     const fallbackUrl = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(rawSvg);
     return new Promise((resolve) => {
@@ -18585,6 +18613,8 @@ async function preloadFontsOnce() {
       { family: "Plus Jakarta Sans", url: "/fonts/plus_jakarta_sans.ttf", weight: "100 900", style: "normal" },
       { family: "Playfair Display", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "normal" },
       { family: "Playfair Display", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "italic" },
+      { family: "Instrument Serif", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "normal" },
+      { family: "Instrument Serif", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "italic" },
       { family: "Inter", url: "/fonts/inter.ttf", weight: "100 900", style: "normal" },
       { family: "JetBrains Mono", url: "/fonts/jetbrains_mono.ttf", weight: "100 900", style: "normal" }
     ];
@@ -19169,20 +19199,30 @@ const StudioEngine = {
       displayCanvas.style.display = "none";
       domStage.style.display = "block";
 
+      const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
+        ? computeCanonicalLogicalDims(W, H)
+        : { logicalW: W, logicalH: H };
+
       if (mode === "remotion-native") {
+        if (/\b(?:from\s+["']three["']|require\s*\(\s*["']three["']\s*\)|THREE\.)/.test(String(message.sourceBody || ""))) {
+          ensureThreeLoaded();
+        }
         if (typeof window === "undefined" || !window.RemotionOfflineEngine) {
           throw new Error("Offline Remotion Engine belum dimuat.");
         }
         window.RemotionOfflineEngine.renderFrameToDom(domStage, {
           ...message,
-          W,
-          H,
+          W: logicalW,
+          H: logicalH,
           frame,
           fps,
           totalFrames
         });
+        if (typeof window !== "undefined" && typeof window.__REMOTION_AWAIT_DECODES__ === "function") {
+          await window.__REMOTION_AWAIT_DECODES__(180);
+        }
       } else {
-        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+        executeHtmlSandboxToDom(domStage, message, logicalW, logicalH, frame, fps);
       }
 
       // Scale #dom-stage proportionally inside #stage so preview fits the viewport cleanly
@@ -19190,7 +19230,7 @@ const StudioEngine = {
       if (stageEl) {
         const availW = Math.max(64, stageEl.clientWidth - 12);
         const availH = Math.max(64, stageEl.clientHeight - 12);
-        const scale = Math.min(availW / W, availH / H);
+        const scale = Math.min(availW / logicalW, availH / logicalH);
         domStage.style.transformOrigin = "center center";
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
@@ -19277,8 +19317,8 @@ const StudioEngine = {
     const { c: expCanvas, c2d: expCtx } = ensureExportCanvas(W, H);
 
     // DOM-based export (remotion-native & html-sandbox):
-    // 1. Flush DOM state at exact (W x H) and seek TimeVirtualizer
-    // 2. Rasterize cleanly into expCanvas via sanitized SVG <foreignObject> / direct fallback
+    // 1. Flush DOM state at canonical 1080p logical dimensions (`logicalW` x `logicalH`) and seek TimeVirtualizer
+    // 2. Rasterize cleanly into expCanvas (W x H) via sanitized SVG <foreignObject> / direct fallback
     if (mode === "remotion-native" || mode === "html-sandbox") {
       const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
@@ -19286,29 +19326,36 @@ const StudioEngine = {
       if (displayCanvas) displayCanvas.style.display = "none";
       domStage.style.display = "block";
 
+      const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
+        ? computeCanonicalLogicalDims(W, H)
+        : { logicalW: W, logicalH: H };
+
       if (mode === "remotion-native") {
+        if (/\b(?:from\s+["']three["']|require\s*\(\s*["']three["']\s*\)|THREE\.)/.test(String(message.sourceBody || ""))) {
+          ensureThreeLoaded();
+        }
         window.RemotionOfflineEngine.renderFrameToDom(domStage, {
           ...message,
-          W,
-          H,
+          W: logicalW,
+          H: logicalH,
           frame,
           fps,
           totalFrames
         });
       } else {
-        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+        executeHtmlSandboxToDom(domStage, message, logicalW, logicalH, frame, fps);
       }
 
       const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
       if (stageEl) {
         const availW = Math.max(64, stageEl.clientWidth - 12);
         const availH = Math.max(64, stageEl.clientHeight - 12);
-        const scale = Math.min(availW / W, availH / H);
+        const scale = Math.min(availW / logicalW, availH / logicalH);
         domStage.style.transformOrigin = "center center";
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
-      await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H);
+      await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H, logicalW, logicalH);
 
       // Draw project-level Viral Subtitles if enabled
       const S = Math.min(W, H) / 1080;

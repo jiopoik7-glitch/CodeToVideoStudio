@@ -348,16 +348,17 @@ object ProceduralAudioEngine {
                 val timeSec = if (cue.atProgress != null) cue.atProgress * dur.toDouble() else cue.atSeconds
                 val startFrame = (timeSec * SAMPLE_RATE).toInt()
                 if (startFrame in 0 until totalFrames) {
+                    val resolvedSfx = SfxCatalog.resolveAlias(cue.sfx)
                     val pan = if (abs(cue.pan) > 0.001f) cue.pan.coerceIn(-1f, 1f) else ((idx % 3) - 1) * 0.10f
                     val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
                     val revMult = reverbMultiplier(cue.reverb)
                     val underwater = cue.reverb.trim().equals("underwater", true)
-                    val customOrAsset = loadExternalSfx(context, cue.sfx, wavCache)
+                    val customOrAsset = loadExternalSfx(context, resolvedSfx, wavCache)
                     if (customOrAsset != null) {
                         mixWavSample(ambDry, revSend, totalFrames, startFrame, customOrAsset, gain, cue.pitch, pan, 0.14f * revMult, underwater)
                     } else {
-                        val cueRng = FastRng(seed * 131 + idx * 977 + cue.sfx.hashCode())
-                        renderAcousticSfx(ambDry, revSend, totalFrames, startFrame, cue.sfx, gain, cue.pitch, pan, cueRng, revMult, underwater)
+                        val cueRng = FastRng(seed * 131 + idx * 977 + resolvedSfx.hashCode())
+                        renderAcousticSfx(ambDry, revSend, totalFrames, startFrame, resolvedSfx, gain, cue.pitch, pan, cueRng, revMult, underwater)
                     }
                 }
             }

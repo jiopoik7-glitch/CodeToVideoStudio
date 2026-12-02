@@ -199,10 +199,15 @@ object ProjectMetadataParser {
     )
     private val HEX_COLOR_REGEX = Regex("""^#([0-9A-Fa-f]{3}|[0-9A-Fa-f]{6}|[0-9A-Fa-f]{8})$""")
     private val CODE_PROP_FALLBACK_REGEX = Regex(
-        """\bP\.([A-Za-z][A-Za-z0-9_]{0,31})(?:\s*(?:\|\||\?\?)\s*("([^"]*)"|'([^']*)'|(true|false)|(-?\d+(?:\.\d+)?)))?"""
+        """\b(?:P|rawProps|props)\s*(?:\?\.)?\.\s*([A-Za-z][A-Za-z0-9_]{0,31})(?:\s*(?:\|\||\?\?)\s*("([^"]*)"|'([^']*)'|(true|false)|(-?\d+(?:\.\d+)?)))?"""
     )
     private val SERIES_SCENE_REGEX = Regex(
         """\{\s*(?:name|title|label|id)\s*:\s*["']([^"']+)["'][^}]*?\bdurationInFrames\s*:\s*(\d+(?:\.\d+)?)\s*(?:\*\s*fps)?|\bdurationInSeconds\s*:\s*(\d+(?:\.\d+)?)""",
+        RegexOption.IGNORE_CASE
+    )
+
+    private val SINGLE_LINE_META_REGEX = Regex(
+        """(?://|/\*)\s*@studio-meta\s*(\{.+\})""",
         RegexOption.IGNORE_CASE
     )
 
@@ -219,6 +224,12 @@ object ProjectMetadataParser {
             if (firstBrace >= 0 && lastBrace > firstBrace) {
                 return m.range to inner.substring(firstBrace, lastBrace + 1)
             }
+        }
+        val singleMatch = SINGLE_LINE_META_REGEX.find(source)
+        if (singleMatch != null) {
+            var inner = singleMatch.groupValues[1].trim()
+            if (inner.endsWith("*/")) inner = inner.removeSuffix("*/").trim()
+            return singleMatch.range to inner
         }
         val start = source.indexOf(OPEN)
         val end = source.indexOf(CLOSE)
@@ -297,11 +308,14 @@ object ProjectMetadataParser {
         }
     }
 
+    private val IGNORED_INFERRED_PROP_KEYS = setOf("children", "style", "className", "key", "ref", "length", "prototype")
+
     private fun inferPropsFromCodeBody(source: String, existingKeys: MutableSet<String>): List<StudioProp> {
         val out = mutableListOf<StudioProp>()
         for (m in CODE_PROP_FALLBACK_REGEX.findAll(source)) {
             if (existingKeys.size >= 48) break
             val key = m.groupValues[1]
+            if (key in IGNORED_INFERRED_PROP_KEYS) continue
             if (!existingKeys.add(key)) continue
             val strDouble = m.groupValues[3]
             val strSingle = m.groupValues[4]
@@ -412,10 +426,56 @@ object ProjectMetadataParser {
         }
     }
 
+    private fun parseCuesFromJsonArray(cuesArr: JSONArray?): List<AudioCue> {
+        if (cuesArr == null) return emptyList()
+        require(cuesArr.length() <= 256) { "Maksimal 256 Audio SFX cues." }
+        val cues = mutableListOf<AudioCue>()
+        for (i in 0 until cuesArr.length()) {
+            val c = cuesArr.optJSONObject(i) ?: continue
+            val rawSfx = c.optString("sfx", "")
+                .ifBlank { c.optString("cue", "") }
+                .ifBlank { c.optString("id", "haptic_tick") }
+                .trim()
+            val sfx = app.codetovideo.studio.render.SfxCatalog.resolveAlias(rawSfx)
+            val atSec = when {
+                c.has("atSeconds") -> c.optDouble("atSeconds", 0.0)
+                c.has("at") -> c.optDouble("at", 0.0)
+                c.has("time") -> c.optDouble("time", 0.0)
+                c.has("t") -> c.optDouble("t", 0.0)
+                else -> 0.0
+            }.coerceAtLeast(0.0)
+            val atProg = when {
+                c.has("atProgress") -> c.optDouble("atProgress", 0.0).coerceIn(0.0, 1.0)
+                c.has("p") -> c.optDouble("p", 0.0).coerceIn(0.0, 1.0)
+                else -> null
+            }
+            val gain = when {
+                c.has("intensity") -> c.optDouble("intensity", 0.8)
+                c.has("volume") -> c.optDouble("volume", 0.8)
+                else -> c.optDouble("gain", 0.8)
+            }.toFloat().coerceIn(0f, 1.5f)
+            val pitch = c.optDouble("pitch", 1.0).toFloat().coerceIn(0.5f, 2.0f)
+            val pan = c.optDouble("pan", 0.0).toFloat().coerceIn(-1.0f, 1.0f)
+            val reverb = c.optString("reverb", "room").trim().lowercase().let {
+                if (it in setOf("none", "room", "hall", "underwater")) it else "room"
+            }
+            cues += AudioCue(
+                atSeconds = atSec,
+                atProgress = atProg,
+                sfx = sfx,
+                gain = gain,
+                pitch = pitch,
+                pan = pan,
+                reverb = reverb
+            )
+        }
+        return cues
+    }
+
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 70)
-        require(version in 1..70) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 80)
+        require(version in 1..80) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -475,20 +535,22 @@ object ProjectMetadataParser {
             }
         }
 
-        // Also infer any additional P.<key> references used in the script body
+        // Also infer any additional P.<key> or rawProps.<key> references used in the script body
         if (props.size < 48) {
             props += inferPropsFromCodeBody(source, keys)
         }
 
         val audioObj = json.optJSONObject("audio")
         val musicObj = json.optJSONObject("music")
-        val audioConfig = if (audioObj != null || musicObj != null) {
-            val ambience = (audioObj?.optString("ambience", "none") ?: "none").trim().lowercase()
+        val topLevelSfxCues = json.optJSONArray("sfxCues") ?: json.optJSONArray("cues")
+        val audioConfig = if (audioObj != null || musicObj != null || topLevelSfxCues != null) {
+            val ambience = (audioObj?.optString("ambience", json.optString("ambience", "none")) ?: "none").trim().lowercase()
             val ambVol = (audioObj?.optDouble("ambienceVolume", 0.22) ?: 0.22).toFloat().coerceIn(0f, 1.5f)
             val bgmPreset = (
                 audioObj?.optString("bgm", "")?.ifBlank { null }
                     ?: audioObj?.optString("bgmPreset", "")?.ifBlank { null }
                     ?: audioObj?.optString("musicBed", "")?.ifBlank { null }
+                    ?: json.optString("bgmPreset", "").ifBlank { null }
                     ?: musicObj?.optString("bed", "")?.ifBlank { null }
                     ?: musicObj?.optString("preset", "")?.ifBlank { null }
                     ?: "none"
@@ -498,41 +560,21 @@ object ProjectMetadataParser {
                 else if (musicObj?.has("volume") == true) musicObj.optDouble("volume", 0.34)
                 else 0.34
                 ).toFloat().coerceIn(0f, 1.5f)
-            val cuesArr = audioObj?.optJSONArray("cues")
-            require(cuesArr == null || cuesArr.length() <= 256) { "Maksimal 256 Audio SFX cues." }
-            val cues = mutableListOf<AudioCue>()
-            for (i in 0 until (cuesArr?.length() ?: 0)) {
-                val c = cuesArr!!.optJSONObject(i) ?: continue
-                val sfx = c.optString("sfx", c.optString("id", "pop")).trim().lowercase()
-                val atSec = when {
-                    c.has("at") -> c.optDouble("at", 0.0)
-                    c.has("time") -> c.optDouble("time", 0.0)
-                    c.has("t") -> c.optDouble("t", 0.0)
-                    else -> 0.0
-                }.coerceAtLeast(0.0)
-                val atProg = if (c.has("p")) c.optDouble("p", 0.0).coerceIn(0.0, 1.0) else null
-                val gain = (if (c.has("volume")) c.optDouble("volume", 0.8) else c.optDouble("gain", 0.8)).toFloat().coerceIn(0f, 1.5f)
-                val pitch = c.optDouble("pitch", 1.0).toFloat().coerceIn(0.5f, 2.0f)
-                val pan = c.optDouble("pan", 0.0).toFloat().coerceIn(-1.0f, 1.0f)
-                val reverb = c.optString("reverb", "room").trim().lowercase().let {
-                    if (it in setOf("none", "room", "hall", "underwater")) it else "room"
-                }
-                cues += AudioCue(
-                    atSeconds = atSec,
-                    atProgress = atProg,
-                    sfx = sfx,
-                    gain = gain,
-                    pitch = pitch,
-                    pan = pan,
-                    reverb = reverb
-                )
+
+            val combinedCues = mutableListOf<AudioCue>()
+            combinedCues += parseCuesFromJsonArray(audioObj?.optJSONArray("cues"))
+            combinedCues += parseCuesFromJsonArray(audioObj?.optJSONArray("sfxCues"))
+            if (combinedCues.isEmpty()) {
+                combinedCues += parseCuesFromJsonArray(topLevelSfxCues)
             }
+            require(combinedCues.size <= 256) { "Maksimal 256 Audio SFX cues." }
+
             StudioAudioConfig(
                 ambience = ambience,
                 ambienceVolume = ambVol,
                 bgmPreset = bgmPreset,
                 bgmVolume = bgmVol,
-                cues = cues
+                cues = combinedCues
             )
         } else {
             StudioAudioConfig()
@@ -604,8 +646,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 70
-        require(version in 1..70) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 80
+        require(version in 1..80) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -694,6 +736,39 @@ object ProjectMetadataParser {
             props += inferPropsFromCodeBody(source, keys)
         }
 
+        // Parse dual-format audio cues (audio.cues or sfxCues) in fallback mode
+        val fallbackCues = mutableListOf<AudioCue>()
+        val cuesTagMatch = Regex(""""(?:sfxCues|cues)"\s*:\s*\[""").find(jsonText)
+        if (cuesTagMatch != null) {
+            val openIdx = cuesTagMatch.range.last
+            val cuesBody = extractBalancedSegment(jsonText, openIdx, '[', ']') ?: ""
+            var idx = 0
+            while (idx < cuesBody.length && fallbackCues.size < 256) {
+                val braceIdx = cuesBody.indexOf('{', idx)
+                if (braceIdx < 0) break
+                val itemText = extractBalancedSegment(cuesBody, braceIdx, '{', '}') ?: break
+                idx = braceIdx + itemText.length + 2
+                val rawSfx = strField(itemText, "sfx", strField(itemText, "cue", strField(itemText, "id", "haptic_tick")))
+                val sfx = app.codetovideo.studio.render.SfxCatalog.resolveAlias(rawSfx)
+                val atSec = (numField(itemText, "atSeconds") ?: numField(itemText, "at") ?: numField(itemText, "time") ?: numField(itemText, "t") ?: 0.0).coerceAtLeast(0.0)
+                val atProg = (numField(itemText, "atProgress") ?: numField(itemText, "p"))?.coerceIn(0.0, 1.0)
+                val gain = (numField(itemText, "intensity") ?: numField(itemText, "volume") ?: numField(itemText, "gain") ?: 0.8).toFloat().coerceIn(0f, 1.5f)
+                val pitch = (numField(itemText, "pitch") ?: 1.0).toFloat().coerceIn(0.5f, 2.0f)
+                val pan = (numField(itemText, "pan") ?: 0.0).toFloat().coerceIn(-1.0f, 1.0f)
+                val reverb = strField(itemText, "reverb", "room").lowercase().let {
+                    if (it in setOf("none", "room", "hall", "underwater")) it else "room"
+                }
+                fallbackCues += AudioCue(atSec, atProg, sfx, gain, pitch, pan, reverb)
+            }
+        }
+        val bgmPreset = strField(jsonText, "bgmPreset", strField(jsonText, "bgm", "none")).lowercase().ifBlank { "none" }
+        val ambience = strField(jsonText, "ambience", "none").lowercase().ifBlank { "none" }
+        val fallbackAudio = StudioAudioConfig(
+            ambience = ambience,
+            bgmPreset = bgmPreset,
+            cues = fallbackCues
+        )
+
         val scenes = mutableListOf<StudioSceneMarker>()
         val scenesTagMatch = Regex(""""scenes"\s*:\s*\[""").find(jsonText)
         if (scenesTagMatch != null) {
@@ -721,6 +796,7 @@ object ProjectMetadataParser {
             defaultDurationSeconds = durSec,
             seed = seed,
             props = props,
+            audio = fallbackAudio,
             scenes = scenes,
             colorGrade = colorGrade
         )
@@ -754,8 +830,8 @@ object ProjectMetadataParser {
     }
 
     /**
-     * Syncs updated audio cues and/or subtitles cleanly back into the /*<studio-meta>*/ JSON block
-     * without altering the user's JS animation body.
+     * Syncs updated audio cues, subtitles, and/or props (both Array and Shorthand Object formats)
+     * cleanly back into the /*<studio-meta>*/ JSON block without altering the user's code body.
      */
     fun writeBackMetadata(
         source: String,
@@ -764,72 +840,138 @@ object ProjectMetadataParser {
         propsDefaultsOverride: Map<String, String>? = null
     ): String {
         val extracted = extractMetaBlockJsonText(source)
+        return try {
+            writeBackMetadataWithOrgJson(source, extracted, cues, subtitles, propsDefaultsOverride)
+        } catch (_: Throwable) {
+            // Pure-JVM unit test fallback where Android's org.json.JSONObject is a stub
+            if (extracted == null) return source
+            var rawJson = extracted.second
+            if (propsDefaultsOverride != null) {
+                for ((k, v) in propsDefaultsOverride) {
+                    val escapedK = Regex.escape(k)
+                    val isNum = v.toDoubleOrNull() != null && !HEX_COLOR_REGEX.matches(v)
+                    val isBool = v.equals("true", true) || v.equals("false", true)
+                    val replacementVal = when {
+                        isBool -> v.lowercase()
+                        isNum -> v
+                        else -> "\"${v.replace("\"", "\\\"")}\""
+                    }
+                    rawJson = rawJson.replace(
+                        Regex("""("$escapedK"\s*:\s*)("[^"]*"|true|false|-?\d+(?:\.\d+)?)"""),
+                        "$1$replacementVal"
+                    )
+                }
+            }
+            val block = "$OPEN\n$rawJson\n$CLOSE"
+            val r = extracted.first
+            source.substring(0, r.first) + block + source.substring(r.last + 1)
+        }
+    }
+
+    private fun writeBackMetadataWithOrgJson(
+        source: String,
+        extracted: Pair<IntRange, String>?,
+        cues: List<AudioCue>?,
+        subtitles: StudioSubtitleConfig?,
+        propsDefaultsOverride: Map<String, String>?
+    ): String {
         val json = if (extracted != null) {
             runCatching { JSONObject(extracted.second) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 60)
-                put("title", "Omni-Engine DKV v6.0")
+                put("schemaVersion", 80)
+                put("title", "Remotion Offline Master v8.0")
                 put("defaultDurationSeconds", 8)
-                put("seed", 60)
+                put("seed", 80)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 60)
+            json.put("schemaVersion", 80)
         }
         if (propsDefaultsOverride != null && propsDefaultsOverride.isNotEmpty()) {
-            val propsArr = json.optJSONArray("props")
-            if (propsArr != null) {
-                val seenKeys = mutableSetOf<String>()
-                for (i in 0 until propsArr.length()) {
-                    val item = propsArr.optJSONObject(i) ?: continue
-                    val k = item.optString("key", item.optString("name", ""))
-                    if (k in propsDefaultsOverride) {
-                        item.put("default", propsDefaultsOverride[k])
-                        seenKeys.add(k)
+            val propsNode = json.opt("props")
+            when (propsNode) {
+                is JSONArray -> {
+                    val seenKeys = mutableSetOf<String>()
+                    for (i in 0 until propsNode.length()) {
+                        val item = propsNode.optJSONObject(i) ?: continue
+                        val k = item.optString("key", item.optString("name", ""))
+                        if (k in propsDefaultsOverride) {
+                            item.put("default", propsDefaultsOverride[k])
+                            seenKeys.add(k)
+                        }
+                    }
+                    for ((k, v) in propsDefaultsOverride) {
+                        if (k !in seenKeys) {
+                            propsNode.put(JSONObject().apply {
+                                put("key", k)
+                                put("label", humanizeKey(k))
+                                put("type", if (HEX_COLOR_REGEX.matches(v)) "color" else "text")
+                                put("default", v)
+                            })
+                        }
                     }
                 }
-                for ((k, v) in propsDefaultsOverride) {
-                    if (k !in seenKeys) {
-                        propsArr.put(JSONObject().apply {
-                            put("key", k)
-                            put("label", humanizeKey(k))
-                            put("type", if (HEX_COLOR_REGEX.matches(v)) "color" else "text")
-                            put("default", v)
-                        })
+                is JSONObject -> {
+                    for ((k, v) in propsDefaultsOverride) {
+                        val existing = propsNode.opt(k)
+                        if (existing is JSONObject) {
+                            existing.put("default", v)
+                        } else {
+                            val typedVal: Any = when {
+                                v.equals("true", true) -> true
+                                v.equals("false", true) -> false
+                                v.toDoubleOrNull() != null && !HEX_COLOR_REGEX.matches(v) -> v.toDouble()
+                                else -> v
+                            }
+                            propsNode.put(k, typedVal)
+                        }
                     }
                 }
             }
         }
         if (cues != null) {
-            val audioObj = json.optJSONObject("audio") ?: JSONObject().apply {
-                put("ambience", "none")
-                put("ambienceVolume", 0.18)
+            val usesTopLevelSfxCues = json.has("sfxCues") && !json.has("audio")
+            if (usesTopLevelSfxCues) {
+                val sfxArr = JSONArray()
+                cues.forEach { cue ->
+                    sfxArr.put(JSONObject().apply {
+                        put("atSeconds", (kotlin.math.round(cue.atSeconds * 100.0) / 100.0))
+                        put("cue", app.codetovideo.studio.render.SfxCatalog.resolveAlias(cue.sfx))
+                        put("intensity", (kotlin.math.round(cue.gain * 100.0) / 100.0))
+                    })
+                }
+                json.put("sfxCues", sfxArr)
+            } else {
+                val audioObj = json.optJSONObject("audio") ?: JSONObject().apply {
+                    put("ambience", "none")
+                    put("ambienceVolume", 0.18)
+                }
+                val arr = JSONArray()
+                cues.forEach { cue ->
+                    arr.put(JSONObject().apply {
+                        if (cue.atProgress != null) {
+                            put("p", (kotlin.math.round(cue.atProgress * 1000.0) / 1000.0))
+                        } else {
+                            put("at", (kotlin.math.round(cue.atSeconds * 100.0) / 100.0))
+                        }
+                        put("sfx", app.codetovideo.studio.render.SfxCatalog.resolveAlias(cue.sfx))
+                        put("gain", (kotlin.math.round(cue.gain * 100.0) / 100.0))
+                        if (kotlin.math.abs(cue.pitch - 1.0f) > 0.01f) {
+                            put("pitch", (kotlin.math.round(cue.pitch * 100.0) / 100.0))
+                        }
+                        if (kotlin.math.abs(cue.pan) > 0.01f) {
+                            put("pan", (kotlin.math.round(cue.pan * 100.0) / 100.0))
+                        }
+                        if (cue.reverb != "room" && cue.reverb.isNotBlank()) {
+                            put("reverb", cue.reverb)
+                        }
+                    })
+                }
+                audioObj.put("cues", arr)
+                json.put("audio", audioObj)
             }
-            val arr = JSONArray()
-            cues.forEach { cue ->
-                arr.put(JSONObject().apply {
-                    if (cue.atProgress != null) {
-                        put("p", (kotlin.math.round(cue.atProgress * 1000.0) / 1000.0))
-                    } else {
-                        put("at", (kotlin.math.round(cue.atSeconds * 100.0) / 100.0))
-                    }
-                    put("sfx", cue.sfx)
-                    put("gain", (kotlin.math.round(cue.gain * 100.0) / 100.0))
-                    if (kotlin.math.abs(cue.pitch - 1.0f) > 0.01f) {
-                        put("pitch", (kotlin.math.round(cue.pitch * 100.0) / 100.0))
-                    }
-                    if (kotlin.math.abs(cue.pan) > 0.01f) {
-                        put("pan", (kotlin.math.round(cue.pan * 100.0) / 100.0))
-                    }
-                    if (cue.reverb != "room" && cue.reverb.isNotBlank()) {
-                        put("reverb", cue.reverb)
-                    }
-                })
-            }
-            audioObj.put("cues", arr)
-            json.put("audio", audioObj)
         }
         if (subtitles != null) {
             json.put("subtitles", subtitles.toJson())
@@ -1134,9 +1276,26 @@ object ScriptAutoSanitizer {
             fixes += "Menormalisasi tanda kutip tipografi ke ASCII"
         }
 
-        // 4. Check Remotion mode: if there is a PascalCase component but no export default / registerRoot, export it
+        // 4. Remotion v8.0 Offline Auto-Fix: <OffthreadVideo> -> <Video>, @remotion/media -> remotion, forbidden imports
         val mode = detectIntrinsicRuntimeMode(code)
         if (mode == "remotion-native") {
+            if (code.contains("OffthreadVideo")) {
+                code = code
+                    .replace(Regex("""<\s*OffthreadVideo\b"""), "<Video")
+                    .replace(Regex("""</\s*OffthreadVideo\s*>"""), "</Video>")
+                    .replace(Regex("""\bOffthreadVideo\b"""), "Video")
+                fixes += "Mengubah <OffthreadVideo> menjadi <Video> (kompatibel 100% offline)"
+            }
+            if (code.contains("@remotion/media")) {
+                code = code.replace(Regex("""['"]@remotion/media['"]"""), "'remotion'")
+                fixes += "Mengalihkan import '@remotion/media' ke paket 'remotion' offline"
+            }
+            val forbiddenImportLineRegex = Regex("""^\s*import\s+[\s\S]*?from\s+['"](?:zod|@remotion/fonts|@remotion/effects|@remotion/lottie|@remotion/gif)['"]\s*;?\s*$""", RegexOption.MULTILINE)
+            if (forbiddenImportLineRegex.containsMatchIn(code)) {
+                code = code.replace(forbiddenImportLineRegex, "// [Auto-Fix Offline v8.0] Import paket non-offline dihapus")
+                fixes += "Menghapus import paket non-offline (zod/@remotion/fonts/@remotion/effects)"
+            }
+
             val hasExport = Regex("""\bexport\s+default\b""").containsMatchIn(code) ||
                 Regex("""\bexport\s+(?:const|function)\s+[A-Z]""").containsMatchIn(code) ||
                 Regex("""\bregisterRoot\s*\(""").containsMatchIn(code)
@@ -1227,6 +1386,29 @@ object ScriptHealthValidator {
     private val NETWORK_API_REGEX = Regex("""\b(fetch|XMLHttpRequest|WebSocket)\b""")
     private val STUDIO_V6_DOM_API_REGEX = Regex("""\b(window|document|setTimeout|setInterval|requestAnimationFrame)\s*\.""")
     private val HTML_TAG_REGEX = Regex("""<\s*(?:!DOCTYPE|html|head|body|style|svg|div|section|main|canvas|span|p|h[1-6])\b""", RegexOption.IGNORE_CASE)
+    private val REMOTION_IMPORT_REGEX = Regex("""(?:import\s+[\s\S]*?\bfrom\s+|require\s*\(\s*)['"]([^'"]+)['"]""")
+
+    private val ALLOWED_REMOTION_PACKAGES = setOf(
+        "react",
+        "react-dom",
+        "react-dom/client",
+        "react/jsx-runtime",
+        "react/jsx-dev-runtime",
+        "remotion",
+        "@remotion/transitions",
+        "@remotion/transitions/fade",
+        "@remotion/transitions/slide",
+        "@remotion/transitions/wipe",
+        "@remotion/transitions/flip",
+        "@remotion/transitions/clock-wipe",
+        "@remotion/shapes",
+        "@remotion/paths",
+        "@remotion/noise",
+        "@remotion/layout-utils",
+        "@remotion/motion-blur",
+        "lucide-react",
+        "three"
+    )
 
     fun validate(rawSource: String, explicitMode: String = "auto"): ScriptHealthReport {
         val source = ScriptAutoSanitizer.sanitizeSourceCode(rawSource)
@@ -1375,6 +1557,27 @@ object ScriptHealthValidator {
         val cleanCode = codeWithoutComments.toString()
         val uses3d = cleanCode.contains("studio3D.") || cleanCode.contains("g3d.") || cleanCode.contains("THREE.") || intrinsicMode == "glsl-shader"
 
+        // 3. Remotion v8.0 Offline Package Allowlist & Forbidden-Import Diagnostic Guard
+        if (intrinsicMode == "remotion-native") {
+            for (m in REMOTION_IMPORT_REGEX.findAll(source)) {
+                val pkg = m.groupValues[1].trim()
+                val ln = source.substring(0, m.range.first).count { it == '\n' } + 1
+                val isAllowed = pkg in ALLOWED_REMOTION_PACKAGES || pkg.startsWith("@remotion/google-fonts/")
+                if (!isAllowed) {
+                    val explanation = when {
+                        pkg == "zod" -> "Import 'zod' tidak didukung di Mode Offline v8.0. Gunakan plain TypeScript interface & default props di MainVideo(props)."
+                        pkg == "@remotion/media" -> "Import '@remotion/media' tidak didukung di Mode Offline v8.0. Gunakan <Video>, <Img>, atau <Audio> dari paket 'remotion' (ketuk 'Perbaiki Otomatis')."
+                        pkg == "@remotion/fonts" -> "Import '@remotion/fonts' tidak diperlukan; font offline ('Plus Jakarta Sans', 'Inter', 'Playfair Display', 'Instrument Serif', 'JetBrains Mono') sudah aktif otomatis."
+                        pkg == "@remotion/effects" -> "Import '@remotion/effects' tidak tersedia offline; gunakan '@remotion/transitions' atau filter CSS/SVG."
+                        pkg.startsWith("./") || pkg.startsWith("../") -> "Relative import '$pkg' dilarang. Gabungkan seluruh komponen ke dalam satu file TSX mandiri (Single-File)."
+                        pkg.startsWith("http://") || pkg.startsWith("https://") -> "Import URL eksternal '$pkg' dilarang karena engine berjalan 100% offline."
+                        else -> "Paket '$pkg' tidak ada di Allowlist Offline v8.0. Gunakan: react, remotion, @remotion/transitions, @remotion/shapes, @remotion/paths, @remotion/noise, lucide-react, atau three."
+                    }
+                    issues += ScriptHealthIssue(HealthSeverity.ERROR, explanation, ln)
+                }
+            }
+        }
+
         if (intrinsicMode == "studio-v6" && !DRAW_CALL_REGEX.containsMatchIn(cleanCode)) {
             issues += ScriptHealthIssue(HealthSeverity.WARNING, "Tidak terdeteksi panggilan gambar ke ctx / dkv / ui / rm / studio3D — layar bisa kosong.")
         }
@@ -1412,5 +1615,6 @@ object ScriptHealthValidator {
         )
     }
 }
+
 
 

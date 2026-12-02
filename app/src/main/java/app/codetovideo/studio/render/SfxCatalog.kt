@@ -382,11 +382,79 @@ object SfxCatalog {
 
     val SFX_ONLY: List<SfxEntry> = ALL.filter { !it.isAmbience }
     val AMBIENCE_ONLY: List<SfxEntry> = ALL.filter { it.isAmbience }
+    private val ALL_IDS: Set<String> = ALL.map { it.id }.toSet()
     private val IMPACT_IDS: Set<String> = ALL.filter { it.isImpact }.map { it.id }.toSet()
+
+    private val EXPLICIT_ALIASES: Map<String, String> = mapOf(
+        "whoosh_cinematic" to "whip_pan",
+        "whoosh" to "air_whoosh",
+        "whoosh_soft" to "silk_swoosh",
+        "whoosh_fast" to "whip_pan",
+        "swoosh" to "silk_swoosh",
+        "swoosh_soft" to "silk_swoosh",
+        "impact_sub" to "sub_drop",
+        "impact_deep" to "cinema_impact_deep",
+        "impact_hit" to "impact_thud",
+        "impact" to "impact_thud",
+        "sub_hit" to "sub_drop",
+        "bass_drop" to "sub_drop",
+        "ui_pop" to "bubble_pop",
+        "pop" to "bubble_pop",
+        "pop_soft" to "bubble_pop",
+        "riser_hit" to "cinema_riser_braam",
+        "riser" to "tension_riser",
+        "riser_cinematic" to "cinema_riser_braam",
+        "click_soft" to "haptic_tick",
+        "click" to "haptic_tick",
+        "ui_click" to "haptic_tick",
+        "ui_tick" to "haptic_subtle_tick",
+        "tap_glass" to "glass_tap",
+        "shutter_snap" to "camera_shutter_pro",
+        "camera_shutter" to "camera_shutter_pro",
+        "chime_resolve" to "stinger_clean_resolve",
+        "chime_soft" to "chime",
+        "sparkle_resolve" to "sparkle_chime",
+        "paper_slide_soft" to "paper_slide",
+        "key_click" to "mech_key_click",
+        "typing" to "mech_key_click",
+        "ding" to "checklist_ding",
+        "success_chime" to "apple_pay_chime"
+    )
+
+    fun resolveAlias(rawId: String): String {
+        val cleaned = rawId.trim().lowercase()
+            .replace('-', '_')
+            .replace(' ', '_')
+            .replace(Regex("[^a-z0-9_]"), "")
+        if (cleaned.isEmpty()) return "haptic_tick"
+        if (cleaned in ALL_IDS) return cleaned
+        EXPLICIT_ALIASES[cleaned]?.let { return it }
+
+        return when {
+            cleaned.contains("whip") || cleaned.contains("whoosh_cin") || cleaned.contains("fast_whoosh") -> "whip_pan"
+            cleaned.contains("whoosh") || cleaned.contains("swoosh") || cleaned.contains("swipe") -> "silk_swoosh"
+            cleaned.contains("riser") || cleaned.contains("swell") || cleaned.contains("build") -> "tension_riser"
+            cleaned.contains("braam") || cleaned.contains("boom") -> "cinema_boom"
+            cleaned.contains("sub") || cleaned.contains("bass") -> "sub_drop"
+            cleaned.contains("impact") || cleaned.contains("thud") || cleaned.contains("slam") || cleaned.contains("hit") -> "impact_thud"
+            cleaned.contains("pop") || cleaned.contains("bubble") -> "bubble_pop"
+            cleaned.contains("shutter") || cleaned.contains("flash") || cleaned.contains("snap") -> "camera_shutter_pro"
+            cleaned.contains("glass") || cleaned.contains("crystal") -> "glass_tap"
+            cleaned.contains("paper") || cleaned.contains("page") || cleaned.contains("book") -> "paper_flip"
+            cleaned.contains("key") || cleaned.contains("type") -> "mech_key_click"
+            cleaned.contains("sparkle") || cleaned.contains("magic") || cleaned.contains("shimmer") -> "sparkle_chime"
+            cleaned.contains("chime") || cleaned.contains("bell") || cleaned.contains("ding") -> "chime"
+            cleaned.contains("resolve") || cleaned.contains("stinger") || cleaned.contains("outro") -> "stinger_clean_resolve"
+            cleaned.contains("water") || cleaned.contains("drop") || cleaned.contains("liquid") -> "water_drop"
+            cleaned.contains("glitch") || cleaned.contains("digital") || cleaned.contains("cyber") -> "glitch_burst"
+            cleaned.contains("tick") || cleaned.contains("click") || cleaned.contains("tap") || cleaned.contains("ui") -> "haptic_tick"
+            else -> "haptic_tick"
+        }
+    }
 
     fun byCategory(category: SfxCategory): List<SfxEntry> = ALL.filter { it.category == category }
 
-    fun isImpactSfx(sfxId: String): Boolean = sfxId.trim().lowercase() in IMPACT_IDS
+    fun isImpactSfx(sfxId: String): Boolean = resolveAlias(sfxId) in IMPACT_IDS
 
     fun compactPromptList(): String = buildString {
         SfxCategory.entries.forEach { cat ->

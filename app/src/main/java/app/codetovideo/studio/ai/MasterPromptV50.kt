@@ -172,6 +172,42 @@ object MasterPromptV50 {
 
     val FEATURE_DEMOS: List<FeatureDemoItem> = listOf(
         FeatureDemoItem(
+            id = "remotion_v8_product_launch",
+            category = "Remotion v8",
+            title = "Remotion v8 — Kinetic Product Launch (9:16)",
+            apiTag = "TransitionSeries + slide/clockWipe + @remotion/shapes + @remotion/noise",
+            purpose = "Showcase peluncuran produk Real Remotion React/TSX v8.0 dengan TransitionSeries (slide & clockWipe), Dual-Format shorthand props/sfxCues, dan 5-Layer Visual Depth Stack.",
+            snippet = """import { TransitionSeries, linearTiming } from '@remotion/transitions';
+import { slide } from '@remotion/transitions/slide';
+import { clockWipe } from '@remotion/transitions/clock-wipe';
+import { Circle, Star } from '@remotion/shapes';
+import { noise2D } from '@remotion/noise';""",
+            demoScript = StudioTemplatesV60.REMOTION_V8_01_KINETIC_PRODUCT_LAUNCH_TSX
+        ),
+        FeatureDemoItem(
+            id = "remotion_v8_editorial_data",
+            category = "Remotion v8",
+            title = "Remotion v8 — Editorial Data & Motion Story (9:16)",
+            apiTag = "@remotion/paths evolvePath + getPointAtLength + @remotion/shapes Pie",
+            purpose = "Animasi kurva telemetri SVG deterministik menggunakan evolvePath, getPointAtLength, Pie chart, dan interpolasi warna OKLab.",
+            snippet = """import { evolvePath, getLength, getPointAtLength } from '@remotion/paths';
+import { Pie } from '@remotion/shapes';
+const evolved = evolvePath(pathProgress, CHART_PATH);
+const tip = getPointAtLength(CHART_PATH, getLength(CHART_PATH) * pathProgress);""",
+            demoScript = StudioTemplatesV60.REMOTION_V8_02_EDITORIAL_DATA_STORY_TSX
+        ),
+        FeatureDemoItem(
+            id = "remotion_v8_hybrid_three",
+            category = "Remotion v8",
+            title = "Remotion v8 — Hybrid React + Three.js 3D Stage (9:16)",
+            apiTag = "import * as THREE from 'three' + Remotion useCurrentFrame()",
+            purpose = "Menggabungkan panggung 3D Three.js WebGL deterministik di dalam komponen React dengan HUD kaca dan tipografi spring Remotion.",
+            snippet = """import React, { useEffect, useRef } from 'react';
+import { AbsoluteFill, useCurrentFrame, useVideoConfig, spring } from 'remotion';
+import * as THREE from 'three';""",
+            demoScript = StudioTemplatesV60.REMOTION_V8_03_HYBRID_THREE_3D_STAGE_TSX
+        ),
+        FeatureDemoItem(
             id = "mp_01_archival_herbarium",
             category = "DKV Masterpiece",
             title = "MP 01: Archival Herbarium & Lithograph",
@@ -259,7 +295,7 @@ ui.drawDisplayText(ctx, "STUDIO CRAFT", safe.x, safe.y + 40 * S, safe.w, {
 });""",
             demoScript = """/*<studio-meta>
 {
-  "schemaVersion": 50,
+  "schemaVersion": 80,
   "title": "Demo: Swiss Editorial Safe-Zone",
   "defaultDurationSeconds": 6,
   "seed": 501,
@@ -305,7 +341,7 @@ function drawSceneA(sc) {
   ctx.font = "700 " + Math.round(20 * S) + "px 'JetBrains Mono', monospace";
   ctx.textBaseline = "middle";
   ctx.textAlign = "left";
-  ctx.fillText("STUDIO CRAFT 5.0", safe.x + 18 * S, safe.y + 21 * S);
+  ctx.fillText("STUDIO CRAFT 8.0", safe.x + 18 * S, safe.y + 21 * S);
 
   // Main Headline inside safe zone
   ctx.save();
@@ -380,7 +416,7 @@ cam2D.apply(ctx, focus);
 ctx.restore();""",
             demoScript = """/*<studio-meta>
 {
-  "schemaVersion": 50,
+  "schemaVersion": 80,
   "title": "Demo: Kamera 2D Auto-Director",
   "defaultDurationSeconds": 6,
   "seed": 502,
@@ -449,7 +485,7 @@ const vo = audio.react.vo(frame);
 const bounceY = phys2D.bounceY(t, { height: 220 * S, restitution: 0.72 });""",
             demoScript = """/*<studio-meta>
 {
-  "schemaVersion": 50,
+  "schemaVersion": 80,
   "title": "Demo: Beat-Sync & Fisika 2D",
   "defaultDurationSeconds": 6,
   "seed": 503,
@@ -517,7 +553,7 @@ const headPt = sc.projectToScreen(cat.anchors.headTop);
 ui.comic.drawFloatingAlert(ctx, headPt.x, headPt.y - 40 * S, "exclaim", { progress: 1, t });""",
             demoScript = """/*<studio-meta>
 {
-  "schemaVersion": 50,
+  "schemaVersion": 80,
   "title": "Demo: 3D Toon Actor & HUD",
   "defaultDurationSeconds": 6,
   "seed": 504,
@@ -577,7 +613,7 @@ ui.comic.drawBadgeHeader(ctx, P.badge || "TOON CINEMA 3D", { progress: clamp(t /
 ]);""",
             demoScript = """/*<studio-meta>
 {
-  "schemaVersion": 50,
+  "schemaVersion": 80,
   "title": "Demo: 5 Transisi Pintar rm.fx",
   "defaultDurationSeconds": 6,
   "seed": 505,
@@ -625,7 +661,7 @@ ui.comic.drawComparisonMeter(
 ui.captions(ctx, [{ start: 0, end: 5, text: "Subtitle karaoke otomatis selalu tajam" }], t, { preset: "pill_highlight" });""",
             demoScript = """/*<studio-meta>
 {
-  "schemaVersion": 50,
+  "schemaVersion": 80,
   "title": "Demo: HUD Komik & Subtitle Karaoke",
   "defaultDurationSeconds": 6,
   "seed": 506,
@@ -645,10 +681,10 @@ ctx.fillStyle = "#F5F7FA";
 ctx.fillRect(0, 0, W, H);
 const k = rm.spring({ frame, fps, config: "apple" });
 const reliability = Math.round(clamp(18 + k * 74, 0, 100));
-ui.comic.drawBadgeHeader(ctx, "STUDIO CRAFT HUD", { progress: k, accent: "#2563EB", tag: "v5.0" });
+ui.comic.drawBadgeHeader(ctx, "STUDIO CRAFT HUD", { progress: k, accent: "#2563EB", tag: "v8.0" });
 ui.comic.drawComparisonMeter(
   ctx,
-  { label: "Studio Craft v5.0", value: reliability, color: "#2563EB", unit: "%" },
+  { label: "Studio Craft v8.0", value: reliability, color: "#2563EB", unit: "%" },
   { label: "Legacy Draft", value: Math.round(18 + k * 34), color: "#F59E0B", unit: "%" },
   { mode: "bars", x: safe.x, y: safe.cy - 80 * S, width: safe.w, max: 100, progress: k }
 );
@@ -659,70 +695,100 @@ ui.captions(ctx, [
         )
     )
 
-    fun buildCopyablePrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Creative Technologist, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v7.0.0 (iOS Liquid Glass Pro, Omni-Engine & Original DKV Masterpiece Studio — 100% Offline Engine)**.")
+    /**
+     * Compact, high-density Remotion TSX Single-File Offline Master Prompt v8.0
+     * specifically designed for pasting into Claude / ChatGPT / Gemini to generate
+     * 100% deterministic, broadcast-grade Single-File Remotion TSX for CodeToVideoStudio v8.0.
+     */
+    fun buildRemotionTsxSkillPrompt(): String = buildString {
+        appendLine("Kamu adalah Principal Remotion Motion Designer & Creative Technologist untuk **CodeToVideoStudio v8.0.0 (Remotion Offline Mastery Edition — 100% Offline Single-File TSX Runtime)**.")
         appendLine()
-        appendLine("## 1. OMNI-ENGINE v7.0 & KONTRAK WAJIB (ANTI-BLACK-SCREEN & 4-ACT CONTINUOUS MOTION)")
+        appendLine("## 1. LINGKUNGAN RUNTIME & ALLOWLIST IMPORT (100% OFFLINE)")
+        appendLine("- Seluruh kode ditulis dalam **SATU FILE TSX/JSX** yang dikompilasi secara offline oleh Sucrase + React 18 + `remotion_shim.js` v8.0 pada resolusi logis kanonik **1080p** (`1080x1920` untuk `9:16`, `1920x1080` untuk `16:9`, `1080x1080` untuk `1:1`).")
+        appendLine("- **ALLOWLIST IMPORT (HANYA gunakan modul ini)**:")
+        appendLine("  1. `'react'`: `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`.")
+        appendLine("  2. `'remotion'`: `AbsoluteFill`, `Sequence`, `Series` (+ `Series.Sequence` dengan dukungan `offset` negatif), `Loop`, `Freeze`, `useCurrentFrame`, `useVideoConfig`, `spring`, `measureSpring`, `interpolate`, `interpolateColors` (OKLab), `Easing` (`bezier`, `in`, `out`, `inOut`, `quad`, `cubic`, `quart`, `quint`, `sin`, `circle`, `exp`, `elastic`, `back`, `bounce`), `random`, `staticFile`, `Img`, `Video`, `Audio`, `Composition`, `registerRoot`.")
+        appendLine("  3. `'@remotion/transitions'` (+ subpaths `/fade`, `/slide`, `/wipe`, `/flip`, `/clock-wipe`): `TransitionSeries`, `linearTiming`, `springTiming`, `fade()`, `slide()`, `wipe()`, `flip()`, `clockWipe({ width, height })`.")
+        appendLine("  4. `'@remotion/shapes'`: `<Rect>`, `<Circle>`, `<Triangle>`, `<Star>`, `<Polygon>`, `<Pie>`, `makeRect`, `makeCircle`, `makeTriangle`, `makeStar`, `makePolygon`, `makePie`.")
+        appendLine("  5. `'@remotion/paths'`: `evolvePath(progress, path)`, `getLength(path)`, `getPointAtLength(path, dist)`, `getTangentAtLength(path, dist)`, `interpolatePath(progress, pathA, pathB)`.")
+        appendLine("  6. `'@remotion/noise'`: `noise2D(seed, x, y)`, `noise3D(seed, x, y, z)`, `noise4D(seed, x, y, z, w)`.")
+        appendLine("  7. `'lucide-react'`: 70+ ikon SVG tajam (`Sparkles`, `ShieldCheck`, `ArrowUpRight`, `CheckCircle2`, `Star`, `Zap`, `Layers`, `Cpu`, `TrendingUp`, `BarChart2`, `Compass`, `ShoppingBag`, dll. + Proxy fallback).")
+        appendLine("  8. `'three'`: `import * as THREE from 'three'` (Three.js r149 WebGL2 offline di dalam `<canvas ref={...} />`).")
+        appendLine("  9. `'@remotion/google-fonts/*'`: otomatis dipetakan ke 5 font offline (`'Plus Jakarta Sans'`, `'Inter'`, `'Playfair Display'`, `'Instrument Serif'`, `'JetBrains Mono'`).")
+        appendLine("- **FORBIDDEN IMPORTS**: DILARANG mengimpor `zod`, `@remotion/media`, `@remotion/effects`, `@remotion/fonts`, relative file `./...`, atau URL eksternal.")
+        appendLine()
+        appendLine("## 2. KONTRAK METADATA DUAL-FORMAT (`/*<studio-meta>*/` WAJIB DI ATAS FILE)")
+        appendLine("Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file. Kamu boleh memakai format Shorthand Object untuk `props` dan `sfxCues`:")
+        appendLine("```tsx")
+        appendLine("/*<studio-meta>")
+        appendLine("{")
+        appendLine("  \"schemaVersion\": 80,")
+        appendLine("  \"title\": \"Judul Video Remotion v8\",")
+        appendLine("  \"defaultDurationSeconds\": 12,")
+        appendLine("  \"props\": {")
+        appendLine("    \"brand\": \"STUDIO V8\",")
+        appendLine("    \"headline\": \"BROADCAST MOTION\",")
+        appendLine("    \"bgPrimary\": \"#070A12\",")
+        appendLine("    \"bgSecondary\": \"#111A2E\",")
+        appendLine("    \"accentColor\": \"#38BDF8\",")
+        appendLine("    \"textPrimary\": \"#F8FAFC\"")
+        appendLine("  },")
+        appendLine("  \"sfxCues\": [")
+        appendLine("    { \"atSeconds\": 0.15, \"cue\": \"whoosh-cinematic\", \"intensity\": 0.8 },")
+        appendLine("    { \"atSeconds\": 1.20, \"cue\": \"ui-pop\", \"intensity\": 0.72 },")
+        appendLine("    { \"atSeconds\": 4.00, \"cue\": \"impact-sub\", \"intensity\": 0.85 },")
+        appendLine("    { \"atSeconds\": 9.50, \"cue\": \"chime-resolve\", \"intensity\": 0.78 }")
+        appendLine("  ]")
+        appendLine("}")
+        appendLine("</studio-meta>*/")
+        appendLine("```")
+        appendLine()
+        appendLine("## 3. 5-LAYER VISUAL DEPTH, SPRING PRESETS & SAFE-ZONE (1080p LOGICAL PX)")
+        appendLine("- **5-Layer Visual Depth**: Setiap scene wajib memiliki (1) Ambient Mesh Gradient + Noise Orb, (2) Architectural Hairline Grid / Background Geometry, (3) Hero Focal Stage (Shape/Chart/Product/3D Canvas), (4) Frosted Glass HUD & Masked Kinetic Typography, (5) Safe-Zone Footer.")
+        appendLine("- **Spring Presets**: `snappy: { damping: 18, stiffness: 220, mass: 0.9 }`, `bouncy: { damping: 11, stiffness: 180 }`, `smooth: { damping: 24, stiffness: 120 }`, `heavy: { damping: 28, stiffness: 90, mass: 1.6 }`, `cinematic: { damping: 34, stiffness: 70, mass: 1.3 }`.")
+        appendLine("- **Safe-Zone `9:16` (`1080x1920`)**: Gunakan `padding: '210px 140px 340px 76px'` pada container teks/HUD utama agar bebas dari tombol TikTok/Reels/Shorts.")
+        appendLine()
+        appendLine("Sekarang tuliskan satu file kode **Remotion React/TSX v8.0** lengkap yang 100% deterministik, berstandar broadcast motion design, dan langsung siap render offline untuk permintaan berikut:")
+    }
+
+    fun buildCopyablePrompt(): String = buildString {
+        appendLine("Kamu adalah Principal Creative Technologist, Remotion v8 Motion Designer, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v8.0.0 (Remotion Offline Mastery Edition, Omni-Engine & Original DKV Masterpiece Studio — 100% Offline Engine)**.")
+        appendLine()
+        appendLine("## 1. OMNI-ENGINE v8.0 & KONTRAK WAJIB (REMOTION v4 PARITY + STUDIO NATIVE 2D/3D)")
         appendLine("1. **6 Mode Runtime OmniRouter (100% Offline + Smart Mode Mismatch Guard)**:")
-        appendLine("   - `studio-v6` (Default Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 70` (kompatibel penuh dengan 60/50/40/30/21/11).")
-        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX): Mendukung `import React from 'react'`, `import { AbsoluteFill, Sequence, Series, Loop, Freeze, Img, useCurrentFrame, useVideoConfig, spring, interpolate, interpolateColors, Easing, random, staticFile, Composition, registerRoot } from 'remotion'`, `'@remotion/transitions'`, `'@remotion/shapes'`, `'@remotion/paths'`, `'@remotion/noise'`, `'lucide-react'` (Proxy SVG penuh), `'@remotion/google-fonts/*'`, serta Tailwind CSS offline.")
-        appendLine("   - `html-sandbox` (HTML/CSS/SVG/Tailwind), `web-creative` (Vanilla Three.js / Canvas / GSAP), `p5-native` (p5.js deterministik), dan `glsl-shader` (Shadertoy `mainImage(out vec4, in vec2)`).")
+        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX v8.0 — 100% Offline Remotion v4 Parity): Mendukung `import React from 'react'`, `'remotion'` (`AbsoluteFill`, `Sequence`, `Series` dengan `offset` negatif, `Loop`, `Freeze`, `Img` dengan auto-decode guard, `Video`, `Audio`, `useCurrentFrame`, `useVideoConfig`, `spring`, `measureSpring`, `interpolate`, `interpolateColors` OKLab, `Easing` lengkap, `random`, `staticFile`, `Composition`, `registerRoot`), `'@remotion/transitions'` (`/fade`, `/slide`, `/wipe`, `/flip`, `/clock-wipe` radial nyata), `'@remotion/shapes'`, `'@remotion/paths'` (`evolvePath`, `getLength`, `getPointAtLength`, `getTangentAtLength`, `interpolatePath`), `'@remotion/noise'` (`noise2D`, `noise3D`, `noise4D`), `'lucide-react'` (70+ SVG + Proxy), `'three'` (Three.js r149 WebGL2 di dalam React), dan `'@remotion/google-fonts/*'`.")
+        appendLine("   - `studio-v6` (Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 80` (kompatibel penuh dengan 70/60/50/40/30/21/11). Mendukung Dual-Format `props` (Array maupun Shorthand Object) serta Dual-Format `sfxCues` / `audio.cues` (termasuk Smart SFX Aliases: `whoosh-cinematic`, `impact-sub`, `ui-pop`, `riser-hit`, `click-soft`, `shutter-snap`, `chime-resolve`).")
+        appendLine("   - `html-sandbox` (HTML/CSS/SVG/Tailwind 1080p logical scaling), `web-creative` (Vanilla Three.js / Canvas / GSAP), `p5-native` (p5.js deterministik), dan `glsl-shader` (Shadertoy `mainImage(out vec4, in vec2)`).")
         appendLine("2. **Lexical Scope Isolation**: Helper bawaan (`clamp`, `lerp`, `mix`, `smoothstep`, `ease`, `random`, `spring`, `interpolate`, `bezier`) sudah terisolasi di outer scope — deklarasi lokal tidak akan pernah bentrok.")
         appendLine("3. **100% DETERMINISTIK, SCRUB-SAFE & 4-ACT CONTINUOUS CHOREOGRAPHY (0.0s–15.0s)**:")
-        appendLine("   - Semua gerakan wajib merupakan fungsi murni dari `frame`, `t`, atau `p` (0..1). DILARANG memakai URL CDN eksternal (`http://` / `https://`) karena render berjalan 100% offline.")
+        appendLine("   - Semua gerakan wajib merupakan fungsi murni dari `useCurrentFrame()` / `frame`, `t`, atau `p` (0..1). DILARANG memakai sumber eksternal karena render berjalan 100% offline.")
         appendLine("   - **DILARANG KERAS** membuat animasi membeku/diam setelah detik ke-4! Wajib menerapkan **4-Act Continuous Choreography**:")
         appendLine("     * **Act 1 (`0.0s–3.5s`)**: Hook & Reveal Puitis.")
         appendLine("     * **Act 2 (`3.5s–7.5s`)**: Callout Spesifikasi #1 & #2 + Orbit Kamera / Macro Sweep.")
         appendLine("     * **Act 3 (`7.5s–11.5s`)**: Callout Spesifikasi #3 & Kartu Bukti Klinis (*Live Count-Up Number*).")
         appendLine("     * **Act 4 (`11.5s–15.0s`)**: Climax Spotlight, Continuous Breathing & Bottom-Locked Safe-Zone CTA.")
-        appendLine("4. **ANTI LAYAR HITAM & ANTI-AI-SLOP**:")
-        appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);` atau `dkv.art.drawTactileSubstrate(...)`).")
-        appendLine("   - Urutan layer WAJIB: `[1] Background / Tactile Substrate -> [2] World 2D/3D (sc.renderTo(ctx)) -> [2b] Opsional fx.grade(ctx, ...) -> [3] DKV Typography & Affiliate HUD (dkv.type.*, ui.affiliate.*, ui.comic.*) -> [4] Captions (ui.captions)`.")
-        appendLine("   - Font offline siap pakai: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'`.")
+        appendLine("4. **ANTI LAYAR HITAM & 5-LAYER VISUAL DEPTH**:")
+        appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);`, `dkv.art.drawTactileSubstrate(...)`, atau `<AbsoluteFill style={{ background: ... }}>`).")
+        appendLine("   - Font offline siap pakai: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Instrument Serif'`, `'Inter'`, `'JetBrains Mono'`.")
         appendLine()
-        appendLine("## 2. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE v7.0 (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)")
+        appendLine("## 2. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)")
         appendLine("- **Aturan Warna 60-30-10 & WCAG >= 4.5:1**: Gunakan proporsi 60% Canvas (`canvas60`), 30% Secondary Plinth (`surface30`), 10% Focal Callout Accent (`accent10`), dan `inkText` kontras tinggi.")
-        appendLine("- **Fine-Art 2D & Printmaking (`dkv.art`)**:")
-        appendLine("  - `dkv.EASE.agencyExpo(x)` (`cubic-bezier(0.16, 1, 0.3, 1)` — gerak akselerasi tajam dan pendaratan sehalus sutra).")
-        appendLine("  - `dkv.art.goldenGrid(W, H, { drawGuides, guideColor })` (rasio emas Fibonacci 1:1.618 + titik fokus spiral).")
-        appendLine("  - `dkv.art.drawTactileSubstrate(ctx, W, H, { preset: 'museum_rag'|'washi_fibers'|'archival_cotton', bgColor, inkColor })`.")
-        appendLine("  - `dkv.art.drawEngravedHatch(ctx, x, y, w, h, { spacing, angleDeg, crossHatch, color })`.")
-        appendLine("  - `dkv.art.drawInkBleedMask(ctx, cx, cy, radius, progress, drawContentFn)`.")
-        appendLine("  - `dkv.art.drawChromaticMisregister(ctx, offsetPx, opts, drawFn)` (simulasi Risograph CMYK yang mengunci presisi ke `0.0px`).")
-        appendLine("  - `dkv.art.drawMoireField(ctx, cx, cy, w, h, { pattern: 'concentric'|'radial'|'wave', phase, offsetX, offsetY })`.")
-        appendLine("  - `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: 'dropper_serum'|'espresso_bottle'|'skincare_jar'|'botanical_spray'|'luxury_box'|'bottle'|'jar'|'box', bodyColor, accentColor, labelColor, brand, title, subtitle })` (juga mendukung signature 4-arg `(ctx, cx, cy, scale, opts)`, proporsi 38%–46% tinggi layar dengan 3D softbox shading & tipografi brand).")
-        appendLine("- **Editorial Typography & Motion (`dkv.type` & `dkv.motion`)**:")
-        appendLine("  - `dkv.type.drawMaskedHeadline(ctx, text, x, y, { size, font, weight, color, maxWidth, progress, stagger })`.")
-        appendLine("  - `dkv.type.drawMuseumPlacard(ctx, x, y, { fig, title, taxonomy, batch, color, accent, width, progress })`.")
-        appendLine("  - `dkv.type.drawVerticalKanjiAxis(ctx, text, x, y, { size, color, opacity, spacing, progress })`.")
-        appendLine("  - `dkv.motion.shojiAperture(ctx, W, H, openProgress, opts)` & `dkv.motion.loomWeave(ctx, ribbons, drawHeroFn)`.")
-        appendLine("- **Sculptural 3D Fine-Art & Commercial Packaging (`studio3D.art` & `studio3D.product`)**:")
-        appendLine("  - `sc.art.addSundialRig({ progress: p, gobos: 'arch_colonnade'|'venetian'|'botanical', plinthColor, keyColor, rimColor })`.")
-        appendLine("  - `sc.art.createCalderMobile(items, { time: t, rodColor, anchorY, armSpan })`.")
-        appendLine("  - `sc.art.createKintsugiStage({ joinProgress, stoneColor, goldColor, veinGlow, time: t })`.")
-        appendLine("  - `sc.product.addPackaging(type, { bodyColor, capColor, labelColor, position, scale })` (`'bottle'`, `'spray_bottle'`, `'dropper_serum'`, `'pouch'`, `'box'`, `'jar'`).")
-        appendLine("  - `sc.product.addHeroCutout(assetAlias, { position, width, height, floatAmp, time: t })`.")
-        appendLine("  - `sc.cam3D.commercialMove(preset, p, { target, radius, height })` (`'sculptural_pan'`, `'sundial_orbit'`, `'macro_tilt_reveal'`, `'rack_focus_push'`).")
-        appendLine("- **Anti-Slop Commercial & Affiliate Callout Kit v7.0 (`ui.affiliate` — Auto Viewport Clamping & Bottom-Locked CTA)**:")
-        appendLine("  - `ui.affiliate.drawSpecCallout(ctx, targetX, targetY, cardX, cardY, title, subtitle, { progress, accent, textColor, bgColor })` (juga mendukung signature 6-arg `(ctx, targetX, targetY, cardX, cardY, { label, value, ... })`; otomatis terkunci di dalam `[safe.left, safe.right - cardW]`).")
-        appendLine("  - `ui.affiliate.drawProofCard(ctx, x, y, w, h, { metric, title, subtitle, badge, progress, bgColor, textColor, accent })` (juga mendukung signature 5-arg `(ctx, x, y, w, opts)`; otomatis terkunci di dalam batas layar).")
-        appendLine("  - `ui.affiliate.drawBeforeAfterWipe(ctx, x, y, w, h, splitProgress, drawBeforeFn, drawAfterFn, opts)`.")
-        appendLine("  - `ui.affiliate.drawMacroLens(ctx, cx, cy, radius, { zoom, label, accent }, drawZoomedContentFn)`.")
-        appendLine("  - `ui.affiliate.drawSafeCta(ctx, safe, text, { progress, pulse, bgColor, textColor, accent, subtext })` (juga mendukung `(ctx, { text, subtext, ... })`; selalu terkunci di zona aman bawah `[H * 0.74, H * 0.87 - cardH]`).")
+        appendLine("- **Fine-Art 2D & Printmaking (`dkv.art`)**: `dkv.EASE.agencyExpo(x)`, `dkv.art.goldenGrid`, `dkv.art.drawTactileSubstrate`, `dkv.art.drawEngravedHatch`, `dkv.art.drawInkBleedMask`, `dkv.art.drawChromaticMisregister`, `dkv.art.drawMoireField`, `dkv.art.drawProceduralHeroProduct`.")
+        appendLine("- **Editorial Typography & Motion (`dkv.type` & `dkv.motion`)**: `dkv.type.drawMaskedHeadline`, `dkv.type.drawMuseumPlacard`, `dkv.type.drawVerticalKanjiAxis`, `dkv.motion.shojiAperture`, `dkv.motion.loomWeave`.")
+        appendLine("- **Sculptural 3D Fine-Art & Commercial Packaging (`studio3D.art` & `studio3D.product`)**: `sc.art.addSundialRig`, `sc.art.createCalderMobile`, `sc.art.createKintsugiStage`, `sc.product.addPackaging`, `sc.product.addHeroCutout`, `sc.cam3D.commercialMove`.")
+        appendLine("- **Commercial & Affiliate Callout Kit (`ui.affiliate`)**: `ui.affiliate.drawSpecCallout`, `ui.affiliate.drawProofCard`, `ui.affiliate.drawBeforeAfterWipe`, `ui.affiliate.drawMacroLens`, `ui.affiliate.drawSafeCta`.")
         appendLine()
-        appendLine("## 3. FITUR INTI STUDIO CRAFT v5.0 (100% UTUH)")
+        appendLine("## 3. FITUR INTI STUDIO CRAFT (`ui.safeRect`, `rm`, `cam2D`, `studio3D`, `audio`, `phys2D/3D`)")
         appendLine("- **Safe-Zone Otomatis (`ui.safeRect`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`.")
-        appendLine("- **Smart Transitions (`rm.fx` & `rm.transitionSeries`)**: `whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`, plus `fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak` (semua anti black-flash).")
+        appendLine("- **Smart Transitions (`rm.fx` & `rm.transitionSeries`)**: `whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`, plus `fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak`.")
         appendLine("- **Kamera 2D Auto-Director (`cam2D`)**: `const c2 = cam2D.follow(x, y, zoom, smooth); ctx.save(); cam2D.apply(ctx, c2); ... ctx.restore();` + `cam2D.shake(amp, freq)`.")
-        appendLine("- **Kinetic Mograph (`rm`)**: `rm.spring`, `rm.beatSpring(frame, { base, intensity })`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.EZ` (`amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`), `rm.add`, `rm.evalCamChain`, `rm.sequence`, `rm.series`, `rm.measureTextWidth`, `rm.fitText`, `rm.wrapText`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `rm.drawRibbon`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.drawKineticText`, `rm.noise2D`, `rm.noise3D`.")
-        appendLine("- **Engine 3D (`studio3D`)**: `studio3D.createScene({ mode: 'toon'|'pbr', lightingPreset, shadows: true, fov: 44 })`, `sc.mat.toon`, `studio3D.mat.*`, `sc.enableSceneOutlines`, `sc.addCutawayBlock`, `sc.actor.addChibiHuman/addCat/addSeaCreature`, `sc.actor.enableAutoLipSync`, `sc.weather.setTimeOfDay`, `sc.kit.addDeviceMockup`, `sc.cam3D.shotPreset`, `sc.cam3D.attachPovProp`, `sc.renderTo(ctx)`.")
-        appendLine("- **Audio 4-Track, Lip-Sync, Fisika & HUD**: `audio.react.vo(frame)`, `audio.react.bgm(frame)`, `music.bed(...)`, `phys2D.*`, `phys3D.createChain`, `phys3D.squashStretch`, `rig2D.*`, `world2D.*`, `fx.swarm`, `fx.grade`, `fx.glass`, `fx.cinema.drawPhotoParallax`, `ui.comic.drawBadgeHeader`, `ui.captions(..., { preset: 'toon_stroke' })`, `assets.drawImage(ctx, 'alias', x, y, w, h, { fit: 'contain'|'cover', shadow: true })`.")
+        appendLine("- **Kinetic Mograph (`rm`) & 3D (`studio3D`)**: `rm.spring`, `rm.beatSpring`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.transitionSeries`, `rm.evalCamChain`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `studio3D.createScene`, `studio3D.mat` (`mat.toon`), `enableSceneOutlines`, `enableAutoLipSync`, `addCutawayBlock`, `addSeaCreature`, `sc.actor.*` (`attachPovProp`), `sc.cam3D` (`cam3D`, `shotPreset`), `sc.weather.setTimeOfDay`, `sc.kit.addDeviceMockup`, `sc.renderTo(ctx)`, `audio.react.vo`, `audio.react.bgm`, `music.bed`, `phys2D.*`, `phys3D.createChain`, `phys3D.squashStretch`, `rig2D`, `world2D`, `fx.grade`, `fx.glass`, `fx.swarm`, `fx.cinema.drawPhotoParallax`, `ui.comic.drawBadgeHeader`, `ui.captions` (`toon_stroke`).")
         appendLine()
-        appendLine("## 4. KATALOG AUDIO STUDIO (${SfxCatalog.ALL.size} SUARA: ${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} AMBIENCE + 6 BGM)")
-        appendLine("Isi `audio` di `/*<studio-meta>*/` menggunakan HANYA ID valid di bawah ini:")
+        appendLine("## 4. KATALOG AUDIO STUDIO (${SfxCatalog.ALL.size} SUARA: ${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} AMBIENCE + 6 BGM + SMART ALIAS)")
+        appendLine("Isi `audio.cues` atau `sfxCues` di `/*<studio-meta>*/` menggunakan ID valid di bawah ini (atau alias `whoosh-cinematic`, `impact-sub`, `ui-pop`, `riser-hit`, `click-soft`, `shutter-snap`, `chime-resolve`):")
         append(SfxCatalog.compactPromptList())
         appendLine()
-        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v7.0 yang artistik, terus bergerak hidup sepanjang 4 babak, bebas klise, dan bebas layar hitam berdasarkan permintaan saya berikut:")
+        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v8.0 yang artistik, terus bergerak hidup, bebas klise, dan bebas layar hitam berdasarkan permintaan saya berikut:")
     }
 
     fun buildWizardPrompt(
@@ -737,8 +803,8 @@ ui.captions(ctx, [
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v7.0) ===")
-            appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer & showcase produk berestetika fine-art DKV" }}")
+            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v8.0) ===")
+            appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer & showcase produk berestetika broadcast motion design & fine-art DKV" }}")
             appendLine("- Rasio Aspek: $aspect")
             appendLine("- Durasi Target: $durationSeconds detik (30 FPS, defaultDurationSeconds: $durationSeconds)")
             appendLine("- Gaya Visual: $styleTitle — $styleDetail")
@@ -749,12 +815,12 @@ ui.captions(ctx, [
                 }
             }
             appendLine()
-            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v7.0 tanpa error dan tanpa layar hitam.")
+            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v8.0 tanpa error dan tanpa layar hitam.")
         }
     }
 
     /**
-     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v7.0.
+     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v8.0.
      * Injects the chosen Original DKV Art Direction (MP 01 - MP 06), product details, 3 key benefits,
      * local photo asset alias, safe-zone platform rules, and the Anti-Cliché Fine-Art DKV Manifesto.
      */
@@ -785,7 +851,7 @@ ui.captions(ctx, [
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v7.0 ===")
+            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v8.0 ===")
             appendLine("1. DILARANG KERAS membuat desain seperti template Canva/TikTok murahan, kotak Bento generik, stiker diskon neon norak, atau gerak linear yang kaku.")
             appendLine("2. WAJIB menerapkan proporsi Golden Ratio (1:1.618), palet warna 60-30-10 dengan kontras teks WCAG >= 4.5:1, kurva gerak agensi `dkv.EASE.agencyExpo` (`cubic-bezier(0.16, 1, 0.3, 1)`), serta koreografi 4 babak penuh (`0.0s–15.0s`) tanpa pernah membeku.")
             appendLine("3. Tampilkan foto produk pengguna melalui alias aset lokal `\"$cleanAlias\"` (dengan fallback `dkv.art.drawProceduralHeroProduct` proporsi 38%–46% tinggi layar atau `sc.product.addPackaging` jika foto belum diunggah).")

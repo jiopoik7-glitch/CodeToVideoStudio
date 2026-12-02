@@ -1609,7 +1609,7 @@ fun VisualPromptWizardContent(
                     .background(p.accent)
                     .clickable {
                         clipboard.setText(AnnotatedString(builtPrompt))
-                        Toast.makeText(activity, "Prompt Wizard v6.0 disalin! Tempel ke Gemini/Claude.", Toast.LENGTH_LONG).show()
+                        Toast.makeText(activity, "Prompt Wizard ${AppVersion.DISPLAY} disalin! Tempel ke Gemini/Claude.", Toast.LENGTH_LONG).show()
                         onCopied?.invoke()
                     }
                     .padding(vertical = 10.dp)
@@ -1619,13 +1619,39 @@ fun VisualPromptWizardContent(
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                     StudioIcon(CraftIcon.COPY, tint = p.onAccent, size = 14.dp)
                     Text(
-                        if (wizardMode == 0) "Salin Prompt DKV v6.0" else "Salin Prompt v6.0",
+                        if (wizardMode == 0) "Salin Prompt DKV ${AppVersion.DISPLAY}" else "Salin Prompt ${AppVersion.DISPLAY}",
                         color = p.onAccent,
                         fontSize = 11.5.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
             }
+        }
+
+        // Dedicated 1-Tap Quick Copy Buttons: Remotion TSX v8.0 vs Master Prompt Full v8.0
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+            CraftActionChip(
+                label = "Salin Skill Remotion TSX ${AppVersion.DISPLAY}",
+                icon = CraftIcon.CODE,
+                filled = false,
+                onClick = {
+                    clipboard.setText(AnnotatedString(MasterPromptV50.buildRemotionTsxSkillPrompt()))
+                    Toast.makeText(activity, "Skill Remotion TSX ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
+                    onCopied?.invoke()
+                },
+                modifier = Modifier.weight(1f).testTag("copy_remotion_tsx_skill_button")
+            )
+            CraftActionChip(
+                label = "Salin Master Prompt Full ${AppVersion.DISPLAY}",
+                icon = CraftIcon.COPY,
+                filled = false,
+                onClick = {
+                    clipboard.setText(AnnotatedString(MasterPromptV50.buildCopyablePrompt()))
+                    Toast.makeText(activity, "Master Prompt Full ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
+                    onCopied?.invoke()
+                },
+                modifier = Modifier.weight(1f).testTag("copy_full_master_prompt_button")
+            )
         }
 
         if (showPreview) {
@@ -1667,7 +1693,7 @@ fun VisualPromptWizardDialog(
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioIcon(CraftIcon.WAND, tint = p.accent, size = 18.dp)
                 Column {
-                    Text("Prompt Wizard v5.0", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
+                    Text("Prompt Wizard ${AppVersion.DISPLAY}", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
                     Text("Rakit spesifikasi video siap tempel ke AI eksternal", color = p.textSecondary, fontSize = 11.sp)
                 }
             }
@@ -1699,8 +1725,8 @@ fun VisualPromptWizardDialog(
  * Studio Hub Screen (replaces raw Markdown DocsScreen):
  * 3 structured sub-tabs:
  * 1. Fitur & Demo (Interactive capability cards with 1-tap "Buka Demo" and "Salin Snippet")
- * 2. Prompt Wizard (Embedded Prompt Wizard v5.0 + Master Prompt 1-tap copy)
- * 3. SKILL.md v5.0 (Native Compose Markdown Renderer with dark code blocks & copy buttons, zero raw ## or **)
+ * 2. Prompt Wizard (Embedded Prompt Wizard v8.0 + Salin Skill Remotion TSX v8.0 + Salin Master Prompt Full v8.0)
+ * 3. SKILL.md v8.0 (Native Compose Markdown Renderer with dark code blocks & copy buttons, zero raw ## or **)
  */
 @Composable
 fun StudioHubScreen(
@@ -1875,7 +1901,7 @@ fun StudioHubScreen(
             }
 
             1 -> {
-                // Embedded Prompt Wizard + 1-Tap Master Prompt v7.0
+                // Embedded Prompt Wizard + 1-Tap Remotion TSX v8.0 & Master Prompt Full v8.0
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -1883,21 +1909,31 @@ fun StudioHubScreen(
                         .padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Master Prompt ${AppVersion.DISPLAY}", color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-                            Text("Salin instruksi lengkap sekali ketuk untuk Gemini / Claude.", color = p.textSecondary, fontSize = 11.5.sp, fontFamily = StudioSansFamily)
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text("1-Tap AI Master Prompts (${AppVersion.DISPLAY})", color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                        Text("Salin instruksi ringkas khusus Remotion React/TSX Single-File atau Master Prompt penuh untuk Claude / ChatGPT / Gemini.", color = p.textSecondary, fontSize = 11.5.sp, fontFamily = StudioSansFamily)
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            CraftActionChip(
+                                label = "Salin Skill Remotion TSX ${AppVersion.DISPLAY}",
+                                icon = CraftIcon.CODE,
+                                filled = true,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(MasterPromptV50.buildRemotionTsxSkillPrompt()))
+                                    Toast.makeText(activity, "Skill Remotion TSX ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
+                                },
+                                modifier = Modifier.weight(1f).testTag("docs_copy_remotion_skill_button")
+                            )
+                            CraftActionChip(
+                                label = "Salin Master Prompt Full ${AppVersion.DISPLAY}",
+                                icon = CraftIcon.COPY,
+                                filled = false,
+                                onClick = {
+                                    clipboard.setText(AnnotatedString(MasterPromptV50.buildCopyablePrompt()))
+                                    Toast.makeText(activity, "Master Prompt Full ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
+                                },
+                                modifier = Modifier.weight(1f).testTag("docs_copy_master_prompt_button")
+                            )
                         }
-                        CraftActionChip(
-                            label = "Salin Master",
-                            icon = CraftIcon.COPY,
-                            filled = true,
-                            onClick = {
-                                clipboard.setText(AnnotatedString(MasterPromptV50.buildCopyablePrompt()))
-                                Toast.makeText(activity, "Master Prompt ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
-                            },
-                            modifier = Modifier.testTag("docs_copy_master_prompt_button")
-                        )
                     }
                     HorizontalDivider(color = p.hairlineBorder)
                     VisualPromptWizardContent(

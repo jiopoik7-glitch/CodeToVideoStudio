@@ -1,182 +1,240 @@
-# CodeToVideoStudio v7.0.0 — iOS Liquid Glass Pro, Omni-Engine & Original DKV Masterpiece Studio Skill Manual
+# CodeToVideoStudio v8.0.0 — Remotion Offline Mastery Edition, Omni-Engine & Original DKV Masterpiece Studio Skill Manual
 
-Panduan resmi **single-source-of-truth** untuk menulis skrip animasi 2D, 3D, Remotion React/TSX, HTML/CSS/SVG/Tailwind, p5.js, maupun GLSL Shadertoy **100% offline** di **CodeToVideoStudio v7.0.0 ("iOS Liquid Glass Pro & Visual Perfection Edition")** — kompatibel penuh dengan dokumen `v6.0.0` dan `v5.0.0`.
+Panduan resmi **single-source-of-truth** untuk menulis skrip animasi **Remotion React/TSX Single-File (v4 Parity)**, Studio Native 2D/3D, HTML/CSS/SVG/Tailwind, p5.js, maupun GLSL Shadertoy **100% offline** di **CodeToVideoStudio v8.0.0 ("Remotion Offline Mastery Edition")** — kompatibel penuh dengan dokumen `v7.0.0`, `v6.0.0`, dan `v5.0.0`.
 
-> **Tujuan dokumen ini**: Memastikan setiap kode yang ditulis manusia maupun AI langsung jalan mulus pada percobaan pertama — bebas layar hitam, bebas error `Identifier 'clamp' has already been declared`, 100% scrub-safe saat timeline digeser maju/mundur, terus bergerak hidup sepanjang **4-Act Continuous Choreography (0.0s–15.0s)**, dan tampil setara eksibisi seni rupa murni + agensi DKV komersial di rasio `9:16`, `16:9`, `1:1`, maupun `4:5`.
-
----
-
-## 1. Omni-Engine Universal Runtime v7.0 (6 Mode Otomatis + Smart Mode Mismatch Guard — 100% Offline)
-
-OmniRouter otomatis mendeteksi dan mengeksekusi **6 jenis kode animasi web** secara deterministik tanpa koneksi internet (0% panggilan CDN eksternal), dilengkapi **Smart Mode Mismatch Guard** yang otomatis mendeteksi ketidakcocokan antara format skrip intrinsik dan mode manual serta melakukan *auto-fallback* agar preview maupun ekspor tidak pernah menghasilkan layar hitam:
-
-### 1.1 `studio-v6` (Studio Native 2D / 3D — Default)
-- Mendukung `schemaVersion: 70` serta kompatibel 100% mundur dengan `schemaVersion: 60, 50, 40, 31, 30, 21, 11`.
-- **Lexical Scope Isolation (Anti-Collision)**: Seluruh helper matematika bawaan (`clamp`, `lerp`, `mix`, `smoothstep`, `ease`, `random`, `spring`, `interpolate`, `bezier`) berada di *outer sandbox scope*. Jika skrip user mendeklarasikan `const clamp = ...` atau `function lerp(...)`, skrip **tidak akan pernah crash** dengan `SyntaxError: Identifier has already been declared`.
-
-### 1.2 `remotion-native` (Real Remotion React / TSX / JSX — 100% Offline)
-- Dikompilasi secara offline menggunakan **Sucrase** (real JSX/TSX + TypeScript transpiler) + **React 18** + **Offline Tailwind CSS JIT** + **`remotion_shim.js`**.
-- **Module Resolver Offline**:
-  - `'react'`, `'react-dom'`, `'react/jsx-runtime'`
-  - `'remotion'`: `AbsoluteFill`, `Sequence`, `Series` (+ `Series.Sequence`), `Loop`, `Freeze`, `Img`, `Audio`, `OffthreadVideo` (safe fallback), `Video`, `Composition`, `registerRoot`, `useCurrentFrame`, `useVideoConfig`, `spring`, `interpolate`, `interpolateColors`, `Easing` (lengkap dengan `bezier`, `in`, `out`, `inOut`, `elastic`, `bounce`), `random`, `staticFile` (tersambung langsung ke **Media Aset Lokal** + fallback SVG elegan), `delayRender`, `continueRender`.
-  - `'@remotion/transitions'` (+ subpath `/fade`, `/slide`, `/wipe`, `/flip`, `/clock-wipe`): `TransitionSeries`, `linearTiming`, `springTiming`.
-  - `'@remotion/shapes'` (`Rect`, `Circle`, `Triangle`, `Star`, `Polygon`, `Pie`), `'@remotion/paths'` (`evolvePath`, `getLength`, `getPointAtLength`), `'@remotion/noise'` (`noise2D`, `noise3D`), `'three'`.
-  - **Dynamic `'lucide-react'` ES6 Proxy Shim**: Ikon vektor SVG tajam untuk ikon populer (`Sparkles`, `ShieldCheck`, `ArrowUpRight`, `Star`, `Check`, `ShoppingBag`, dll.) + fallback `Proxy` otomatis sehingga nama ikon apa pun tidak pernah menyebabkan crash React.
-  - **Wildcard `'@remotion/google-fonts/*'` Auto-Mapper**: Memetakan import font Google ke 4 font offline bawaan (`'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'`).
-- **Auto-Entry Resolver**: Mendeteksi otomatis komponen utama dari `registerRoot(...)`, `<Composition component={...} />`, `export default`, atau komponen PascalCase utama.
-
-### 1.3 `html-sandbox` (HTML / CSS / SVG / Tailwind + Deterministic Time Virtualizer)
-- Menerima dokumen `<!DOCTYPE html>`, potongan `<style> + <div> + <script>`, maupun `<svg>` animasi dan otomatis membungkusnya (`normalizeHtmlSandboxDocument`) ke dalam kontainer `W × H` (`overflow: hidden`) dengan sanitasi `<script>` sebelum serialisasi SVG `<foreignObject>`.
-- **Deterministic Time Virtualizer (`time_virtualizer.js`)**: Membajak `performance.now()`, `Date.now()`, `requestAnimationFrame()`, `setTimeout()`, `setInterval()`, Web Animations API (`document.getAnimations()`), dan GSAP `globalTimeline` agar terkunci deterministik ke `tMs = (frame / fps) * 1000`.
-
-### 1.4 `web-creative` (Vanilla Three.js / Canvas 2D / GSAP Offline)
-- Menyediakan `THREE` (Three.js r149 WebGL2), `gsap` (GSAP 3.12.5 offline core), `canvas`, `ctx`, `W`, `H`, `t`, `frame`, `fps`.
-
-### 1.5 `p5-native` (p5.js Sketch Deterministik)
-- Menjalankan sketsa `function setup()` & `function draw()` (maupun instance mode) menggunakan **p5.js 1.9.4 offline** dengan `randomSeed(seed)`, `noiseSeed(seed)`, `frameCount = frame + 1`, dan `noLoop()` + `redraw()` per frame.
-
-### 1.6 `glsl-shader` (GLSL Shadertoy Fragment Shader)
-- Otomatis mendeteksi `void mainImage(out vec4 fragColor, in vec2 fragCoord)` dan merender di WebGL2 dengan uniform standar `iResolution`, `iTime`, `iTimeDelta`, `iFrame`, `iMouse`, serta `iChannel0` dari aset media lokal.
+> **Tujuan dokumen ini**: Menjadikan setiap skrip **Remotion React/TSX Single-File** maupun **Studio Native 2D/3D** jalan sempurna pada percobaan pertama — 100% deterministik, bebas layar hitam/flicker, bebas halusinasi API (`ZERO DOCS-DRIFT`), 100% scrub-safe saat timeline digeser maju/mundur, dan berstandar broadcast motion design di rasio `9:16`, `16:9`, `1:1`, maupun `4:5`.
 
 ---
 
-## 2. Original DKV Masterpiece & Commercial Art Engine v7.0 (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)
+## 1. REMOTION REACT/TSX SINGLE-FILE OFFLINE MASTER GUIDE (v8.0 — 100% Offline Remotion v4 Parity)
 
-Alih-alih menggunakan template pasaran yang kaku, CodeToVideoStudio v7.0 menerapkan **Ilmu Seni Rupa Murni, Disiplin DKV Komersial & Koreografi 4 Babak Penuh (`0.0s–15.0s`)**:
-- **Aturan Komposisi Warna 60-30-10 & WCAG Contrast >= 4.5:1**:
-  - `60%` **Canvas / Gallery Void** (`canvas60` — contoh `#F3EDE1` Museum Rag atau `#12100E` Chiaroscuro Obsidian)
-  - `30%` **Architectural Plinth / Secondary Surface** (`surface30` — contoh `#E5DCCB` atau `#2A2521`)
-  - `10%` **Focal Callout / Spec Pin / CTA Accent** (`accent10` — contoh `#9E472A` Copper Leaf atau `#D4A359` Sundial Gold)
-  - **Primary Typographic Ink** (`inkText` — wajib rasio kontras WCAG >= 4.5:1 terhadap `canvas60`).
-- **Kurva Easing Standar Agensi (`dkv.EASE.agencyExpo`)**:
-  - `dkv.EASE.agencyExpo(x)` (`cubic-bezier(0.16, 1, 0.3, 1)`): akselerasi awal tegas dengan pendaratan akhir sehalus sutra (0% gerak linear kaku).
-- **Mandatory 4-Act Continuous Motion Choreography (`0.0s–15.0s`)**:
-  - **Act 1 (`0.0s–3.5s`)**: Hook & Reveal Puitis (Ink-Bleed Mask / Shoji Aperture / Sundial Dawn / CMYK Misregistration -> Lock).
-  - **Act 2 (`3.5s–7.5s`)**: Callout Spesifikasi #1 & #2 + Orbit Kamera / Macro Sweep.
-  - **Act 3 (`7.5s–11.5s`)**: Callout Spesifikasi #3 + Kartu Bukti Klinis (*Live Count-Up Number* `0% -> 99.4%`).
-  - **Act 4 (`11.5s–15.0s`)**: Climax Spotlight, Continuous Breathing & Bottom-Locked Safe-Zone CTA.
+Di mode `remotion-native` (atau `auto`), aplikasi mengompilasi kode **TypeScript / TSX / JSX** secara instan di dalam perangkat menggunakan **Sucrase + React 18 + Offline Tailwind CSS JIT + `remotion_shim.js` v8.0**.
+Seluruh komponen dirender pada resolusi logis kanonik **1080p** (`1080×1920` untuk `9:16`, `1920×1080` untuk `16:9`, `1080×1080` untuk `1:1`, `1080×1350` untuk `4:5`) sehingga ukuran `px` dan tipografi selalu konsisten tajam antara Live Preview dan Export MP4.
 
-### A. Fine-Art 2D Composition & Printmaking (`dkv.art`)
-- `dkv.art.goldenGrid(W, H, { drawGuides: true, guideColor, spiralTurns: 4 })`:
-  - Menghitung pembagian **Golden Ratio Fibonacci (`1 : 1.618`)**, mengembalikan `{ phi, colMajor, colMinor, rowMajor, rowMinor, focalA, focalB, focalC, focalD }`, dan menggambar garis bantu spiral Fibonacci tipis.
-- `dkv.art.drawTactileSubstrate(ctx, W, H, { preset: "museum_rag" | "washi_fibers" | "archival_cotton", bgColor, inkColor, grainOpacity, fiberCount })`:
-  - Merender latar kertas arsip museum dan serat kapas/washi mikro secara deterministik.
-- `dkv.art.drawEngravedHatch(ctx, x, y, w, h, { spacing, angleDeg, crossHatch, color, lineWidth })`:
-  - Efek arsiran ukiran tembaga (*copperplate / lithograph cross-hatching*) untuk bayangan arsitektural.
-- `dkv.art.drawInkBleedMask(ctx, cx, cy, radius, progress, drawContentFn)`:
-  - Masking reveal organik bertinta *Sumi-e / Watercolor Bloom* untuk membuka foto produk secara puitis.
-- `dkv.art.drawChromaticMisregister(ctx, offsetPx, { cyanColor, magentaColor }, drawFn)`:
-  - Simulasi cetak *Risograph / Silkscreen* di mana layer warna CMYK terpisah saat bergerak lalu mengunci tajam (`offsetPx -> 0.0px`) saat berhenti (*Registration Lock*). Mendukung baik `(ctx, offsetPx, opts, drawFn)` maupun `(ctx, offsetPx, drawFn)`.
-- `dkv.art.drawMoireField(ctx, cx, cy, w, h, { pattern: "concentric" | "radial" | "wave", rings, phase, offsetX, offsetY, colorA, colorB, lineWidth })`:
-  - Pola gelombang interferensi optik (*Bridget Riley / Victor Vasarely Op-Art*) yang mengarahkan mata ke pusat produk. Mendukung baik `(ctx, cx, cy, w, h, opts)` maupun `(ctx, cx, cy, radius, opts)`.
-- `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: "dropper_serum" | "espresso_bottle" | "skincare_jar" | "botanical_spray" | "luxury_box" | "bottle" | "jar" | "box", bodyColor, accentColor, labelColor, brand, title, subtitle })`:
-  - Ilustrasi kemasan produk 3D-shaded megah (**38%–46% tinggi layar**) dengan pencahayaan silinder softbox, pipet/tutup metalik, bayangan kontak berlapis, dan label tipografi `P.brand` & `P.productName` jika user belum mengunggah foto produk lokal. Mendukung signature 5-arg `(ctx, cx, cy, scale, opts)` maupun 6-arg `(ctx, cx, cy, w, h, opts)`.
+### 1.1 Allowlist vs Forbidden Imports (Aturan Keras 100% Offline)
 
-### B. Editorial Typography & Fine-Art Motion (`dkv.type` & `dkv.motion`)
-- `dkv.type.drawMaskedHeadline(ctx, text, x, y, { size, font, weight, color, maxWidth, progress, stagger })`:
-  - Animasi judul *overflow-hidden baseline reveal* per baris dengan kurva `dkv.EASE.agencyExpo`.
-- `dkv.type.drawMuseumPlacard(ctx, x, y, { fig, title, taxonomy, batch, color, accent, width, progress })`:
-  - Header kartu katalog pameran museum (`FIG. 01 // ARCHIVE`, nomor batch, garis tipis `1px`, dan tanda registrasi cetak `+`) dengan Auto Viewport Clamping.
-- `dkv.type.drawVerticalKanjiAxis(ctx, text, x, y, { size, color, opacity, spacing, progress })`:
-  - Tipografi aksis vertikal bergaya editorial Jepang/Swiss.
-- `dkv.motion.shojiAperture(ctx, W, H, openProgress, { panelColor, borderColor, latticeColor })`:
-  - Transisi pintu geser arsitektural *Shoji* yang membuka ruang pamer.
-- `dkv.motion.loomWeave(ctx, ribbons, drawHeroFn)`:
-  - Menenun pita-pita tipografi secara bergantian di **belakang** (*warp*) dan di **depan** (*weft*) produk utama untuk menciptakan kedalaman 2.5D sejati.
+#### A. ALLOWLIST (Modul Offline yang Didukung Penuh)
+1. **`'react'` & `'react-dom'`**:
+   - `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`, `Fragment`, `createElement`.
+2. **`'remotion'` (100% Deterministik)**:
+   - Layout & Timeline: `AbsoluteFill`, `Sequence` (mereset `useCurrentFrame()` lokal ke `0` di dalam tiap blok, mendukung `from`, `durationInFrames`, `layout="none"`), `Series` + `Series.Sequence` (mendukung **`offset` negatif** untuk overlap transisi!), `Loop`, `Freeze`.
+   - Hooks: `useCurrentFrame()`, `useVideoConfig()` (selalu mengembalikan `{ fps, width, height, durationInFrames }` sesuai proyek aktif).
+   - Animasi & Fisika:
+     - `interpolate(input, inputRange, outputRange, { extrapolateLeft, extrapolateRight, easing })` (`'clamp' | 'extend' | 'identity'`).
+     - `interpolateColors(input, inputRange, outputColors)` (interpolasi ruang warna perseptual **OKLab** yang halus untuk `#HEX`, `rgb()`, `rgba()`, `hsl()`).
+     - `spring({ frame, fps, config: { damping, stiffness, mass, overshootClamping }, durationInFrames, durationRestThreshold, delay, from, to, reverse })` + `measureSpring({ fps, config, threshold })` (solver fisika harmonik Remotion v4 presisi).
+     - `Easing` lengkap: `Easing.bezier(x1, y1, x2, y2)`, `Easing.in(fn)`, `Easing.out(fn)`, `Easing.inOut(fn)`, `Easing.linear`, `Easing.ease`, `Easing.quad`, `Easing.cubic`, `Easing.quart`, `Easing.quint`, `Easing.poly(n)`, `Easing.sin`, `Easing.circle`, `Easing.exp`, `Easing.elastic(bounciness)`, `Easing.back(s)`, `Easing.bounce`.
+     - `random(seed)` (PRNG deterministik berbasis string/angka seed; dilarang memakai `Math.random()`).
+   - Media & Aset Lokal:
+     - `staticFile(path)` -> otomatis menyelesaikan alias/nama file dari **Local Media Asset Manager** aplikasi (mendukung nama file dengan/tanpa ekstensi atau awalan `media/`, dilengkapi fallback vektor SVG bersih jika user belum mengunggah file).
+     - `<Img src={...} />` -> otomatis memblokir *frame capture* sampai gambar selesai `.decode()` via `__REMOTION_AWAIT_DECODES__` sehingga tidak pernah blank atau kedip!
+     - `<Video src={...} />` & `<Audio src={...} />` -> komponen media lokal yang aman dengan fallback visual bersih tanpa crash.
+   - Entry Point: `Composition`, `registerRoot`, `Still`, `delayRender`, `continueRender`, `cancelRender`.
+3. **`'@remotion/transitions'` & Subpaths (`/fade`, `/slide`, `/wipe`, `/flip`, `/clock-wipe`)**:
+   - `<TransitionSeries>`, `<TransitionSeries.Sequence durationInFrames={...}>`, `<TransitionSeries.Transition presentation={...} timing={...} />`.
+   - Timing: `linearTiming({ durationInFrames, easing })`, `springTiming({ config, durationInFrames, durationRestThreshold })`.
+   - Presentations (komposisi dual-scene simultan bebas kedip hitam):
+     - `fade()` (dari `'@remotion/transitions/fade'` atau `'@remotion/transitions'`)
+     - `slide({ direction: 'from-left' | 'from-right' | 'from-top' | 'from-bottom' })` (dari `'@remotion/transitions/slide'`)
+     - `wipe({ direction })` (dari `'@remotion/transitions/wipe'`)
+     - `flip({ direction })` (dari `'@remotion/transitions/flip'`)
+     - `clockWipe({ width, height })` (sapuan poligon radial jarum jam 0..360 derajat nyata dari `'@remotion/transitions/clock-wipe'`).
+4. **`'@remotion/shapes'`**:
+   - Komponen SVG tajam: `<Rect>`, `<Circle>`, `<Triangle>`, `<Star>`, `<Polygon>`, `<Pie>`.
+   - Helper: `makeRect`, `makeCircle`, `makeTriangle`, `makeStar`, `makePolygon`, `makePie` (mengembalikan `{ path, width, height, transformOrigin, instructions }`).
+5. **`'@remotion/paths'`**:
+   - `getLength(path)`, `getPointAtLength(path, distance)`, `getTangentAtLength(path, distance)`, `evolvePath(progress, path)` (mengembalikan `{ strokeDasharray, strokeDashoffset }`), `interpolatePath(progress, pathA, pathB)`, `reversePath(path)`, `resetPath(path)`.
+6. **`'@remotion/noise'`**:
+   - Simplex/lattice gradient noise deterministik: `noise2D(seed, x, y)`, `noise3D(seed, x, y, z)`, `noise4D(seed, x, y, z, w)` (mengembalikan nilai mulus di rentang `[-1, 1]`).
+7. **`'lucide-react'`**:
+   - 70+ ikon vektor SVG tajam (`Sparkles`, `ShieldCheck`, `ArrowUpRight`, `ArrowRight`, `Check`, `CheckCircle2`, `Star`, `Heart`, `ShoppingBag`, `ShoppingCart`, `Zap`, `Flame`, `Award`, `Crown`, `Layers`, `Cpu`, `Smartphone`, `Globe`, `TrendingUp`, `BarChart2`, `PieChart`, `Activity`, `Play`, `Volume2`, `Music`, `Camera`, `Aperture`, `Compass`, `Sun`, `Moon`, `Droplet`, `Feather`, `Flower2`, `Leaf`, `Package`, `Gift`, `Tag`, `BadgeCheck`, `Rocket`, `Target`, `Eye`, `Send`, dll.) + **ES6 Proxy Fallback** sehingga nama ikon apa pun dijamin tidak pernah crash.
+8. **`'three'`**:
+   - `import * as THREE from 'three'` -> terhubung langsung ke **Three.js r149 WebGL2 offline** untuk merender `<canvas>` 3D di dalam komponen React (otomatis dikonversi menjadi snapshot tajam saat ekspor MP4!).
+9. **`'@remotion/google-fonts/*'`**:
+   - Wildcard auto-mapper ke 5 font offline preloaded: `'Plus Jakarta Sans'`, `'Inter'`, `'Playfair Display'`, `'Instrument Serif'`, `'JetBrains Mono'`.
 
-### C. Sculptural 3D Fine-Art & Commercial Packaging (`studio3D.art` & `studio3D.product`)
-Di dalam scene `const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "golden_hour", shadows: true })`:
-- `sc.art.addSundialRig({ progress: p, gobos: "arch_colonnade" | "venetian" | "botanical", plinthColor, keyColor, rimColor, radius })`:
-  - Pencahayaan *Chiaroscuro Caravaggio* dengan bayangan arsitektur Gobo yang menyapu 180 derajat mengelilingi monolit produk.
-- `sc.art.createCalderMobile(items, { time: t, rodColor, anchorY, armSpan })`:
-  - Instalasi patung kinetik gantung *Alexander Calder* yang berayun dalam keseimbangan pendulum harmonik.
-- `sc.art.createKintsugiStage({ joinProgress, stoneColor, goldColor, veinGlow, time: t })`:
-  - Panggung keramik basalt terbelah dengan urat sambungan emas 24K (*Kintsugi Urushi*) dan kepingan orbital yang menyatu kembali.
-- `sc.product.addPackaging(type, { bodyColor, capColor, labelColor, position, scale })`:
-  - Primitif kemasan produk 3D PBR siap pakai: `"bottle"`, `"spray_bottle"`, `"dropper_serum"`, `"pouch"`, `"box"`, `"jar"`.
-- `sc.product.addHeroCutout(assetAlias, { position, width, height, floatAmp, time: t })`:
-  - Memasang foto produk transparan hasil **Smart Product Cutout** ke panggung 3D dengan *alpha-test shadow* dan *rim-light* yang mengikuti bentuk asli botol/produk.
-- `sc.cam3D.commercialMove(preset, p, { target, radius, height })`:
-  - Koreografi kamera komersial mewah: `"sculptural_pan"`, `"sundial_orbit"`, `"macro_tilt_reveal"`, `"rack_focus_push"`.
-
-### D. Anti-Slop Commercial & Affiliate Callout Kit v7.0 (`ui.affiliate` — Auto Viewport Clamping & Bottom-Locked Safe-Zone)
-- `ui.affiliate.drawSpecCallout(ctx, targetX, targetY, cardX, cardY, title, subtitle, { progress, accent, textColor, bgColor })`:
-  - Pin titik fokus berdenyut halus pada produk dengan garis penunjuk *L-leader* yang tumbuh (`0 -> 1`) menuju kartu spesifikasi editorial. Mendukung signature 8-arg maupun 6-arg `(ctx, targetX, targetY, cardX, cardY, { label, value, ... })`, serta menerapkan **Auto Viewport Clamping** (`cardX = clamp(cardX, safe.left, safe.right - cardW)`) agar tidak pernah terpotong keluar batas layar.
-- `ui.affiliate.drawProofCard(ctx, x, y, w, h, { metric, title, subtitle, badge, progress, bgColor, textColor, accent })`:
-  - Kartu bukti klinis / klaim utama berdesain monospaced bersih dan lencana verifikasi dengan Auto Viewport Clamping. Mendukung signature 6-arg maupun 5-arg `(ctx, x, y, w, opts)`.
-- `ui.affiliate.drawBeforeAfterWipe(ctx, x, y, w, h, splitProgress, drawBeforeFn, drawAfterFn, { accent, labelBefore, labelAfter })`:
-  - Komparasi *Before vs After* dengan garis pembagi emas yang menyapu mulus.
-- `ui.affiliate.drawMacroLens(ctx, cx, cy, radius, { zoom: 2.4, label, accent, bgColor, textColor }, drawZoomedContentFn)`:
-  - Kaca pembesar optik melingkar untuk menonjolkan detail tekstur bahan/produk.
-- `ui.affiliate.drawSafeCta(ctx, safe, text, { progress, pulse, bgColor, textColor, accent, subtext })`:
-  - Footer Call-To-Action elegan yang **terkunci ketat di zona aman bawah layar** (`[H * 0.74, H * 0.87 - cardH]` pada 9:16) sehingga tidak pernah menimpa judul di atas layar maupun tertutup tombol TikTok/Reels/Shopee. Mendukung signature `(ctx, safe, text, opts)` maupun `(ctx, { text, subtext, ... })`.
-
-### E. Smart Product Media Tools (di Dialog `Media`)
-1. **1-Tap Smart Product Cutout (Border-Seeded Flood-Fill — Anti-Bolong)**:
-   - Algoritma *Breadth-First Flood-Fill* yang dimulai **hanya dari 4 sisi tepi luar gambar** (`x=0, x=w-1, y=0, y=h-1`) menggunakan jarak warna perseptual, dilengkapi slider **Sensitivitas Tepi (Tolerance)**, **Feather Tepi (0–3px)**, dan **Spill Cleanup**.
-   - Warna putih/terang di **dalam** bodi produk atau teks kemasan yang tidak menyambung ke tepi luar gambar dijamin **100% utuh (tidak pernah bolong)**.
-2. **Auto 60-30-10 Fine-Art Color Harmonizer**:
-   - Mengekstrak palet `canvas60`, `surface30`, `accent10`, dan `inkText` (dengan jaminan kontras WCAG >= 4.5:1) langsung dari foto produk, lengkap dengan tombol 1-tap **"Terapkan Palet 60-30-10 ke Props"**.
+#### B. FORBIDDEN IMPORTS (Dilarang di Mode Single-File Offline)
+- DILARANG mengimpor `zod`, `@remotion/media`, `@remotion/effects`, `@remotion/fonts`, `@remotion/lottie`, `@remotion/gif`, atau `@remotion/three` (gunakan `import * as THREE from 'three'` + `useRef` `<canvas>` secara langsung, dan gunakan `<Video>` / `<Audio>` dari `'remotion'`).
+- DILARANG menggunakan relative import (`import ... from './...'`) karena seluruh kode dieksekusi sebagai **Single-File TSX**.
+- DILARANG memuat gambar, font, atau script dari internet/CDN eksternal.
 
 ---
 
-## 3. Kontrak Metadata & Checklist Anti-Layar-Hitam
+### 1.2 Dual-Format `/*<studio-meta>*/` Contract (Array & Shorthand Object)
 
-### A. Contoh Canonical `/*<studio-meta>*/` (v7.0)
-```js
+Parser `ProjectMetadataParser` v8.0 mendukung **dua format penulisan `props` dan `sfxCues`** sekaligus agar baik prompt ringkas maupun prompt lengkap langsung terbaca sebagai slider/color-picker di tab **Properti** dan track audio 48kHz di **ProceduralAudioEngine**:
+
+#### Format A — Shorthand Object (Sangat Ringkas untuk Remotion TSX)
+```tsx
 /*<studio-meta>
 {
-  "schemaVersion": 70,
-  "title": "MP 01: Archival Herbarium & Lithograph",
+  "schemaVersion": 80,
+  "title": "Remotion v8 — Kinetic Product Launch",
+  "defaultDurationSeconds": 12,
+  "props": {
+    "brand": "ATELIER V8",
+    "headline": "PRECISION MOTION",
+    "subheadline": "100% Offline Deterministic Broadcast Engine",
+    "metricValue": 99.4,
+    "bgPrimary": "#090D16",
+    "bgSecondary": "#131C2E",
+    "accentColor": "#38BDF8",
+    "textPrimary": "#F8FAFC"
+  },
+  "sfxCues": [
+    { "atSeconds": 0.15, "cue": "whoosh-cinematic", "intensity": 0.78 },
+    { "atSeconds": 1.20, "cue": "ui-pop", "intensity": 0.70 },
+    { "atSeconds": 4.00, "cue": "impact-sub", "intensity": 0.85 },
+    { "atSeconds": 8.20, "cue": "chime-resolve", "intensity": 0.75 }
+  ]
+}
+</studio-meta>*/
+```
+
+#### Format B — Explicit Schema Array (Lengkap dengan BGM & Ambience)
+```tsx
+/*<studio-meta>
+{
+  "schemaVersion": 80,
+  "title": "Remotion v8 — Broadcast Showcase",
   "defaultDurationSeconds": 15,
-  "seed": 701,
+  "seed": 801,
   "colorGrade": "none",
   "props": [
-    { "key": "brand", "label": "Maison / Brand", "type": "text", "default": "ATELIER BOTANICA" },
-    { "key": "productName", "label": "Nama Produk", "type": "text", "default": "SERUM NEROLI N°01" },
-    { "key": "canvas60", "label": "60% Archival Rag", "type": "color", "default": "#F3EDE1" },
-    { "key": "surface30", "label": "30% Specimen Card", "type": "color", "default": "#E5DCCB" },
-    { "key": "accent10", "label": "10% Copper Leaf", "type": "color", "default": "#9E472A" },
-    { "key": "inkText", "label": "Lithograph Ink", "type": "color", "default": "#1C1916" }
+    { "key": "headline", "label": "Headline Utama", "type": "text", "default": "BROADCAST MOTION" },
+    { "key": "accentColor", "label": "Warna Aksen", "type": "color", "default": "#38BDF8" },
+    { "key": "zoom", "label": "Zoom Kamera", "type": "range", "default": "1.15", "min": 0.8, "max": 1.6, "step": 0.05 }
   ],
   "audio": {
-    "bgmPreset": "lofi_warm_piano",
-    "bgmVolume": 0.25,
+    "bgmPreset": "editorial_minimal_pad",
+    "bgmVolume": 0.28,
     "ambience": "warm_room_tone",
     "ambienceVolume": 0.14,
     "cues": [
-      { "at": 0.15, "sfx": "editorial_paper_fold", "gain": 0.72 },
-      { "at": 3.50, "sfx": "silk_swoosh", "gain": 0.65 },
-      { "at": 11.60, "sfx": "apple_pay_chime", "gain": 0.70 }
+      { "at": 0.15, "sfx": "editorial_paper_fold", "gain": 0.75 },
+      { "at": 3.50, "sfx": "silk_swoosh", "gain": 0.70 },
+      { "at": 11.50, "sfx": "apple_pay_chime", "gain": 0.72 }
     ]
   }
 }
 </studio-meta>*/
 ```
 
-### B. Variabel Runtime Global & Font Offline
+> **Smart SFX Alias Resolver**: Selain 317+ ID asli di `SfxCatalog`, mesin audio v8.0 otomatis menerjemahkan nama alias generik seperti `"whoosh-cinematic"` -> `"match_cut_whoosh"`, `"impact-sub"` -> `"cinema_impact_deep"`, `"ui-pop"` -> `"haptic_confirm_double"`, `"riser-hit"` -> `"cinema_riser_braam"`, `"click-soft"` -> `"soft_ui_focus"`, `"shutter-snap"` -> `"shutter_flash_snap"`, dan `"chime-resolve"` -> `"apple_pay_chime"`.
+
+---
+
+### 1.3 5-Layer Visual Depth Stack & Spring Physics Presets
+
+Setiap scene Remotion berstandar broadcast WAJIB memiliki kedalaman visual 5 lapis (bukan teks mengambang di atas warna solid polos):
+1. **Layer 1 — Base Canvas & Ambient Mesh**: Gradien dasar gelap/terang (`bgPrimary` -> `bgSecondary`) + 2–3 radial glow orb yang bergerak perlahan dengan `noise2D('orb', frame * 0.01, 0)`.
+2. **Layer 2 — Architectural Grid / Background Geometry**: Grid SVG tipis (`opacity: 0.05..0.08`) atau pita tipografi latar (*background kinetic ribbon*) dengan parallax lambat (`0.35x`).
+3. **Layer 3 — Hero Focal Stage (38%–48% Viewport)**: Produk utama (`<Img src={staticFile('produk')} />` dengan fallback SVG/3D elegan), kanvas Three.js 3D, atau grafik data utama (`@remotion/shapes` + `@remotion/paths`).
+4. **Layer 4 — Foreground Glass HUD & Kinetic Typography**: Judul *masked line-by-line reveal*, kartu spesifikasi *frosted glass*, dan *live number counter* dengan parallax cepat (`1.0x`).
+5. **Layer 5 — Optical Vignette, Micro-Grain & Safe-Zone Footer**: Vignette radial halus di tepi layar + badge/CTA yang terkunci di dalam Safe-Zone.
+
+#### Tabel Preset Spring Remotion v8.0
+| Nama Preset | Config `{ damping, stiffness, mass }` | Karakter & Penggunaan Ideal |
+| --- | --- | --- |
+| **`snappy`** | `{ damping: 18, stiffness: 220, mass: 0.9 }` | Reveal kartu UI, badge spesifikasi, transisi teks cepat tanpa pantulan berlebih |
+| **`bouncy`** | `{ damping: 11, stiffness: 180, mass: 1.0 }` | Ikon aksen, lencana verifikasi, elemen perhatian tinggi |
+| **`smooth`** | `{ damping: 24, stiffness: 120, mass: 1.0 }` | Pergerakan kamera, geseran panel besar, bukaan tirai/pintu |
+| **`heavy`** | `{ damping: 28, stiffness: 90, mass: 1.6 }` | Monolit 3D, produk mewah berukuran besar, pendaratan bobot berat |
+| **`cinematic`** | `{ damping: 34, stiffness: 70, mass: 1.3 }` | Dolly zoom sinematik, sapuan cahaya latar, gerakan lambat elegan |
+
+---
+
+### 1.4 Skala Tipografi & Safe-Zone `px` Kanonik (Basis 1080p)
+
+Karena `#dom-stage` selalu dirender pada resolusi logis **1080p** (`useVideoConfig()` mengembalikan `width: 1080, height: 1920` pada `9:16`), patuhi batas **Safe-Zone** dan ukuran font berikut agar tidak pernah tertutup tombol TikTok/Reels/Shorts:
+
+- **Safe-Zone Padding (`9:16` Vertical — `1080×1920`)**:
+  - `paddingTop: 210` (`11%`), `paddingBottom: 340` (`18%`), `paddingLeft: 76` (`7%`), `paddingRight: 140` (`13%` — memberi ruang aman untuk tombol Like/Share di kanan).
+- **Safe-Zone Padding (`16:9` Landscape — `1920×1080`)**:
+  - `paddingTop: 86`, `paddingBottom: 108`, `paddingLeft: 115`, `paddingRight: 115`.
+- **Safe-Zone Padding (`1:1` Square — `1080×1080`)**:
+  - `padding: 76`.
+- **Skala Tipografi Kanonik**:
+  - **Hero Display / Metric**: `68px – 108px`, `fontWeight: 800`, `lineHeight: 0.98`, `letterSpacing: '-0.03em'`.
+  - **Section Title / Headline**: `44px – 62px`, `fontWeight: 700`, `lineHeight: 1.08`, `letterSpacing: '-0.02em'`.
+  - **Card Title / Spec Callout**: `26px – 34px`, `fontWeight: 700`, `lineHeight: 1.25`.
+  - **Body / Subtitle**: `22px – 26px`, `fontWeight: 500`, `lineHeight: 1.45`.
+  - **Micro Label / Monospace Tag**: `16px – 20px`, `fontFamily: "'JetBrains Mono', monospace"`, `letterSpacing: '0.12em'`.
+
+---
+
+### 1.5 Pola Hybrid React + Three.js 3D (`import * as THREE from 'three'`)
+
+Untuk menggabungkan panggung 3D WebGL dengan tipografi React/Remotion:
+- Buat `<canvas ref={canvasRef} width={width} height={height} />` di dalam `<AbsoluteFill>`.
+- Simpan instance `THREE.WebGLRenderer`, `THREE.Scene`, dan `THREE.PerspectiveCamera` di dalam `useRef` agar tidak dibuat ulang setiap frame.
+- Di dalam `useEffect(() => { ... }, [frame, width, height])`, perbarui rotasi/posisi mesh secara deterministik berdasarkan `frame / fps` dan nilai `spring()`, lalu panggil `renderer.render(scene, camera)`.
+- Saat ekspor MP4, `rasterizeDomStageToCanvas` v8.0 otomatis mengambil snapshot piksel `<canvas>` Three.js dan menggabungkannya dengan layer DOM/SVG React di atasnya!
+
+---
+
+## 2. OMNI-ENGINE UNIVERSAL RUNTIME v8.0 (6 Mode Otomatis — 100% Offline)
+
+Selain `remotion-native`, OmniRouter mendukung 5 mode runtime offline lainnya dengan **Smart Mode Mismatch Guard**:
+
+1. **`studio-v6` (Studio Native 2D / 3D — Default JS)**:
+   - Mendukung `schemaVersion: 80, 70, 60, 50, 40, 30, 21, 11` dengan **Lexical Scope Isolation** (deklarasi lokal `const clamp = ...` atau `function lerp(...)` tidak pernah bentrok).
+2. **`remotion-native` (Real Remotion React / TSX / JSX — 100% Offline)**.
+3. **`html-sandbox` (HTML / CSS / SVG / Tailwind + Deterministic Time Virtualizer)**:
+   - Dirender pada resolusi logis 1080p dan disinkronkan oleh `time_virtualizer.js`.
+4. **`web-creative` (Vanilla Three.js / Canvas 2D / GSAP Offline)**.
+5. **`p5-native` (p5.js 1.9.4 Sketch Deterministik)**.
+6. **`glsl-shader` (GLSL Shadertoy Fragment Shader `mainImage(out vec4, in vec2)`)**.
+
+---
+
+## 3. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)
+
+Semua API **Original DKV Masterpiece v7.0** tetap 100% utuh untuk skrip Studio Native 2D/3D:
+- **Aturan Komposisi Warna 60-30-10 & WCAG Contrast >= 4.5:1**: `canvas60` (60%), `surface30` (30%), `accent10` (10%), dan `inkText`.
+- **Kurva Easing Standar Agensi**: `dkv.EASE.agencyExpo(x)` (`cubic-bezier(0.16, 1, 0.3, 1)`).
+- **Fine-Art 2D & Printmaking (`dkv.art`)**:
+  - `dkv.art.goldenGrid(W, H, { drawGuides: true, guideColor, spiralTurns: 4 })`
+  - `dkv.art.drawTactileSubstrate(ctx, W, H, { preset: "museum_rag" | "washi_fibers" | "archival_cotton", bgColor, inkColor })`
+  - `dkv.art.drawEngravedHatch(ctx, x, y, w, h, { spacing, angleDeg, crossHatch, color, lineWidth })`
+  - `dkv.art.drawInkBleedMask(ctx, cx, cy, radius, progress, drawContentFn)`
+  - `dkv.art.drawChromaticMisregister(ctx, offsetPx, { cyanColor, magentaColor }, drawFn)`
+  - `dkv.art.drawMoireField(ctx, cx, cy, w, h, { pattern: "concentric" | "radial" | "wave", rings, phase })`
+  - `dkv.art.drawProceduralHeroProduct(ctx, cx, cy, w, h, { variant: "dropper_serum" | "espresso_bottle" | "skincare_jar" | "botanical_spray" | "luxury_box" | "bottle" | "jar" | "box", bodyColor, accentColor, labelColor, brand, title, subtitle })`
+- **Editorial Typography & Fine-Art Motion (`dkv.type` & `dkv.motion`)**:
+  - `dkv.type.drawMaskedHeadline(ctx, text, x, y, { size, font, weight, color, maxWidth, progress, stagger })`
+  - `dkv.type.drawMuseumPlacard(ctx, x, y, { fig, title, taxonomy, batch, color, accent, width, progress })`
+  - `dkv.type.drawVerticalKanjiAxis(ctx, text, x, y, { size, color, opacity, spacing, progress })`
+  - `dkv.motion.shojiAperture(ctx, W, H, openProgress, opts)` & `dkv.motion.loomWeave(ctx, ribbons, drawHeroFn)`
+- **Sculptural 3D Fine-Art & Commercial Packaging (`studio3D.art` & `studio3D.product`)**:
+  - `sc.art.addSundialRig({ progress: p, gobos: "arch_colonnade" | "venetian" | "botanical" })`
+  - `sc.art.createCalderMobile(items, { time: t, rodColor, anchorY, armSpan })`
+  - `sc.art.createKintsugiStage({ joinProgress, stoneColor, goldColor, veinGlow, time: t })`
+  - `sc.product.addPackaging(type, { bodyColor, capColor, labelColor, position, scale })`
+  - `sc.product.addHeroCutout(assetAlias, { position, width, height, floatAmp, time: t })`
+  - `sc.cam3D.commercialMove(preset, p, { target, radius, height })` (`"sculptural_pan"`, `"sundial_orbit"`, `"macro_tilt_reveal"`, `"rack_focus_push"`)
+- **Commercial & Affiliate Callout Kit (`ui.affiliate`)**:
+  - `ui.affiliate.drawSpecCallout`, `ui.affiliate.drawProofCard`, `ui.affiliate.drawBeforeAfterWipe`, `ui.affiliate.drawMacroLens`, `ui.affiliate.drawSafeCta`.
+
+---
+
+## 4. FITUR INTI STUDIO CRAFT (`ui`, `rm`, `cam2D`, `studio3D`, `audio`, `phys2D/3D`)
+
+### A. Variabel Runtime Global & Font Offline
 | Kategori | Variabel Tersedia |
 | --- | --- |
 | **Kanvas & Dimensi** | `ctx`, `W`, `H`, `S` (`Math.min(W, H) / 1080`) |
 | **Waktu & Frame** | `t` (detik), `D` (total durasi), `p` (`0..1`), `frame`, `fps` |
 | **Properti & Math** | `P` (objek props), `ease`, `Easing`, `rand(i)`, `random(seed)`, `spring`, `interpolate`, `bezier`, `clamp`, `lerp`, `mix`, `smoothstep`, `clampNum`, `lerpNum` |
-| **DKV & Affiliate v7.0** | `dkv` (`dkv.EASE`, `dkv.art`, `dkv.type`, `dkv.motion`), `ui.affiliate`, `studio3D.art`, `studio3D.product`, `sc.cam3D.commercialMove` |
-| **Engine & Modul v5.0** | `cam`, `cam2D`, `ui`, `fx`, `rm`, `studio3D`, `rig2D`, `world2D`, `assets`, `audio`, `sfx`, `music`, `phys2D`, `phys3D` |
-| **Font Offline Preloaded** | `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Inter'`, `'JetBrains Mono'` |
+| **DKV & Affiliate** | `dkv` (`dkv.EASE`, `dkv.art`, `dkv.type`, `dkv.motion`), `ui.affiliate`, `studio3D.art`, `studio3D.product`, `sc.cam3D.commercialMove` |
+| **Engine & Modul** | `cam`, `cam2D`, `ui`, `fx`, `rm`, `studio3D`, `rig2D`, `world2D`, `assets`, `audio`, `sfx`, `music`, `phys2D`, `phys3D` |
+| **Font Offline Preloaded** | `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Instrument Serif'`, `'Inter'`, `'JetBrains Mono'` |
 
----
-
-## 4. Fitur Inti Studio Craft v5.0 (100% Kompatibel di v7.0 & v6.0)
-
-### A. Safe-Zone Otomatis (`ui.safeRect`) & Smart Transitions (`rm.fx`)
+### B. Safe-Zone (`ui.safeRect`), Smart Transitions (`rm.fx`) & Kinetic Mograph (`rm`)
 - `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, padX, padTop, padBottom, ratio }`.
 - `rm.transitionSeries([...])` & `rm.fx` (`whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`, `fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak`).
-- **Kamera 2D Auto-Director (`cam2D`)**: `const c2 = cam2D.follow(targetX, targetY, 1.45, ease.apple(p)); cam2D.apply(ctx, c2);` + `cam2D.shake(amp, freq)`.
-
-### B. Kinetic Mograph (`rm`)
-- `rm.spring`, `rm.beatSpring(frame, { base: 1.0, intensity: 0.22 })`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.sequence`, `rm.series`.
-- `rm.EZ` (`amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`), `rm.add`, `rm.evalCamChain`.
-- `rm.measureTextWidth`, `rm.fitText`, `rm.wrapText`, `rm.drawKineticRow`, `rm.drawKineticText`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `rm.drawRibbon`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.noise2D`, `rm.noise3D`.
+- `cam2D.follow(targetX, targetY, zoom, smooth)` + `cam2D.apply(ctx, c2)` + `cam2D.shake(amp, freq)`.
+- `rm.spring`, `rm.beatSpring(frame, { base: 1.0, intensity: 0.22 })`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.sequence`, `rm.series`, `rm.EZ` (`amTail`, `amMid`, `amSym`, `amSmooth`, `amOut`, `whip`), `rm.add`, `rm.evalCamChain`, `rm.measureTextWidth`, `rm.fitText`, `rm.wrapText`, `rm.drawKineticRow`, `rm.drawKineticText`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `rm.drawRibbon`, `rm.drawSquircle`, `rm.drawOrganicBlob`, `rm.drawRingProgress`, `rm.noise2D`, `rm.noise3D`.
 
 ### C. 3D Cinema Pro (`studio3D` — Three.js r149 WebGL2)
 - `const sc = studio3D.createScene({ mode: "toon" | "pbr", lightingPreset, shadows: true, fov: 44 })`
@@ -192,11 +250,22 @@ Di dalam scene `const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "
 
 ---
 
-## 5. Katalog Audio Studio (317+ SFX & Foley + 21 Ambience + 6 BGM)
+## 5. KATALOG AUDIO STUDIO (317+ SFX & Foley + 21 Ambience + 6 BGM + Smart Alias)
 
+- **Smart SFX Aliases**: `whoosh-cinematic`, `impact-sub`, `ui-pop`, `riser-hit`, `click-soft`, `shutter-snap`, `chime-resolve`, `paper-fold`, `glass-clink`, `water-drop`, `sub-drop`, `whip-pan`.
 - **Procedural BGM (`audio.bgmPreset` / `music.bed`)**: `lofi_warm_piano`, `editorial_minimal_pad`, `upbeat_explainer_marimba`, `dark_suspense_pulse`, `cinematic_emotional_strings`, `playful_toon_plucks`.
 - **Editorial & Lab Foley**: `editorial_paper_fold`, `blueprint_ruler_slide`, `drafting_pen_stroke`, `page_flip`, `paper_slide`, `lab_pipette_drop`, `microscope_dial_click`, `glass_beaker_tap`, `cardboard_open`, `scissor_cut`.
 - **Micro-Haptics & UI**: `haptic_tick`, `haptic_subtle_tick`, `haptic_confirm_double`, `haptic_error_thud`, `soft_ui_focus`, `dial_detent_pro`, `camera_shutter_pro`, `apple_pay_chime`, `notification_harmony`, `glass_tap`, `crystal_tap`, `mech_key_click`.
 - **Cinema & Transisi**: `silk_swoosh`, `whip_pan`, `match_cut_whoosh`, `shutter_flash_snap`, `kinetic_split_slide`, `iris_portal_open`, `cinema_riser_braam`, `cinema_impact_deep`, `sub_swell_clean`, `sub_drop`, `impact_thud`, `braam_low`, `tape_rewind`, `hologram_hum_burst`, `sonar_ping`.
 - **Botanical, Alam & Makhluk**: `water_drop`, `dew_drop_plink`, `root_grow_creak`, `seed_pop`, `branch_snap`, `pruning_snip`, `mist_spray`, `soil_crunch`, `leaf_rustle`, `shrimp_sonic_snap`, `whale_distant_call`, `crab_claw_click`, `bee_buzz_pass`.
 - **Ambience Beds (21)**: `warm_room_tone`, `botanical_air`, `lofi_garden`, `keynote_pulse`, `documentary_pulse`, `ios_glass_chimes`, `warm_pad`, `dark_cinema`, `dark_cinema_drone`, `warm_editorial_hum`, `room_tone`, `soft_wind`, `soil_nature`, `night_rain`, `soft_rain`, `heavy_thunder_rumble`, `underwater_bubbles`, `night_crickets`, `deep_space`, `tech_minimal`, `acoustic_studio`.
+
+---
+
+## 6. PRE-DELIVERY CHECKLIST (Wajib Lulus Sebelum Kode Dikirim)
+
+1. **Zero Forbidden Imports**: Hanya gunakan modul dari Allowlist (`'react'`, `'remotion'`, `'@remotion/transitions'`, `'@remotion/shapes'`, `'@remotion/paths'`, `'@remotion/noise'`, `'lucide-react'`, `'three'`, `'@remotion/google-fonts/*'`).
+2. **100% Deterministik**: Semua posisi, skala, rotasi, dan warna dihitung murni dari `useCurrentFrame()` (atau `frame`, `t`, `p`). Gunakan `random('seed-key')` dari `'remotion'`.
+3. **5-Layer Visual Depth**: Setiap scene memiliki Base Mesh Gradient + Grid/Geometry + Hero Focal Stage + Glass HUD/Kinetic Typography + Safe-Zone Footer.
+4. **Dual-Format `/*<studio-meta>*/` Valid**: Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file dengan `props` dan `sfxCues` (atau `audio.cues`) yang sinkron dengan variabel yang dibaca kode.
+5. **Safe-Zone Compliance**: Semua teks utama, kartu bukti, dan CTA berada di dalam margin aman (`paddingTop: 210, paddingBottom: 340, paddingLeft: 76, paddingRight: 140` pada `1080×1920`).

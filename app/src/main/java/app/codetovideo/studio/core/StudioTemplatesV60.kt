@@ -1628,4 +1628,770 @@ export const RemotionRoot: React.FC = () => {
 
 export default TypographicLoomMasterpiece;
 """
+
+    /**
+     * REMOTION V8 01 — Kinetic Product Launch (9:16)
+     * Uses <TransitionSeries> + slide/fade/clockWipe + spring({ config: { damping: 18, stiffness: 220 } })
+     * + Dual-Format shorthand props & sfxCues + 5-Layer Visual Depth Stack.
+     */
+    const val REMOTION_V8_01_KINETIC_PRODUCT_LAUNCH_TSX = """/*<studio-meta>
+{
+  "schemaVersion": 80,
+  "title": "Remotion v8 — Kinetic Product Launch (9:16)",
+  "defaultDurationSeconds": 12,
+  "props": {
+    "brand": "AETHERIA AUDIO",
+    "headline": "SONIC ARCHITECTURE",
+    "subheadline": "Planar Magnetic Reference Monitor N°08",
+    "spec1": "0.02% Total Harmonic Distortion",
+    "spec2": "CNC Aerospace Titanium Chassis",
+    "ctaText": "PRE-ORDER BATCH 08 — FREE DAC CABLE",
+    "bgPrimary": "#070A12",
+    "bgSecondary": "#111A2E",
+    "accentColor": "#38BDF8",
+    "textPrimary": "#F8FAFC"
+  },
+  "sfxCues": [
+    { "atSeconds": 0.15, "cue": "whoosh-cinematic", "intensity": 0.80 },
+    { "atSeconds": 1.10, "cue": "ui-pop", "intensity": 0.72 },
+    { "atSeconds": 3.80, "cue": "impact-sub", "intensity": 0.85 },
+    { "atSeconds": 7.60, "cue": "shutter-snap", "intensity": 0.75 },
+    { "atSeconds": 9.80, "cue": "chime-resolve", "intensity": 0.78 }
+  ]
+}
+</studio-meta>*/
+
+import React from 'react';
+import {
+  AbsoluteFill,
+  useCurrentFrame,
+  useVideoConfig,
+  spring,
+  interpolate,
+  interpolateColors,
+  Easing,
+  Composition
+} from 'remotion';
+import { TransitionSeries, linearTiming } from '@remotion/transitions';
+import { slide } from '@remotion/transitions/slide';
+import { clockWipe } from '@remotion/transitions/clock-wipe';
+import { Circle, Star } from '@remotion/shapes';
+import { noise2D } from '@remotion/noise';
+import { Sparkles, ShieldCheck, ArrowUpRight, Zap, Layers } from 'lucide-react';
+
+const AmbientLayer: React.FC<{ bgA: string; bgB: string; accent: string; frame: number }> = ({
+  bgA,
+  bgB,
+  accent,
+  frame
+}) => {
+  const ox = noise2D('orb-x', frame * 0.008, 0) * 90;
+  const oy = noise2D('orb-y', 0, frame * 0.008) * 90;
+  return (
+    <AbsoluteFill
+      style={{
+        background: `linear-gradient(160deg, ${'$'}{bgA} 0%, ${'$'}{bgB} 55%, ${'$'}{bgA} 100%)`,
+        overflow: 'hidden'
+      }}
+    >
+      <div
+        style={{
+          position: 'absolute',
+          top: 260 + oy,
+          left: 140 + ox,
+          width: 720,
+          height: 720,
+          borderRadius: '50%',
+          background: `radial-gradient(circle, ${'$'}{accent}33 0%, transparent 70%)`
+        }}
+      />
+      <div
+        style={{
+          position: 'absolute',
+          inset: 56,
+          border: '1px solid rgba(248,250,252,0.10)',
+          borderRadius: 28
+        }}
+      />
+    </AbsoluteFill>
+  );
+};
+
+const SceneHook: React.FC<Record<string, any>> = (P) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const kTitle = spring({ frame, fps, config: { damping: 18, stiffness: 220, mass: 0.9 } });
+  const kBadge = spring({ frame: frame - 8, fps, config: { damping: 14, stiffness: 180 } });
+  const ringRot = frame * 1.4;
+
+  return (
+    <AbsoluteFill style={{ padding: '210px 140px 340px 76px', color: P.textPrimary, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+      <AmbientLayer bgA={P.bgPrimary} bgB={P.bgSecondary} accent={P.accentColor} frame={frame} />
+      <div style={{ position: 'relative', zIndex: 10, display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between' }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 12,
+            alignSelf: 'flex-start',
+            padding: '12px 22px',
+            borderRadius: 999,
+            backgroundColor: 'rgba(255,255,255,0.08)',
+            border: `1.5px solid ${'$'}{P.accentColor}66`,
+            transform: `scale(${'$'}{0.85 + kBadge * 0.15})`,
+            opacity: kBadge
+          }}
+        >
+          <Zap size={22} color={P.accentColor} />
+          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 18, fontWeight: 700, letterSpacing: '0.14em' }}>
+            {P.brand} // N°08
+          </span>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative', height: 520 }}>
+          <div style={{ position: 'absolute', transform: `rotate(${'$'}{ringRot}deg)` }}>
+            <Circle radius={210} fill="none" stroke={P.accentColor} strokeWidth={3} />
+          </div>
+          <div style={{ position: 'absolute', transform: `rotate(${'$'}{-ringRot * 0.7}deg) scale(${'$'}{0.8 + kTitle * 0.2})` }}>
+            <Star points={8} innerRadius={110} outerRadius={155} fill={`${'$'}{P.accentColor}22`} stroke={P.accentColor} strokeWidth={2} />
+          </div>
+          <div
+            style={{
+              width: 240,
+              height: 240,
+              borderRadius: 56,
+              background: `linear-gradient(135deg, ${'$'}{P.accentColor} 0%, #1E293B 100%)`,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              boxShadow: `0 28px 64px ${'$'}{P.accentColor}44`,
+              transform: `scale(${'$'}{0.75 + kTitle * 0.25})`
+            }}
+          >
+            <Layers size={108} color="#04101C" />
+          </div>
+        </div>
+
+        <div style={{ transform: `translateY(${'$'}{(1 - kTitle) * 48}px)`, opacity: kTitle }}>
+          <div style={{ fontSize: 76, fontWeight: 800, lineHeight: 0.98, letterSpacing: '-0.03em' }}>{P.headline}</div>
+          <div style={{ fontSize: 28, fontWeight: 500, opacity: 0.78, marginTop: 18 }}>{P.subheadline}</div>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const SceneSpecs: React.FC<Record<string, any>> = (P) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const kCard1 = spring({ frame: frame - 4, fps, config: { damping: 18, stiffness: 200 } });
+  const kCard2 = spring({ frame: frame - 14, fps, config: { damping: 18, stiffness: 200 } });
+  const freqMetric = interpolate(frame, [0, 75], [12.0, 99.8], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.bezier(0.16, 1, 0.3, 1)
+  });
+
+  return (
+    <AbsoluteFill style={{ padding: '210px 140px 340px 76px', color: P.textPrimary, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+      <AmbientLayer bgA={P.bgSecondary} bgB={P.bgPrimary} accent={P.accentColor} frame={frame + 120} />
+      <div style={{ position: 'relative', zIndex: 10, display: 'flex', flexDirection: 'column', gap: 28, height: '100%', justifyContent: 'center' }}>
+        <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 20, color: P.accentColor, letterSpacing: '0.16em', fontWeight: 700 }}>
+          ACOUSTIC TELEMETRY // VERIFIED
+        </div>
+        <div style={{ fontSize: 96, fontWeight: 800, fontFamily: "'JetBrains Mono', monospace", color: P.textPrimary }}>
+          {freqMetric.toFixed(1)}%
+        </div>
+
+        <div
+          style={{
+            padding: '32px 34px',
+            borderRadius: 26,
+            backgroundColor: 'rgba(255,255,255,0.07)',
+            border: '1.5px solid rgba(255,255,255,0.18)',
+            transform: `translateX(${'$'}{(1 - kCard1) * -60}px)`,
+            opacity: kCard1
+          }}
+        >
+          <div style={{ fontSize: 18, fontFamily: "'JetBrains Mono', monospace", color: P.accentColor }}>SPEC 01 // TRANSDUCER</div>
+          <div style={{ fontSize: 34, fontWeight: 700, marginTop: 8 }}>{P.spec1}</div>
+        </div>
+
+        <div
+          style={{
+            padding: '32px 34px',
+            borderRadius: 26,
+            backgroundColor: 'rgba(255,255,255,0.07)',
+            border: '1.5px solid rgba(255,255,255,0.18)',
+            transform: `translateX(${'$'}{(1 - kCard2) * 60}px)`,
+            opacity: kCard2
+          }}
+        >
+          <div style={{ fontSize: 18, fontFamily: "'JetBrains Mono', monospace", color: P.accentColor }}>SPEC 02 // ENCLOSURE</div>
+          <div style={{ fontSize: 34, fontWeight: 700, marginTop: 8 }}>{P.spec2}</div>
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+const SceneClimaxCta: React.FC<Record<string, any>> = (P) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+  const kIn = spring({ frame, fps, config: { damping: 16, stiffness: 180 } });
+  const badgeCol = interpolateColors(frame, [0, 60], [P.accentColor, '#34D399']);
+
+  return (
+    <AbsoluteFill style={{ padding: '210px 140px 340px 76px', color: P.textPrimary, fontFamily: "'Plus Jakarta Sans', sans-serif" }}>
+      <AmbientLayer bgA={P.bgPrimary} bgB={P.bgSecondary} accent={badgeCol} frame={frame + 240} />
+      <div style={{ position: 'relative', zIndex: 10, display: 'flex', flexDirection: 'column', height: '100%', justifyContent: 'space-between' }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <ShieldCheck size={28} color={badgeCol} />
+          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 20, fontWeight: 700, color: badgeCol }}>
+            LIMITED STUDIO ALLOCATION
+          </span>
+        </div>
+
+        <div style={{ transform: `scale(${'$'}{0.9 + kIn * 0.1})`, opacity: kIn }}>
+          <div style={{ fontSize: 78, fontWeight: 800, lineHeight: 1.02 }}>{P.brand}</div>
+          <div style={{ fontSize: 44, fontWeight: 700, color: badgeCol, marginTop: 14 }}>{P.headline}</div>
+        </div>
+
+        <div
+          style={{
+            padding: '28px 32px',
+            borderRadius: 24,
+            backgroundColor: P.accentColor,
+            color: '#04101C',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            transform: `translateY(${'$'}{(1 - kIn) * 40}px)`,
+            boxShadow: `0 24px 48px ${'$'}{P.accentColor}44`
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+            <Sparkles size={30} color="#04101C" />
+            <span style={{ fontSize: 26, fontWeight: 800 }}>{P.ctaText}</span>
+          </div>
+          <ArrowUpRight size={34} color="#04101C" />
+        </div>
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+export const KineticProductLaunchV8: React.FC<Record<string, any>> = (rawProps) => {
+  const P = {
+    brand: rawProps.brand || 'AETHERIA AUDIO',
+    headline: rawProps.headline || 'SONIC ARCHITECTURE',
+    subheadline: rawProps.subheadline || 'Planar Magnetic Reference Monitor N°08',
+    spec1: rawProps.spec1 || '0.02% Total Harmonic Distortion',
+    spec2: rawProps.spec2 || 'CNC Aerospace Titanium Chassis',
+    ctaText: rawProps.ctaText || 'PRE-ORDER BATCH 08 — FREE DAC CABLE',
+    bgPrimary: rawProps.bgPrimary || '#070A12',
+    bgSecondary: rawProps.bgSecondary || '#111A2E',
+    accentColor: rawProps.accentColor || '#38BDF8',
+    textPrimary: rawProps.textPrimary || '#F8FAFC'
+  };
+  const { width, height } = useVideoConfig();
+
+  return (
+    <AbsoluteFill style={{ backgroundColor: P.bgPrimary }}>
+      <TransitionSeries>
+        <TransitionSeries.Sequence durationInFrames={135}>
+          <SceneHook {...P} />
+        </TransitionSeries.Sequence>
+        <TransitionSeries.Transition
+          presentation={slide({ direction: 'from-right' })}
+          timing={linearTiming({ durationInFrames: 18 })}
+        />
+        <TransitionSeries.Sequence durationInFrames={135}>
+          <SceneSpecs {...P} />
+        </TransitionSeries.Sequence>
+        <TransitionSeries.Transition
+          presentation={clockWipe({ width, height })}
+          timing={linearTiming({ durationInFrames: 20 })}
+        />
+        <TransitionSeries.Sequence durationInFrames={128}>
+          <SceneClimaxCta {...P} />
+        </TransitionSeries.Sequence>
+      </TransitionSeries>
+    </AbsoluteFill>
+  );
+};
+
+export const RemotionRoot: React.FC = () => (
+  <Composition
+    id="KineticProductLaunchV8"
+    component={KineticProductLaunchV8}
+    durationInFrames={360}
+    fps={30}
+    width={1080}
+    height={1920}
+  />
+);
+
+export default KineticProductLaunchV8;
+"""
+
+    /**
+     * REMOTION V8 02 — Editorial Data & Motion Story (9:16)
+     * Uses @remotion/paths (evolvePath, getPointAtLength), @remotion/shapes (Pie, Rect),
+     * @remotion/noise (noise2D), and OKLab interpolateColors.
+     */
+    const val REMOTION_V8_02_EDITORIAL_DATA_STORY_TSX = """/*<studio-meta>
+{
+  "schemaVersion": 80,
+  "title": "Remotion v8 — Editorial Data & Motion Story (9:16)",
+  "defaultDurationSeconds": 12,
+  "props": {
+    "issueTag": "ANNUAL TELEMETRY REPORT // 2026",
+    "headline": "RENEWABLE GRID VELOCITY",
+    "subtitle": "Kurva efisiensi penyimpanan energi solid-state meningkat 3.4x dalam 24 bulan.",
+    "peakMetric": 94.6,
+    "bgPrimary": "#F4F1EA",
+    "bgSecondary": "#E7E0D3",
+    "accentColor": "#0284C7",
+    "inkColor": "#0F172A"
+  },
+  "sfxCues": [
+    { "atSeconds": 0.15, "cue": "paper-fold", "intensity": 0.75 },
+    { "atSeconds": 2.40, "cue": "click-soft", "intensity": 0.70 },
+    { "atSeconds": 6.20, "cue": "whoosh-cinematic", "intensity": 0.74 },
+    { "atSeconds": 9.80, "cue": "chime-resolve", "intensity": 0.72 }
+  ]
+}
+</studio-meta>*/
+
+import React from 'react';
+import {
+  AbsoluteFill,
+  useCurrentFrame,
+  useVideoConfig,
+  spring,
+  interpolate,
+  interpolateColors,
+  Easing,
+  Composition
+} from 'remotion';
+import { evolvePath, getLength, getPointAtLength } from '@remotion/paths';
+import { Pie } from '@remotion/shapes';
+import { noise2D } from '@remotion/noise';
+import { TrendingUp, BarChart2, CheckCircle2 } from 'lucide-react';
+
+const CHART_PATH = 'M 60 360 C 210 340, 280 220, 420 230 C 560 240, 650 95, 840 64';
+
+export const EditorialDataStoryV8: React.FC<Record<string, any>> = (rawProps) => {
+  const frame = useCurrentFrame();
+  const { fps } = useVideoConfig();
+
+  const P = {
+    issueTag: rawProps.issueTag || 'ANNUAL TELEMETRY REPORT // 2026',
+    headline: rawProps.headline || 'RENEWABLE GRID VELOCITY',
+    subtitle: rawProps.subtitle || 'Kurva efisiensi penyimpanan energi solid-state meningkat 3.4x dalam 24 bulan.',
+    peakMetric: Number(rawProps.peakMetric ?? 94.6),
+    bgPrimary: rawProps.bgPrimary || '#F4F1EA',
+    bgSecondary: rawProps.bgSecondary || '#E7E0D3',
+    accentColor: rawProps.accentColor || '#0284C7',
+    inkColor: rawProps.inkColor || '#0F172A'
+  };
+
+  const kHeader = spring({ frame, fps, config: { damping: 20, stiffness: 180 } });
+  const pathProgress = interpolate(frame, [18, 165], [0, 1], {
+    extrapolateLeft: 'clamp',
+    extrapolateRight: 'clamp',
+    easing: Easing.bezier(0.16, 1, 0.3, 1)
+  });
+
+  const evolved = evolvePath(pathProgress, CHART_PATH);
+  const totalLen = getLength(CHART_PATH);
+  const tipPoint = getPointAtLength(CHART_PATH, totalLen * pathProgress);
+
+  const liveMetric = interpolate(pathProgress, [0, 1], [28.0, P.peakMetric]);
+  const liveColor = interpolateColors(pathProgress, [0, 0.5, 1], ['#64748B', P.accentColor, '#059669']);
+  const driftY = noise2D('card-drift', frame * 0.01, 1) * 8;
+
+  return (
+    <AbsoluteFill
+      style={{
+        backgroundColor: P.bgPrimary,
+        color: P.inkColor,
+        fontFamily: "'Plus Jakarta Sans', sans-serif",
+        padding: '210px 140px 340px 76px',
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'space-between'
+      }}
+    >
+      {/* Header Editorial Placard */}
+      <div style={{ transform: `translateY(${'$'}{(1 - kHeader) * 30}px)`, opacity: kHeader }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '10px 18px',
+            borderRadius: 12,
+            backgroundColor: P.bgSecondary,
+            border: `1.5px solid ${'$'}{P.inkColor}22`
+          }}
+        >
+          <BarChart2 size={20} color={P.accentColor} />
+          <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 17, fontWeight: 700, letterSpacing: '0.12em' }}>
+            {P.issueTag}
+          </span>
+        </div>
+        <div style={{ fontSize: 66, fontWeight: 800, lineHeight: 1.02, letterSpacing: '-0.03em', marginTop: 22 }}>
+          {P.headline}
+        </div>
+        <div style={{ fontSize: 25, fontWeight: 500, opacity: 0.76, marginTop: 14, lineHeight: 1.4 }}>
+          {P.subtitle}
+        </div>
+      </div>
+
+      {/* SVG Spline Chart Card with @remotion/paths evolvePath */}
+      <div
+        style={{
+          backgroundColor: '#FFFFFF',
+          borderRadius: 28,
+          padding: '32px 28px',
+          border: `1.5px solid ${'$'}{P.inkColor}1A`,
+          boxShadow: '0 24px 52px rgba(15,23,42,0.08)',
+          transform: `translateY(${'$'}{driftY}px)`
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 16 }}>
+          <div>
+            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, opacity: 0.65 }}>EFFICIENCY INDEX</div>
+            <div style={{ fontSize: 58, fontWeight: 800, fontFamily: "'JetBrains Mono', monospace", color: liveColor }}>
+              {liveMetric.toFixed(1)}%
+            </div>
+          </div>
+          <Pie radius={46} progress={pathProgress} fill={liveColor} stroke={P.bgSecondary} strokeWidth={2} />
+        </div>
+
+        <svg width="860" height="400" viewBox="0 0 900 420" style={{ width: '100%', height: 320, overflow: 'visible' }}>
+          <line x1="60" y1="90" x2="840" y2="90" stroke="#E2E8F0" strokeWidth="2" strokeDasharray="8 8" />
+          <line x1="60" y1="220" x2="840" y2="220" stroke="#E2E8F0" strokeWidth="2" strokeDasharray="8 8" />
+          <line x1="60" y1="360" x2="840" y2="360" stroke="#CBD5E1" strokeWidth="2.5" />
+          <path
+            d={CHART_PATH}
+            fill="none"
+            stroke={liveColor}
+            strokeWidth="9"
+            strokeLinecap="round"
+            strokeDasharray={evolved.strokeDasharray}
+            strokeDashoffset={evolved.strokeDashoffset}
+          />
+          <circle cx={tipPoint.x} cy={tipPoint.y} r="14" fill={liveColor} stroke="#FFFFFF" strokeWidth="5" />
+        </svg>
+      </div>
+
+      {/* Bottom Safe-Zone Summary Footer */}
+      <div
+        style={{
+          backgroundColor: P.inkColor,
+          color: P.bgPrimary,
+          borderRadius: 22,
+          padding: '24px 28px',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'space-between'
+        }}
+      >
+        <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+          <CheckCircle2 size={28} color={liveColor} />
+          <div>
+            <div style={{ fontSize: 22, fontWeight: 700 }}>VERIFIED TELEMETRY BENCHMARK</div>
+            <div style={{ fontSize: 16, opacity: 0.72, fontFamily: "'JetBrains Mono', monospace" }}>
+              ZERO CARBON DRIFT • DETERMINISTIC PATH ENGINE
+            </div>
+          </div>
+        </div>
+        <TrendingUp size={30} color={liveColor} />
+      </div>
+    </AbsoluteFill>
+  );
+};
+
+export const RemotionRoot: React.FC = () => (
+  <Composition
+    id="EditorialDataStoryV8"
+    component={EditorialDataStoryV8}
+    durationInFrames={360}
+    fps={30}
+    width={1080}
+    height={1920}
+  />
+);
+
+export default EditorialDataStoryV8;
+"""
+
+    /**
+     * REMOTION V8 03 — Hybrid React + Three.js 3D Stage (9:16)
+     * Combines deterministic Three.js WebGL/Canvas rendering inside React useEffect([frame])
+     * with Remotion spring typography & glass HUD overlay.
+     */
+    const val REMOTION_V8_03_HYBRID_THREE_3D_STAGE_TSX = """/*<studio-meta>
+{
+  "schemaVersion": 80,
+  "title": "Remotion v8 — Hybrid React + Three.js 3D Stage (9:16)",
+  "defaultDurationSeconds": 12,
+  "props": {
+    "brand": "CHRONOS ATELIER",
+    "headline": "ORBITAL GYRO TOURBILLON",
+    "subheadline": "Deterministic Three.js 3D Stage inside Remotion React/TSX",
+    "ctaText": "EXPLORE CALIBRE 08 ARCHITECTURE",
+    "bgPrimary": "#060911",
+    "accentColor": "#38BDF8",
+    "goldColor": "#F59E0B",
+    "textPrimary": "#F8FAFC"
+  },
+  "sfxCues": [
+    { "atSeconds": 0.15, "cue": "whoosh-cinematic", "intensity": 0.78 },
+    { "atSeconds": 2.00, "cue": "click-soft", "intensity": 0.72 },
+    { "atSeconds": 5.50, "cue": "impact-sub", "intensity": 0.82 },
+    { "atSeconds": 9.50, "cue": "chime-resolve", "intensity": 0.76 }
+  ]
+}
+</studio-meta>*/
+
+import React, { useEffect, useRef } from 'react';
+import {
+  AbsoluteFill,
+  useCurrentFrame,
+  useVideoConfig,
+  spring,
+  interpolate,
+  Composition
+} from 'remotion';
+import * as THREE from 'three';
+import { Compass, Sparkles, ArrowUpRight, Cpu } from 'lucide-react';
+
+export const HybridThreeStageV8: React.FC<Record<string, any>> = (rawProps) => {
+  const frame = useCurrentFrame();
+  const { fps, width, height } = useVideoConfig();
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const rigRef = useRef<any>(null);
+
+  const P = {
+    brand: rawProps.brand || 'CHRONOS ATELIER',
+    headline: rawProps.headline || 'ORBITAL GYRO TOURBILLON',
+    subheadline: rawProps.subheadline || 'Deterministic Three.js 3D Stage inside Remotion React/TSX',
+    ctaText: rawProps.ctaText || 'EXPLORE CALIBRE 08 ARCHITECTURE',
+    bgPrimary: rawProps.bgPrimary || '#060911',
+    accentColor: rawProps.accentColor || '#38BDF8',
+    goldColor: rawProps.goldColor || '#F59E0B',
+    textPrimary: rawProps.textPrimary || '#F8FAFC'
+  };
+
+  const kIntro = spring({ frame, fps, config: { damping: 20, stiffness: 140, mass: 1.1 } });
+  const kHud = spring({ frame: frame - 18, fps, config: { damping: 18, stiffness: 180 } });
+  const rpmMetric = Math.round(interpolate(frame, [0, 180], [1400, 28800], { extrapolateRight: 'clamp' }));
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !THREE || !THREE.Scene) return;
+
+    if (!rigRef.current) {
+      let renderer: any = null;
+      try {
+        renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, preserveDrawingBuffer: true });
+        renderer.setSize(width, height, false);
+      } catch (_) {
+        renderer = null;
+      }
+
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(40, width / height, 0.1, 100);
+      camera.position.set(0, 0.3, 6.2);
+
+      const keyLight = new THREE.DirectionalLight(0xffffff, 1.35);
+      keyLight.position.set(4, 6, 5);
+      scene.add(keyLight);
+
+      const rimLight = new THREE.PointLight(0x38bdf8, 1.6, 18);
+      rimLight.position.set(-4, -3, 3);
+      scene.add(rimLight);
+
+      const ambLight = new THREE.AmbientLight(0x334155, 0.9);
+      scene.add(ambLight);
+
+      const group = new THREE.Group();
+      const coreGeo = new THREE.OctahedronGeometry(1.05, 1);
+      const coreMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.75, roughness: 0.2 });
+      const coreMesh = new THREE.Mesh(coreGeo, coreMat);
+      group.add(coreMesh);
+
+      const ringGeo1 = new THREE.TorusGeometry(1.65, 0.07, 20, 72);
+      const ringMat1 = new THREE.MeshStandardMaterial({ color: 0xf59e0b, metalness: 0.85, roughness: 0.18 });
+      const ring1 = new THREE.Mesh(ringGeo1, ringMat1);
+      group.add(ring1);
+
+      const ringGeo2 = new THREE.TorusGeometry(2.05, 0.05, 18, 72);
+      const ringMat2 = new THREE.MeshStandardMaterial({ color: 0xe2e8f0, metalness: 0.8, roughness: 0.25 });
+      const ring2 = new THREE.Mesh(ringGeo2, ringMat2);
+      group.add(ring2);
+
+      scene.add(group);
+      rigRef.current = { renderer, scene, camera, group, coreMesh, ring1, ring2 };
+    }
+
+    const rig = rigRef.current;
+    const t = frame / Math.max(1, fps);
+    if (rig && rig.renderer) {
+      const scaleVal = Math.max(0.1, 0.65 + kIntro * 0.35);
+      rig.group.scale.set(scaleVal, scaleVal, scaleVal);
+      rig.coreMesh.rotation.y = t * 1.1;
+      rig.coreMesh.rotation.x = t * 0.7;
+      rig.ring1.rotation.x = Math.PI * 0.32 + t * 0.9;
+      rig.ring1.rotation.y = t * 0.5;
+      rig.ring2.rotation.y = -t * 0.8;
+      rig.ring2.rotation.z = Math.PI * 0.25 + t * 0.4;
+      rig.renderer.render(rig.scene, rig.camera);
+    } else if (canvas) {
+      // Software 2D Canvas Fallback if WebGL context is unavailable in headless environment
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, width, height);
+        const cx = width * 0.5;
+        const cy = height * 0.48;
+        ctx.save();
+        ctx.translate(cx, cy);
+        ctx.strokeStyle = P.goldColor;
+        ctx.lineWidth = 8;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 290, 170, t * 0.8, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.strokeStyle = P.accentColor;
+        ctx.lineWidth = 6;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, 220, 250, -t * 0.6, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
+      }
+    }
+  }, [frame, fps, width, height, kIntro, P.accentColor, P.goldColor]);
+
+  return (
+    <AbsoluteFill
+      style={{
+        background: `radial-gradient(circle at 50% 45%, #13203B 0%, ${'$'}{P.bgPrimary} 72%)`,
+        color: P.textPrimary,
+        fontFamily: "'Plus Jakarta Sans', sans-serif"
+      }}
+    >
+      {/* Layer 2: Deterministic Three.js Canvas */}
+      <canvas
+        ref={canvasRef}
+        width={width}
+        height={height}
+        style={{ position: 'absolute', inset: 0, width: '100%', height: '100%' }}
+      />
+
+      {/* Layer 3: Safe-Zone Broadcast Glass HUD Overlay */}
+      <AbsoluteFill
+        style={{
+          padding: '210px 140px 340px 76px',
+          display: 'flex',
+          flexDirection: 'column',
+          justifyContent: 'space-between',
+          pointerEvents: 'none'
+        }}
+      >
+        <div style={{ transform: `translateY(${'$'}{(1 - kIntro) * -32}px)`, opacity: kIntro }}>
+          <div
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              padding: '10px 20px',
+              borderRadius: 999,
+              backgroundColor: 'rgba(15,23,42,0.72)',
+              border: `1.5px solid ${'$'}{P.accentColor}66`
+            }}
+          >
+            <Compass size={20} color={P.accentColor} />
+            <span style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 17, fontWeight: 700, letterSpacing: '0.14em' }}>
+              {P.brand} // THREE.JS + REACT
+            </span>
+          </div>
+          <div style={{ fontSize: 64, fontWeight: 800, lineHeight: 1.02, marginTop: 20, letterSpacing: '-0.03em' }}>
+            {P.headline}
+          </div>
+          <div style={{ fontSize: 24, opacity: 0.78, marginTop: 10 }}>{P.subheadline}</div>
+        </div>
+
+        <div
+          style={{
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 18,
+            transform: `translateY(${'$'}{(1 - kHud) * 36}px)`,
+            opacity: kHud
+          }}
+        >
+          <div
+            style={{
+              backgroundColor: 'rgba(15,23,42,0.78)',
+              border: '1.5px solid rgba(255,255,255,0.16)',
+              borderRadius: 24,
+              padding: '24px 28px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+              <Cpu size={32} color={P.goldColor} />
+              <div>
+                <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 16, color: P.goldColor }}>
+                  ESCAPEMENT FREQUENCY
+                </div>
+                <div style={{ fontSize: 26, fontWeight: 700 }}>Bi-Axial Titanium Cage</div>
+              </div>
+            </div>
+            <div style={{ fontFamily: "'JetBrains Mono', monospace", fontSize: 38, fontWeight: 800, color: P.accentColor }}>
+              {rpmMetric} VPH
+            </div>
+          </div>
+
+          <div
+            style={{
+              backgroundColor: P.accentColor,
+              color: '#04101C',
+              borderRadius: 22,
+              padding: '24px 28px',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between'
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+              <Sparkles size={28} color="#04101C" />
+              <span style={{ fontSize: 24, fontWeight: 800 }}>{P.ctaText}</span>
+            </div>
+            <ArrowUpRight size={32} color="#04101C" />
+          </div>
+        </div>
+      </AbsoluteFill>
+    </AbsoluteFill>
+  );
+};
+
+export const RemotionRoot: React.FC = () => (
+  <Composition
+    id="HybridThreeStageV8"
+    component={HybridThreeStageV8}
+    durationInFrames={360}
+    fps={30}
+    width={1080}
+    height={1920}
+  />
+);
+
+export default HybridThreeStageV8;
+"""
 }

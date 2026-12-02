@@ -758,6 +758,8 @@ async function preloadFontsOnce() {
       { family: "Plus Jakarta Sans", url: "/fonts/plus_jakarta_sans.ttf", weight: "100 900", style: "normal" },
       { family: "Playfair Display", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "normal" },
       { family: "Playfair Display", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "italic" },
+      { family: "Instrument Serif", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "normal" },
+      { family: "Instrument Serif", url: "/fonts/playfair_display.ttf", weight: "100 900", style: "italic" },
       { family: "Inter", url: "/fonts/inter.ttf", weight: "100 900", style: "normal" },
       { family: "JetBrains Mono", url: "/fonts/jetbrains_mono.ttf", weight: "100 900", style: "normal" }
     ];
@@ -1342,20 +1344,30 @@ const StudioEngine = {
       displayCanvas.style.display = "none";
       domStage.style.display = "block";
 
+      const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
+        ? computeCanonicalLogicalDims(W, H)
+        : { logicalW: W, logicalH: H };
+
       if (mode === "remotion-native") {
+        if (/\b(?:from\s+["']three["']|require\s*\(\s*["']three["']\s*\)|THREE\.)/.test(String(message.sourceBody || ""))) {
+          ensureThreeLoaded();
+        }
         if (typeof window === "undefined" || !window.RemotionOfflineEngine) {
           throw new Error("Offline Remotion Engine belum dimuat.");
         }
         window.RemotionOfflineEngine.renderFrameToDom(domStage, {
           ...message,
-          W,
-          H,
+          W: logicalW,
+          H: logicalH,
           frame,
           fps,
           totalFrames
         });
+        if (typeof window !== "undefined" && typeof window.__REMOTION_AWAIT_DECODES__ === "function") {
+          await window.__REMOTION_AWAIT_DECODES__(180);
+        }
       } else {
-        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+        executeHtmlSandboxToDom(domStage, message, logicalW, logicalH, frame, fps);
       }
 
       // Scale #dom-stage proportionally inside #stage so preview fits the viewport cleanly
@@ -1363,7 +1375,7 @@ const StudioEngine = {
       if (stageEl) {
         const availW = Math.max(64, stageEl.clientWidth - 12);
         const availH = Math.max(64, stageEl.clientHeight - 12);
-        const scale = Math.min(availW / W, availH / H);
+        const scale = Math.min(availW / logicalW, availH / logicalH);
         domStage.style.transformOrigin = "center center";
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
@@ -1450,8 +1462,8 @@ const StudioEngine = {
     const { c: expCanvas, c2d: expCtx } = ensureExportCanvas(W, H);
 
     // DOM-based export (remotion-native & html-sandbox):
-    // 1. Flush DOM state at exact (W x H) and seek TimeVirtualizer
-    // 2. Rasterize cleanly into expCanvas via sanitized SVG <foreignObject> / direct fallback
+    // 1. Flush DOM state at canonical 1080p logical dimensions (`logicalW` x `logicalH`) and seek TimeVirtualizer
+    // 2. Rasterize cleanly into expCanvas (W x H) via sanitized SVG <foreignObject> / direct fallback
     if (mode === "remotion-native" || mode === "html-sandbox") {
       const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
@@ -1459,29 +1471,36 @@ const StudioEngine = {
       if (displayCanvas) displayCanvas.style.display = "none";
       domStage.style.display = "block";
 
+      const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
+        ? computeCanonicalLogicalDims(W, H)
+        : { logicalW: W, logicalH: H };
+
       if (mode === "remotion-native") {
+        if (/\b(?:from\s+["']three["']|require\s*\(\s*["']three["']\s*\)|THREE\.)/.test(String(message.sourceBody || ""))) {
+          ensureThreeLoaded();
+        }
         window.RemotionOfflineEngine.renderFrameToDom(domStage, {
           ...message,
-          W,
-          H,
+          W: logicalW,
+          H: logicalH,
           frame,
           fps,
           totalFrames
         });
       } else {
-        executeHtmlSandboxToDom(domStage, message, W, H, frame, fps);
+        executeHtmlSandboxToDom(domStage, message, logicalW, logicalH, frame, fps);
       }
 
       const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
       if (stageEl) {
         const availW = Math.max(64, stageEl.clientWidth - 12);
         const availH = Math.max(64, stageEl.clientHeight - 12);
-        const scale = Math.min(availW / W, availH / H);
+        const scale = Math.min(availW / logicalW, availH / logicalH);
         domStage.style.transformOrigin = "center center";
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
-      await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H);
+      await rasterizeDomStageToCanvas(domStage, expCanvas, expCtx, W, H, logicalW, logicalH);
 
       // Draw project-level Viral Subtitles if enabled
       const S = Math.min(W, H) / 1080;

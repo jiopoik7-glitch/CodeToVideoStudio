@@ -1847,6 +1847,36 @@ private fun TemplatesPickerDialog(
     val items = remember {
         listOf(
             TplEntry(
+                "REMOTION v8",
+                "Remotion TSX",
+                "Remotion v8 — Kinetic Product Launch (9:16)",
+                "TransitionSeries (slide + clockWipe) • Dual-Format Props & sfxCues • 5-Layer Visual Depth",
+                StudioTemplatesV60.REMOTION_V8_01_KINETIC_PRODUCT_LAUNCH_TSX,
+                12,
+                "none",
+                "editorial_minimal_pad"
+            ),
+            TplEntry(
+                "REMOTION v8",
+                "Remotion TSX",
+                "Remotion v8 — Editorial Data & Motion Story (9:16)",
+                "@remotion/paths evolvePath + getPointAtLength • @remotion/shapes Pie • OKLab Colors",
+                StudioTemplatesV60.REMOTION_V8_02_EDITORIAL_DATA_STORY_TSX,
+                12,
+                "none",
+                "lofi_warm_piano"
+            ),
+            TplEntry(
+                "REMOTION v8",
+                "Remotion 3D",
+                "Remotion v8 — Hybrid React + Three.js 3D Stage (9:16)",
+                "Three.js WebGL 3D Gyro Tourbillon + React Spring Typography & Glass Telemetry HUD",
+                StudioTemplatesV60.REMOTION_V8_03_HYBRID_THREE_3D_STAGE_TSX,
+                12,
+                "none",
+                "cinematic_emotional_strings"
+            ),
+            TplEntry(
                 "DKV MASTERPIECE v7.0",
                 "2D Fine Art",
                 "MP 01: Archival Herbarium & Lithograph",
