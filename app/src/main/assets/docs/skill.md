@@ -1,8 +1,8 @@
-# CodeToVideoStudio v8.0.0 — Remotion Offline Mastery Edition, Omni-Engine & Original DKV Masterpiece Studio Skill Manual
+# CodeToVideoStudio v9.0.0 — Hybrid Cloud-Asset Studio, Zero-Trust Security Fortress, Remotion Offline Mastery & DKV Masterpiece Skill Manual (v9.0)
 
-Panduan resmi **single-source-of-truth** untuk menulis skrip animasi **Remotion React/TSX Single-File (v4 Parity)**, Studio Native 2D/3D, HTML/CSS/SVG/Tailwind, p5.js, maupun GLSL Shadertoy **100% offline** di **CodeToVideoStudio v8.0.0 ("Remotion Offline Mastery Edition")** — kompatibel penuh dengan dokumen `v7.0.0`, `v6.0.0`, dan `v5.0.0`.
+Panduan resmi **single-source-of-truth** untuk menulis skrip animasi **Hybrid Cloud-Asset v9.0 (`online.*` & `studio3D.online.*`)**, **Remotion React/TSX Single-File (v4 Parity)**, Studio Native 2D/3D, HTML/CSS/SVG/Tailwind, p5.js, maupun GLSL Shadertoy di **CodeToVideoStudio v9.0.0 ("Hybrid Cloud-Asset Studio & Security Fortress Edition")** — kompatibel penuh dengan dokumen `v8.0.0`, `v7.0.0`, `v6.0.0`, dan `v5.0.0`.
 
-> **Tujuan dokumen ini**: Menjadikan setiap skrip **Remotion React/TSX Single-File** maupun **Studio Native 2D/3D** jalan sempurna pada percobaan pertama — 100% deterministik, bebas layar hitam/flicker, bebas halusinasi API (`ZERO DOCS-DRIFT`), 100% scrub-safe saat timeline digeser maju/mundur, dan berstandar broadcast motion design di rasio `9:16`, `16:9`, `1:1`, maupun `4:5`.
+> **Tujuan dokumen ini**: Menjadikan setiap skrip **Hybrid v9.0**, **Remotion React/TSX Single-File**, maupun **Studio Native 2D/3D** jalan sempurna pada percobaan pertama — 100% deterministik, Offline-First (`NetworkMode.OFFLINE` default dengan 0 layar hitam), bebas halusinasi API (`ZERO DOCS-DRIFT`), 100% scrub-safe saat timeline digeser maju/mundur, dan berstandar broadcast motion design di rasio `9:16`, `16:9`, `1:1`, maupun `4:5`.
 
 ---
 
@@ -269,3 +269,148 @@ Semua API **Original DKV Masterpiece v7.0** tetap 100% utuh untuk skrip Studio N
 3. **5-Layer Visual Depth**: Setiap scene memiliki Base Mesh Gradient + Grid/Geometry + Hero Focal Stage + Glass HUD/Kinetic Typography + Safe-Zone Footer.
 4. **Dual-Format `/*<studio-meta>*/` Valid**: Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file dengan `props` dan `sfxCues` (atau `audio.cues`) yang sinkron dengan variabel yang dibaca kode.
 5. **Safe-Zone Compliance**: Semua teks utama, kartu bukti, dan CTA berada di dalam margin aman (`paddingTop: 210, paddingBottom: 340, paddingLeft: 76, paddingRight: 140` pada `1080×1920`).
+
+---
+
+## 11. HYBRID ONLINE ASSET SYSTEM v9.0 (`schemaVersion: 90`)
+
+CodeToVideoStudio **v9.0.0** (**v9.0** — *Hybrid Cloud-Asset Studio & Zero-Trust Security Fortress*) memperkenalkan arsitektur **Hybrid Offline-First Cloud-Asset Pipeline** yang menggabungkan kemurnian render deterministik offline dengan kekayaan aset cloud berlisensi terbuka (Poly Haven CC0 HDRI / 3D GLB-GLTF / PBR, Stock Photo CC0, Google Fonts OFL, Iconify Vector SVG, dan Lottie Vector Motion).
+
+### 11.1 Filosofi Hybrid Offline-First & Siklus Pre-Flight Sebelum Frame 0
+1. **Default 100% Offline (`NetworkMode.OFFLINE`)**: Secara bawaan, aplikasi berjalan dengan **Hard Kill-Switch Offline** aktif (`0 byte` trafik jaringan). Seluruh skrip — termasuk skrip yang mendeklarasikan `onlineAssets` dan memanggil API `online.*` serta `studio3D.online.*` — wajib langsung tampil utuh dan artistik di Mode Offline menggunakan **Deterministic Procedural Fallback** (`0 layar hitam`).
+2. **Siklus Pre-Flight Sebelum Frame 0 (Invarian I3)**: Saat pengguna mengaktifkan `NetworkMode.ONLINE`, `PreFlightResolver` di sisi Kotlin memeriksa deklarasi `onlineAssets` dan pemanggilan kode **sebelum Frame 0 dimulai**:
+   - Mengunduh aset hanya melalui gerbang tunggal paket `net/` (`SecureAssetDownloader` + `DomainAllowlist` + `SsrfValidator` + `AssetPayloadValidator`).
+   - Memvalidasi *magic bytes* biner, sanitasi SVG (`SvgSanitizer`), sanitasi Lottie (`LottieSanitizer`), dan mengunci hash SHA-256 ke `ProjectAssetLock` di cache lokal `/vault/`.
+   - Menyuntikkan peta aset lokal (`onlineAssetMap` -> `/vault/<sha256>.<ext>`) ke `prepareOnlineAssetsForJob()` di engine sebelum Frame 0 dirender.
+   - Saat frame `0..N` dirender, pembacaan tekstur, gambar, font, ikon, dan model 3D terjadi **100% secara sinkron dari memori/penyimpanan lokal** tanpa jeda jaringan di tengah frame.
+3. **WebView Zero-Internet Isolation (Invarian I1)**: WebView render *tidak pernah* mengakses internet secara langsung pada mode apa pun (`blockNetworkLoads = true`, CSP ketat, serta pemblokiran objek global `fetch`, `XMLHttpRequest`, `WebSocket`, `EventSource`, dan `importScripts`).
+
+### 11.2 Skema Deklarasi `onlineAssets` di `/*<studio-meta>*/`
+Deklarasikan kebutuhan aset cloud di dalam blok `/*<studio-meta> ... </studio-meta>*/` menggunakan `schemaVersion: 90` dan objek `onlineAssets`:
+
+```js
+/*<studio-meta>
+{
+  "schemaVersion": 90,
+  "title": "Hybrid v9 — Photoreal HDRI 3D Studio",
+  "defaultDurationSeconds": 15,
+  "onlineAssets": {
+    "hdri": "studio_small_09",
+    "hdriResolution": "1k",
+    "pbr": [
+      { "id": "aerial_rocks_02", "resolution": "1k" },
+      { "id": "wood_table_001", "resolution": "1k" }
+    ],
+    "models": [
+      { "alias": "hero_statue", "id": "marble_bust_01", "resolution": "1k" }
+    ],
+    "photos": [
+      { "alias": "hero_bg", "query": "minimalist concrete architecture shadow", "orientation": "portrait" }
+    ],
+    "fonts": [
+      { "family": "Cinzel", "weights": [400, 700] },
+      { "family": "Syne", "weights": [700, 800] }
+    ],
+    "icons": [
+      "lucide:sparkles",
+      "lucide:shield-check",
+      "mdi:crown-outline"
+    ],
+    "lotties": [
+      { "alias": "pulse_badge", "id": "pulse_badge" }
+    ]
+  },
+  "props": [
+    { "key": "headline", "label": "Headline", "type": "text", "default": "ATELIER V9" },
+    { "key": "accentColor", "label": "Accent", "type": "color", "default": "#D4AF37" }
+  ],
+  "sfxCues": [
+    { "time": 0.15, "id": "cinema_boom", "volume": 0.85 },
+    { "time": 3.50, "id": "sparkle_chime", "volume": 0.80 }
+  ]
+}
+</studio-meta>*/
+```
+
+**Detail Field `onlineAssets` (Sesuai `ProjectMetadataParser`):**
+- `hdri` *(String)*: ID environment HDRI CC0 dari Poly Haven (contoh: `"studio_small_09"`, `"royal_esplanade"`, `"venice_sunset"`).
+- `hdriResolution` *(String)*: `"1k"` (default, direkomendasikan) atau `"2k"`.
+- `pbr` *(Array)*: Daftar material PBR CC0 Poly Haven `{ "id": "<material_id>", "resolution": "1k" }` (mendukung peta `diffuse`, `roughness`, dan `normal`).
+- `models` *(Array)*: Daftar model 3D GLB/GLTF CC0 Poly Haven `{ "alias": "<alias_lokal>", "id": "<polyhaven_model_id>", "resolution": "1k" }`.
+- `photos` *(Array)*: Daftar foto stok bebas royalti `{ "alias": "<alias_lokal>", "query": "<kata_kunci>", "orientation": "portrait" | "landscape" | "square" }` (mendukung Wikimedia Commons CC0 tanpa API key, atau Pexels/Pixabay jika key diatur di `SecureKeyVault`).
+- `fonts` *(Array)*: Daftar keluarga Google Fonts OFL `{ "family": "<Nama Font>", "weights": [400, 700] }`.
+- `icons` *(Array)*: Daftar ID ikon vektor Iconify berformat `"<prefix>:<name>"` (contoh: `"lucide:sparkles"`, `"lucide:shield-check"`, `"mdi:star-four-points"`, `"ph:seal-check-fill"`).
+- `lotties` *(Array)*: Daftar animasi vektor Lottie `{ "alias": "<alias_lokal>", "id": "<id_atau_path_lottie>" }` (disanitasi oleh `LottieSanitizer`).
+
+### 11.3 Referensi Lengkap Runtime API `online.*` (2D, Tipografi, Ikon & Remotion TSX)
+Objek `online` tersedia secara otomatis di parameter scope Studio 2D/3D serta `window.online` di mode Remotion TSX:
+
+- **`online.photo(ctx, alias, x, y, w, h, opts)`** & **`online.drawPhoto(ctx, alias, x, y, w, h, opts)`**:
+  - Menggambar foto dari cache `/vault/` dengan opsi `{ radius: 24 * S, fit: "cover" | "contain", zoom: 1.08, alignX: 0.5, alignY: 0.5, opacity: 1.0, tint: "rgba(0,0,0,0.22)", borderColor: "#D4AF37", borderWidth: 2 * S }`.
+  - Argumen `ctx` bersifat opsional (`online.photo("hero_bg", x, y, w, h, opts)` otomatis menggambar ke kanvas utama).
+  - **Mode Remotion TSX / 1 Argumen**: Memanggil `online.photo("hero_bg")` (atau `staticFile("hero_bg")`) dengan 1 argumen string mengembalikan URL `/vault/` (saat sudah di-resolve) atau SVG Data-URI kartu fallback deterministik untuk dipakai langsung pada `<Img src={online.photo("hero_bg")} />` atau `<Img src={staticFile("hero_bg")} />`.
+- **`online.font(familyName, weightOrCategory)`** & **`online.fontSpec(sizePx, familyName, weight, style)`**:
+  - `online.font("Cinzel", "serif")` mengembalikan deklarasi CSS `font-family` lengkap dengan rantai fallback offline (`'Cinzel', 'Playfair Display', 'Instrument Serif', Georgia, serif`).
+  - `online.fontSpec(64 * S, "Syne", 800)` mengembalikan string shorthand `ctx.font` lengkap (`"800 64px 'Syne', 'Plus Jakarta Sans', 'Inter', sans-serif"`).
+  - Di **Remotion TSX**, Anda juga dapat mengimpor `@remotion/google-fonts/<FamilyName>` (contoh: `import { loadFont } from '@remotion/google-fonts/Cinzel'`) atau memanggil `window.online.font("Cinzel")`.
+- **`online.icon(ctx, iconId, x, y, size, colorOrOpts)`** & **`online.drawIcon(ctx, iconId, x, y, size, colorOrOpts)`**:
+  - Menggambar ikon SVG Iconify yang sudah disanitasi dan diwarnai secara dinamis (`colorOrOpts` dapat berupa string hex `"#D4AF37"` atau objek `{ color: "#D4AF37", opacity: 0.95 }`).
+  - Jika dipanggil dengan 1 argumen `online.icon("lucide:sparkles")`, mengembalikan URL `/vault/` atau SVG fallback Data-URI untuk `<Img />`.
+- **`online.lottie(ctx, alias, x, y, w, h, progress, opts)`** & **`online.drawLottie(ctx, alias, x, y, w, h, progress, opts)`**:
+  - Merender frame ke-`progress` (`0..1`) dari animasi vektor Lottie ke kanvas 2D secara deterministik.
+- **`online.isReady(aliasOrKey)`**, **`online.isOnlineMode()`**, **`online.getFallbacks()`**:
+  - `online.isReady("hero_bg")` mengembalikan `true` bila aset sudah tersedia di cache `/vault/`.
+  - `online.isOnlineMode()` mengembalikan status boolean apakah job saat ini dirender dengan Mode Online aktif.
+  - `online.getFallbacks()` mengembalikan daftar info aset yang sedang menggunakan fallback prosedural.
+
+### 11.4 Referensi Lengkap Runtime API `studio3D.online.*` (3D HDRI, GLB/GLTF & PBR)
+Tersedia melalui `studio3D.online.*` maupun `sc.online.*` setelah `const sc = studio3D.createScene(...)`:
+
+- **`studio3D.online.loadHDRI(sc, hdriId, opts)`** & **`studio3D.online.setHDRI(sc, hdriId, opts)`**:
+  - Memasang tekstur HDRI Equirectangular dari Poly Haven melalui `THREE.PMREMGenerator` sebagai `sc.scene.environment` (dan opsional `sc.scene.background` jika `opts.background === true`).
+  - Opsi: `{ exposure: 1.05, background: false, fallbackPreset: "apple_keynote" }`.
+  - **Fail-Soft Offline Fallback**: Jika Offline atau HDRI belum diunduh, otomatis memasang pencahayaan studio `fallbackPreset` (`"apple_keynote"`, `"golden_hour"`, `"neon_cyber"`, atau `"rembrandt"`) + environment map prosedural sehingga objek 3D PBR tetap berkilau tanpa layar hitam.
+- **`studio3D.online.loadPBR(materialId, opts)`**:
+  - Mengembalikan `THREE.MeshStandardMaterial` dengan peta `map` (diffuse), `roughnessMap`, dan `normalMap` dari Poly Haven CC0.
+  - Opsi: `{ color: "#FFFFFF", repeat: 2, roughness: 0.65, metalness: 0.10, normalScale: 0.85, envMapIntensity: 0.95, fallbackPreset: "marble" }`.
+  - **Fail-Soft Offline Fallback**: Jika Offline, otomatis menginferensi nama material (`marble`, `wood`, `gold`, `brass`, `chrome`, `fabric`, `glass`, `concrete`, `stone`, `clay`) dan mengembalikan material PBR prosedural `createPbrMaterial()`.
+- **`studio3D.online.loadModel(sc, aliasOrId, opts)`** & **`studio3D.online.addModel(sc, aliasOrId, opts)`**:
+  - Memuat klon model 3D `.glb` / `.gltf` dari cache `/vault/`, menormalisasi *bounding box* secara otomatis ke ukuran studio (`opts.targetSize = 2.6`), mengaktifkan bayangan (`castShadow` & `receiveShadow`), dan menambahkannya ke `sc.scene`.
+  - Opsi: `{ pos: [0, 0, 0], rot: [0, t * 0.4, 0], scale: 1.0, targetSize: 2.6, material: optionalCustomMat, preset: "gold", color: "#DFB24E" }`.
+  - **Fail-Soft Offline Fallback**: Jika Offline atau model belum diunduh, otomatis merakit patung 3D prosedural multi-mesh (pedestal marmer berundak + pahatan torus knot metalik + cincin gimbal berputar) di koordinat yang sama.
+
+### 11.5 Pola Wajib Penulisan Skrip Hybrid Offline-Fallback (Zero Black Screen)
+Setiap skrip Hybrid v9.0 wajib mengikuti pola **Zero-Branching Fail-Soft** berikut agar 100% langsung tampil indah saat `NetworkMode.OFFLINE` dan otomatis naik kelas ke aset cloud saat `NetworkMode.ONLINE`:
+
+```js
+// 1. 3D Scene: Panggil loadHDRI / setHDRI + loadPBR + loadModel secara langsung.
+// Engine otomatis beralih antara HDRI/PBR/GLB asli (/vault/) dan fallback prosedural!
+const sc = studio3D.createScene({ mode: "pbr", lightingPreset: "apple_keynote", shadows: true, bloom: 0.16 });
+studio3D.online.loadHDRI(sc, "studio_small_09", { exposure: 1.05, fallbackPreset: "apple_keynote" });
+
+const plinthMat = studio3D.online.loadPBR("aerial_rocks_02", { repeat: 2, roughness: 0.45, fallbackPreset: "marble" });
+const heroGroup = studio3D.online.loadModel(sc, "hero_statue", {
+  pos: [0, 0.2, 0],
+  rot: [0, t * 0.35, 0],
+  targetSize: 2.5,
+  preset: "gold"
+});
+sc.renderTo(ctx);
+
+// 2. 2D & Tipografi: Panggil online.photo, online.icon, dan online.fontSpec secara langsung.
+online.photo(ctx, "hero_bg", safe.x, safe.y, safe.w, 360 * S, { radius: 24 * S, fit: "cover", opacity: 0.92 });
+online.icon(ctx, "lucide:sparkles", safe.x + 28 * S, safe.y + 28 * S, 44 * S, "#D4AF37");
+ctx.font = online.fontSpec(56 * S, "Cinzel", 700);
+```
+
+### 11.6 Batasan Keamanan Zero-Trust & Atribusi Lisensi (Invarian I1–I5)
+1. **Larangan Keras Pemanggilan Jaringan di JS/TSX**:
+   - **DILARANG KERAS** menulis `fetch(...)`, `XMLHttpRequest`, `WebSocket`, `EventSource`, `importScripts(...)`, atau menyisipkan tag `<script src="...">` / `<img src="...">` dengan URL web eksternal mentah.
+   - `ScriptSecurityScanner` akan memflag dan memblokir pola jaringan langsung di dalam skrip pengguna. Seluruh aset eksternal **wajib** dideklarasikan melalui `onlineAssets` dan diakses via `online.*`, `studio3D.online.*`, `staticFile(alias)`, atau `@remotion/google-fonts/*`.
+2. **Isolasi Rahasia `SecureKeyVault` (Invarian I5)**:
+   - API Key pengguna (Gemini, OpenAI, Anthropic, OpenRouter, Groq, DeepSeek, Pexels, Pixabay) disimpan terenkripsi AES-256-GCM di `AndroidKeyStore` (`SecureKeyVault`) dan **tidak pernah** dapat diakses dari JavaScript WebView maupun diekspor ke file proyek `.json`.
+3. **Lisensi & Atribusi Otomatis**:
+   - Aset 3D/HDRI/PBR Poly Haven berlisensi **CC0 (Public Domain)**.
+   - Google Fonts berlisensi **SIL Open Font License (OFL)**.
+   - Foto stok Wikimedia Commons / Pexels / Pixabay beserta atribusi fotografernya tercatat otomatis di `ProjectAssetLock` dan dapat dilihat kapan saja di **Security Center & Pre-Flight Sheet**.
+

@@ -721,16 +721,60 @@ function makeOnline2DApi(targetCtx, W, H, S, t, p, ui, assets) {
     );
   }
 
+  function photo(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    // Dual-mode support:
+    // 1. Canvas 2D draw call: online.photo(ctx, alias, x, y, w, h, opts) or online.photo(alias, x, y, w, h, opts)
+    // 2. URL / DataURI resolver in Remotion TSX / DOM when called with 1 argument: online.photo("hero_bg")
+    if (arguments.length === 1 && typeof arg0 === "string") {
+      const key = String(arg0 || "").trim();
+      const hit = __onlineAssetCache.photos.get(key) || __onlineAssetCache.photos.get(key.toLowerCase());
+      if (hit && hit.url) return String(hit.url);
+      if (typeof window !== "undefined" && window.Remotion && typeof window.Remotion.staticFile === "function") {
+        return window.Remotion.staticFile(key);
+      }
+      return key;
+    }
+    return drawPhoto(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
+  }
+
+  function icon(arg0, arg1, arg2, arg3, arg4, arg5, arg6) {
+    // Dual-mode support:
+    // 1. Canvas 2D draw call: online.icon(ctx, "lucide:sparkles", x, y, size, color)
+    // 2. URL / DataURI resolver in Remotion TSX / DOM when called with 1 argument: online.icon("lucide:sparkles")
+    if (arguments.length === 1 && typeof arg0 === "string") {
+      const key = String(arg0 || "").trim().toLowerCase();
+      const hit = __onlineAssetCache.icons.get(key);
+      if (hit && hit.url) return String(hit.url);
+      if (typeof window !== "undefined" && window.Remotion && typeof window.Remotion.staticFile === "function") {
+        return window.Remotion.staticFile(key);
+      }
+      return key;
+    }
+    return drawIcon(arg0, arg1, arg2, arg3, arg4, arg5, arg6);
+  }
+
+  function lottie(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
+    return drawLottie(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7);
+  }
+
   return Object.freeze({
     drawPhoto,
+    photo,
     drawIcon,
+    icon,
     font,
     fontSpec,
     drawLottie,
+    lottie,
     isReady,
     isOnlineMode: () => __onlineAssetCache.isOnlineModeActive,
     getFallbacks: () => __onlineAssetCache.fallbacks.slice()
   });
+}
+
+// Ensure global `window.online` is available even in DOM-based Remotion TSX mode before any canvas sample runs
+if (typeof window !== "undefined" && !window.online) {
+  window.online = makeOnline2DApi(null, 1080, 1920, 1, 0, 0, null, null);
 }
 
 // =======================================================
@@ -995,7 +1039,9 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
 
   return Object.freeze({
     setHDRI,
+    loadHDRI: setHDRI,
     loadPBR,
-    addModel
+    addModel,
+    loadModel: addModel
   });
 }

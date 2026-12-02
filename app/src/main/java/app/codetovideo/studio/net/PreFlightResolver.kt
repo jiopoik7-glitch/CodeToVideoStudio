@@ -161,12 +161,12 @@ class PreFlightResolver(
         private const val EST_BYTES_LOTTIE = 45_000L
 
         // Static regex scanners for script body calls when onlineAssets metadata is omitted or partial
-        private val HDRI_CALL_REGEX = Regex("""studio3D\.online\.setHDRI\s*\(\s*(?:[A-Za-z0-9_$]+\s*,\s*)?['"]([A-Za-z0-9_\-]+)['"](?:\s*,\s*\{\s*resolution\s*:\s*['"](1k|2k)['"])?""")
-        private val PBR_CALL_REGEX = Regex("""studio3D\.online\.loadPBR\s*\(\s*['"]([A-Za-z0-9_\-]+)['"]""")
-        private val MODEL_CALL_REGEX = Regex("""studio3D\.online\.addModel\s*\(\s*(?:[A-Za-z0-9_$]+\s*,\s*)?['"]([A-Za-z0-9_\-]+)['"]""")
-        private val ICON_CALL_REGEX = Regex("""online\.drawIcon\s*\(\s*(?:ctx\s*,\s*)?['"]([a-z0-9\-]+:[a-z0-9\-]+)['"]""", RegexOption.IGNORE_CASE)
-        private val FONT_CALL_REGEX = Regex("""online\.font\s*\(\s*['"]([A-Za-z0-9 _\-]+)['"](?:\s*,\s*(\d{3}))?\s*\)""")
-        private val LOTTIE_CALL_REGEX = Regex("""online\.drawLottie\s*\(\s*(?:ctx\s*,\s*)?['"]([A-Za-z0-9_\-./:]+)['"]""")
+        private val HDRI_CALL_REGEX = Regex("""(?:studio3D|sc)\.online\.(?:setHDRI|loadHDRI)\s*\(\s*(?:[A-Za-z0-9_$]+\s*,\s*)?['"]([A-Za-z0-9_\-]+)['"](?:\s*,\s*\{\s*resolution\s*:\s*['"](1k|2k)['"])?""")
+        private val PBR_CALL_REGEX = Regex("""(?:studio3D|sc)\.online\.loadPBR\s*\(\s*['"]([A-Za-z0-9_\-]+)['"]""")
+        private val MODEL_CALL_REGEX = Regex("""(?:studio3D|sc)\.online\.(?:addModel|loadModel)\s*\(\s*(?:[A-Za-z0-9_$]+\s*,\s*)?['"]([A-Za-z0-9_\-]+)['"]""")
+        private val ICON_CALL_REGEX = Regex("""online\.(?:drawIcon|icon)\s*\(\s*(?:ctx\s*,\s*)?['"]([a-z0-9\-]+:[a-z0-9\-]+)['"]""", RegexOption.IGNORE_CASE)
+        private val FONT_CALL_REGEX = Regex("""online\.(?:font|fontSpec)\s*\(\s*(?:\d+(?:\s*\*\s*S)?\s*,\s*)?['"]([A-Za-z0-9 _\-]+)['"](?:\s*,\s*(\d{3}))?\s*\)""")
+        private val LOTTIE_CALL_REGEX = Regex("""online\.(?:drawLottie|lottie)\s*\(\s*(?:ctx\s*,\s*)?['"]([A-Za-z0-9_\-./:]+)['"]""")
     }
 
     /**

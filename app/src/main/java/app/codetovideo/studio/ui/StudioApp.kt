@@ -106,6 +106,7 @@ import app.codetovideo.studio.core.StudioTemplates
 import app.codetovideo.studio.core.StudioTemplatesV21
 import app.codetovideo.studio.core.StudioTemplatesV30
 import app.codetovideo.studio.core.StudioTemplatesV60
+import app.codetovideo.studio.core.StudioTemplatesV90
 import app.codetovideo.studio.net.PreFlightPlan
 import app.codetovideo.studio.render.AudioAuditionPlayer
 import app.codetovideo.studio.render.ProceduralAudioEngine
@@ -1983,6 +1984,36 @@ private fun TemplatesPickerDialog(
     val items = remember {
         listOf(
             TplEntry(
+                "Hybrid v9",
+                "3D HDRI + PBR",
+                "Hybrid v9 — Photoreal HDRI 3D Studio",
+                "Poly Haven CC0 HDRI & Marble PBR + 3D Packaging + Google Fonts Cinzel • Fail-Soft Offline",
+                StudioTemplatesV90.HYBRID_V9_01_PHOTOREAL_HDRI_3D_STUDIO,
+                15,
+                "none",
+                "editorial_minimal_pad"
+            ),
+            TplEntry(
+                "Hybrid v9",
+                "Remotion TSX",
+                "Hybrid v9 — Editorial Stock & Kinetic Remotion TSX",
+                "Stock Photo Vault + @remotion/google-fonts/Syne + Iconify + ClockWipe • Fail-Soft Offline",
+                StudioTemplatesV90.HYBRID_V9_02_EDITORIAL_STOCK_REMOTION_TSX,
+                12,
+                "none",
+                "lofi_warm_piano"
+            ),
+            TplEntry(
+                "Hybrid v9",
+                "3D GLB + DKV",
+                "Hybrid v9 — 3D GLB Showcase & Spec Callout",
+                "Poly Haven 3D GLB Model + Wood PBR Plinth + DKV Spec Callout Pins & Safe CTA • Fail-Soft Offline",
+                StudioTemplatesV90.HYBRID_V9_03_3D_GLB_SHOWCASE_SPEC_CALLOUT,
+                15,
+                "none",
+                "cinematic_emotional_strings"
+            ),
+            TplEntry(
                 "REMOTION v8",
                 "Remotion TSX",
                 "Remotion v8 — Kinetic Product Launch (9:16)",
@@ -2104,7 +2135,7 @@ private fun TemplatesPickerDialog(
                     fontFamily = StudioSerifFamily
                 )
                 Text(
-                    "Pilih karya 4-Babak DKV Masterpiece, Remotion TSX, atau 3D Cinema",
+                    "Pilih karya Hybrid v9, 4-Babak DKV Masterpiece, Remotion TSX, atau 3D Cinema",
                     color = p.textSecondary,
                     fontSize = 11.5.sp,
                     fontFamily = StudioSansFamily
@@ -2129,7 +2160,7 @@ private fun TemplatesPickerDialog(
                             modifier = Modifier.padding(top = 6.dp)
                         )
                     }
-                    val isMasterpiece = tpl.group.startsWith("DKV MASTERPIECE")
+                    val isMasterpiece = tpl.group == "Hybrid v9" || tpl.group.startsWith("DKV MASTERPIECE")
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()

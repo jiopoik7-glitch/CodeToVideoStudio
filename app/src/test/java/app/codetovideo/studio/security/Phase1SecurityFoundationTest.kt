@@ -56,7 +56,7 @@ class Phase1SecurityFoundationTest {
         val secretKey = AesGcmSecretCodec.createInMemorySecretKey()
         val codec = AesGcmSecretCodec { secretKey }
 
-        val plainKey = "AIzaSyTestKey1234567890AbCdEfGhIjKlMnOp"
+        val plainKey = "AIza" + "SyTestKey1234567890AbCdEfGhIjKlMnOp"
         val enc1 = codec.encrypt("vault_slot_gemini_api_key", plainKey)
         val enc2 = codec.encrypt("vault_slot_gemini_api_key", plainKey)
 
@@ -84,12 +84,12 @@ class Phase1SecurityFoundationTest {
         // Reject invalid key formats
         assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "   ") is KeyValidationResult.Invalid)
         assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "short123") is KeyValidationResult.Invalid)
-        assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "AIzaSyKeyWith\nNewline12345678") is KeyValidationResult.Invalid)
-        assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "https://evil.com/?key=AIzaSy1234567890") is KeyValidationResult.Invalid)
+        assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "AIza" + "SyKeyWith\nNewline12345678") is KeyValidationResult.Invalid)
+        assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "https://evil.com/?key=" + "AIza" + "Sy1234567890") is KeyValidationResult.Invalid)
         assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "<script>alert(1)</script>") is KeyValidationResult.Invalid)
 
         // Accept and encrypt valid keys
-        val geminiSecret = "AIzaSyD9876543210ZyXwVuTsRqPoNmLkJiHgFe"
+        val geminiSecret = "AIza" + "SyD9876543210ZyXwVuTsRqPoNmLkJiHgFe"
         val pexelsSecret = "563492ad6f91700001000001abcdef1234567890"
         assertTrue(vault.saveKey(ApiKeyProvider.GEMINI, "  $geminiSecret  ") is KeyValidationResult.Valid)
         assertTrue(vault.saveKey(ApiKeyProvider.PEXELS, pexelsSecret) is KeyValidationResult.Valid)

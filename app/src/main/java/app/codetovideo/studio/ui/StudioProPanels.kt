@@ -225,7 +225,7 @@ fun ErrorDiagnosticBanner(
 
     fun copyForAi() {
         val promptText = buildString {
-            appendLine("Tolong perbaiki skrip CodeToVideoStudio v6.0 ini agar bebas error dan tidak menghasilkan frame kosong:")
+            appendLine("Tolong perbaiki skrip CodeToVideoStudio ${AppVersion.DISPLAY} ini agar bebas error dan tidak menghasilkan frame kosong:")
             if (error != null) {
                 if (error.lineNumber != null) appendLine("- Baris error: ${error.lineNumber}")
                 appendLine("- Pesan teknis: ${error.rawMessage}")
@@ -1174,6 +1174,7 @@ fun VisualPromptWizardContent(
         mutableStateOf(setOf("dkv_golden_ratio", "affiliate_callout_kit", "safe_layout", "smart_transitions", "studio_sfx"))
     }
     var lastFocusedFeatureId by remember { mutableStateOf("dkv_golden_ratio") }
+    var selectedNetworkAssetMode by remember { mutableStateOf(MasterPromptV50.HYBRID_ASSET_MODES.first().first) }
     var customBrief by remember { mutableStateOf("") }
     var showPreview by remember { mutableStateOf(false) }
 
@@ -1193,7 +1194,8 @@ fun VisualPromptWizardContent(
         selectedAspect,
         selectedDuration,
         selectedStyle,
-        selectedFeatureIds
+        selectedFeatureIds,
+        selectedNetworkAssetMode
     ) {
         if (wizardMode == 0) {
             MasterPromptV50.buildDkvAffiliateWizardPrompt(
@@ -1208,7 +1210,8 @@ fun VisualPromptWizardContent(
                 ctaText = dkvCtaText,
                 platformSafeZone = dkvSafePlatform,
                 aspect = selectedAspect,
-                durationSeconds = selectedDuration
+                durationSeconds = selectedDuration,
+                networkAssetMode = selectedNetworkAssetMode
             )
         } else {
             MasterPromptV50.buildWizardPrompt(
@@ -1216,7 +1219,8 @@ fun VisualPromptWizardContent(
                 aspect = selectedAspect,
                 durationSeconds = selectedDuration,
                 styleTitle = selectedStyle,
-                selectedFeatureIds = selectedFeatureIds
+                selectedFeatureIds = selectedFeatureIds,
+                networkAssetMode = selectedNetworkAssetMode
             )
         }
     }
@@ -1252,6 +1256,50 @@ fun VisualPromptWizardContent(
                         maxLines = 1,
                         softWrap = false
                     )
+                }
+            }
+        }
+
+        // Hybrid v9 Asset Mode Switcher: Offline 100% vs Hybrid Cloud v9 (Online + Offline Fallback)
+        Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text(
+                "Mode Aset Jaringan ${AppVersion.DISPLAY} (Anti Layar Hitam)",
+                color = p.textPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                fontFamily = StudioSansFamily
+            )
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(p.surfaceTier2)
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(10.dp))
+                    .padding(3.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                MasterPromptV50.HYBRID_ASSET_MODES.forEach { (modeId, modeLabel) ->
+                    val active = selectedNetworkAssetMode == modeId
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (active) p.accentSoft else Color.Transparent)
+                            .border(1.dp, if (active) p.accent else Color.Transparent, RoundedCornerShape(8.dp))
+                            .clickable { selectedNetworkAssetMode = modeId }
+                            .padding(horizontal = 8.dp, vertical = 7.dp)
+                            .testTag("wizard_asset_mode_$modeId"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = modeLabel,
+                            color = if (active) p.accent else p.textSecondary,
+                            fontSize = 10.5.sp,
+                            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
                 }
             }
         }
@@ -1511,7 +1559,7 @@ fun VisualPromptWizardContent(
             // 3. Fitur Aktif (Multi-line FlowRow, 100% utuh tanpa elipsis terpotong!)
             Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                 Text(
-                    "3. Fitur v6.0 Aktif (${selectedFeatureIds.size} dipilih)",
+                    "3. Fitur ${AppVersion.DISPLAY} Aktif (${selectedFeatureIds.size} dipilih)",
                     color = p.textPrimary,
                     fontSize = 12.sp,
                     fontWeight = FontWeight.SemiBold,
