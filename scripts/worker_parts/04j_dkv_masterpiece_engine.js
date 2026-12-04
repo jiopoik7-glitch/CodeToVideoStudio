@@ -200,9 +200,12 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
       marginBottom: padBot,
       phiX1,
       phiX2,
+      phiLeftX: phiX1,
+      phiRightX: phiX2,
       phiY1,
       phiY2,
       phiTopY: phiY1,
+      phiBottomY: phiY2,
       phiBottomY: phiY2,
       thirdX1,
       thirdX2,
@@ -1079,7 +1082,19 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
   function drawSpecCallout(ctxArg, anchorX, anchorY, cardX, cardY, arg6 = {}, arg7, arg8) {
     const c = ctxArg || targetCtx;
     let opts = {};
-    if (typeof arg6 === "string") {
+    let ax = anchorX;
+    let ay = anchorY;
+    let lx = cardX;
+    let ly = cardY;
+
+    if (anchorX && typeof anchorX === "object") {
+      // Object-config form: drawSpecCallout(ctx, { targetX, targetY, cardX, cardY, cardW, title, subtitle, accent, progress })
+      opts = anchorX;
+      ax = Number(opts.targetX !== undefined ? opts.targetX : (opts.anchorX !== undefined ? opts.anchorX : W * 0.5));
+      ay = Number(opts.targetY !== undefined ? opts.targetY : (opts.anchorY !== undefined ? opts.anchorY : H * 0.5));
+      lx = Number(opts.cardX !== undefined ? opts.cardX : ax + 80 * S);
+      ly = Number(opts.cardY !== undefined ? opts.cardY : ay - 60 * S);
+    } else if (typeof arg6 === "string") {
       // 8-arg signature: (ctx, ax, ay, lx, ly, title, sub, opts)
       opts = Object.assign({}, (arg8 && typeof arg8 === "object" ? arg8 : {}), {
         value: arg6,
@@ -1099,8 +1114,12 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     const accent = opts.accent || "#B85D38";
     const ink = opts.color || "#181615";
     const bg = opts.bg || "rgba(247, 243, 234, 0.95)";
-    const cardW = Math.min(Number(opts.width || 292 * S), safe.w - 24 * S);
-    const cardH = Number(opts.height || 92 * S);
+    const cardW = Math.min(Number(opts.cardW || opts.width || 292 * S), safe.w - 24 * S);
+    const cardH = Number(opts.cardH || opts.height || 92 * S);
+    anchorX = ax;
+    anchorY = ay;
+    cardX = lx;
+    cardY = ly;
 
     // v7.0 Auto Viewport Clamping: never allow card to clip off left/right/top/bottom screen edges
     const minX = Math.max(16 * S, safe.left);
@@ -1384,7 +1403,10 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     let opts = {};
     let passedSafe = null;
 
-    if (typeof arg3 === "string" || (arg2 && typeof arg2 === "object" && arg2.w !== undefined && arg2.h !== undefined)) {
+    if (typeof arg2 === "string") {
+      // Called as drawSafeCta(ctx, text, opts)
+      opts = Object.assign({}, (arg3 && typeof arg3 === "object" ? arg3 : {}), { text: arg2 });
+    } else if (typeof arg3 === "string" || (arg2 && typeof arg2 === "object" && arg2.w !== undefined && arg2.h !== undefined)) {
       // Called as drawSafeCta(ctx, safe, text, opts)
       passedSafe = arg2;
       opts = Object.assign({}, (arg4 && typeof arg4 === "object" ? arg4 : {}), {
@@ -1816,15 +1838,15 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
     addPackaging(type = "dropper_serum", opts = {}) {
       const kind = String(type || "dropper_serum").toLowerCase().trim();
       const group = new THREE.Group();
-      const pos = opts.pos || [0, 0.9, 0];
-      const rot = opts.rot || [0, t * 0.45, 0];
+      const pos = opts.pos || opts.position || [0, 0.9, 0];
+      const rot = opts.rot || opts.rotation || [0, t * 0.45, 0];
       const scale = Number(opts.scale ?? 1.0);
-      group.position.set(pos[0], pos[1], pos[2]);
-      group.rotation.set(rot[0], rot[1], rot[2]);
+      group.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+      group.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
       group.scale.setScalar(scale);
 
       const bodyCol = opts.bodyColor || "#241C16";
-      const accentCol = opts.accent || "#C8A25A";
+      const accentCol = opts.capColor || opts.accent || "#C8A25A";
       const resolvedTex = resolve3DAssetTexture(opts.asset, opts);
 
       const bodyMat = new THREE.MeshPhysicalMaterial({
@@ -1929,7 +1951,10 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
       }
 
       scene.add(group);
-      return { root: group, isCustomAsset: Boolean(resolvedTex && resolvedTex.isCustom) };
+      // Expose THREE.Group directly (with .rotation/.position/.scale) PLUS backward-compatible .root & .isCustomAsset
+      group.root = group;
+      group.isCustomAsset = Boolean(resolvedTex && resolvedTex.isCustom);
+      return group;
     },
 
     /**
@@ -1941,8 +1966,8 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
         return this.addPackaging(opts.fallbackType || "dropper_serum", opts);
       }
       const group = new THREE.Group();
-      const pos = opts.pos || [0, 1.1, 0];
-      group.position.set(pos[0], pos[1], pos[2]);
+      const pos = opts.pos || opts.position || [0, 1.1, 0];
+      group.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
 
       const aspectImg = resolved.width / Math.max(1, resolved.height);
       const h = Number(opts.height ?? 2.35);
@@ -1961,11 +1986,14 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
       plane.castShadow = enableShadows;
       group.add(plane);
 
-      if (opts.rot) {
-        group.rotation.set(opts.rot[0] || 0, opts.rot[1] || 0, opts.rot[2] || 0);
+      const rot = opts.rot || opts.rotation;
+      if (rot) {
+        group.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
       }
       scene.add(group);
-      return { root: group, isCustomAsset: true };
+      group.root = group;
+      group.isCustomAsset = true;
+      return group;
     }
   };
 

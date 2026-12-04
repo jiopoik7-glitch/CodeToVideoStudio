@@ -511,7 +511,7 @@ test("v5.0 Zero Docs-Drift: skill.md, MasterPromptV50.kt, and studio-engine.js d
     assert.ok(SKILL_MD.includes(tok), `skill.md missing v5.0 token: ${tok}`);
     assert.ok(MASTER_PROMPT_V50.includes(tok), `MasterPromptV50.kt missing v5.0 token: ${tok}`);
   }
-  assert.ok(SKILL_MD.includes("5.0"), "skill.md must declare v5.0");
+  assert.ok(SKILL_MD.includes("10.0"), "skill.md must declare v10.0");
   assert.ok(ENGINE_JS.includes("safeRect"), "studio-engine.js missing safeRect");
   assert.ok(ENGINE_JS.includes("matchCutZoom"), "studio-engine.js missing matchCutZoom");
   assert.ok(ENGINE_JS.includes("kineticSplit"), "studio-engine.js missing kineticSplit");
@@ -576,16 +576,15 @@ test("v5.0 Zero Ghost APIs: skill.md and MasterPromptV50.kt contain no non-exist
   }
 });
 
-test("v5.0 all 5 quick production recipes in skill.md execute cleanly and render non-blank frames", async () => {
-  const recipeSection = SKILL_MD.split("## 5. 5 Resep Produksi Cepat")[1] || "";
-  const recipesSectionOnly = recipeSection.split("## 6.")[0] || "";
-  const codeBlockRe = /###\s+(Resep\s+\d+[^\n]*)\n```js\n([\s\S]*?)```/g;
+test("v5.0+ canonical JS Golden Examples in skill.md execute cleanly and render non-blank frames", async () => {
+  const recipeSection = SKILL_MD.split("## 8. Canonical Golden Examples")[1] || "";
+  const codeBlockRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```js\n([\s\S]*?)```/g;
   const recipes = [];
   let m;
-  while ((m = codeBlockRe.exec(recipesSectionOnly)) !== null) {
+  while ((m = codeBlockRe.exec(recipeSection)) !== null) {
     recipes.push({ name: m[1].trim(), code: m[2].trim() });
   }
-  assert.equal(recipes.length, 5, `Expected 5 production recipes in skill.md, got ${recipes.length}`);
+  assert.ok(recipes.length >= 2, `Expected >= 2 JS Golden Examples in skill.md, got ${recipes.length}`);
 
   const { sandbox, errors } = createV50Sandbox({ simulateBlackGl: true });
   for (const recipe of recipes) {

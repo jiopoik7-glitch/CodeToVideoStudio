@@ -11,8 +11,8 @@ android {
         applicationId = "app.codetovideo.studio"
         minSdk = 26
         targetSdk = 36
-        versionCode = 90
-        versionName = "9.0.0"
+        versionCode = 100
+        versionName = "10.0.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

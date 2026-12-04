@@ -41,19 +41,19 @@ class DocsDriftAndRegressionTest {
     }
 
     @Test
-    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV900() {
-        assertEquals("v9.0", AppVersion.DISPLAY)
-        assertEquals("v9.0.0", AppVersion.FULL)
+    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1000() {
+        assertEquals("v10.0", AppVersion.DISPLAY)
+        assertEquals("v10.0.0", AppVersion.FULL)
 
         val gradleFile = resolveRepoFile("build.gradle.kts")
         val gradleText = gradleFile.readText()
         assertTrue(
-            "app/build.gradle.kts must declare versionName = \"9.0.0\"",
-            gradleText.contains("versionName = \"9.0.0\"")
+            "app/build.gradle.kts must declare versionName = \"10.0.0\"",
+            gradleText.contains("versionName = \"10.0.0\"")
         )
         assertTrue(
-            "app/build.gradle.kts must declare versionCode >= 90",
-            Regex("""versionCode\s*=\s*9\d""").containsMatchIn(gradleText)
+            "app/build.gradle.kts must declare versionCode >= 100",
+            Regex("""versionCode\s*=\s*10\d""").containsMatchIn(gradleText)
         )
 
         val skillFile = resolveRepoFile("src/main/assets/docs/skill.md")
@@ -67,8 +67,8 @@ class DocsDriftAndRegressionTest {
             skillText.contains(AppVersion.DISPLAY)
         )
         assertTrue(
-            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v9.0'",
-            skillText.contains("HYBRID ONLINE ASSET SYSTEM v9.0")
+            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v10.0'",
+            skillText.contains("HYBRID ONLINE ASSET SYSTEM v10.0")
         )
     }
 
@@ -259,14 +259,14 @@ class DocsDriftAndRegressionTest {
             selectedFeatureIds = setOf("safe_layout", "hybrid_v9_hdri_3d", "hybrid_v9_stock_fonts_icons"),
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(hybridWizardPrompt.contains("v9.0.0"))
+        assertTrue(hybridWizardPrompt.contains("v10.0.0"))
         assertTrue(hybridWizardPrompt.contains("onlineAssets"))
         assertTrue(hybridWizardPrompt.contains("loadHDRI"))
         assertTrue(hybridWizardPrompt.contains("online.photo"))
 
         val dkvHybridPrompt = MasterPromptV50.buildDkvAffiliateWizardPrompt(
             artDirectionId = "mp_02_chiaroscuro_sundial",
-            productName = "CHRONO ATELIER V9",
+            productName = "CHRONO ATELIER V10",
             brandName = "MAISON HORLOGERIE",
             hook15s = "Architectural Light & Shadow",
             benefit1 = "Poly Haven CC0 HDRI Reflection",
@@ -279,7 +279,7 @@ class DocsDriftAndRegressionTest {
             durationSeconds = 15,
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(dkvHybridPrompt.contains("MODE HYBRID CLOUD v9 AKTIF"))
+        assertTrue(dkvHybridPrompt.contains("MODE HYBRID CLOUD v10 AKTIF"))
         assertTrue(dkvHybridPrompt.contains("onlineAssets"))
 
         // 2. Verify zero regression on all 6 DKV Masterpiece templates & 3 Remotion v8 templates

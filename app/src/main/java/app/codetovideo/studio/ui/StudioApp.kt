@@ -41,6 +41,9 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -420,6 +423,8 @@ private fun CraftTopBar(
     webReady: Boolean,
     isDark: Boolean,
     networkMode: NetworkMode,
+    hasPreFlightItems: Boolean = false,
+    onRenameProject: () -> Unit = {},
     onToggleNetworkMode: (NetworkMode) -> Unit,
     onOpenSecurityCenter: () -> Unit,
     onOpenAiSettings: () -> Unit,
@@ -430,74 +435,83 @@ private fun CraftTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 8.dp),
+            .padding(horizontal = 16.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         // Minimalist Pro Studio App Badge
         Box(
             modifier = Modifier
-                .size(34.dp)
+                .size(32.dp)
                 .clip(RoundedCornerShape(9.dp))
                 .background(p.accent),
             contentAlignment = Alignment.Center
         ) {
-            StudioIcon(CraftIcon.FILM, tint = p.onAccent, size = 18.dp)
+            StudioIcon(CraftIcon.FILM, tint = p.onAccent, size = 17.dp)
         }
 
-        Column(Modifier.weight(1f)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        // Single-row tappable project title + live status dot + v10.0 micro-pill
+        Row(
+            modifier = Modifier
+                .weight(1f)
+                .clip(RoundedCornerShape(10.dp))
+                .clickable(onClick = onRenameProject)
+                .padding(vertical = 3.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(6.dp)
+                    .clip(CircleShape)
+                    .background(if (webReady) p.readyGreen else p.warningAmber)
+            )
+            Text(
+                text = projectName.ifBlank { "Studio Craft Project" },
+                color = p.textPrimary,
+                fontWeight = FontWeight.Bold,
+                fontFamily = StudioSansFamily,
+                fontSize = 13.5.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f, fill = false)
+            )
+            Box(
+                modifier = Modifier
+                    .liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
+                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            ) {
                 Text(
-                    text = projectName.ifBlank { "Studio Craft Project" },
-                    color = p.textPrimary,
+                    text = AppVersion.DISPLAY,
+                    color = p.accent,
+                    fontSize = 9.sp,
                     fontWeight = FontWeight.Bold,
-                    fontFamily = StudioSansFamily,
-                    fontSize = 13.5.sp,
+                    fontFamily = StudioMonoFamily,
                     maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f, fill = false)
-                )
-                Box(
-                    modifier = Modifier
-                        .liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
-                        .padding(horizontal = 7.dp, vertical = 2.dp)
-                ) {
-                    Text(
-                        text = AppVersion.DISPLAY,
-                        color = p.accent,
-                        fontSize = 9.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        fontFamily = StudioMonoFamily,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(5.dp)) {
-                Box(
-                    modifier = Modifier
-                        .size(6.dp)
-                        .clip(CircleShape)
-                        .background(if (webReady) p.readyGreen else p.warningAmber)
-                )
-                Text(
-                    text = if (webReady) "Render Video Code • Liquid Glass Pro" else "Menyiapkan Engine...",
-                    color = p.textMuted,
-                    fontSize = 10.sp,
-                    fontFamily = StudioSansFamily,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
+                    softWrap = false
                 )
             }
         }
 
         // Compact icon action cluster: Hybrid Offline/Online Pill + Security Shield, Theme, AI Settings, Help Guide
         Row(horizontalArrangement = Arrangement.spacedBy(5.dp), verticalAlignment = Alignment.CenterVertically) {
-            NetworkModeTopBarPill(
-                networkMode = networkMode,
-                onToggleMode = onToggleNetworkMode,
-                onOpenSecurityCenter = onOpenSecurityCenter
-            )
+            Box {
+                NetworkModeTopBarPill(
+                    networkMode = networkMode,
+                    onToggleMode = onToggleNetworkMode,
+                    onOpenSecurityCenter = onOpenSecurityCenter
+                )
+                if (hasPreFlightItems) {
+                    Box(
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .offset(x = 2.dp, y = (-2).dp)
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(if (networkMode == NetworkMode.ONLINE) p.readyGreen else p.warningAmber)
+                    )
+                }
+            }
             TopIconButton(icon = if (isDark) CraftIcon.SUN else CraftIcon.MOON, onClick = onToggleTheme)
             TopIconButton(icon = CraftIcon.SETTINGS, onClick = onOpenAiSettings)
             TopIconButton(icon = CraftIcon.HELP, onClick = onOpenGuide)
@@ -586,8 +600,10 @@ private fun PageColumn(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
+            .imePadding()
             .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 112.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 128.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content
     )
@@ -622,6 +638,8 @@ fun StudioApp(activity: MainActivity) {
     var showTemplatesModal by remember { mutableStateOf(false) }
     var showSecurityCenter by remember { mutableStateOf(false) }
     var showPreFlightModal by remember { mutableStateOf(false) }
+    var showNetworkSheet by remember { mutableStateOf(false) }
+    var showRenameDialog by remember { mutableStateOf(false) }
     var pendingSecurityScanScript by remember { mutableStateOf<Triple<String, String?, ScriptScanReport>?>(null) }
     var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("ctv_v50_onboarding_seen", false)) }
 
@@ -825,6 +843,8 @@ fun StudioApp(activity: MainActivity) {
                     webReady = renderReady,
                     isDark = !isLightTheme,
                     networkMode = networkMode,
+                    hasPreFlightItems = preFlightPlan.items.isNotEmpty(),
+                    onRenameProject = { showRenameDialog = true },
                     onToggleNetworkMode = { nextMode ->
                         NetworkModeManager.setMode(nextMode)
                         previewTick++
@@ -834,6 +854,9 @@ fun StudioApp(activity: MainActivity) {
                             "Mode Offline aktif: Hard Kill-Switch memutus jaringan (0 byte)"
                         }
                         Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
+                        if (preFlightPlan.items.isNotEmpty()) {
+                            showNetworkSheet = true
+                        }
                     },
                     onOpenSecurityCenter = { showSecurityCenter = true },
                     onOpenAiSettings = { showAiSettings = true },
@@ -841,25 +864,25 @@ fun StudioApp(activity: MainActivity) {
                     onToggleTheme = { isLightTheme = !isLightTheme }
                 )
 
-                CraftModeSwitcherBar(
-                    creatorMode = creatorMode,
-                    showQuickReviseBtn = selectedTab == StudioTab.RENDER,
-                    canUndo = aiHistory.isNotEmpty(),
-                    onModeChange = { nextCreator ->
-                        creatorMode = nextCreator
-                        if (nextCreator && selectedTab == StudioTab.EDITOR) {
-                            // stays on EDITOR slot which renders AiCreatorScreen
+                // Scope Kreator | Pro segmented switcher EXCLUSIVELY to the Editor destination
+                if (selectedTab == StudioTab.EDITOR) {
+                    CraftModeSwitcherBar(
+                        creatorMode = creatorMode,
+                        showQuickReviseBtn = false,
+                        canUndo = aiHistory.isNotEmpty(),
+                        onModeChange = { nextCreator ->
+                            creatorMode = nextCreator
+                        },
+                        onQuickRevise = { showQuickRevise = true },
+                        onUndo = {
+                            if (aiHistory.isNotEmpty()) {
+                                project = aiHistory.removeAt(aiHistory.lastIndex)
+                                previewTick++
+                                Toast.makeText(activity, "Kembali ke versi sebelumnya", Toast.LENGTH_SHORT).show()
+                            }
                         }
-                    },
-                    onQuickRevise = { showQuickRevise = true },
-                    onUndo = {
-                        if (aiHistory.isNotEmpty()) {
-                            project = aiHistory.removeAt(aiHistory.lastIndex)
-                            previewTick++
-                            Toast.makeText(activity, "Kembali ke versi sebelumnya", Toast.LENGTH_SHORT).show()
-                        }
-                    }
-                )
+                    )
+                }
 
                 Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
                     AnimatedContent(
@@ -941,6 +964,10 @@ fun StudioApp(activity: MainActivity) {
                                     onPasteWithSecurityCheck = { pasted -> handleScriptPasteOrImport(pasted) },
                                     onSourceEdited = { newSrc, syncMeta -> applySourceUpdate(newSrc, syncMetaFields = syncMeta) },
                                     onProjectChange = { project = it },
+                                    onGoRender = {
+                                        previewTick++
+                                        selectedTab = StudioTab.RENDER
+                                    },
                                     onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                     onExport = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
                                 )
@@ -973,6 +1000,15 @@ fun StudioApp(activity: MainActivity) {
                                     blankFrameWarning = null
                                 },
                                 onAutoFix = { runTwoStageAutoFix() },
+                                canUndoAutoFix = codeUndoStack.isNotEmpty(),
+                                onUndoAutoFix = {
+                                    if (codeUndoStack.isNotEmpty()) {
+                                        codeRedoStack.add(project.sourceBody)
+                                        val prev = codeUndoStack.removeAt(codeUndoStack.lastIndex)
+                                        applySourceUpdate(prev, syncMetaFields = true, pushUndo = false)
+                                        Toast.makeText(activity, "Perubahan auto-fix dibatalkan", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
                                 isRendering = isRendering,
                                 renderDone = renderDone,
                                 renderTotal = renderTotal,
@@ -1277,6 +1313,93 @@ fun StudioApp(activity: MainActivity) {
                     onDismiss = { showPreFlightModal = false }
                 )
             }
+            if (showNetworkSheet) {
+                val pSheet = LocalStudioPalette.current
+                AlertDialog(
+                    onDismissRequest = { showNetworkSheet = false },
+                    containerColor = pSheet.dockFill,
+                    title = {
+                        Text(
+                            text = "Mode Jaringan & Pre-Flight",
+                            color = pSheet.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp,
+                            fontFamily = StudioSansFamily
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            HybridPreFlightBannerCard(
+                                plan = preFlightPlan,
+                                networkMode = networkMode,
+                                onSwitchToOnline = {
+                                    NetworkModeManager.setMode(NetworkMode.ONLINE)
+                                    previewTick++
+                                },
+                                onOpenPreFlightSheet = {
+                                    showNetworkSheet = false
+                                    showPreFlightModal = true
+                                },
+                                onOpenSecurityCenter = {
+                                    showNetworkSheet = false
+                                    showSecurityCenter = true
+                                }
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { showNetworkSheet = false }) {
+                            Text("Tutup", color = pSheet.accent, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                )
+            }
+            if (showRenameDialog) {
+                val pRename = LocalStudioPalette.current
+                var draftName by remember(project.name) { mutableStateOf(project.name) }
+                AlertDialog(
+                    onDismissRequest = { showRenameDialog = false },
+                    containerColor = pRename.dockFill,
+                    title = {
+                        Text(
+                            text = "Ubah Nama Proyek",
+                            color = pRename.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp,
+                            fontFamily = StudioSansFamily
+                        )
+                    },
+                    text = {
+                        OutlinedTextField(
+                            value = draftName,
+                            onValueChange = { draftName = it.take(80) },
+                            singleLine = true,
+                            label = { Text("Nama Proyek") },
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = pRename.accent,
+                                unfocusedBorderColor = pRename.hairlineBorder,
+                                focusedTextColor = pRename.textPrimary,
+                                unfocusedTextColor = pRename.textPrimary
+                            ),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            val clean = draftName.trim().ifBlank { project.name }
+                            project = project.copy(name = clean)
+                            showRenameDialog = false
+                        }) {
+                            Text("Simpan", color = pRename.accent, fontWeight = FontWeight.Bold)
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { showRenameDialog = false }) {
+                            Text("Batal", color = pRename.textSecondary)
+                        }
+                    }
+                )
+            }
             pendingSecurityScanScript?.let { (rawCode, explicitTitle, scanResult) ->
                 ScriptSecurityScanModal(
                     rawScript = rawCode,
@@ -1330,6 +1453,7 @@ private fun EditorScreen(
     onPasteWithSecurityCheck: (String) -> Unit,
     onSourceEdited: (String, Boolean) -> Unit,
     onProjectChange: (StudioProject) -> Unit,
+    onGoRender: () -> Unit = {},
     onImport: () -> Unit,
     onExport: () -> Unit
 ) {
@@ -1349,6 +1473,7 @@ private fun EditorScreen(
     var showFindBar by remember { mutableStateOf(false) }
     var findQuery by remember { mutableStateOf("") }
     var showSnippetBar by remember { mutableStateOf(false) }
+    var showInspectorSection by remember { mutableStateOf(false) }
 
     val lineCount = remember(project.sourceBody) { project.sourceBody.count { it == '\n' } + 1 }
     val matchLines = remember(project.sourceBody, findQuery) {
@@ -1390,18 +1515,8 @@ private fun EditorScreen(
     }
 
     PageColumn {
-        if (preFlightPlan.items.isNotEmpty()) {
-            HybridPreFlightBannerCard(
-                plan = preFlightPlan,
-                networkMode = networkMode,
-                onSwitchToOnline = onSwitchToOnline,
-                onOpenPreFlightSheet = onOpenPreFlightSheet,
-                onOpenSecurityCenter = onOpenSecurityCenter
-            )
-        }
-
         CraftPanel {
-            // Header Row 1: Single-line SOURCE.JS + Live Script Health Badge
+            // Header Row 1: Single-line SOURCE.JS + Authoritative Health Badge (Static + Live Runtime Truth)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -1424,13 +1539,17 @@ private fun EditorScreen(
                     )
                 }
 
-                // Live Script Health Badge
+                // Authoritative Health Badge: NEVER reports green healthy when live runtimeError or blankFrameWarning is active!
+                val hasLiveError = runtimeError != null
+                val hasBlankWarning = !blankFrameWarning.isNullOrBlank()
                 val healthColor = when {
-                    health.hasErrors -> p.errorRed
-                    health.isModeMismatch || health.hasWarnings -> p.warningAmber
+                    hasLiveError || health.hasErrors -> p.errorRed
+                    hasBlankWarning || health.isModeMismatch || health.hasWarnings -> p.warningAmber
                     else -> p.readyGreen
                 }
                 val healthLabel = when {
+                    runtimeError != null -> if (runtimeError.lineNumber != null) "Error • Baris ${runtimeError.lineNumber}" else "Error Runtime"
+                    hasBlankWarning -> "Frame Kosong"
                     health.hasErrors -> "${health.issues.count { it.severity == HealthSeverity.ERROR }} Error"
                     health.isModeMismatch -> "Mode Tidak Cocok"
                     health.hasWarnings -> "${health.issues.size} Info"
@@ -1447,7 +1566,7 @@ private fun EditorScreen(
                     horizontalArrangement = Arrangement.spacedBy(5.dp)
                 ) {
                     StudioIcon(
-                        icon = if (health.isHealthy) CraftIcon.SHIELD_OK else CraftIcon.WARNING,
+                        icon = if (!hasLiveError && !hasBlankWarning && health.isHealthy) CraftIcon.SHIELD_OK else CraftIcon.WARNING,
                         tint = healthColor,
                         size = 12.dp
                     )
@@ -1676,11 +1795,11 @@ private fun EditorScreen(
                 }
             }
 
-            // Monospace Code Editor Well (StudioMono exclusively for code!)
+            // Monospace Code Editor Well (Maximized vertical height for comfortable mobile code editing)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(310.dp)
+                    .heightIn(min = 380.dp, max = 460.dp)
                     .clip(RoundedCornerShape(16.dp))
                     .background(p.codeBg)
                     .border(1.dp, p.hairlineBorder, RoundedCornerShape(16.dp))
@@ -1704,9 +1823,10 @@ private fun EditorScreen(
                 )
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CraftSecondaryCta("Import JSON", onClick = onImport, icon = CraftIcon.UPLOAD, modifier = Modifier.weight(1f))
-                CraftSecondaryCta("Export JSON", onClick = onExport, icon = CraftIcon.DOWNLOAD, modifier = Modifier.weight(1f))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+                CraftPrimaryCta("Apply & Preview", onClick = onGoRender, icon = CraftIcon.PLAY, modifier = Modifier.weight(1.3f))
+                CraftSecondaryCta("Import", onClick = onImport, icon = CraftIcon.UPLOAD, modifier = Modifier.weight(0.85f))
+                CraftSecondaryCta("Export", onClick = onExport, icon = CraftIcon.DOWNLOAD, modifier = Modifier.weight(0.85f))
             }
         }
 
@@ -1717,7 +1837,10 @@ private fun EditorScreen(
                 error = runtimeError,
                 blankFrameWarning = blankFrameWarning,
                 onAutoFix = onAutoFix,
-                onDismiss = onDismissRuntimeError
+                onDismiss = onDismissRuntimeError,
+                project = project,
+                networkMode = networkMode,
+                onUndoAutoFix = if (canUndo) onUndo else null
             )
         }
         if (parsed.isFailure) {
@@ -1733,26 +1856,36 @@ private fun EditorScreen(
                 activity = activity,
                 error = metaError,
                 blankFrameWarning = null,
-                onDismiss = {}
+                onDismiss = {},
+                project = project,
+                networkMode = networkMode
             )
         } else {
             val metadata = parsed.getOrThrow()
             val effectiveAudio = project.effectiveAudioConfig(metadata)
             CraftPanel {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { showInspectorSection = !showInspectorSection },
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     StudioIcon(CraftIcon.AUDIO_WAVE, tint = p.readyGreen, size = 16.dp)
                     Column(Modifier.weight(1f)) {
                         Text(
-                            "Studio Sound Engine ${AppVersion.DISPLAY}",
+                            "Audio & Properti Skrip (${metadata.props.size} Prop • ${effectiveAudio.cues.size} SFX)",
                             color = p.textPrimary,
                             fontWeight = FontWeight.SemiBold,
                             fontSize = 12.5.sp,
-                            fontFamily = StudioSansFamily
+                            fontFamily = StudioSansFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         Text(
-                            "${effectiveAudio.cues.size} cue SFX • BGM: ${effectiveAudio.bgmPreset} • Bed: ${effectiveAudio.ambience}",
+                            if (showInspectorSection) "Ketuk untuk meringkas panel properti" else "BGM: ${effectiveAudio.bgmPreset} • Ketuk untuk edit properti & SFX",
                             color = p.textSecondary,
-                            fontSize = 11.sp,
+                            fontSize = 10.5.sp,
                             fontFamily = StudioSansFamily,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
@@ -1760,8 +1893,10 @@ private fun EditorScreen(
                     }
                     CraftActionChip("${SfxCatalog.ALL.size} SFX", icon = CraftIcon.PLAY, onClick = { showAudition = true })
                 }
+                if (showInspectorSection) {
+                    PropsPanel(metadata = metadata, values = project.propsValues, onChange = { onProjectChange(project.copy(propsValues = it)) })
+                }
             }
-            PropsPanel(metadata = metadata, values = project.propsValues, onChange = { onProjectChange(project.copy(propsValues = it)) })
         }
     }
 
@@ -2365,6 +2500,8 @@ private fun RenderScreen(
     blankFrameWarning: String?,
     onDismissRuntimeError: () -> Unit,
     onAutoFix: () -> Unit,
+    canUndoAutoFix: Boolean = false,
+    onUndoAutoFix: () -> Unit = {},
     isRendering: Boolean,
     renderDone: Int,
     renderTotal: Int,
@@ -2381,9 +2518,8 @@ private fun RenderScreen(
     onCancel: () -> Unit
 ) {
     val p = LocalStudioPalette.current
-    var previewFrame by remember(project.projectId) {
-        mutableIntStateOf(project.renderSettings.fps.coerceIn(0, (project.renderSettings.totalFrames() - 1).coerceAtLeast(0)))
-    }
+    // Default to Frame 0 so every project opens on a clean deterministic first frame
+    var previewFrame by remember(project.projectId) { mutableIntStateOf(0) }
     var isPlayingPreview by remember { mutableStateOf(false) }
     var previewHalfSpeed by remember { mutableStateOf(false) }
     var capturingCover by remember { mutableStateOf(false) }
@@ -2503,15 +2639,6 @@ private fun RenderScreen(
     }
 
     PageColumn(scrollState = renderScroll) {
-        if (preFlightPlan.items.isNotEmpty()) {
-            HybridPreFlightBannerCard(
-                plan = preFlightPlan,
-                networkMode = networkMode,
-                onSwitchToOnline = onSwitchToOnline,
-                onOpenPreFlightSheet = onOpenPreFlightSheet,
-                onOpenSecurityCenter = onOpenSecurityCenter
-            )
-        }
 
         if (renderHealth.isModeMismatch) {
             Row(
@@ -2681,6 +2808,27 @@ private fun RenderScreen(
                 if (!isRendering && (!ready || engineInitializing)) {
                     PreviewInitLoadingPill(stageMessage = if (!ready) "Memuat Canvas..." else initStageMessage)
                 }
+                if (!isRendering && runtimeError != null) {
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomCenter)
+                            .padding(10.dp)
+                            .liquidGlass(cornerRadius = 12.dp, strong = true, accentTint = p.errorRed)
+                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        StudioIcon(CraftIcon.WARNING, tint = p.errorRed, size = 14.dp)
+                        Text(
+                            text = if (runtimeError.lineNumber != null) "Error Baris ${runtimeError.lineNumber}" else "Error Runtime Preview",
+                            color = p.textPrimary,
+                            fontSize = 10.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioSansFamily,
+                            maxLines = 1
+                        )
+                    }
+                }
                 if (isRendering) {
                     Row(
                         modifier = Modifier
@@ -2755,39 +2903,60 @@ private fun RenderScreen(
                 }
             }
 
-            // Transport buttons
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            // Transport buttons — zero truncation across compact phone widths
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CraftPrimaryCta(
                     text = if (isPlayingPreview) "Jeda" else "Putar",
                     icon = if (isPlayingPreview) CraftIcon.PAUSE else CraftIcon.PLAY,
                     onClick = { isPlayingPreview = !isPlayingPreview },
                     enabled = ready && !isRendering,
-                    modifier = Modifier.weight(1.4f)
+                    modifier = Modifier.weight(1.2f)
+                )
+                CraftSecondaryCta(
+                    text = "-1F",
+                    onClick = {
+                        isPlayingPreview = false
+                        previewFrame = (previewFrame - 1).coerceAtLeast(0)
+                    },
+                    enabled = ready && !isRendering,
+                    modifier = Modifier.weight(0.55f)
+                )
+                CraftSecondaryCta(
+                    text = "+1F",
+                    onClick = {
+                        isPlayingPreview = false
+                        previewFrame = (previewFrame + 1).coerceAtMost((totalF - 1).coerceAtLeast(0))
+                    },
+                    enabled = ready && !isRendering,
+                    modifier = Modifier.weight(0.55f)
                 )
                 CraftSecondaryCta(
                     text = if (previewHalfSpeed) "0.5x" else "1.0x",
                     onClick = { previewHalfSpeed = !previewHalfSpeed },
                     enabled = ready && !isRendering,
-                    modifier = Modifier.weight(0.7f)
+                    modifier = Modifier.weight(0.62f)
                 )
                 CraftSecondaryCta(
                     text = "Export",
-                    icon = CraftIcon.EXPORT,
                     onClick = { activeSubTab = RenderSubTab.EXPORT },
                     enabled = !isRendering,
-                    modifier = Modifier.weight(0.9f)
+                    modifier = Modifier.weight(0.88f)
                 )
             }
         }
 
-        // Slim diagnostic banner (runtime error OR blank frame guard)
+        // Slim diagnostic banner (hidden when healthy; shows expandable Liquid Glass diagnostics on error/warning)
         if (runtimeError != null || !blankFrameWarning.isNullOrBlank()) {
             ErrorDiagnosticBanner(
                 activity = activity,
                 error = runtimeError,
                 blankFrameWarning = blankFrameWarning,
                 onAutoFix = onAutoFix,
-                onDismiss = onDismissRuntimeError
+                onDismiss = onDismissRuntimeError,
+                project = project,
+                networkMode = networkMode,
+                currentFrame = previewFrame,
+                onUndoAutoFix = if (canUndoAutoFix) onUndoAutoFix else null
             )
         }
 

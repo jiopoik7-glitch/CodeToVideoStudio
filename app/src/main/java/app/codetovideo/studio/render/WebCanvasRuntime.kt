@@ -45,7 +45,17 @@ import java.net.URI
 import java.util.UUID
 import java.util.concurrent.CompletableFuture
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
+
+enum class RuntimeExecutionPhase {
+    IDLE,
+    INITIALIZING,
+    RUNNING,
+    HEALTHY,
+    ERROR,
+    EXPORTING
+}
 
 data class RuntimeErrorInfo(
     val rawMessage: String,
@@ -53,8 +63,209 @@ data class RuntimeErrorInfo(
     val lineNumber: Int? = null,
     val columnNumber: Int? = null,
     val codeSnippet: String = "",
+    val frame: Int? = null,
+    val runtimeMode: String = "studio-v6",
+    val stackTrace: String = "",
+    val templateName: String = "",
+    val networkMode: String = "OFFLINE",
+    val generation: Long = 0L,
     val timestampMs: Long = System.currentTimeMillis()
 )
+
+data class RuntimeExecutionState(
+    val phase: RuntimeExecutionPhase = RuntimeExecutionPhase.INITIALIZING,
+    val generation: Long = 0L,
+    val activeSourceHash: Int = 0,
+    val lastRenderedFrame: Int? = null,
+    val runtimeMode: String = "studio-v6",
+    val activeError: RuntimeErrorInfo? = null,
+    val blankFrameWarning: String? = null
+) {
+    val isFailed: Boolean get() = phase == RuntimeExecutionPhase.ERROR || activeError != null
+}
+
+/**
+ * Pure, testable monotonic generation coordinator ensuring stale WebView JS callbacks
+ * from previous edits or cancelled frames NEVER overwrite newer runtime execution state.
+ */
+class RuntimeExecutionCoordinator {
+    private val generationCounter = AtomicLong(0L)
+    @Volatile var state: RuntimeExecutionState = RuntimeExecutionState()
+        private set
+
+    val currentGeneration: Long get() = generationCounter.get()
+
+    fun beginRun(sourceHash: Int, frame: Int, exporting: Boolean = false): Long {
+        val nextGen = generationCounter.incrementAndGet()
+        state = state.copy(
+            phase = if (exporting) RuntimeExecutionPhase.EXPORTING else RuntimeExecutionPhase.RUNNING,
+            generation = nextGen,
+            activeSourceHash = sourceHash,
+            lastRenderedFrame = frame
+        )
+        return nextGen
+    }
+
+    fun markHealthy(
+        callbackGeneration: Long,
+        frame: Int,
+        runtimeMode: String,
+        blankWarning: String?
+    ): Boolean {
+        val currentGen = generationCounter.get()
+        if (callbackGeneration > 0L && callbackGeneration < currentGen) return false
+        state = state.copy(
+            phase = RuntimeExecutionPhase.HEALTHY,
+            generation = if (callbackGeneration > 0L) callbackGeneration else currentGen,
+            lastRenderedFrame = frame,
+            runtimeMode = runtimeMode.ifBlank { state.runtimeMode },
+            activeError = null,
+            blankFrameWarning = blankWarning
+        )
+        return true
+    }
+
+    fun markError(callbackGeneration: Long, error: RuntimeErrorInfo): Boolean {
+        val currentGen = generationCounter.get()
+        if (callbackGeneration > 0L && callbackGeneration < currentGen) return false
+        state = state.copy(
+            phase = RuntimeExecutionPhase.ERROR,
+            generation = if (callbackGeneration > 0L) callbackGeneration else currentGen,
+            lastRenderedFrame = error.frame ?: state.lastRenderedFrame,
+            runtimeMode = error.runtimeMode.ifBlank { state.runtimeMode },
+            activeError = error
+        )
+        return true
+    }
+
+    fun markIdle(sourceHash: Int = 0) {
+        val nextGen = generationCounter.incrementAndGet()
+        state = RuntimeExecutionState(
+            phase = RuntimeExecutionPhase.IDLE,
+            generation = nextGen,
+            activeSourceHash = sourceHash
+        )
+    }
+
+    fun clearErrorForCurrentGeneration() {
+        if (state.phase == RuntimeExecutionPhase.ERROR || state.activeError != null) {
+            state = state.copy(
+                phase = RuntimeExecutionPhase.IDLE,
+                activeError = null,
+                blankFrameWarning = null
+            )
+        }
+    }
+}
+
+/**
+ * Builds a complete, secret-redacted 11-field AI debugging bundle for `"Salin ke AI"`.
+ */
+object AiDebugBundleBuilder {
+    fun build(
+        error: RuntimeErrorInfo,
+        sourceCode: String,
+        projectName: String,
+        networkModeLabel: String,
+        runtimeVersion: String = "v10.0"
+    ): String {
+        val lines = sourceCode.lines()
+        val lineNum = error.lineNumber
+        val excerpt = if (lineNum != null && lineNum in 1..lines.size) {
+            val from = (lineNum - 7).coerceAtLeast(1)
+            val to = (lineNum + 7).coerceAtMost(lines.size)
+            (from..to).joinToString("\n") { ln ->
+                val marker = if (ln == lineNum) ">>> " else "    "
+                "$marker${ln.toString().padStart(4, ' ')} | ${lines[ln - 1]}"
+            }
+        } else {
+            lines.take(15).mapIndexed { idx, l -> "    ${(idx + 1).toString().padStart(4, ' ')} | $l" }.joinToString("\n")
+        }
+
+        val relevantApis = inferRelevantV10Apis(error.rawMessage, sourceCode)
+        val expectedVsActual = buildExpectedVsActual(error)
+        val reproSteps = buildString {
+            appendLine("1. Buka proyek \"$projectName\" di CodeToVideo Studio ($runtimeVersion).")
+            appendLine("2. Pastikan Mode Jaringan: $networkModeLabel.")
+            appendLine("3. Jalankan Preview pada Frame ${error.frame ?: 0} (mode runtime: ${error.runtimeMode.ifBlank { "studio-v6" }}).")
+            append("4. Error muncul di Baris ${lineNum ?: "tidak diketahui"}: ${error.rawMessage}")
+        }
+
+        val rawBundle = buildString {
+            appendLine("=== CODETOVIDEO STUDIO $runtimeVersion — AI DEBUG BUNDLE ===")
+            appendLine("1. PESAN ERROR:")
+            appendLine("   ${error.rawMessage}")
+            appendLine("   Penjelasan: ${error.indonesianExplanation}")
+            appendLine()
+            appendLine("2. LOKASI BARIS & KOLOM KODE USER:")
+            appendLine("   Baris: ${lineNum ?: "tidak terdeteksi"} | Kolom: ${error.columnNumber ?: "-"}")
+            appendLine()
+            appendLine("3. KUTIPAN KODE SEKITAR (~15 BARIS):")
+            appendLine(excerpt.ifBlank { "   (Kode sumber kosong)" })
+            appendLine()
+            appendLine("4. MODE JARINGAN:")
+            appendLine("   $networkModeLabel (Zero-Trust Local Sandbox)")
+            appendLine()
+            appendLine("5. NAMA TEMPLATE / PROYEK:")
+            appendLine("   ${projectName.ifBlank { error.templateName.ifBlank { "Untitled Project" } }}")
+            appendLine()
+            appendLine("6. VERSI RUNTIME & MODE ENGINE:")
+            appendLine("   CodeToVideo Studio $runtimeVersion | Engine Mode: ${error.runtimeMode.ifBlank { "studio-v6" }}")
+            appendLine()
+            appendLine("7. NOMOR FRAME:")
+            appendLine("   Frame ${error.frame ?: 0}")
+            appendLine()
+            appendLine("8. SIGNATURE API v10.0 TERVERIFIKASI YANG RELEVAN:")
+            appendLine(relevantApis)
+            appendLine()
+            appendLine("9. PERILAKU DIHARAPKAN VS AKTUAL:")
+            appendLine(expectedVsActual)
+            appendLine()
+            appendLine("10. STACK TRACE:")
+            appendLine(error.stackTrace.ifBlank { "   (Tidak ada stack trace tambahan)" })
+            appendLine()
+            appendLine("11. LANGKAH REPRODUKSI:")
+            appendLine(reproSteps)
+            appendLine()
+            appendLine("INSTRUKSI UNTUK AI:")
+            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v10.0. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
+        }
+        return SecureKeyVault.redactSecrets(rawBundle)
+    }
+
+    private fun inferRelevantV10Apis(rawMessage: String, sourceCode: String): String {
+        val combined = "$rawMessage\n$sourceCode"
+        val items = mutableListOf<String>()
+        if ("studio3D" in combined || "sc." in combined) {
+            items += "- const sc = studio3D.createScene({ lightingPreset, shadows });"
+            items += "- sc.addStagePedestal({ radius, height, y, material }); // returns THREE.Group"
+            items += "- sc.setCamera([x,y,z], [tx,ty,tz], fov); | sc.cameraRig.orbitHero({ radius, height, angle, target });"
+            items += "- sc.product.addPackaging(type, { position, capColor, bodyColor }); // returns THREE.Group with .rotation & .root"
+            items += "- sc.online.setHDRI(id, opts) | studio3D.online.loadPBR(id, opts) | sc.online.addModel(id, opts)"
+            items += "- sc.renderTo(ctx); sc.dispose();"
+        }
+        if ("online." in combined || "onlineAssets" in combined) {
+            items += "- online.photo(ctx, alias, x, y, w, h, opts) | online.icon(ctx, id, x, y, size, color)"
+            items += "- online.fontSpec(sizePx, family, weight, style) | online.font(family)"
+        }
+        if ("ui." in combined || "dkv." in combined) {
+            items += "- ui.glassCard(ctx, x, y, w, h, { radius, alpha }) | ui.drawGlassCard(ctx, x, y, w, h, r, opts)"
+            items += "- ui.affiliate.drawSpecCallout(ctx, { targetX, targetY, cardX, cardY, title, subtitle, progress })"
+            items += "- ui.affiliate.drawSafeCta(ctx, text, { accent }) | dkv.art.goldenGrid(W, H)"
+        }
+        if ("ease" in combined || items.isEmpty()) {
+            items += "- ease.inOutCubic(u) atau ease('inOutCubic', u) | clamp(v, lo, hi) | lerp(a, b, u) | mapRange(v, a, b, c, d)"
+            items += "- spring({ frame, fps, from, to, config }) | interpolate(val, [a, b], [c, d])"
+        }
+        return items.joinToString("\n") { "   $it" }
+    }
+
+    private fun buildExpectedVsActual(error: RuntimeErrorInfo): String {
+        val actual = "Aktual: Gagal pada Frame ${error.frame ?: 0}, Baris ${error.lineNumber ?: "-"} -> ${error.rawMessage}"
+        val expected = "Diharapkan: Frame ${error.frame ?: 0} merender visual deterministik tanpa error runtime (Offline & Online)."
+        return "   $expected\n   $actual"
+    }
+}
 
 /**
  * Pure, testable Zero-Trust WebView Sandbox Policy (Section 6.1, Threat T1 Mitigation, Invariant I1).
@@ -285,13 +496,17 @@ class WebCanvasRuntime(private val context: Context) {
         private set
     @Volatile var lastError: RuntimeErrorInfo? = null
         private set
+    val executionCoordinator: RuntimeExecutionCoordinator = RuntimeExecutionCoordinator()
+    val executionState: RuntimeExecutionState
+        get() = executionCoordinator.state
 
     @Volatile var webViewSandboxLocked: Boolean = false
         private set
 
     @Volatile private var lastSourceBody: String = ""
+    @Volatile private var lastProjectTitle: String = ""
     @Volatile private var lastPreviewProject: StudioProject? = null
-    @Volatile private var lastPreviewFrame: Int = 30
+    @Volatile private var lastPreviewFrame: Int = 0
 
     val vaultCacheManager: VaultCacheManager by lazy {
         VaultCacheManager(File(context.cacheDir, WebViewSandboxPolicy.VAULT_DIR_NAME).apply { mkdirs() })
@@ -330,6 +545,7 @@ class WebCanvasRuntime(private val context: Context) {
     fun clearError() {
         lastError = null
         blankFrameWarning = null
+        executionCoordinator.clearErrorForCurrentGeneration()
     }
 
     fun invalidatePayloadCache() {
@@ -500,21 +716,35 @@ class WebCanvasRuntime(private val context: Context) {
         }
     }
 
-    fun preview(project: StudioProject, frame: Int = 30) {
+    fun preview(project: StudioProject, frame: Int = 0) {
         lastPreviewProject = project
         lastPreviewFrame = frame
-        val view = webView ?: return
         lastSourceBody = project.sourceBody
+        lastProjectTitle = project.name
+        val gen = executionCoordinator.beginRun(project.sourceBody.hashCode(), frame, exporting = false)
+        val view = webView ?: return
         val settings = project.renderSettings
         val (fullWidth, fullHeight) = settings.dimensions()
         val (pw, ph) = computePreviewDimensions(fullWidth, fullHeight)
         lastPreviewWidth = pw
         lastPreviewHeight = ph
         lastPreviewScale = (pw.toFloat() / fullWidth.coerceAtLeast(1).toFloat()).coerceIn(0.1f, 1f)
-        val payload = runCatching { framePayload(project, frame, pw, ph, "preview", "preview", false) }
+        val payload = runCatching { framePayload(project, frame, pw, ph, "preview", "preview", false, gen) }
             .getOrElse { error ->
                 val msg = error.message ?: "Metadata proyek tidak valid."
-                lastError = buildSmartError(msg, null, null, project.sourceBody)
+                val smartErr = buildSmartError(
+                    rawMessage = msg,
+                    line = null,
+                    col = null,
+                    sourceBody = project.sourceBody,
+                    frame = frame,
+                    runtimeMode = project.renderSettings.runtimeMode,
+                    templateName = project.name,
+                    networkMode = NetworkModeManager.currentController.mode.value.name,
+                    generation = gen
+                )
+                lastError = smartErr
+                executionCoordinator.markError(gen, smartErr)
                 return
             }
         val script = "window.renderPreview && window.renderPreview(${payload})"
@@ -529,6 +759,8 @@ class WebCanvasRuntime(private val context: Context) {
             return result
         }
         lastSourceBody = project.sourceBody
+        lastProjectTitle = project.name
+        val gen = executionCoordinator.beginRun(project.sourceBody.hashCode(), frame, exporting = true)
         val settings = project.renderSettings
         val (width, height) = settings.dimensions()
         val token = UUID.randomUUID().toString()
@@ -539,7 +771,7 @@ class WebCanvasRuntime(private val context: Context) {
             }
             pending = PendingFrame(frame, token, result)
         }
-        val payload = framePayload(project, frame, width, height, "export", token, livePreview)
+        val payload = framePayload(project, frame, width, height, "export", token, livePreview, gen)
         val watchdogRunnable = Runnable {
             val timedOut = synchronized(this) {
                 if (pending?.token == token && !result.isDone) {
@@ -551,7 +783,19 @@ class WebCanvasRuntime(private val context: Context) {
             }
             if (timedOut) {
                 val timeoutMsg = "Render frame #$frame melampaui batas waktu watchdog (${WebViewSandboxPolicy.FRAME_WATCHDOG_TIMEOUT_MS}ms). Periksa potensi infinite loop."
-                lastError = buildSmartError(timeoutMsg, null, null, project.sourceBody)
+                val smartErr = buildSmartError(
+                    rawMessage = timeoutMsg,
+                    line = null,
+                    col = null,
+                    sourceBody = project.sourceBody,
+                    frame = frame,
+                    runtimeMode = project.renderSettings.runtimeMode,
+                    templateName = project.name,
+                    networkMode = NetworkModeManager.currentController.mode.value.name,
+                    generation = gen
+                )
+                lastError = smartErr
+                executionCoordinator.markError(gen, smartErr)
                 result.completeExceptionally(IllegalStateException(timeoutMsg))
                 webView?.evaluateJavascript("window.cancelStudioRender && window.cancelStudioRender()", null)
             }
@@ -621,26 +865,32 @@ class WebCanvasRuntime(private val context: Context) {
                         }
                     }
                     "previewOk" -> {
-                        engineInitializing = false
-                        lastRenderMs = json.optDouble("renderMs", 0.0)
-                        fontsPreloaded = json.optBoolean("fontsLoaded", fontsPreloaded)
-                        threeLoaded = json.optBoolean("threeLoaded", threeLoaded)
-                        lastUses3d = json.optBoolean("uses3d", false)
-                        isSoftwareGpu = json.optBoolean("softwareGpu", isSoftwareGpu)
-                        val w = json.optInt("width", 0)
-                        val h = json.optInt("height", 0)
-                        if (w > 0 && h > 0) {
-                            lastPreviewWidth = w
-                            lastPreviewHeight = h
-                        }
+                        val cbGen = json.optLong("generation", 0L)
+                        val frameIdx = json.optInt("frame", lastPreviewFrame)
+                        val rtMode = json.optString("runtimeMode", "studio-v6")
                         val isBlank = json.optBoolean("blankFrame", false)
                         val reason = json.optString("blankReason", "").trim().take(240)
-                        blankFrameWarning = if (isBlank) {
+                        val warning = if (isBlank) {
                             reason.ifBlank { "Frame terlihat kosong/hitam polos. Pastikan kode menggambar ke ctx." }
                         } else {
                             null
                         }
-                        lastError = null
+                        if (executionCoordinator.markHealthy(cbGen, frameIdx, rtMode, warning)) {
+                            engineInitializing = false
+                            lastRenderMs = json.optDouble("renderMs", 0.0)
+                            fontsPreloaded = json.optBoolean("fontsLoaded", fontsPreloaded)
+                            threeLoaded = json.optBoolean("threeLoaded", threeLoaded)
+                            lastUses3d = json.optBoolean("uses3d", false)
+                            isSoftwareGpu = json.optBoolean("softwareGpu", isSoftwareGpu)
+                            val w = json.optInt("width", 0)
+                            val h = json.optInt("height", 0)
+                            if (w > 0 && h > 0) {
+                                lastPreviewWidth = w
+                                lastPreviewHeight = h
+                            }
+                            blankFrameWarning = warning
+                            lastError = null
+                        }
                     }
                     "frame" -> {
                         val current = synchronized(this) { pending } ?: return
@@ -649,15 +899,36 @@ class WebCanvasRuntime(private val context: Context) {
                         else {
                             current.metadataReceived = true
                             lastRenderMs = json.optDouble("renderMs", lastRenderMs)
-                            lastError = null
+                            val cbGen = json.optLong("generation", 0L)
+                            if (executionCoordinator.markHealthy(cbGen, current.frame, "export", null)) {
+                                lastError = null
+                            }
                         }
                     }
                     "userError", "error" -> {
                         engineInitializing = false
+                        val cbGen = json.optLong("generation", 0L)
                         val errMsg = json.optString("message", "Skrip gagal menggambar frame.").take(512)
                         val line = if (json.has("line") && !json.isNull("line")) json.optInt("line", -1).takeIf { it > 0 } else null
                         val col = if (json.has("column") && !json.isNull("column")) json.optInt("column", -1).takeIf { it > 0 } else null
-                        lastError = buildSmartError(errMsg, line, col, lastSourceBody)
+                        val frameIdx = if (json.has("frame") && !json.isNull("frame")) json.optInt("frame", lastPreviewFrame) else lastPreviewFrame
+                        val rtMode = json.optString("runtimeMode", "studio-v6")
+                        val stack = json.optString("stack", "").take(900)
+                        val smartErr = buildSmartError(
+                            rawMessage = errMsg,
+                            line = line,
+                            col = col,
+                            sourceBody = lastSourceBody,
+                            frame = frameIdx,
+                            runtimeMode = rtMode,
+                            stackTrace = stack,
+                            templateName = lastProjectTitle,
+                            networkMode = NetworkModeManager.currentController.mode.value.name,
+                            generation = cbGen
+                        )
+                        if (executionCoordinator.markError(cbGen, smartErr)) {
+                            lastError = smartErr
+                        }
                         val current = synchronized(this) { pending }
                         if (current != null) {
                             clearPending(IllegalStateException(errMsg))
@@ -742,9 +1013,19 @@ class WebCanvasRuntime(private val context: Context) {
         ).also { cachedPayload = it }
     }
 
-    private fun framePayload(project: StudioProject, frame: Int, width: Int, height: Int, mode: String, token: String, livePreview: Boolean): String {
+    private fun framePayload(
+        project: StudioProject,
+        frame: Int,
+        width: Int,
+        height: Int,
+        mode: String,
+        token: String,
+        livePreview: Boolean,
+        generation: Long = 0L
+    ): String {
         val session = resolveCachedProjectPayload(project, mode)
         return JSONObject().apply {
+            put("generation", generation)
             put("sourceBody", project.sourceBody)
             put("W", width)
             put("H", height)
@@ -782,14 +1063,25 @@ class WebCanvasRuntime(private val context: Context) {
             return evenW to evenH
         }
 
-        fun buildSmartError(rawMessage: String, line: Int?, col: Int?, sourceBody: String): RuntimeErrorInfo {
+        fun buildSmartError(
+            rawMessage: String,
+            line: Int?,
+            col: Int?,
+            sourceBody: String,
+            frame: Int? = null,
+            runtimeMode: String = "studio-v6",
+            stackTrace: String = "",
+            templateName: String = "",
+            networkMode: String = "OFFLINE",
+            generation: Long = 0L
+        ): RuntimeErrorInfo {
             val lower = rawMessage.lowercase()
             val explanation = when {
                 "zerotrustsandboxerror" in lower -> "Panggilan jaringan langsung (fetch/XHR/WebSocket) diblokir oleh Zero-Trust Sandbox (Invarian I1). Gunakan API deklaratif online.* atau studio3D.online.*."
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API seperti online, studio3D.online, dkv.art, dkv.type, dkv.motion, studio3D.art, studio3D.product, ui.affiliate, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method di dokumentasi SKILL.md."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v10.0 seperti online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v10.0."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
-                "cannot read propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
+                "cannot read propert" in lower || "cannot set propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."
                 "timeout" in lower || "watchdog" in lower -> "Frame membutuhkan waktu render terlalu lama. Kurangi jumlah loop/partikel atau hindari infinite loop."
                 "studio-meta" in lower || "metadata" in lower || "json" in lower -> "Format JSON di dalam blok /*<studio-meta> ... </studio-meta>*/ tidak valid. Periksa tanda kutip ganda dan koma terakhir."
@@ -811,7 +1103,13 @@ class WebCanvasRuntime(private val context: Context) {
                 indonesianExplanation = explanation,
                 lineNumber = line,
                 columnNumber = col,
-                codeSnippet = snippet
+                codeSnippet = snippet,
+                frame = frame,
+                runtimeMode = runtimeMode,
+                stackTrace = stackTrace,
+                templateName = templateName,
+                networkMode = networkMode,
+                generation = generation
             )
         }
     }

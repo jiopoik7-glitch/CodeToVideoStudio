@@ -5,16 +5,16 @@ import app.codetovideo.studio.core.StudioTemplatesV90
 import app.codetovideo.studio.render.SfxCatalog
 
 /**
- * Single source of truth for CodeToVideoStudio v9.0.0 ("Hybrid Cloud-Asset Studio & Zero-Trust Security Fortress"):
- * - 1-Tap Copy Master Prompt v9.0 & Remotion TSX Skill Prompt v9.0
- * - Visual Prompt Wizard v9.0 supporting Offline vs Hybrid Online Mode (`onlineAssets` + Fail-Soft Offline Fallback)
+ * Single source of truth for CodeToVideoStudio v10.0.0 ("Runtime Stabilization & Liquid Glass Edition"):
+ * - 1-Tap Copy Master Prompt v10.0 & Remotion TSX Skill Prompt v10.0
+ * - Visual Prompt Wizard v10.0 supporting Offline 100% vs Hybrid Cloud v10 (`onlineAssets` + Fail-Soft Offline Fallback)
  * - Interactive Feature Explorer demos & copyable snippets for Studio Hub (including Hybrid v9, Remotion v8 & MP 01 - MP 06)
  */
 object MasterPromptV50 {
 
     val HYBRID_ASSET_MODES: List<Pair<String, String>> = listOf(
-        "offline_first" to "Offline 100% (Default Zero-Network)",
-        "hybrid_v9" to "Hybrid Cloud v9 (Online + Offline Fallback)"
+        "offline_first" to "Offline 100%",
+        "hybrid_v9" to "Hybrid Cloud v10"
     )
 
     data class WizardFeature(
@@ -162,15 +162,15 @@ object MasterPromptV50 {
         ),
         WizardFeature(
             id = "hybrid_v9_hdri_3d",
-            label = "Hybrid v9: Poly Haven HDRI / GLB / PBR",
+            label = "Hybrid Cloud: Poly Haven HDRI / GLB / PBR",
             shortDesc = "Pencahayaan HDRI CC0, model 3D GLB/GLTF, dan tekstur PBR Poly Haven dengan fallback prosedural Offline.",
-            promptRule = "Deklarasikan onlineAssets (hdri, pbr, models) di /*<studio-meta>*/ (schemaVersion: 90) dan gunakan studio3D.online.loadHDRI / sc.online.loadPBR / sc.online.loadModel dengan fallback prosedural sc.product.addPackaging agar bebas layar hitam saat Mode Offline."
+            promptRule = "Deklarasikan onlineAssets (hdri, pbr, models) di /*<studio-meta>*/ (schemaVersion: 100) dan gunakan studio3D.online.loadHDRI / sc.online.setHDRI / sc.online.loadPBR / sc.online.loadModel / sc.addStagePedestal / sc.cameraRig.orbitHero dengan fallback prosedural sc.product.addPackaging agar bebas layar hitam saat Mode Offline."
         ),
         WizardFeature(
             id = "hybrid_v9_stock_fonts_icons",
-            label = "Hybrid v9: Stock Photo, Fonts, Iconify & Lottie",
+            label = "Hybrid Cloud: Stock Photo, Fonts, Iconify & Lottie",
             shortDesc = "Foto editorial Pexels/Unsplash/Pixabay, Google Fonts, ikon Iconify, dan Lottie dengan fallback lokal.",
-            promptRule = "Deklarasikan onlineAssets (photos, fonts, icons, lotties) di /*<studio-meta>*/ (schemaVersion: 90) dan gunakan online.photo / online.font / online.icon / online.lottie (atau @remotion/google-fonts/* di TSX) disertai fallback lokal/prosedural saat Mode Offline."
+            promptRule = "Deklarasikan onlineAssets (photos, fonts, icons, lotties) di /*<studio-meta>*/ (schemaVersion: 100) dan gunakan online.photo / online.font / online.fontSpec / online.icon / online.lottie (atau @remotion/google-fonts/* di TSX) disertai fallback lokal/prosedural saat Mode Offline."
         )
     )
 
@@ -740,10 +740,10 @@ ctx.fillStyle = "#F5F7FA";
 ctx.fillRect(0, 0, W, H);
 const k = rm.spring({ frame, fps, config: "apple" });
 const reliability = Math.round(clamp(18 + k * 74, 0, 100));
-ui.comic.drawBadgeHeader(ctx, "STUDIO CRAFT HUD", { progress: k, accent: "#2563EB", tag: "v9.0" });
+ui.comic.drawBadgeHeader(ctx, "STUDIO CRAFT HUD", { progress: k, accent: "#2563EB", tag: "v10.0" });
 ui.comic.drawComparisonMeter(
   ctx,
-  { label: "Studio Craft v9.0", value: reliability, color: "#2563EB", unit: "%" },
+  { label: "Studio Craft v10.0", value: reliability, color: "#2563EB", unit: "%" },
   { label: "Legacy Draft", value: Math.round(18 + k * 34), color: "#F59E0B", unit: "%" },
   { mode: "bars", x: safe.x, y: safe.cy - 80 * S, width: safe.w, max: 100, progress: k }
 );
@@ -755,15 +755,15 @@ ui.captions(ctx, [
     )
 
     /**
-     * Compact, high-density Remotion TSX Single-File Hybrid Master Prompt v9.0
+     * Compact, high-density Remotion TSX Single-File Hybrid Master Prompt v10.0
      * specifically designed for pasting into Claude / ChatGPT / Gemini to generate
-     * 100% deterministic, broadcast-grade Single-File Remotion TSX for CodeToVideoStudio v9.0.
+     * 100% deterministic, broadcast-grade Single-File Remotion TSX for CodeToVideoStudio v10.0.
      */
     fun buildRemotionTsxSkillPrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Remotion Motion Designer & Creative Technologist untuk **CodeToVideoStudio v9.0.0 (Hybrid Cloud-Asset Studio & Zero-Trust Security Fortress — Single-File TSX Runtime)**.")
+        appendLine("Kamu adalah Principal Remotion Motion Designer & Creative Technologist untuk **CodeToVideoStudio v10.0.0 (Runtime Stabilization & Liquid Glass Edition — Single-File TSX Runtime)**.")
         appendLine()
         appendLine("## 1. LINGKUNGAN RUNTIME & ALLOWLIST IMPORT (ZERO-TRUST WEBVIEW)")
-        appendLine("- Seluruh kode ditulis dalam **SATU FILE TSX/JSX** yang dikompilasi secara lokal oleh Sucrase + React 18 + `remotion_shim.js` v9.0 pada resolusi logis kanonik **1080p** (`1080x1920` untuk `9:16`, `1920x1080` untuk `16:9`, `1080x1080` untuk `1:1`).")
+        appendLine("- Seluruh kode ditulis dalam **SATU FILE TSX/JSX** yang dikompilasi secara lokal oleh Sucrase + React 18 + `remotion_shim.js` v10.0 pada resolusi logis kanonik **1080p** (`1080x1920` untuk `9:16`, `1920x1080` untuk `16:9`, `1080x1080` untuk `1:1`).")
         appendLine("- **ALLOWLIST IMPORT (HANYA gunakan modul ini)**:")
         appendLine("  1. `'react'`: `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`.")
         appendLine("  2. `'remotion'`: `AbsoluteFill`, `Sequence`, `Series` (+ `Series.Sequence` dengan dukungan `offset` negatif), `Loop`, `Freeze`, `useCurrentFrame`, `useVideoConfig`, `spring`, `measureSpring`, `interpolate`, `interpolateColors` (OKLab), `Easing` (`bezier`, `in`, `out`, `inOut`, `quad`, `cubic`, `quart`, `quint`, `sin`, `circle`, `exp`, `elastic`, `back`, `bounce`), `random`, `staticFile`, `Img`, `Video`, `Audio`, `Composition`, `registerRoot`.")
@@ -776,13 +776,13 @@ ui.captions(ctx, [
         appendLine("  9. `'@remotion/google-fonts/*'`: mis. `import { loadFont } from '@remotion/google-fonts/Syne'`. Saat Online (dan dideklarasikan di `onlineAssets.fonts`), WOFF2/TTF asli di-pin ke Vault lokal sebelum Frame 0; saat Offline otomatis fallback ke 5 font lokal (`'Plus Jakarta Sans'`, `'Inter'`, `'Playfair Display'`, `'Instrument Serif'`, `'JetBrains Mono'`).")
         appendLine("- **FORBIDDEN IMPORTS & NETWORK CALLS**: DILARANG memakai `fetch()`, `XMLHttpRequest`, `WebSocket`, URL eksternal mentah, `zod`, `@remotion/media`, atau relative file `./...`.")
         appendLine()
-        appendLine("## 2. KONTRAK METADATA HYBRID v9.0 (`/*<studio-meta>*/` WAJIB DI ATAS FILE)")
-        appendLine("Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file (`schemaVersion: 90`). Deklarasikan `onlineAssets` bila memakai foto stok, Google Fonts, atau Iconify, dan SELALU sediakan fallback visual saat Mode Offline:")
+        appendLine("## 2. KONTRAK METADATA HYBRID v10.0 (`/*<studio-meta>*/` WAJIB DI ATAS FILE)")
+        appendLine("Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file (`schemaVersion: 100`). Deklarasikan `onlineAssets` bila memakai foto stok, Google Fonts, atau Iconify, dan SELALU sediakan fallback visual saat Mode Offline:")
         appendLine("```tsx")
         appendLine("/*<studio-meta>")
         appendLine("{")
-        appendLine("  \"schemaVersion\": 90,")
-        appendLine("  \"title\": \"Judul Video Remotion Hybrid v9\",")
+        appendLine("  \"schemaVersion\": 100,")
+        appendLine("  \"title\": \"Judul Video Remotion Hybrid v10\",")
         appendLine("  \"defaultDurationSeconds\": 12,")
         appendLine("  \"onlineAssets\": {")
         appendLine("    \"photos\": [{ \"id\": \"editorial_hero\", \"provider\": \"pexels\", \"query\": \"luxury watch macro editorial\" }],")
@@ -790,7 +790,7 @@ ui.captions(ctx, [
         appendLine("    \"icons\": [\"lucide:sparkles\", \"lucide:shield-check\"]")
         appendLine("  },")
         appendLine("  \"props\": {")
-        appendLine("    \"brand\": \"STUDIO V9\",")
+        appendLine("    \"brand\": \"STUDIO V10\",")
         appendLine("    \"headline\": \"HYBRID CLOUD MOTION\",")
         appendLine("    \"bgPrimary\": \"#070A12\",")
         appendLine("    \"bgSecondary\": \"#111A2E\",")
@@ -812,31 +812,31 @@ ui.captions(ctx, [
         appendLine("- **5-Layer Visual Depth**: Setiap scene wajib memiliki (1) Ambient Mesh Gradient + Noise Orb, (2) Architectural Hairline Grid / Background Geometry, (3) Hero Focal Stage (Photo/Shape/Chart/Product/3D Canvas), (4) Frosted Glass HUD & Masked Kinetic Typography, (5) Safe-Zone Footer.")
         appendLine("- **Safe-Zone `9:16` (`1080x1920`)**: Gunakan `padding: '210px 140px 340px 76px'` pada container teks/HUD utama agar bebas dari tombol TikTok/Reels/Shorts.")
         appendLine()
-        appendLine("Sekarang tuliskan satu file kode **Remotion React/TSX v9.0** lengkap yang 100% deterministik, berstandar broadcast motion design, memiliki fallback Offline anti layar hitam, dan langsung siap render untuk permintaan berikut:")
+        appendLine("Sekarang tuliskan satu file kode **Remotion React/TSX v10.0** lengkap yang 100% deterministik, berstandar broadcast motion design, memiliki fallback Offline anti layar hitam, dan langsung siap render untuk permintaan berikut:")
     }
 
     fun buildCopyablePrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Creative Technologist, Remotion v9 Motion Designer, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v9.0.0 (Hybrid Cloud-Asset Studio & Zero-Trust Security Fortress — Offline-First Hybrid Engine)**.")
+        appendLine("Kamu adalah Principal Creative Technologist, Remotion Motion Designer, Fine-Art DKV Director & Motion Graphics Engineer untuk **CodeToVideoStudio v10.0.0 (Runtime Stabilization & Liquid Glass Edition — Offline-First Hybrid Engine)**.")
         appendLine()
-        appendLine("## 1. OMNI-ENGINE v9.0 & KONTRAK WAJIB (HYBRID CLOUD-ASSET + REMOTION v4 PARITY + STUDIO NATIVE 2D/3D)")
+        appendLine("## 1. OMNI-ENGINE v10.0 & KONTRAK WAJIB (VERIFIED API + HYBRID CLOUD-ASSET + REMOTION TSX + STUDIO 2D/3D)")
         appendLine("1. **6 Mode Runtime OmniRouter (Zero-Trust Air-Gapped WebView + Pre-Flight Vault Cache)**:")
-        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX v9.0): Mendukung `import React from 'react'`, `'remotion'` (`AbsoluteFill`, `Sequence`, `Series` dengan `offset` negatif, `Loop`, `Freeze`, `Img` dengan auto-decode guard, `Video`, `Audio`, `useCurrentFrame`, `useVideoConfig`, `spring`, `measureSpring`, `interpolate`, `interpolateColors` OKLab, `Easing` lengkap, `random`, `staticFile`, `Composition`, `registerRoot`), `'@remotion/transitions'` (`/fade`, `/slide`, `/wipe`, `/flip`, `/clock-wipe` radial nyata), `'@remotion/shapes'`, `'@remotion/paths'` (`evolvePath`, `getLength`, `getPointAtLength`, `getTangentAtLength`, `interpolatePath`), `'@remotion/noise'` (`noise2D`, `noise3D`, `noise4D`), `'lucide-react'` (70+ SVG + Proxy), `'three'` (Three.js r149 WebGL2 di dalam React), dan `'@remotion/google-fonts/*'`.")
-        appendLine("   - `studio-v6` (Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 90` (kompatibel penuh dengan 80/70/60/50/40/30/21/11). Mendukung blok `onlineAssets`, Dual-Format `props` (Array maupun Shorthand Object), serta Dual-Format `sfxCues` / `audio.cues`.")
+        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX v10.0): Mendukung `import React from 'react'`, `'remotion'` (`AbsoluteFill`, `Sequence`, `Series` dengan `offset` negatif, `Loop`, `Freeze`, `Img` dengan auto-decode guard, `Video`, `Audio`, `useCurrentFrame`, `useVideoConfig`, `spring`, `measureSpring`, `interpolate`, `interpolateColors` OKLab, `Easing` lengkap, `random`, `staticFile`, `Composition`, `registerRoot`), `'@remotion/transitions'` (`/fade`, `/slide`, `/wipe`, `/flip`, `/clock-wipe` radial nyata), `'@remotion/shapes'`, `'@remotion/paths'` (`evolvePath`, `getLength`, `getPointAtLength`, `getTangentAtLength`, `interpolatePath`), `'@remotion/noise'` (`noise2D`, `noise3D`, `noise4D`), `'lucide-react'` (70+ SVG + Proxy), `'three'` (Three.js r149 WebGL2 di dalam React), dan `'@remotion/google-fonts/*'`.")
+        appendLine("   - `studio-v6` (Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 100` (kompatibel penuh dengan 1..100). Mendukung blok `onlineAssets`, Dual-Format `props` (Array maupun Shorthand Object), serta Dual-Format `sfxCues` / `audio.cues`.")
         appendLine("   - `html-sandbox` (HTML/CSS/SVG/Tailwind 1080p logical scaling), `web-creative` (Vanilla Three.js / Canvas / GSAP), `p5-native` (p5.js deterministik), dan `glsl-shader` (Shadertoy `mainImage(out vec4, in vec2)`).")
-        appendLine("2. **HYBRID ONLINE ASSET SYSTEM v9.0 (`online.*` & `studio3D.online.*`) + WAJIB FAIL-SOFT OFFLINE FALLBACK**:")
-        appendLine("   - WebView tidak pernah menyentuh internet secara langsung (DILARANG KERAS `fetch()`, `XMLHttpRequest`, `WebSocket`, atau URL eksternal mentah). Semua aset online dideklarasikan di `onlineAssets` dalam `/*<studio-meta>*/` (`hdri`, `pbr`, `models`, `photos`, `fonts`, `icons`, `lotties`) dan di-resolve oleh `PreFlightResolver` ke `https://appassets.androidplatform.net/vault/...` sebelum Frame 0.")
-        appendLine("   - API 2D & Tipografi: `online.photo(ctx, id, x, y, w, h, opts)` (atau `online.photo(id)` untuk URL di TSX `<Img />`), `online.font(family, fallback)` / `online.fontSpec(family, weight, sizePx, fallback)`, `online.icon(ctx, id, x, y, size, opts)`, `online.lottie(ctx, id, x, y, w, h, progress, opts)`, `online.isReady(kind, id)`.")
-        appendLine("   - API 3D Poly Haven: `sc.online.loadHDRI(id, { intensity, fallbackPreset })`, `sc.online.loadPBR(id, { repeat, metalness, roughness })`, `sc.online.loadModel(alias, { id, x, y, z, scale, fallbackType })`.")
+        appendLine("2. **HYBRID ONLINE ASSET SYSTEM v10.0 (`online.*` & `studio3D.online.*`) + WAJIB FAIL-SOFT OFFLINE FALLBACK**:")
+        appendLine("   - WebView tidak pernah menyentuh internet secara langsung (DILARANG KERAS `fetch()`, `XMLHttpRequest`, `WebSocket`, atau URL eksternal mentah). Semua aset online dideklarasikan di `onlineAssets` dalam `/*<studio-meta>*/` (`hdri`, `pbr`, `models`, `photos`, `fonts`, `icons`, `lotties`) dan di-resolve oleh `PreFlightResolver` ke Vault lokal sebelum Frame 0.")
+        appendLine("   - API 2D & Tipografi: `online.photo(ctx, id, x, y, w, h, opts)` (atau `online.photo(id)` untuk URL di TSX `<Img />`), `online.font(family, fallback)` / `online.fontSpec(family, weight, sizePx, fallback)`, `online.icon(ctx, id, x, y, size, opts)`, `online.lottie(ctx, id, x, y, w, h, progress, opts)`, `online.isReady(kind, id)`, `online.isOnlineMode()`.")
+        appendLine("   - API 3D Poly Haven & Stage v10.0: `sc.online.loadHDRI(id, opts)` / `sc.online.setHDRI(id, opts)`, `sc.online.loadPBR(id, opts)`, `sc.online.loadModel(alias, opts)` / `sc.online.addModel(alias, opts)`, `sc.addStagePedestal(opts)`, `sc.setCamera(pos, target, fov)`, `sc.cameraRig.orbitHero(opts)`, `sc.dispose()`.")
         appendLine("   - **ATURAN EMAS FAIL-SOFT**: Skrip yang sama WAJIB tampil profesional tanpa layar hitam meskipun dijalankan di Mode Offline (0 byte jaringan).")
         appendLine("3. **100% DETERMINISTIK, SCRUB-SAFE & 4-ACT CONTINUOUS CHOREOGRAPHY (0.0s–15.0s)**:")
-        appendLine("   - Semua gerakan wajib merupakan fungsi murni dari `useCurrentFrame()` / `frame`, `t`, atau `p` (0..1).")
+        appendLine("   - Semua gerakan wajib merupakan fungsi murni dari `useCurrentFrame()` / `frame`, `t`, atau `p` (0..1). Tersedia `clamp`, `lerp`, `mapRange`, `smoothstep`, `degToRad`, `radToDeg`, `rand()`, serta dual-mode `ease(\"inOutCubic\", x)` / `ease.inOutCubic(x)`.")
         appendLine("   - **DILARANG KERAS** membuat animasi membeku/diam setelah detik ke-4! Wajib menerapkan **4-Act Continuous Choreography**:")
         appendLine("     * **Act 1 (`0.0s–3.5s`)**: Hook & Reveal Puitis.")
         appendLine("     * **Act 2 (`3.5s–7.5s`)**: Callout Spesifikasi #1 & #2 + Orbit Kamera / Macro Sweep.")
         appendLine("     * **Act 3 (`7.5s–11.5s`)**: Callout Spesifikasi #3 & Kartu Bukti Klinis (*Live Count-Up Number*).")
         appendLine("     * **Act 4 (`11.5s–15.0s`)**: Climax Spotlight, Continuous Breathing & Bottom-Locked Safe-Zone CTA.")
         appendLine("4. **ANTI LAYAR HITAM & 5-LAYER VISUAL DEPTH**:")
-        appendLine("   - Selalu gambar background penuh pada awal frame (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);`, `dkv.art.drawTactileSubstrate(...)`, atau `<AbsoluteFill style={{ background: ... }}>`).")
+        appendLine("   - Selalu gambar background penuh sejak Frame 0 (`ctx.fillStyle = ...; ctx.fillRect(0, 0, W, H);`, `dkv.art.drawTactileSubstrate(...)`, atau `<AbsoluteFill style={{ background: ... }}>`).")
         appendLine("   - Font lokal siap pakai kapan saja: `'Plus Jakarta Sans'`, `'Playfair Display'`, `'Instrument Serif'`, `'Inter'`, `'JetBrains Mono'`.")
         appendLine()
         appendLine("## 2. ORIGINAL DKV MASTERPIECE & COMMERCIAL ART ENGINE (`dkv.*`, `studio3D.art.*`, `ui.affiliate.*`)")
@@ -846,17 +846,17 @@ ui.captions(ctx, [
         appendLine("- **Sculptural 3D Fine-Art & Commercial Packaging (`studio3D.art` & `studio3D.product`)**: `sc.art.addSundialRig`, `sc.art.createCalderMobile`, `sc.art.createKintsugiStage`, `sc.product.addPackaging`, `sc.product.addHeroCutout`, `sc.cam3D.commercialMove`.")
         appendLine("- **Commercial & Affiliate Callout Kit (`ui.affiliate`)**: `ui.affiliate.drawSpecCallout`, `ui.affiliate.drawProofCard`, `ui.affiliate.drawBeforeAfterWipe`, `ui.affiliate.drawMacroLens`, `ui.affiliate.drawSafeCta`.")
         appendLine()
-        appendLine("## 3. FITUR INTI STUDIO CRAFT (`ui.safeRect`, `rm`, `cam2D`, `studio3D`, `audio`, `phys2D/3D`)")
-        appendLine("- **Safe-Zone Otomatis (`ui.safeRect`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`.")
+        appendLine("## 3. FITUR INTI STUDIO CRAFT (`ui.safeRect`, `ui.glassCard`, `rm`, `cam2D`, `studio3D`, `audio`, `phys2D/3D`)")
+        appendLine("- **Safe-Zone & Glass HUD (`ui.*`)**: `const safe = ui.safeRect(W, H)` -> `{ x, y, w, h, left, top, right, bottom, cx, cy, ratio }`, serta `ui.glassCard(ctx, x, y, w, h, opts)`.")
         appendLine("- **Smart Transitions (`rm.fx` & `rm.transitionSeries`)**: `whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`, plus `fade`, `slide`, `wipe`, `iris`, `clockWipe`, `zoomBlur`, `filmBurn`, `lightLeak`.")
         appendLine("- **Kamera 2D Auto-Director (`cam2D`)**: `const c2 = cam2D.follow(x, y, zoom, smooth); ctx.save(); cam2D.apply(ctx, c2); ... ctx.restore();` + `cam2D.shake(amp, freq)`.")
-        appendLine("- **Kinetic Mograph (`rm`) & 3D (`studio3D`)**: `rm.spring`, `rm.beatSpring`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.transitionSeries`, `rm.evalCamChain`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `studio3D.createScene`, `studio3D.mat` (`mat.toon`), `enableSceneOutlines`, `enableAutoLipSync`, `addCutawayBlock`, `addSeaCreature`, `sc.actor.*` (`attachPovProp`), `sc.cam3D` (`cam3D`, `shotPreset`), `sc.weather.setTimeOfDay`, `sc.kit.addDeviceMockup`, `sc.renderTo(ctx)`, `audio.react.vo`, `audio.react.bgm`, `music.bed`, `phys2D.*`, `phys3D.createChain`, `phys3D.squashStretch`, `rig2D`, `world2D`, `fx.grade`, `fx.glass`, `fx.swarm`, `fx.cinema.drawPhotoParallax`, `ui.comic.drawBadgeHeader`, `ui.captions` (`toon_stroke`).")
+        appendLine("- **Kinetic Mograph (`rm`) & 3D (`studio3D`)**: `rm.spring`, `rm.beatSpring`, `rm.interpolate`, `rm.interpolateColors` (OKLab), `rm.transitionSeries`, `rm.evalCamChain`, `rm.drawKineticRow`, `rm.drawTile`, `rm.drawWaveform`, `rm.evolvePath`, `studio3D.createScene`, `studio3D.mat` (`mat.toon`), `enableSceneOutlines`, `enableAutoLipSync`, `addCutawayBlock`, `addSeaCreature`, `sc.actor.*` (`attachPovProp`), `sc.cam3D` (`cam3D`, `shotPreset`), `sc.weather.setTimeOfDay`, `sc.kit.addDeviceMockup`, `sc.renderTo(ctx)`, `sc.dispose()`, `audio.react.vo`, `audio.react.bgm`, `music.bed`, `phys2D.*`, `phys3D.createChain`, `phys3D.squashStretch`, `rig2D`, `world2D`, `fx.grade`, `fx.glass`, `fx.swarm`, `fx.cinema.drawPhotoParallax`, `ui.comic.drawBadgeHeader`, `ui.captions` (`toon_stroke`).")
         appendLine()
         appendLine("## 4. KATALOG AUDIO STUDIO (${SfxCatalog.ALL.size} SUARA: ${SfxCatalog.SFX_ONLY.size} SFX + ${SfxCatalog.AMBIENCE_ONLY.size} AMBIENCE + 6 BGM + SMART ALIAS)")
         appendLine("Isi `audio.cues` atau `sfxCues` di `/*<studio-meta>*/` menggunakan ID valid di bawah ini (atau alias `whoosh-cinematic`, `impact-sub`, `ui-pop`, `riser-hit`, `click-soft`, `shutter-snap`, `chime-resolve`):")
         append(SfxCatalog.compactPromptList())
         appendLine()
-        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v9.0 yang artistik, terus bergerak hidup, bebas klise, dan bebas layar hitam berdasarkan permintaan saya berikut:")
+        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v10.0 yang artistik, terus bergerak hidup, bebas klise, bebas ghost API, dan bebas layar hitam berdasarkan permintaan saya berikut:")
     }
 
     fun buildWizardPrompt(
@@ -870,19 +870,21 @@ ui.captions(ctx, [
         val styleDetail = WIZARD_STYLES.firstOrNull { it.first == styleTitle }?.second ?: styleTitle
         val activeFeatures = WIZARD_FEATURES.filter { it.id in selectedFeatureIds }
         val isHybridMode = networkAssetMode == "hybrid_v9" ||
+            networkAssetMode == "hybrid_v10" ||
             styleTitle.startsWith("Hybrid v9") ||
+            styleTitle.startsWith("Hybrid v10") ||
             selectedFeatureIds.any { it.startsWith("hybrid_v9_") }
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v9.0) ===")
+            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v10.0) ===")
             appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer & showcase produk berestetika broadcast motion design & fine-art DKV" }}")
             appendLine("- Rasio Aspek: $aspect")
             appendLine("- Durasi Target: $durationSeconds detik (30 FPS, defaultDurationSeconds: $durationSeconds)")
             appendLine("- Gaya Visual: $styleTitle — $styleDetail")
             appendLine(
                 if (isHybridMode) {
-                    "- Mode Aset Jaringan: HYBRID CLOUD v9 (Online Pre-Flight + Fail-Soft Offline Fallback). Sertakan blok \"onlineAssets\" di /*<studio-meta>*/ (\"schemaVersion\": 90) untuk aset Poly Haven HDRI/PBR/GLB, Stock Photo, Google Fonts, Iconify, atau Lottie, dan WAJIB sertakan fallback visual prosedural agar tetap tampil utuh tanpa layar hitam saat dijalankan di Mode Offline."
+                    "- Mode Aset Jaringan: HYBRID CLOUD v10 (Online Pre-Flight + Fail-Soft Offline Fallback). Sertakan blok \"onlineAssets\" di /*<studio-meta>*/ (\"schemaVersion\": 100) untuk aset Poly Haven HDRI/PBR/GLB, Stock Photo, Google Fonts, Iconify, atau Lottie, dan WAJIB sertakan fallback visual prosedural agar tetap tampil utuh tanpa layar hitam saat dijalankan di Mode Offline."
                 } else {
                     "- Mode Aset Jaringan: OFFLINE 100% (Default Zero-Network). Gunakan murni aset lokal, geometri prosedural 2D/3D, dan 5 font bawaan tanpa ketergantungan unduhan jaringan."
                 }
@@ -894,12 +896,12 @@ ui.captions(ctx, [
                 }
             }
             appendLine()
-            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v9.0 tanpa error dan tanpa layar hitam baik saat Mode Offline maupun Mode Online.")
+            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v10.0 tanpa error dan tanpa layar hitam baik saat Mode Offline maupun Mode Online.")
         }
     }
 
     /**
-     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v9.0.
+     * Specialized prompt builder for "DKV Masterpiece / Affiliate" mode in Visual Prompt Wizard v10.0.
      * Injects the chosen Original DKV Art Direction (MP 01 - MP 06), product details, 3 key benefits,
      * local photo asset alias, safe-zone platform rules, Offline vs Hybrid Online asset mode,
      * and the Anti-Cliché Fine-Art DKV Manifesto.
@@ -928,17 +930,17 @@ ui.captions(ctx, [
         val cleanB3 = benefit3.ifBlank { "Perlindungan Barrier Kulit 72 Jam" }
         val cleanAlias = photoAssetAlias.ifBlank { "produk" }
         val cleanCta = ctaText.ifBlank { "CEK KERANJANG KUNING — VOUCHER EKSKLUSIF" }
-        val isHybridMode = networkAssetMode == "hybrid_v9"
+        val isHybridMode = networkAssetMode == "hybrid_v9" || networkAssetMode == "hybrid_v10"
 
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v9.0 ===")
+            appendLine("=== MANIFESTO ANTI-KLISE & ILMU SENI RUPA DKV v10.0 ===")
             appendLine("1. DILARANG KERAS membuat desain seperti template Canva/TikTok murahan, kotak Bento generik, stiker diskon neon norak, atau gerak linear yang kaku.")
             appendLine("2. WAJIB menerapkan proporsi Golden Ratio (1:1.618), palet warna 60-30-10 dengan kontras teks WCAG >= 4.5:1, kurva gerak agensi `dkv.EASE.agencyExpo` (`cubic-bezier(0.16, 1, 0.3, 1)`), serta koreografi 4 babak penuh (`0.0s–15.0s`) tanpa pernah membeku.")
             appendLine("3. Tampilkan foto produk pengguna melalui alias aset lokal `\"$cleanAlias\"` (dengan fallback `dkv.art.drawProceduralHeroProduct` proporsi 38%–46% tinggi layar atau `sc.product.addPackaging` jika foto belum diunggah).")
             if (isHybridMode) {
-                appendLine("4. MODE HYBRID CLOUD v9 AKTIF: Deklarasikan `\"schemaVersion\": 90` dan blok `\"onlineAssets\"` di `/*<studio-meta>*/` (mis. HDRI Poly Haven `\"studio_small_09\"`, PBR `\"marble_01\"`, Google Fonts `\"Cinzel\"` / `\"Cormorant Garamond\"`, dan Iconify `\"lucide:sparkles\"`), serta gunakan `sc.online.loadHDRI` / `sc.online.loadPBR` / `online.font` / `online.icon` dengan fallback prosedural penuh saat Mode Offline.")
+                appendLine("4. MODE HYBRID CLOUD v10 AKTIF: Deklarasikan `\"schemaVersion\": 100` dan blok `\"onlineAssets\"` di `/*<studio-meta>*/` (mis. HDRI Poly Haven `\"studio_small_09\"`, PBR `\"marble_01\"`, Google Fonts `\"Cinzel\"` / `\"Cormorant Garamond\"`, dan Iconify `\"lucide:sparkles\"`), serta gunakan `sc.online.loadHDRI` / `sc.online.loadPBR` / `online.font` / `online.icon` dengan fallback prosedural penuh saat Mode Offline.")
             } else {
                 appendLine("4. MODE OFFLINE 100% AKTIF: Pastikan seluruh visual berjalan 100% tanpa aset jaringan (0 network bytes) menggunakan geometri prosedural dan 5 font lokal bawaan.")
             }

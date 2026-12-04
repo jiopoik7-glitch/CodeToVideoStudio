@@ -739,13 +739,31 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     const renderer = getSharedThreeRenderer(W, H, !!isExportMode);
     if (!renderer) {
       const noop = () => null;
+      const noopRig = {
+        splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
+        shake() {}, handheld() {}, autoFrame() {}, dof() {}, setFocus() {},
+        beatPump() { return 0; }, commercialMove() {}, orbitHero() {}
+      };
+      const noopOnline = Object.freeze({
+        setHDRI: () => false,
+        loadHDRI: () => false,
+        loadPBR: (id, o) => createPbrMaterial(id, o),
+        addModel: noop,
+        loadModel: noop
+      });
       return {
         available: false,
+        THREE: typeof THREE !== "undefined" ? THREE : null,
+        scene: null,
+        camera: null,
         mat: STUDIO3D_MAT_FACTORY,
-        cam3D: {
-          splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
-          shake() {}, handheld() {}, autoFrame() {}, dof() {}, setFocus() {}, beatPump() { return 0; }
-        },
+        cam3D: noopRig,
+        cameraRig: noopRig,
+        online: noopOnline,
+        product: Object.freeze({ addPackaging: noop, addHeroCutout: noop }),
+        art: Object.freeze({ buildChiaroscuroPodium: noop, buildSculpturalArch: noop, buildKintsugiSilkStage: noop }),
+        setCamera() {},
+        addStagePedestal: noop,
         addLightingPreset: noop,
         addTerrain: noop, addVilla: noop, addBuilding: noop,
         addTree: noop, addPool: noop, addExtrude: noop, addBeveledExtrude: noop,
@@ -754,6 +772,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         addVolumetricBeam: noop, addParticleField3D: noop,
         addCharacter3D: noop, addPlant3D: noop, addFloatingCard3D: noop,
         addLight: noop, addGlowOrb: noop, addGroup: noop,
+        dispose() {},
         renderTo(targetCtx) {
           targetCtx.save();
           targetCtx.fillStyle = "#101724";
@@ -1806,6 +1825,115 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       ? makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, !!isExportMode)
       : null;
 
+    function setCamera(pos, target, fov) {
+      if (Array.isArray(pos) && pos.length >= 3) {
+        camera.position.set(Number(pos[0]) || 0, Number(pos[1]) || 0, Number(pos[2]) || 0);
+      } else if (pos && typeof pos === "object" && pos.x !== undefined) {
+        camera.position.set(Number(pos.x) || 0, Number(pos.y) || 0, Number(pos.z) || 0);
+      }
+      if (Array.isArray(target) && target.length >= 3) {
+        lookTarget.set(Number(target[0]) || 0, Number(target[1]) || 0, Number(target[2]) || 0);
+      } else if (target && typeof target === "object" && target.x !== undefined) {
+        lookTarget.set(Number(target.x) || 0, Number(target.y) || 0, Number(target.z) || 0);
+      }
+      if (typeof fov === "number" && isFinite(fov) && fov >= 10 && fov <= 120) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      camera.lookAt(lookTarget);
+      camera.updateMatrixWorld(true);
+      return camera;
+    }
+
+    function addStagePedestal(pOpts) {
+      const cfg = pOpts || {};
+      const grp = new THREE.Group();
+      grp.name = "stage_pedestal";
+      const radius = Math.max(0.2, Number(cfg.radius !== undefined ? cfg.radius : 1.75));
+      const height = Math.max(0.08, Number(cfg.height !== undefined ? cfg.height : 0.42));
+      const segs = isExportMode ? 56 : 36;
+      const mat = (cfg.material && cfg.material.isMaterial)
+        ? cfg.material
+        : createPbrMaterial(cfg.preset || "marble", {
+          color: cfg.color || "#E6E4DC",
+          roughness: cfg.roughness !== undefined ? Number(cfg.roughness) : 0.28,
+          metalness: cfg.metalness !== undefined ? Number(cfg.metalness) : 0.06
+        });
+
+      const bodyGeo = cylGeo(radius, radius * 1.06, height, segs);
+      const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+      bodyMesh.position.y = height * 0.5;
+      bodyMesh.castShadow = enableShadows && cfg.castShadow !== false;
+      bodyMesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      grp.add(bodyMesh);
+
+      // Subtle architectural top bevel lip
+      const topGeo = cylGeo(radius * 0.96, radius * 1.0, Math.min(0.05, height * 0.14), segs);
+      const topMesh = new THREE.Mesh(topGeo, mat);
+      topMesh.position.y = height + Math.min(0.025, height * 0.07);
+      topMesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      grp.add(topMesh);
+
+      // Optional metallic rim accent ring
+      if (cfg.rimColor !== false) {
+        const rimMat = getPooledStdMat({
+          color: cfg.rimColor || "#D4AF37",
+          roughness: 0.24,
+          metalness: 0.88
+        });
+        const rimKey = "ped_rim:" + Math.round(radius * 100);
+        const rimGeo = getPooledThreeGeo(rimKey, () => new THREE.TorusGeometry(radius * 0.985, 0.018, 10, segs));
+        const rimMesh = new THREE.Mesh(rimGeo, rimMat);
+        rimMesh.rotation.x = Math.PI * 0.5;
+        rimMesh.position.y = height;
+        grp.add(rimMesh);
+      }
+
+      if (Array.isArray(cfg.pos) && cfg.pos.length >= 3) {
+        grp.position.set(Number(cfg.pos[0]) || 0, Number(cfg.pos[1]) || 0, Number(cfg.pos[2]) || 0);
+      } else {
+        const px = Number(cfg.x || 0);
+        const py = cfg.y !== undefined ? Number(cfg.y) : 0;
+        const pz = Number(cfg.z || 0);
+        grp.position.set(px, py, pz);
+      }
+      scene.add(grp);
+      return grp;
+    }
+
+    const cameraRigApi = Object.freeze({
+      orbitHero(rOpts) {
+        const ro = rOpts || {};
+        const tgt = Array.isArray(ro.target) ? ro.target : [0, 1.0, 0];
+        const radius = Number(ro.radius !== undefined ? ro.radius : 4.2);
+        const height = Number(ro.height !== undefined ? ro.height : 1.5);
+        const angle = ro.angle !== undefined ? Number(ro.angle) : (t * 0.45);
+        const effRadius = (ro.autoAspect !== false && aspect < 0.8) ? radius * 1.15 : radius;
+        camera.position.set(
+          tgt[0] + Math.sin(angle) * effRadius,
+          tgt[1] + height + (ro.breath !== false ? Math.sin(t * 0.9) * 0.03 : 0),
+          tgt[2] + Math.cos(angle) * effRadius
+        );
+        lookTarget.set(tgt[0], tgt[1], tgt[2]);
+        if (typeof ro.fov === "number" && isFinite(ro.fov) && ro.fov >= 10 && ro.fov <= 120) {
+          camera.fov = ro.fov;
+          camera.updateProjectionMatrix();
+        }
+        camera.lookAt(lookTarget);
+        camera.updateMatrixWorld(true);
+      },
+      orbit: cam3D.orbit,
+      pan: cam3D.pan,
+      splineDolly: cam3D.splineDolly,
+      focusOn: cam3D.focusOn,
+      setCamera
+    });
+
+    function disposeSceneResources() {
+      if (__povScene) disposeEphemeralObjects(__povScene);
+      disposeEphemeralObjects(scene);
+    }
+
     const sceneApi = {
       available: true,
       THREE: typeof THREE !== "undefined" ? THREE : null,
@@ -1823,6 +1951,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       scene,
       camera,
       cam3D,
+      cameraRig: cameraRigApi,
+      setCamera,
+      addStagePedestal,
       addLightingPreset,
       addOutline: sceneOutlinesApi.addOutline,
       enableSceneOutlines: sceneOutlinesApi.enableSceneOutlines,
@@ -1866,13 +1997,14 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         return pt;
       },
       addGroup() { const g = new THREE.Group(); scene.add(g); return g; },
+      dispose: disposeSceneResources,
       renderTo
     };
     if (typeof attachStudio3DDkvExtensions === "function") {
       attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShadows, W, H, t, p, rand);
     }
     if (typeof makeStudio3DOnlineApi === "function") {
-      sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, renderer, enableShadows, t);
+      sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
     }
     return sceneApi;
   }
@@ -1883,8 +2015,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     geo: STUDIO3D_GEO_FACTORY,
     tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
     online: typeof makeStudio3DOnlineApi === "function"
-      ? makeStudio3DOnlineApi(null, null, __threeRenderer, !shouldUseLightPreview(!!isExportMode), t)
-      : Object.freeze({ setHDRI: () => false, loadPBR: (id, o) => createPbrMaterial(id, o), addModel: () => null }),
+      ? makeStudio3DOnlineApi(null, null, () => __threeRenderer, !shouldUseLightPreview(!!isExportMode), t)
+      : Object.freeze({ setHDRI: () => false, loadHDRI: () => false, loadPBR: (id, o) => createPbrMaterial(id, o), addModel: () => null, loadModel: () => null }),
     post: Object.freeze({
       presets: Object.keys(STUDIO3D_POST_PRESETS),
       preset: (name, opts) => {

@@ -96,6 +96,58 @@ const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerpNum = (a, b, u) => a + (b - a) * u;
 function clamp(v, lo, hi) { return clampNum(Number(v) || 0, lo, hi); }
 function lerp(a, b, u) { return lerpNum(a, b, u); }
+function mapRange(v, inMin, inMax, outMin, outMax, shouldClamp) {
+  const span = (inMax - inMin) || 1;
+  let u = (Number(v) - inMin) / span;
+  if (shouldClamp !== false) u = clampNum(u, 0, 1);
+  return outMin + (outMax - outMin) * u;
+}
+function smoothstep(edge0, edge1, x) {
+  const u = clampNum((Number(x) - edge0) / Math.max(1e-9, edge1 - edge0), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+function degToRad(deg) { return (Number(deg) || 0) * (Math.PI / 180); }
+function radToDeg(rad) { return (Number(rad) || 0) * (180 / Math.PI); }
+
+if (typeof Math.clamp !== "function") {
+  Math.clamp = (v, lo, hi) => clampNum(Number(v), Number(lo), Number(hi));
+}
+
+// Spec-compliant CanvasRenderingContext2D.prototype.roundRect polyfill for older Android WebViews
+if (
+  typeof CanvasRenderingContext2D !== "undefined" &&
+  CanvasRenderingContext2D.prototype &&
+  typeof CanvasRenderingContext2D.prototype.roundRect !== "function"
+) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+    let tl = 0, tr = 0, br = 0, bl = 0;
+    const toNum = (v) => (typeof v === "object" && v !== null ? Number(v.x || 0) : Number(v || 0));
+    if (Array.isArray(radii)) {
+      if (radii.length === 1) { tl = tr = br = bl = toNum(radii[0]); }
+      else if (radii.length === 2) { tl = br = toNum(radii[0]); tr = bl = toNum(radii[1]); }
+      else if (radii.length === 3) { tl = toNum(radii[0]); tr = bl = toNum(radii[1]); br = toNum(radii[2]); }
+      else if (radii.length >= 4) { tl = toNum(radii[0]); tr = toNum(radii[1]); br = toNum(radii[2]); bl = toNum(radii[3]); }
+    } else if (radii !== undefined) {
+      tl = tr = br = bl = toNum(radii);
+    }
+    const aw = Math.abs(w), ah = Math.abs(h);
+    const sx = w < 0 ? x + w : x, sy = h < 0 ? y + h : y;
+    const maxR = Math.min(aw * 0.5, ah * 0.5);
+    tl = clampNum(tl, 0, maxR); tr = clampNum(tr, 0, maxR);
+    br = clampNum(br, 0, maxR); bl = clampNum(bl, 0, maxR);
+    this.moveTo(sx + tl, sy);
+    this.lineTo(sx + aw - tr, sy);
+    this.quadraticCurveTo(sx + aw, sy, sx + aw, sy + tr);
+    this.lineTo(sx + aw, sy + ah - br);
+    this.quadraticCurveTo(sx + aw, sy + ah, sx + aw - br, sy + ah);
+    this.lineTo(sx + bl, sy + ah);
+    this.quadraticCurveTo(sx, sy + ah, sx, sy + ah - bl);
+    this.lineTo(sx, sy + tl);
+    this.quadraticCurveTo(sx, sy, sx + tl, sy);
+    this.closePath();
+    return this;
+  };
+}
 
 function bezier(x1, y1, x2, y2) {
   return (x) => {
@@ -115,14 +167,23 @@ function bezier(x1, y1, x2, y2) {
   };
 }
 
-const ease = Object.freeze({
+const __easeMap = {
   linear: (x) => clampNum(x, 0, 1),
+  inSine: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.cos((u * Math.PI) * 0.5); },
+  outSine: (x) => { const u = clampNum(x, 0, 1); return Math.sin((u * Math.PI) * 0.5); },
+  inOutSine: (x) => { const u = clampNum(x, 0, 1); return -(Math.cos(Math.PI * u) - 1) * 0.5; },
   inQuad: (x) => { const u = clampNum(x, 0, 1); return u * u; },
   outQuad: (x) => { const u = clampNum(x, 0, 1); return 1 - (1 - u) * (1 - u); },
   inOutQuad: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; },
   inCubic: (x) => { const u = clampNum(x, 0, 1); return u * u * u; },
   outCubic: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.pow(1 - u, 3); },
   inOutCubic: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; },
+  inQuart: (x) => { const u = clampNum(x, 0, 1); return u * u * u * u; },
+  outQuart: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.pow(1 - u, 4); },
+  inOutQuart: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 8 * u * u * u * u : 1 - Math.pow(-2 * u + 2, 4) / 2; },
+  inQuint: (x) => { const u = clampNum(x, 0, 1); return u * u * u * u * u; },
+  outQuint: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.pow(1 - u, 5); },
+  inOutQuint: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 16 * u * u * u * u * u : 1 - Math.pow(-2 * u + 2, 5) / 2; },
   inExpo: (x) => { const u = clampNum(x, 0, 1); return u === 0 ? 0 : Math.pow(2, 10 * u - 10); },
   outExpo: (x) => { const u = clampNum(x, 0, 1); return u === 1 ? 1 : 1 - Math.pow(2, -10 * u); },
   inOutExpo: (x) => {
@@ -130,14 +191,36 @@ const ease = Object.freeze({
     if (u === 0 || u === 1) return u;
     return u < 0.5 ? Math.pow(2, 20 * u - 10) / 2 : (2 - Math.pow(2, -20 * u + 10)) / 2;
   },
+  inBack: (x) => { const u = clampNum(x, 0, 1); const c1 = 1.70158, c3 = c1 + 1; return c3 * u * u * u - c1 * u * u; },
   outBack: (x) => { const u = clampNum(x, 0, 1); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2); },
+  inOutBack: (x) => {
+    const u = clampNum(x, 0, 1);
+    const c1 = 1.70158, c2 = c1 * 1.525;
+    return u < 0.5
+      ? (Math.pow(2 * u, 2) * ((c2 + 1) * 2 * u - c2)) / 2
+      : (Math.pow(2 * u - 2, 2) * ((c2 + 1) * (u * 2 - 2) + c2) + 2) / 2;
+  },
   apple: bezier(0.22, 1.0, 0.36, 1.0),
   snap: bezier(0.16, 1.0, 0.30, 1.0),
   whip: bezier(0.76, 0.0, 0.24, 1.0),
   smooth: bezier(0.45, 0.0, 0.55, 1.0),
   ios: bezier(0.25, 0.9, 0.3, 1.0),
   liquid: bezier(0.32, 0.96, 0.22, 1.0)
-});
+};
+
+function easeFn(nameOrFn, value) {
+  if (typeof nameOrFn === "function") {
+    return nameOrFn(clampNum(Number(value), 0, 1));
+  }
+  if (typeof nameOrFn === "number") {
+    return __easeMap.inOutCubic(nameOrFn);
+  }
+  const key = String(nameOrFn || "inOutCubic").trim();
+  const fn = __easeMap[key] || __easeMap.inOutCubic;
+  return fn(clampNum(Number(value), 0, 1));
+}
+Object.assign(easeFn, __easeMap);
+const ease = Object.freeze(easeFn);
 
 function spring(arg0, arg1, arg2) {
   let f = 0, fpsVal = 30, from = 0, to = 1, cfg = {};
@@ -8717,13 +8800,31 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     const renderer = getSharedThreeRenderer(W, H, !!isExportMode);
     if (!renderer) {
       const noop = () => null;
+      const noopRig = {
+        splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
+        shake() {}, handheld() {}, autoFrame() {}, dof() {}, setFocus() {},
+        beatPump() { return 0; }, commercialMove() {}, orbitHero() {}
+      };
+      const noopOnline = Object.freeze({
+        setHDRI: () => false,
+        loadHDRI: () => false,
+        loadPBR: (id, o) => createPbrMaterial(id, o),
+        addModel: noop,
+        loadModel: noop
+      });
       return {
         available: false,
+        THREE: typeof THREE !== "undefined" ? THREE : null,
+        scene: null,
+        camera: null,
         mat: STUDIO3D_MAT_FACTORY,
-        cam3D: {
-          splineDolly() {}, orbit() {}, pan() {}, tilt() {}, focusOn() {},
-          shake() {}, handheld() {}, autoFrame() {}, dof() {}, setFocus() {}, beatPump() { return 0; }
-        },
+        cam3D: noopRig,
+        cameraRig: noopRig,
+        online: noopOnline,
+        product: Object.freeze({ addPackaging: noop, addHeroCutout: noop }),
+        art: Object.freeze({ buildChiaroscuroPodium: noop, buildSculpturalArch: noop, buildKintsugiSilkStage: noop }),
+        setCamera() {},
+        addStagePedestal: noop,
         addLightingPreset: noop,
         addTerrain: noop, addVilla: noop, addBuilding: noop,
         addTree: noop, addPool: noop, addExtrude: noop, addBeveledExtrude: noop,
@@ -8732,6 +8833,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         addVolumetricBeam: noop, addParticleField3D: noop,
         addCharacter3D: noop, addPlant3D: noop, addFloatingCard3D: noop,
         addLight: noop, addGlowOrb: noop, addGroup: noop,
+        dispose() {},
         renderTo(targetCtx) {
           targetCtx.save();
           targetCtx.fillStyle = "#101724";
@@ -9784,6 +9886,115 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       ? makeStudio3DWeatherApi(scene, renderer, hemi, sun, rim, W, H, t, rand, !!isExportMode)
       : null;
 
+    function setCamera(pos, target, fov) {
+      if (Array.isArray(pos) && pos.length >= 3) {
+        camera.position.set(Number(pos[0]) || 0, Number(pos[1]) || 0, Number(pos[2]) || 0);
+      } else if (pos && typeof pos === "object" && pos.x !== undefined) {
+        camera.position.set(Number(pos.x) || 0, Number(pos.y) || 0, Number(pos.z) || 0);
+      }
+      if (Array.isArray(target) && target.length >= 3) {
+        lookTarget.set(Number(target[0]) || 0, Number(target[1]) || 0, Number(target[2]) || 0);
+      } else if (target && typeof target === "object" && target.x !== undefined) {
+        lookTarget.set(Number(target.x) || 0, Number(target.y) || 0, Number(target.z) || 0);
+      }
+      if (typeof fov === "number" && isFinite(fov) && fov >= 10 && fov <= 120) {
+        camera.fov = fov;
+        camera.updateProjectionMatrix();
+      }
+      camera.lookAt(lookTarget);
+      camera.updateMatrixWorld(true);
+      return camera;
+    }
+
+    function addStagePedestal(pOpts) {
+      const cfg = pOpts || {};
+      const grp = new THREE.Group();
+      grp.name = "stage_pedestal";
+      const radius = Math.max(0.2, Number(cfg.radius !== undefined ? cfg.radius : 1.75));
+      const height = Math.max(0.08, Number(cfg.height !== undefined ? cfg.height : 0.42));
+      const segs = isExportMode ? 56 : 36;
+      const mat = (cfg.material && cfg.material.isMaterial)
+        ? cfg.material
+        : createPbrMaterial(cfg.preset || "marble", {
+          color: cfg.color || "#E6E4DC",
+          roughness: cfg.roughness !== undefined ? Number(cfg.roughness) : 0.28,
+          metalness: cfg.metalness !== undefined ? Number(cfg.metalness) : 0.06
+        });
+
+      const bodyGeo = cylGeo(radius, radius * 1.06, height, segs);
+      const bodyMesh = new THREE.Mesh(bodyGeo, mat);
+      bodyMesh.position.y = height * 0.5;
+      bodyMesh.castShadow = enableShadows && cfg.castShadow !== false;
+      bodyMesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      grp.add(bodyMesh);
+
+      // Subtle architectural top bevel lip
+      const topGeo = cylGeo(radius * 0.96, radius * 1.0, Math.min(0.05, height * 0.14), segs);
+      const topMesh = new THREE.Mesh(topGeo, mat);
+      topMesh.position.y = height + Math.min(0.025, height * 0.07);
+      topMesh.receiveShadow = enableShadows && cfg.receiveShadow !== false;
+      grp.add(topMesh);
+
+      // Optional metallic rim accent ring
+      if (cfg.rimColor !== false) {
+        const rimMat = getPooledStdMat({
+          color: cfg.rimColor || "#D4AF37",
+          roughness: 0.24,
+          metalness: 0.88
+        });
+        const rimKey = "ped_rim:" + Math.round(radius * 100);
+        const rimGeo = getPooledThreeGeo(rimKey, () => new THREE.TorusGeometry(radius * 0.985, 0.018, 10, segs));
+        const rimMesh = new THREE.Mesh(rimGeo, rimMat);
+        rimMesh.rotation.x = Math.PI * 0.5;
+        rimMesh.position.y = height;
+        grp.add(rimMesh);
+      }
+
+      if (Array.isArray(cfg.pos) && cfg.pos.length >= 3) {
+        grp.position.set(Number(cfg.pos[0]) || 0, Number(cfg.pos[1]) || 0, Number(cfg.pos[2]) || 0);
+      } else {
+        const px = Number(cfg.x || 0);
+        const py = cfg.y !== undefined ? Number(cfg.y) : 0;
+        const pz = Number(cfg.z || 0);
+        grp.position.set(px, py, pz);
+      }
+      scene.add(grp);
+      return grp;
+    }
+
+    const cameraRigApi = Object.freeze({
+      orbitHero(rOpts) {
+        const ro = rOpts || {};
+        const tgt = Array.isArray(ro.target) ? ro.target : [0, 1.0, 0];
+        const radius = Number(ro.radius !== undefined ? ro.radius : 4.2);
+        const height = Number(ro.height !== undefined ? ro.height : 1.5);
+        const angle = ro.angle !== undefined ? Number(ro.angle) : (t * 0.45);
+        const effRadius = (ro.autoAspect !== false && aspect < 0.8) ? radius * 1.15 : radius;
+        camera.position.set(
+          tgt[0] + Math.sin(angle) * effRadius,
+          tgt[1] + height + (ro.breath !== false ? Math.sin(t * 0.9) * 0.03 : 0),
+          tgt[2] + Math.cos(angle) * effRadius
+        );
+        lookTarget.set(tgt[0], tgt[1], tgt[2]);
+        if (typeof ro.fov === "number" && isFinite(ro.fov) && ro.fov >= 10 && ro.fov <= 120) {
+          camera.fov = ro.fov;
+          camera.updateProjectionMatrix();
+        }
+        camera.lookAt(lookTarget);
+        camera.updateMatrixWorld(true);
+      },
+      orbit: cam3D.orbit,
+      pan: cam3D.pan,
+      splineDolly: cam3D.splineDolly,
+      focusOn: cam3D.focusOn,
+      setCamera
+    });
+
+    function disposeSceneResources() {
+      if (__povScene) disposeEphemeralObjects(__povScene);
+      disposeEphemeralObjects(scene);
+    }
+
     const sceneApi = {
       available: true,
       THREE: typeof THREE !== "undefined" ? THREE : null,
@@ -9801,6 +10012,9 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       scene,
       camera,
       cam3D,
+      cameraRig: cameraRigApi,
+      setCamera,
+      addStagePedestal,
       addLightingPreset,
       addOutline: sceneOutlinesApi.addOutline,
       enableSceneOutlines: sceneOutlinesApi.enableSceneOutlines,
@@ -9844,13 +10058,14 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         return pt;
       },
       addGroup() { const g = new THREE.Group(); scene.add(g); return g; },
+      dispose: disposeSceneResources,
       renderTo
     };
     if (typeof attachStudio3DDkvExtensions === "function") {
       attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShadows, W, H, t, p, rand);
     }
     if (typeof makeStudio3DOnlineApi === "function") {
-      sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, renderer, enableShadows, t);
+      sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
     }
     return sceneApi;
   }
@@ -9861,8 +10076,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     geo: STUDIO3D_GEO_FACTORY,
     tex: typeof STUDIO3D_TEX_API !== "undefined" ? STUDIO3D_TEX_API : null,
     online: typeof makeStudio3DOnlineApi === "function"
-      ? makeStudio3DOnlineApi(null, null, __threeRenderer, !shouldUseLightPreview(!!isExportMode), t)
-      : Object.freeze({ setHDRI: () => false, loadPBR: (id, o) => createPbrMaterial(id, o), addModel: () => null }),
+      ? makeStudio3DOnlineApi(null, null, () => __threeRenderer, !shouldUseLightPreview(!!isExportMode), t)
+      : Object.freeze({ setHDRI: () => false, loadHDRI: () => false, loadPBR: (id, o) => createPbrMaterial(id, o), addModel: () => null, loadModel: () => null }),
     post: Object.freeze({
       presets: Object.keys(STUDIO3D_POST_PRESETS),
       preset: (name, opts) => {
@@ -15239,9 +15454,12 @@ function makeDkvApi(targetCtx, W, H, S, t, D, p, frame, fps, totalFrames, seed, 
       marginBottom: padBot,
       phiX1,
       phiX2,
+      phiLeftX: phiX1,
+      phiRightX: phiX2,
       phiY1,
       phiY2,
       phiTopY: phiY1,
+      phiBottomY: phiY2,
       phiBottomY: phiY2,
       thirdX1,
       thirdX2,
@@ -16118,7 +16336,19 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
   function drawSpecCallout(ctxArg, anchorX, anchorY, cardX, cardY, arg6 = {}, arg7, arg8) {
     const c = ctxArg || targetCtx;
     let opts = {};
-    if (typeof arg6 === "string") {
+    let ax = anchorX;
+    let ay = anchorY;
+    let lx = cardX;
+    let ly = cardY;
+
+    if (anchorX && typeof anchorX === "object") {
+      // Object-config form: drawSpecCallout(ctx, { targetX, targetY, cardX, cardY, cardW, title, subtitle, accent, progress })
+      opts = anchorX;
+      ax = Number(opts.targetX !== undefined ? opts.targetX : (opts.anchorX !== undefined ? opts.anchorX : W * 0.5));
+      ay = Number(opts.targetY !== undefined ? opts.targetY : (opts.anchorY !== undefined ? opts.anchorY : H * 0.5));
+      lx = Number(opts.cardX !== undefined ? opts.cardX : ax + 80 * S);
+      ly = Number(opts.cardY !== undefined ? opts.cardY : ay - 60 * S);
+    } else if (typeof arg6 === "string") {
       // 8-arg signature: (ctx, ax, ay, lx, ly, title, sub, opts)
       opts = Object.assign({}, (arg8 && typeof arg8 === "object" ? arg8 : {}), {
         value: arg6,
@@ -16138,8 +16368,12 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     const accent = opts.accent || "#B85D38";
     const ink = opts.color || "#181615";
     const bg = opts.bg || "rgba(247, 243, 234, 0.95)";
-    const cardW = Math.min(Number(opts.width || 292 * S), safe.w - 24 * S);
-    const cardH = Number(opts.height || 92 * S);
+    const cardW = Math.min(Number(opts.cardW || opts.width || 292 * S), safe.w - 24 * S);
+    const cardH = Number(opts.cardH || opts.height || 92 * S);
+    anchorX = ax;
+    anchorY = ay;
+    cardX = lx;
+    cardY = ly;
 
     // v7.0 Auto Viewport Clamping: never allow card to clip off left/right/top/bottom screen edges
     const minX = Math.max(16 * S, safe.left);
@@ -16423,7 +16657,10 @@ function makeAffiliateUiApi(targetCtx, W, H, S, t, p, ui, assets) {
     let opts = {};
     let passedSafe = null;
 
-    if (typeof arg3 === "string" || (arg2 && typeof arg2 === "object" && arg2.w !== undefined && arg2.h !== undefined)) {
+    if (typeof arg2 === "string") {
+      // Called as drawSafeCta(ctx, text, opts)
+      opts = Object.assign({}, (arg3 && typeof arg3 === "object" ? arg3 : {}), { text: arg2 });
+    } else if (typeof arg3 === "string" || (arg2 && typeof arg2 === "object" && arg2.w !== undefined && arg2.h !== undefined)) {
       // Called as drawSafeCta(ctx, safe, text, opts)
       passedSafe = arg2;
       opts = Object.assign({}, (arg4 && typeof arg4 === "object" ? arg4 : {}), {
@@ -16855,15 +17092,15 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
     addPackaging(type = "dropper_serum", opts = {}) {
       const kind = String(type || "dropper_serum").toLowerCase().trim();
       const group = new THREE.Group();
-      const pos = opts.pos || [0, 0.9, 0];
-      const rot = opts.rot || [0, t * 0.45, 0];
+      const pos = opts.pos || opts.position || [0, 0.9, 0];
+      const rot = opts.rot || opts.rotation || [0, t * 0.45, 0];
       const scale = Number(opts.scale ?? 1.0);
-      group.position.set(pos[0], pos[1], pos[2]);
-      group.rotation.set(rot[0], rot[1], rot[2]);
+      group.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+      group.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
       group.scale.setScalar(scale);
 
       const bodyCol = opts.bodyColor || "#241C16";
-      const accentCol = opts.accent || "#C8A25A";
+      const accentCol = opts.capColor || opts.accent || "#C8A25A";
       const resolvedTex = resolve3DAssetTexture(opts.asset, opts);
 
       const bodyMat = new THREE.MeshPhysicalMaterial({
@@ -16968,7 +17205,10 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
       }
 
       scene.add(group);
-      return { root: group, isCustomAsset: Boolean(resolvedTex && resolvedTex.isCustom) };
+      // Expose THREE.Group directly (with .rotation/.position/.scale) PLUS backward-compatible .root & .isCustomAsset
+      group.root = group;
+      group.isCustomAsset = Boolean(resolvedTex && resolvedTex.isCustom);
+      return group;
     },
 
     /**
@@ -16980,8 +17220,8 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
         return this.addPackaging(opts.fallbackType || "dropper_serum", opts);
       }
       const group = new THREE.Group();
-      const pos = opts.pos || [0, 1.1, 0];
-      group.position.set(pos[0], pos[1], pos[2]);
+      const pos = opts.pos || opts.position || [0, 1.1, 0];
+      group.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
 
       const aspectImg = resolved.width / Math.max(1, resolved.height);
       const h = Number(opts.height ?? 2.35);
@@ -17000,11 +17240,14 @@ function attachStudio3DDkvExtensions(sceneApi, scene, camera, cam3D, enableShado
       plane.castShadow = enableShadows;
       group.add(plane);
 
-      if (opts.rot) {
-        group.rotation.set(opts.rot[0] || 0, opts.rot[1] || 0, opts.rot[2] || 0);
+      const rot = opts.rot || opts.rotation;
+      if (rot) {
+        group.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
       }
       scene.add(group);
-      return { root: group, isCustomAsset: true };
+      group.root = group;
+      group.isCustomAsset = true;
+      return group;
     }
   };
 
@@ -18523,11 +18766,19 @@ function makeOnline2DApi(targetCtx, W, H, S, t, p, ui, assets) {
     return `'${clean}', 'Plus Jakarta Sans', 'Inter', sans-serif`;
   }
 
-  function fontSpec(sizePx, familyName, weight, style) {
-    const w = weight !== undefined ? String(weight) : "700";
-    const st = style ? `${String(style)} ` : "";
-    const px = Math.max(8, Math.round(Number(sizePx || 36)));
-    return `${st}${w} ${px}px ${font(familyName)}`;
+  function fontSpec(arg0, arg1, arg2, arg3) {
+    // Support both canonical fontSpec(sizePx, familyName, weight, style)
+    // and alternate fontSpec(familyName, weight, sizePx, fallback)
+    if (typeof arg0 === "string" && typeof arg2 === "number") {
+      const fam = arg0;
+      const w = arg1 !== undefined ? String(arg1) : "700";
+      const px = Math.max(8, Math.round(Number(arg2 || 36)));
+      return `${w} ${px}px ${font(fam, arg3)}`;
+    }
+    const w = arg2 !== undefined ? String(arg2) : "700";
+    const st = arg3 ? `${String(arg3)} ` : "";
+    const px = Math.max(8, Math.round(Number(arg0 || 36)));
+    return `${st}${w} ${px}px ${font(arg1)}`;
   }
 
   function drawLottie(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
@@ -18712,7 +18963,12 @@ function createProcedural3DModelFallback(threeScene, aliasOrId, opts, enableShad
   return group;
 }
 
-function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer, enableShadows, t) {
+function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, rendererOrGetter, enableShadows, t) {
+  function getActiveRenderer() {
+    if (typeof rendererOrGetter === "function") return rendererOrGetter() || __threeRenderer || null;
+    return rendererOrGetter || __threeRenderer || null;
+  }
+
   function resolveSceneAndWrapper(arg0) {
     if (arg0 && typeof arg0 === "object" && (arg0.isScene || arg0.scene)) {
       return {
@@ -18740,14 +18996,15 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
 
     const sc = target.threeScene;
     const wrapper = target.wrapper;
+    const activeRenderer = getActiveRenderer();
     if (!sc || typeof THREE === "undefined") return false;
 
     const entry = __onlineAssetCache.hdriTextures.get("default");
     if (entry && entry.rawTex) {
       let envTex = entry.pmremTex;
-      if (!envTex && renderer && typeof THREE.PMREMGenerator === "function") {
+      if (!envTex && activeRenderer && typeof THREE.PMREMGenerator === "function") {
         try {
-          const pmrem = new THREE.PMREMGenerator(renderer);
+          const pmrem = new THREE.PMREMGenerator(activeRenderer);
           if (typeof pmrem.compileEquirectangularShader === "function") {
             pmrem.compileEquirectangularShader();
           }
@@ -18766,8 +19023,11 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
       if (opts.background === true) {
         sc.background = entry.rawTex;
       }
-      if (renderer && opts.exposure !== undefined) {
-        renderer.toneMappingExposure = clampNum(Number(opts.exposure), 0.35, 1.8);
+      if (activeRenderer && opts.exposure !== undefined && typeof configureRendererColorPipeline === "function") {
+        configureRendererColorPipeline(activeRenderer, {
+          mode: "pbr",
+          exposure: clampNum(Number(opts.exposure), 0.35, 1.8)
+        });
       }
       return true;
     }
@@ -18776,8 +19036,8 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
     const fallbackPreset = opts.fallbackPreset || "apple_keynote";
     if (wrapper && typeof wrapper.addLightingPreset === "function") {
       wrapper.addLightingPreset(fallbackPreset, opts);
-    } else if (renderer) {
-      sc.environment = getSharedStudioEnvMap(renderer);
+    } else if (activeRenderer) {
+      sc.environment = getSharedStudioEnvMap(activeRenderer);
     }
     return false;
   }
@@ -19218,7 +19478,26 @@ function makeUiApi(S) {
         c.fillStyle = g; c.fillRect(0, 0, W, H);
       }
     },
-    drawGlassCard: drawGlassBase, drawLiquidGlass: drawGlassBase,
+    drawGlassCard: drawGlassBase,
+    drawLiquidGlass: drawGlassBase,
+    glassCard(c, x, y, w, h, radiusOrOpts, maybeOpts) {
+      if (radiusOrOpts && typeof radiusOrOpts === "object") {
+        const o = radiusOrOpts;
+        const rad = o.radius !== undefined ? Number(o.radius) : 24 * S;
+        c.save();
+        if (o.alpha !== undefined) c.globalAlpha *= clampNum(Number(o.alpha), 0, 1);
+        drawGlassBase(c, x, y, w, h, rad, o);
+        if (o.borderColor) {
+          c.strokeStyle = String(o.borderColor);
+          c.lineWidth = Math.max(1.2, Number(o.borderWidth || 1.6 * S));
+          rrectFn(c, x, y, w, h, rad);
+          c.stroke();
+        }
+        c.restore();
+        return;
+      }
+      drawGlassBase(c, x, y, w, h, radiusOrOpts, maybeOpts);
+    },
     drawWaterDrop(c, cx, cy, r, colHex) {
       const rgb = parseHexRGB(colHex, [220, 238, 255]); c.save();
       const g = c.createRadialGradient(cx - r * 0.28, cy - r * 0.28, r * 0.08, cx, cy, r);
@@ -19716,13 +19995,65 @@ async function preloadMediaAssets(mediaList) {
   }));
 }
 
+const __USER_BODY_PREAMBLE =
+  '"use strict";\n' +
+  'const mix = lerp;\n' +
+  'const random = rand;\n' +
+  'const mapRange = (v, inMin, inMax, outMin, outMax, shouldClamp) => { const span = (inMax - inMin) || 1; let u = (Number(v) - inMin) / span; if (shouldClamp !== false) u = clamp(u, 0, 1); return outMin + (outMax - outMin) * u; };\n' +
+  'const degToRad = (deg) => (Number(deg) || 0) * (Math.PI / 180);\n' +
+  'const radToDeg = (rad) => (Number(rad) || 0) * (180 / Math.PI);\n' +
+  'const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / Math.max(1e-9, e1 - e0), 0, 1); return u * u * (3 - 2 * u); };\n' +
+  'return (() => {\n';
+
+let __calibratedUserLineOffset = null;
+
+function getCalibratedUserLineOffset() {
+  if (__calibratedUserLineOffset !== null) return __calibratedUserLineOffset;
+  try {
+    const probeFn = new Function(
+      "lerp", "rand", "clamp",
+      __USER_BODY_PREAMBLE + 'throw new Error("__STUDIO_LINE_PROBE__");\n})();'
+    );
+    probeFn(lerpNum, () => 0.5, clampNum);
+  } catch (probeErr) {
+    if (probeErr && probeErr.message === "__STUDIO_LINE_PROBE__") {
+      const stack = String(probeErr.stack || "");
+      const m = stack.match(/<anonymous>:(\d+):(\d+)/) || stack.match(/Function:(\d+):(\d+)/);
+      if (m) {
+        // Probe throws on exact user line 1, so rawLine - 1 is the exact engine+wrapper line offset
+        __calibratedUserLineOffset = Math.max(0, parseInt(m[1], 10) - 1);
+        return __calibratedUserLineOffset;
+      }
+    }
+  }
+  // Fallback: V8 Function wrapper (2 lines) + preamble newline count
+  __calibratedUserLineOffset = 2 + (__USER_BODY_PREAMBLE.match(/\n/g) || []).length;
+  return __calibratedUserLineOffset;
+}
+
 function extractLineColumn(error) {
+  if (error && typeof error.userLine === "number" && error.userLine >= 1) {
+    return {
+      line: error.userLine,
+      column: typeof error.userColumn === "number" ? error.userColumn : null
+    };
+  }
   const stack = String(error?.stack || "");
-  const m = stack.match(/<anonymous>:(\d+):(\d+)/) || stack.match(/Function:(\d+):(\d+)/);
-  if (m) {
-    const rawLine = parseInt(m[1], 10);
-    const col = parseInt(m[2], 10);
-    return { line: Math.max(1, rawLine - 3), column: col };
+  const offset = getCalibratedUserLineOffset();
+  const re = /(?:<anonymous>|Function):(\d+):(\d+)/g;
+  let match;
+  while ((match = re.exec(stack)) !== null) {
+    const rawLine = parseInt(match[1], 10);
+    const col = parseInt(match[2], 10);
+    if (rawLine > offset) {
+      return { line: Math.max(1, rawLine - offset), column: col };
+    }
+  }
+  const fallbackMatch = stack.match(/(?:<anonymous>|Function):(\d+):(\d+)/);
+  if (fallbackMatch) {
+    const rawLine = parseInt(fallbackMatch[1], 10);
+    const col = parseInt(fallbackMatch[2], 10);
+    return { line: Math.max(1, rawLine - offset), column: col };
   }
   return { line: null, column: null };
 }
@@ -19964,11 +20295,7 @@ function compileUserBody(rawSourceBody) {
   // `const clamp = ...`, `function lerp(...)`, `const spring = ...`, `const mix = ...`
   // shadow the outer helpers cleanly with ZERO "Identifier has already been declared" SyntaxErrors.
   const isolatedBody =
-    '"use strict";\n' +
-    'const mix = lerp;\n' +
-    'const random = rand;\n' +
-    'const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / Math.max(1e-9, e1 - e0), 0, 1); return u * u * (3 - 2 * u); };\n' +
-    'return (() => {\n' +
+    __USER_BODY_PREAMBLE +
     sourceBody +
     trailer +
     '\n})();';
@@ -19978,6 +20305,7 @@ function compileUserBody(rawSourceBody) {
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online",
+    "props", "duration", "totalFrames", "meta",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -20139,7 +20467,8 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D, dkv, online
+      audio, sfx, music, phys2D, phys3D, dkv, online,
+      P, D, totalFrames, Object.freeze(message.meta || {})
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -20256,15 +20585,16 @@ const StudioEngine = {
     const mode = typeof detectOmniRuntimeMode === "function"
       ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
       : "studio-v6";
-    const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
+    const hasGetById = typeof document !== "undefined" && typeof document.getElementById === "function";
+    const domStage = hasGetById ? document.getElementById("dom-stage") : null;
     const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
 
     // DOM-based modes: remotion-native & html-sandbox
     if (mode === "remotion-native" || mode === "html-sandbox") {
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia.");
-      displayCanvas.style.display = "none";
-      domStage.style.display = "block";
+      if (displayCanvas.style) displayCanvas.style.display = "none";
+      if (domStage.style) domStage.style.display = "block";
 
       const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
         ? computeCanonicalLogicalDims(W, H)
@@ -20293,7 +20623,7 @@ const StudioEngine = {
       }
 
       // Scale #dom-stage proportionally inside #stage so preview fits the viewport cleanly
-      const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
+      const stageEl = hasGetById ? document.getElementById("stage") : null;
       if (stageEl) {
         const availW = Math.max(64, stageEl.clientWidth - 12);
         const availH = Math.max(64, stageEl.clientHeight - 12);
@@ -20390,11 +20720,12 @@ const StudioEngine = {
     // 1. Flush DOM state at canonical 1080p logical dimensions (`logicalW` x `logicalH`) and seek TimeVirtualizer
     // 2. Rasterize cleanly into expCanvas (W x H) via sanitized SVG <foreignObject> / direct fallback
     if (mode === "remotion-native" || mode === "html-sandbox") {
-      const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
+      const hasGetById = typeof document !== "undefined" && typeof document.getElementById === "function";
+      const domStage = hasGetById ? document.getElementById("dom-stage") : null;
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
-      const displayCanvas = typeof document !== "undefined" ? document.getElementById("preview") : null;
-      if (displayCanvas) displayCanvas.style.display = "none";
-      domStage.style.display = "block";
+      const displayCanvas = hasGetById ? document.getElementById("preview") : null;
+      if (displayCanvas && displayCanvas.style) displayCanvas.style.display = "none";
+      if (domStage.style) domStage.style.display = "block";
 
       const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
         ? computeCanonicalLogicalDims(W, H)

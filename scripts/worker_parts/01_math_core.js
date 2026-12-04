@@ -91,6 +91,58 @@ const clampNum = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
 const lerpNum = (a, b, u) => a + (b - a) * u;
 function clamp(v, lo, hi) { return clampNum(Number(v) || 0, lo, hi); }
 function lerp(a, b, u) { return lerpNum(a, b, u); }
+function mapRange(v, inMin, inMax, outMin, outMax, shouldClamp) {
+  const span = (inMax - inMin) || 1;
+  let u = (Number(v) - inMin) / span;
+  if (shouldClamp !== false) u = clampNum(u, 0, 1);
+  return outMin + (outMax - outMin) * u;
+}
+function smoothstep(edge0, edge1, x) {
+  const u = clampNum((Number(x) - edge0) / Math.max(1e-9, edge1 - edge0), 0, 1);
+  return u * u * (3 - 2 * u);
+}
+function degToRad(deg) { return (Number(deg) || 0) * (Math.PI / 180); }
+function radToDeg(rad) { return (Number(rad) || 0) * (180 / Math.PI); }
+
+if (typeof Math.clamp !== "function") {
+  Math.clamp = (v, lo, hi) => clampNum(Number(v), Number(lo), Number(hi));
+}
+
+// Spec-compliant CanvasRenderingContext2D.prototype.roundRect polyfill for older Android WebViews
+if (
+  typeof CanvasRenderingContext2D !== "undefined" &&
+  CanvasRenderingContext2D.prototype &&
+  typeof CanvasRenderingContext2D.prototype.roundRect !== "function"
+) {
+  CanvasRenderingContext2D.prototype.roundRect = function (x, y, w, h, radii) {
+    let tl = 0, tr = 0, br = 0, bl = 0;
+    const toNum = (v) => (typeof v === "object" && v !== null ? Number(v.x || 0) : Number(v || 0));
+    if (Array.isArray(radii)) {
+      if (radii.length === 1) { tl = tr = br = bl = toNum(radii[0]); }
+      else if (radii.length === 2) { tl = br = toNum(radii[0]); tr = bl = toNum(radii[1]); }
+      else if (radii.length === 3) { tl = toNum(radii[0]); tr = bl = toNum(radii[1]); br = toNum(radii[2]); }
+      else if (radii.length >= 4) { tl = toNum(radii[0]); tr = toNum(radii[1]); br = toNum(radii[2]); bl = toNum(radii[3]); }
+    } else if (radii !== undefined) {
+      tl = tr = br = bl = toNum(radii);
+    }
+    const aw = Math.abs(w), ah = Math.abs(h);
+    const sx = w < 0 ? x + w : x, sy = h < 0 ? y + h : y;
+    const maxR = Math.min(aw * 0.5, ah * 0.5);
+    tl = clampNum(tl, 0, maxR); tr = clampNum(tr, 0, maxR);
+    br = clampNum(br, 0, maxR); bl = clampNum(bl, 0, maxR);
+    this.moveTo(sx + tl, sy);
+    this.lineTo(sx + aw - tr, sy);
+    this.quadraticCurveTo(sx + aw, sy, sx + aw, sy + tr);
+    this.lineTo(sx + aw, sy + ah - br);
+    this.quadraticCurveTo(sx + aw, sy + ah, sx + aw - br, sy + ah);
+    this.lineTo(sx + bl, sy + ah);
+    this.quadraticCurveTo(sx, sy + ah, sx, sy + ah - bl);
+    this.lineTo(sx, sy + tl);
+    this.quadraticCurveTo(sx, sy, sx + tl, sy);
+    this.closePath();
+    return this;
+  };
+}
 
 function bezier(x1, y1, x2, y2) {
   return (x) => {
@@ -110,14 +162,23 @@ function bezier(x1, y1, x2, y2) {
   };
 }
 
-const ease = Object.freeze({
+const __easeMap = {
   linear: (x) => clampNum(x, 0, 1),
+  inSine: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.cos((u * Math.PI) * 0.5); },
+  outSine: (x) => { const u = clampNum(x, 0, 1); return Math.sin((u * Math.PI) * 0.5); },
+  inOutSine: (x) => { const u = clampNum(x, 0, 1); return -(Math.cos(Math.PI * u) - 1) * 0.5; },
   inQuad: (x) => { const u = clampNum(x, 0, 1); return u * u; },
   outQuad: (x) => { const u = clampNum(x, 0, 1); return 1 - (1 - u) * (1 - u); },
   inOutQuad: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2; },
   inCubic: (x) => { const u = clampNum(x, 0, 1); return u * u * u; },
   outCubic: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.pow(1 - u, 3); },
   inOutCubic: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 4 * u * u * u : 1 - Math.pow(-2 * u + 2, 3) / 2; },
+  inQuart: (x) => { const u = clampNum(x, 0, 1); return u * u * u * u; },
+  outQuart: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.pow(1 - u, 4); },
+  inOutQuart: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 8 * u * u * u * u : 1 - Math.pow(-2 * u + 2, 4) / 2; },
+  inQuint: (x) => { const u = clampNum(x, 0, 1); return u * u * u * u * u; },
+  outQuint: (x) => { const u = clampNum(x, 0, 1); return 1 - Math.pow(1 - u, 5); },
+  inOutQuint: (x) => { const u = clampNum(x, 0, 1); return u < 0.5 ? 16 * u * u * u * u * u : 1 - Math.pow(-2 * u + 2, 5) / 2; },
   inExpo: (x) => { const u = clampNum(x, 0, 1); return u === 0 ? 0 : Math.pow(2, 10 * u - 10); },
   outExpo: (x) => { const u = clampNum(x, 0, 1); return u === 1 ? 1 : 1 - Math.pow(2, -10 * u); },
   inOutExpo: (x) => {
@@ -125,14 +186,36 @@ const ease = Object.freeze({
     if (u === 0 || u === 1) return u;
     return u < 0.5 ? Math.pow(2, 20 * u - 10) / 2 : (2 - Math.pow(2, -20 * u + 10)) / 2;
   },
+  inBack: (x) => { const u = clampNum(x, 0, 1); const c1 = 1.70158, c3 = c1 + 1; return c3 * u * u * u - c1 * u * u; },
   outBack: (x) => { const u = clampNum(x, 0, 1); const c1 = 1.70158, c3 = c1 + 1; return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2); },
+  inOutBack: (x) => {
+    const u = clampNum(x, 0, 1);
+    const c1 = 1.70158, c2 = c1 * 1.525;
+    return u < 0.5
+      ? (Math.pow(2 * u, 2) * ((c2 + 1) * 2 * u - c2)) / 2
+      : (Math.pow(2 * u - 2, 2) * ((c2 + 1) * (u * 2 - 2) + c2) + 2) / 2;
+  },
   apple: bezier(0.22, 1.0, 0.36, 1.0),
   snap: bezier(0.16, 1.0, 0.30, 1.0),
   whip: bezier(0.76, 0.0, 0.24, 1.0),
   smooth: bezier(0.45, 0.0, 0.55, 1.0),
   ios: bezier(0.25, 0.9, 0.3, 1.0),
   liquid: bezier(0.32, 0.96, 0.22, 1.0)
-});
+};
+
+function easeFn(nameOrFn, value) {
+  if (typeof nameOrFn === "function") {
+    return nameOrFn(clampNum(Number(value), 0, 1));
+  }
+  if (typeof nameOrFn === "number") {
+    return __easeMap.inOutCubic(nameOrFn);
+  }
+  const key = String(nameOrFn || "inOutCubic").trim();
+  const fn = __easeMap[key] || __easeMap.inOutCubic;
+  return fn(clampNum(Number(value), 0, 1));
+}
+Object.assign(easeFn, __easeMap);
+const ease = Object.freeze(easeFn);
 
 function spring(arg0, arg1, arg2) {
   let f = 0, fpsVal = 30, from = 0, to = 1, cfg = {};

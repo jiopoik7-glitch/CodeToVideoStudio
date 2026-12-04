@@ -78,8 +78,11 @@ import androidx.compose.ui.unit.sp
 import app.codetovideo.studio.MainActivity
 import app.codetovideo.studio.ai.MasterPromptV50
 import app.codetovideo.studio.core.SrtSubtitleParser
+import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.core.StudioSubtitleConfig
+import app.codetovideo.studio.render.AiDebugBundleBuilder
 import app.codetovideo.studio.render.RuntimeErrorInfo
+import app.codetovideo.studio.security.NetworkMode
 import app.codetovideo.studio.storage.DkvColorPalette
 import app.codetovideo.studio.storage.MediaAssetRepository
 import app.codetovideo.studio.storage.SmartProductMediaTools
@@ -206,7 +209,11 @@ fun ErrorDiagnosticBanner(
     error: RuntimeErrorInfo?,
     blankFrameWarning: String?,
     onAutoFix: (() -> Unit)? = null,
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    project: StudioProject? = null,
+    networkMode: NetworkMode = NetworkMode.OFFLINE,
+    currentFrame: Int = 0,
+    onUndoAutoFix: (() -> Unit)? = null
 ) {
     if (error == null && blankFrameWarning.isNullOrBlank()) return
     val p = LocalStudioPalette.current
@@ -224,35 +231,33 @@ fun ErrorDiagnosticBanner(
     }
 
     fun copyForAi() {
-        val promptText = buildString {
-            appendLine("Tolong perbaiki skrip CodeToVideoStudio ${AppVersion.DISPLAY} ini agar bebas error dan tidak menghasilkan frame kosong:")
-            if (error != null) {
-                if (error.lineNumber != null) appendLine("- Baris error: ${error.lineNumber}")
-                appendLine("- Pesan teknis: ${error.rawMessage}")
-                appendLine("- Diagnosis: ${error.indonesianExplanation}")
-                if (error.codeSnippet.isNotBlank()) {
-                    appendLine("- Potongan kode:")
-                    appendLine("```javascript")
-                    appendLine(error.codeSnippet)
-                    appendLine("```")
-                }
-            } else if (!blankFrameWarning.isNullOrBlank()) {
-                appendLine("- Peringatan Blank Frame: $blankFrameWarning")
-                appendLine("- Pastikan background penuh digambar (ctx.fillStyle + ctx.fillRect(0,0,W,H)) dan kode dijalankan di top-level atau memanggil render().")
-            }
-            appendLine("Kembalikan satu blok kode lengkap yang deterministik dan siap jalan.")
-        }
+        val effectiveError = error ?: RuntimeErrorInfo(
+            rawMessage = "BlankFrameWarning: ${blankFrameWarning.orEmpty()}",
+            indonesianExplanation = blankFrameWarning.orEmpty().ifBlank { "Frame kosong atau hitam polos terdeteksi." },
+            lineNumber = null,
+            columnNumber = null,
+            codeSnippet = "",
+            frame = currentFrame,
+            runtimeMode = project?.renderSettings?.runtimeMode ?: "auto",
+            templateName = project?.name.orEmpty(),
+            networkMode = networkMode.name
+        )
+        val promptText = AiDebugBundleBuilder.build(
+            error = effectiveError,
+            sourceCode = project?.sourceBody.orEmpty(),
+            projectName = project?.name?.ifBlank { effectiveError.templateName } ?: effectiveError.templateName,
+            networkModeLabel = networkMode.name,
+            runtimeVersion = AppVersion.FULL
+        )
         clipboard.setText(AnnotatedString(promptText))
-        Toast.makeText(activity, "Detail diagnostik disalin untuk AI", Toast.LENGTH_SHORT).show()
+        Toast.makeText(activity, "Paket diagnostik lengkap (11 field) disalin untuk AI", Toast.LENGTH_SHORT).show()
     }
 
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .background(p.surfaceTier1)
-            .border(1.dp, statusColor.copy(alpha = 0.50f), RoundedCornerShape(12.dp))
-            .padding(horizontal = 12.dp, vertical = 10.dp)
+            .liquidGlass(cornerRadius = 16.dp, strong = true, accentTint = statusColor)
+            .padding(horizontal = 13.dp, vertical = 11.dp)
             .testTag("compact_error_pill"),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
@@ -300,10 +305,18 @@ fun ErrorDiagnosticBanner(
         ) {
             if (onAutoFix != null) {
                 CraftActionChip(
-                    label = "Perbaiki Otomatis",
+                    label = "Perbaiki",
                     icon = CraftIcon.WAND,
                     filled = true,
                     onClick = onAutoFix
+                )
+            }
+            if (onUndoAutoFix != null) {
+                CraftActionChip(
+                    label = "Urungkan",
+                    icon = CraftIcon.UNDO,
+                    filled = false,
+                    onClick = onUndoAutoFix
                 )
             }
             CraftActionChip(
@@ -2053,6 +2066,8 @@ private sealed class MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock()
     data class Paragraph(val text: String) : MdBlock()
     data class Bullet(val text: String) : MdBlock()
+    data class Quote(val text: String) : MdBlock()
+    data class TableRow(val cells: List<String>, val isHeader: Boolean) : MdBlock()
     data class CodeBlock(val lang: String, val code: String) : MdBlock()
     data object Divider : MdBlock()
 }
@@ -2061,9 +2076,11 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
     val blocks = mutableListOf<MdBlock>()
     val lines = raw.replace("\r\n", "\n").lines()
     var i = 0
+    var inTable = false
     while (i < lines.size) {
         val line = lines[i]
         val trimmed = line.trim()
+        if (!trimmed.startsWith("|")) inTable = false
         when {
             trimmed.startsWith("```") -> {
                 val lang = trimmed.removePrefix("```").trim()
@@ -2080,6 +2097,23 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
             trimmed.isEmpty() -> i++
             trimmed == "---" || trimmed == "***" -> {
                 blocks.add(MdBlock.Divider)
+                i++
+            }
+            trimmed.startsWith("|") && trimmed.endsWith("|") -> {
+                val cells = trimmed.trim('|').split("|").map { it.trim() }
+                val isSep = cells.all { it.isEmpty() || it.all { ch -> ch == '-' || ch == ':' || ch == ' ' } }
+                if (!isSep && cells.isNotEmpty()) {
+                    blocks.add(MdBlock.TableRow(cells = cells, isHeader = !inTable))
+                    inTable = true
+                }
+                i++
+            }
+            trimmed.startsWith("> ") -> {
+                blocks.add(MdBlock.Quote(trimmed.removePrefix("> ").trim()))
+                i++
+            }
+            trimmed.startsWith("#### ") -> {
+                blocks.add(MdBlock.Heading(4, trimmed.removePrefix("#### ").trim()))
                 i++
             }
             trimmed.startsWith("### ") -> {
@@ -2107,7 +2141,7 @@ private fun parseMarkdownBlocks(raw: String): List<MdBlock> {
                 i++
                 while (i < lines.size) {
                     val nxt = lines[i].trim()
-                    if (nxt.isEmpty() || nxt.startsWith("#") || nxt.startsWith("```") || nxt.startsWith("- ") || nxt.startsWith("* ") || nxt == "---") break
+                    if (nxt.isEmpty() || nxt.startsWith("#") || nxt.startsWith("```") || nxt.startsWith("- ") || nxt.startsWith("* ") || nxt.startsWith("> ") || nxt.startsWith("|") || nxt == "---") break
                     sb.append(' ').append(nxt)
                     i++
                 }
@@ -2162,6 +2196,8 @@ private fun NativeMarkdownRenderer(
                 is MdBlock.Heading -> b.text.lowercase().contains(q)
                 is MdBlock.Paragraph -> b.text.lowercase().contains(q)
                 is MdBlock.Bullet -> b.text.lowercase().contains(q)
+                is MdBlock.Quote -> b.text.lowercase().contains(q)
+                is MdBlock.TableRow -> b.cells.any { it.lowercase().contains(q) }
                 is MdBlock.CodeBlock -> b.code.lowercase().contains(q) || b.lang.lowercase().contains(q)
                 MdBlock.Divider -> false
             }
@@ -2178,7 +2214,8 @@ private fun NativeMarkdownRenderer(
                     val sz = when (block.level) {
                         1 -> 16.sp
                         2 -> 14.sp
-                        else -> 12.5.sp
+                        3 -> 12.5.sp
+                        else -> 11.5.sp
                     }
                     Text(
                         text = formatInlineMarkdown(block.text, p),
@@ -2197,6 +2234,55 @@ private fun NativeMarkdownRenderer(
                         lineHeight = 18.sp,
                         fontFamily = StudioInterFamily
                     )
+                }
+                is MdBlock.Quote -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(p.accentSoft.copy(alpha = 0.45f))
+                            .border(1.dp, p.accent.copy(alpha = 0.28f), RoundedCornerShape(10.dp))
+                            .padding(horizontal = 11.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .width(3.dp)
+                                .height(22.dp)
+                                .clip(RoundedCornerShape(2.dp))
+                                .background(p.accent)
+                        )
+                        Text(
+                            text = formatInlineMarkdown(block.text, p),
+                            color = p.textPrimary,
+                            fontSize = 11.5.sp,
+                            lineHeight = 17.sp,
+                            fontFamily = StudioInterFamily,
+                            modifier = Modifier.weight(1f)
+                        )
+                    }
+                }
+                is MdBlock.TableRow -> {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(if (block.isHeader) p.surfaceTier2 else p.surfaceTier1)
+                            .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        block.cells.forEach { cell ->
+                            Text(
+                                text = formatInlineMarkdown(cell, p),
+                                color = if (block.isHeader) p.textPrimary else p.textSecondary,
+                                fontSize = if (block.isHeader) 10.5.sp else 11.sp,
+                                fontWeight = if (block.isHeader) FontWeight.Bold else FontWeight.Normal,
+                                fontFamily = if (block.isHeader) StudioSansFamily else StudioInterFamily,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                    }
                 }
                 is MdBlock.Bullet -> {
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {

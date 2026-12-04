@@ -45,9 +45,9 @@ import app.codetovideo.studio.R
  * Script Health Validator, Visual Prompt Wizard, Studio Hub, Onboarding, and SKILL.md.
  */
 object AppVersion {
-    const val DISPLAY = "v9.0"
-    const val FULL = "v9.0.0"
-    const val EDITION = "Hybrid Cloud-Asset Studio & Security Fortress Edition"
+    const val DISPLAY = "v10.0"
+    const val FULL = "v10.0.0"
+    const val EDITION = "Runtime Stabilization & Liquid Glass Edition"
 }
 
 /**

@@ -1,11 +1,14 @@
 package app.codetovideo.studio.ai
 
 import android.content.Context
+import app.codetovideo.studio.core.HealthSeverity
 import app.codetovideo.studio.core.ProjectMetadataParser
+import app.codetovideo.studio.core.ScriptHealthValidator
 import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.net.HttpStatusException
 import app.codetovideo.studio.net.SecureAssetDownloader
 import app.codetovideo.studio.security.ApiKeyProvider
+import app.codetovideo.studio.security.ScriptSecurityScanner
 import app.codetovideo.studio.security.SecureKeyVault
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -96,7 +99,7 @@ object AiVideoDirector {
             appendLine("- Cerita / Naskah / Ide Pengguna:")
             appendLine(clean)
             appendLine()
-            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 70,")
+            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 100,")
             appendLine("set defaultDurationSeconds = $durationSeconds, sertakan daftar scenes jika durasi >= 15 detik, gunakan ui.safeRect(W, H), dan konfigurasi audio (bgmPreset / ambience + cues SFX yang sinkron dengan adegan).")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript siap render tanpa teks penjelasan tambahan.")
         }
@@ -126,7 +129,7 @@ object AiVideoDirector {
             appendLine("PERMINTAAN REVISI PENGGUNA:")
             appendLine(clean)
             appendLine()
-            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 70 + audio cues.")
+            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 100 + audio cues.")
             appendLine("Kembalikan HANYA SATU blok kode JavaScript lengkap siap render.")
         }
 
@@ -184,7 +187,7 @@ object AiVideoDirector {
             appendLine(MasterPromptV50.buildCopyablePrompt())
             if (skillDoc.isNotBlank()) {
                 appendLine()
-                appendLine("=== DOKUMENTASI LENGKAP ENGINE v7.0 (skill.md) ===")
+                appendLine("=== DOKUMENTASI LENGKAP ENGINE v10.0 (skill.md) ===")
                 appendLine(skillDoc)
             }
         }
@@ -211,6 +214,18 @@ object AiVideoDirector {
         )
         for ((re, msg) in banned) {
             if (re.containsMatchIn(code)) return msg
+        }
+        val sec = ScriptSecurityScanner.scan(code)
+        if (sec.isBlocked) {
+            val firstFinding = sec.findings.firstOrNull()?.explanationIndonesian ?: "Diblokir oleh Zero-Trust Security Scanner."
+            return "Keamanan: $firstFinding"
+        }
+        val health = ScriptHealthValidator.validate(code)
+        if (health.status == HealthSeverity.ERROR) {
+            val firstIssue = health.issues.firstOrNull { it.severity == HealthSeverity.ERROR }
+            if (firstIssue != null) {
+                return "Validasi engine: ${firstIssue.title} — ${firstIssue.detail}"
+            }
         }
         return runCatching {
             ProjectMetadataParser.parse(code)

@@ -124,10 +124,12 @@
             softwareGpu = !!res.softwareGpu;
             postNative({
               type: 'previewOk',
+              generation: job.generation || 0,
               frame: job.frame,
               width: res.width || canvas.width,
               height: res.height || canvas.height,
               renderMs: res.renderMs || 0,
+              runtimeMode: res.runtimeMode || '',
               fontsLoaded,
               threeLoaded,
               uses3d: !!res.uses3d,
@@ -142,11 +144,17 @@
             activePreviewWatchdog = null;
           }
           const loc = engine.extractLineColumn ? engine.extractLineColumn(err) : { line: null, column: null };
+          const detectedMode = (typeof engine.detectRuntimeMode === 'function')
+            ? engine.detectRuntimeMode(job.sourceBody, job.runtimeMode)
+            : (job.runtimeMode || 'studio-v6');
           postNative({
             type: 'userError',
+            generation: job.generation || 0,
             frame: job.frame,
+            runtimeMode: detectedMode,
             line: loc.line || null,
             column: loc.column || null,
+            stack: String((err && err.stack) || '').slice(0, 900),
             message: String((err && err.message) || err || 'Kesalahan saat merender preview').slice(0, 320)
           });
         }
@@ -182,6 +190,7 @@
     if (!engine || !window.studioNative) {
       postNative({
         type: 'userError',
+        generation: (payload && payload.generation) || 0,
         frame: payload && payload.frame,
         token: payload && payload.token,
         message: 'StudioEngine atau native ArrayBuffer bridge tidak tersedia.'
@@ -197,6 +206,7 @@
         }
         window.studioNative.postMessage(JSON.stringify({
           type: 'frame',
+          generation: (payload && payload.generation) || 0,
           frame: payload.frame,
           token: payload.token,
           renderMs: res.renderMs || 0
@@ -204,12 +214,18 @@
         window.studioNative.postMessage(res.buffer);
       } catch (err) {
         const loc = engine.extractLineColumn ? engine.extractLineColumn(err) : { line: null, column: null };
+        const detectedMode = (typeof engine.detectRuntimeMode === 'function')
+          ? engine.detectRuntimeMode(payload && payload.sourceBody, payload && payload.runtimeMode)
+          : ((payload && payload.runtimeMode) || 'studio-v6');
         postNative({
           type: 'userError',
+          generation: (payload && payload.generation) || 0,
           frame: payload && payload.frame,
           token: payload && payload.token,
+          runtimeMode: detectedMode,
           line: loc.line || null,
           column: loc.column || null,
+          stack: String((err && err.stack) || '').slice(0, 900),
           message: String((err && err.message) || err || 'Ekspor frame gagal').slice(0, 320)
         });
       }

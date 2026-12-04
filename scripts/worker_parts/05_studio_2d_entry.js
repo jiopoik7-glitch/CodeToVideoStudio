@@ -305,7 +305,26 @@ function makeUiApi(S) {
         c.fillStyle = g; c.fillRect(0, 0, W, H);
       }
     },
-    drawGlassCard: drawGlassBase, drawLiquidGlass: drawGlassBase,
+    drawGlassCard: drawGlassBase,
+    drawLiquidGlass: drawGlassBase,
+    glassCard(c, x, y, w, h, radiusOrOpts, maybeOpts) {
+      if (radiusOrOpts && typeof radiusOrOpts === "object") {
+        const o = radiusOrOpts;
+        const rad = o.radius !== undefined ? Number(o.radius) : 24 * S;
+        c.save();
+        if (o.alpha !== undefined) c.globalAlpha *= clampNum(Number(o.alpha), 0, 1);
+        drawGlassBase(c, x, y, w, h, rad, o);
+        if (o.borderColor) {
+          c.strokeStyle = String(o.borderColor);
+          c.lineWidth = Math.max(1.2, Number(o.borderWidth || 1.6 * S));
+          rrectFn(c, x, y, w, h, rad);
+          c.stroke();
+        }
+        c.restore();
+        return;
+      }
+      drawGlassBase(c, x, y, w, h, radiusOrOpts, maybeOpts);
+    },
     drawWaterDrop(c, cx, cy, r, colHex) {
       const rgb = parseHexRGB(colHex, [220, 238, 255]); c.save();
       const g = c.createRadialGradient(cx - r * 0.28, cy - r * 0.28, r * 0.08, cx, cy, r);
@@ -803,13 +822,65 @@ async function preloadMediaAssets(mediaList) {
   }));
 }
 
+const __USER_BODY_PREAMBLE =
+  '"use strict";\n' +
+  'const mix = lerp;\n' +
+  'const random = rand;\n' +
+  'const mapRange = (v, inMin, inMax, outMin, outMax, shouldClamp) => { const span = (inMax - inMin) || 1; let u = (Number(v) - inMin) / span; if (shouldClamp !== false) u = clamp(u, 0, 1); return outMin + (outMax - outMin) * u; };\n' +
+  'const degToRad = (deg) => (Number(deg) || 0) * (Math.PI / 180);\n' +
+  'const radToDeg = (rad) => (Number(rad) || 0) * (180 / Math.PI);\n' +
+  'const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / Math.max(1e-9, e1 - e0), 0, 1); return u * u * (3 - 2 * u); };\n' +
+  'return (() => {\n';
+
+let __calibratedUserLineOffset = null;
+
+function getCalibratedUserLineOffset() {
+  if (__calibratedUserLineOffset !== null) return __calibratedUserLineOffset;
+  try {
+    const probeFn = new Function(
+      "lerp", "rand", "clamp",
+      __USER_BODY_PREAMBLE + 'throw new Error("__STUDIO_LINE_PROBE__");\n})();'
+    );
+    probeFn(lerpNum, () => 0.5, clampNum);
+  } catch (probeErr) {
+    if (probeErr && probeErr.message === "__STUDIO_LINE_PROBE__") {
+      const stack = String(probeErr.stack || "");
+      const m = stack.match(/<anonymous>:(\d+):(\d+)/) || stack.match(/Function:(\d+):(\d+)/);
+      if (m) {
+        // Probe throws on exact user line 1, so rawLine - 1 is the exact engine+wrapper line offset
+        __calibratedUserLineOffset = Math.max(0, parseInt(m[1], 10) - 1);
+        return __calibratedUserLineOffset;
+      }
+    }
+  }
+  // Fallback: V8 Function wrapper (2 lines) + preamble newline count
+  __calibratedUserLineOffset = 2 + (__USER_BODY_PREAMBLE.match(/\n/g) || []).length;
+  return __calibratedUserLineOffset;
+}
+
 function extractLineColumn(error) {
+  if (error && typeof error.userLine === "number" && error.userLine >= 1) {
+    return {
+      line: error.userLine,
+      column: typeof error.userColumn === "number" ? error.userColumn : null
+    };
+  }
   const stack = String(error?.stack || "");
-  const m = stack.match(/<anonymous>:(\d+):(\d+)/) || stack.match(/Function:(\d+):(\d+)/);
-  if (m) {
-    const rawLine = parseInt(m[1], 10);
-    const col = parseInt(m[2], 10);
-    return { line: Math.max(1, rawLine - 3), column: col };
+  const offset = getCalibratedUserLineOffset();
+  const re = /(?:<anonymous>|Function):(\d+):(\d+)/g;
+  let match;
+  while ((match = re.exec(stack)) !== null) {
+    const rawLine = parseInt(match[1], 10);
+    const col = parseInt(match[2], 10);
+    if (rawLine > offset) {
+      return { line: Math.max(1, rawLine - offset), column: col };
+    }
+  }
+  const fallbackMatch = stack.match(/(?:<anonymous>|Function):(\d+):(\d+)/);
+  if (fallbackMatch) {
+    const rawLine = parseInt(fallbackMatch[1], 10);
+    const col = parseInt(fallbackMatch[2], 10);
+    return { line: Math.max(1, rawLine - offset), column: col };
   }
   return { line: null, column: null };
 }
@@ -1051,11 +1122,7 @@ function compileUserBody(rawSourceBody) {
   // `const clamp = ...`, `function lerp(...)`, `const spring = ...`, `const mix = ...`
   // shadow the outer helpers cleanly with ZERO "Identifier has already been declared" SyntaxErrors.
   const isolatedBody =
-    '"use strict";\n' +
-    'const mix = lerp;\n' +
-    'const random = rand;\n' +
-    'const smoothstep = (e0, e1, x) => { const u = clamp((x - e0) / Math.max(1e-9, e1 - e0), 0, 1); return u * u * (3 - 2 * u); };\n' +
-    'return (() => {\n' +
+    __USER_BODY_PREAMBLE +
     sourceBody +
     trailer +
     '\n})();';
@@ -1065,6 +1132,7 @@ function compileUserBody(rawSourceBody) {
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online",
+    "props", "duration", "totalFrames", "meta",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -1226,7 +1294,8 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D, dkv, online
+      audio, sfx, music, phys2D, phys3D, dkv, online,
+      P, D, totalFrames, Object.freeze(message.meta || {})
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -1343,15 +1412,16 @@ const StudioEngine = {
     const mode = typeof detectOmniRuntimeMode === "function"
       ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
       : "studio-v6";
-    const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
+    const hasGetById = typeof document !== "undefined" && typeof document.getElementById === "function";
+    const domStage = hasGetById ? document.getElementById("dom-stage") : null;
     const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
 
     // DOM-based modes: remotion-native & html-sandbox
     if (mode === "remotion-native" || mode === "html-sandbox") {
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia.");
-      displayCanvas.style.display = "none";
-      domStage.style.display = "block";
+      if (displayCanvas.style) displayCanvas.style.display = "none";
+      if (domStage.style) domStage.style.display = "block";
 
       const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
         ? computeCanonicalLogicalDims(W, H)
@@ -1380,7 +1450,7 @@ const StudioEngine = {
       }
 
       // Scale #dom-stage proportionally inside #stage so preview fits the viewport cleanly
-      const stageEl = typeof document !== "undefined" ? document.getElementById("stage") : null;
+      const stageEl = hasGetById ? document.getElementById("stage") : null;
       if (stageEl) {
         const availW = Math.max(64, stageEl.clientWidth - 12);
         const availH = Math.max(64, stageEl.clientHeight - 12);
@@ -1477,11 +1547,12 @@ const StudioEngine = {
     // 1. Flush DOM state at canonical 1080p logical dimensions (`logicalW` x `logicalH`) and seek TimeVirtualizer
     // 2. Rasterize cleanly into expCanvas (W x H) via sanitized SVG <foreignObject> / direct fallback
     if (mode === "remotion-native" || mode === "html-sandbox") {
-      const domStage = typeof document !== "undefined" ? document.getElementById("dom-stage") : null;
+      const hasGetById = typeof document !== "undefined" && typeof document.getElementById === "function";
+      const domStage = hasGetById ? document.getElementById("dom-stage") : null;
       if (!domStage) throw new Error("DOM Stage (#dom-stage) tidak tersedia untuk ekspor.");
-      const displayCanvas = typeof document !== "undefined" ? document.getElementById("preview") : null;
-      if (displayCanvas) displayCanvas.style.display = "none";
-      domStage.style.display = "block";
+      const displayCanvas = hasGetById ? document.getElementById("preview") : null;
+      if (displayCanvas && displayCanvas.style) displayCanvas.style.display = "none";
+      if (domStage.style) domStage.style.display = "block";
 
       const { logicalW, logicalH } = typeof computeCanonicalLogicalDims === "function"
         ? computeCanonicalLogicalDims(W, H)

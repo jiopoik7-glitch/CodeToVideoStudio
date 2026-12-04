@@ -659,11 +659,19 @@ function makeOnline2DApi(targetCtx, W, H, S, t, p, ui, assets) {
     return `'${clean}', 'Plus Jakarta Sans', 'Inter', sans-serif`;
   }
 
-  function fontSpec(sizePx, familyName, weight, style) {
-    const w = weight !== undefined ? String(weight) : "700";
-    const st = style ? `${String(style)} ` : "";
-    const px = Math.max(8, Math.round(Number(sizePx || 36)));
-    return `${st}${w} ${px}px ${font(familyName)}`;
+  function fontSpec(arg0, arg1, arg2, arg3) {
+    // Support both canonical fontSpec(sizePx, familyName, weight, style)
+    // and alternate fontSpec(familyName, weight, sizePx, fallback)
+    if (typeof arg0 === "string" && typeof arg2 === "number") {
+      const fam = arg0;
+      const w = arg1 !== undefined ? String(arg1) : "700";
+      const px = Math.max(8, Math.round(Number(arg2 || 36)));
+      return `${w} ${px}px ${font(fam, arg3)}`;
+    }
+    const w = arg2 !== undefined ? String(arg2) : "700";
+    const st = arg3 ? `${String(arg3)} ` : "";
+    const px = Math.max(8, Math.round(Number(arg0 || 36)));
+    return `${st}${w} ${px}px ${font(arg1)}`;
   }
 
   function drawLottie(arg0, arg1, arg2, arg3, arg4, arg5, arg6, arg7) {
@@ -848,7 +856,12 @@ function createProcedural3DModelFallback(threeScene, aliasOrId, opts, enableShad
   return group;
 }
 
-function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer, enableShadows, t) {
+function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, rendererOrGetter, enableShadows, t) {
+  function getActiveRenderer() {
+    if (typeof rendererOrGetter === "function") return rendererOrGetter() || __threeRenderer || null;
+    return rendererOrGetter || __threeRenderer || null;
+  }
+
   function resolveSceneAndWrapper(arg0) {
     if (arg0 && typeof arg0 === "object" && (arg0.isScene || arg0.scene)) {
       return {
@@ -876,14 +889,15 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
 
     const sc = target.threeScene;
     const wrapper = target.wrapper;
+    const activeRenderer = getActiveRenderer();
     if (!sc || typeof THREE === "undefined") return false;
 
     const entry = __onlineAssetCache.hdriTextures.get("default");
     if (entry && entry.rawTex) {
       let envTex = entry.pmremTex;
-      if (!envTex && renderer && typeof THREE.PMREMGenerator === "function") {
+      if (!envTex && activeRenderer && typeof THREE.PMREMGenerator === "function") {
         try {
-          const pmrem = new THREE.PMREMGenerator(renderer);
+          const pmrem = new THREE.PMREMGenerator(activeRenderer);
           if (typeof pmrem.compileEquirectangularShader === "function") {
             pmrem.compileEquirectangularShader();
           }
@@ -902,8 +916,11 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
       if (opts.background === true) {
         sc.background = entry.rawTex;
       }
-      if (renderer && opts.exposure !== undefined) {
-        renderer.toneMappingExposure = clampNum(Number(opts.exposure), 0.35, 1.8);
+      if (activeRenderer && opts.exposure !== undefined && typeof configureRendererColorPipeline === "function") {
+        configureRendererColorPipeline(activeRenderer, {
+          mode: "pbr",
+          exposure: clampNum(Number(opts.exposure), 0.35, 1.8)
+        });
       }
       return true;
     }
@@ -912,8 +929,8 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, renderer,
     const fallbackPreset = opts.fallbackPreset || "apple_keynote";
     if (wrapper && typeof wrapper.addLightingPreset === "function") {
       wrapper.addLightingPreset(fallbackPreset, opts);
-    } else if (renderer) {
-      sc.environment = getSharedStudioEnvMap(renderer);
+    } else if (activeRenderer) {
+      sc.environment = getSharedStudioEnvMap(activeRenderer);
     }
     return false;
   }

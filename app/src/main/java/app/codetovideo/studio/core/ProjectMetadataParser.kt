@@ -741,6 +741,9 @@ object ProjectMetadataParser {
         return out
     }
 
+    private fun sanitizeTrailingCommas(jsonText: String): String =
+        jsonText.replace(Regex(""",(\s*[}\]])"""), "$1")
+
     fun parse(source: String): StudioMetadata {
         require(source.length <= MAX_SOURCE_CHARS) { "Source code melebihi batas 512 KiB." }
         val extracted = extractMetaBlockJsonText(source)
@@ -748,7 +751,7 @@ object ProjectMetadataParser {
             val inferred = inferPropsFromCodeBody(source, mutableSetOf())
             return StudioMetadata("Untitled Motion", 5, 17, inferred)
         }
-        val jsonText = extracted.second
+        val jsonText = sanitizeTrailingCommas(extracted.second)
         return try {
             parseWithOrgJson(jsonText, source)
         } catch (e: IllegalArgumentException) {
@@ -806,8 +809,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 90)
-        require(version in 1..90) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 100)
+        require(version in 1..100) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -980,8 +983,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 90
-        require(version in 1..90) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 100
+        require(version in 1..100) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -1210,18 +1213,18 @@ object ProjectMetadataParser {
         propsDefaultsOverride: Map<String, String>?
     ): String {
         val json = if (extracted != null) {
-            runCatching { JSONObject(extracted.second) }.getOrElse { JSONObject() }
+            runCatching { JSONObject(sanitizeTrailingCommas(extracted.second)) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 80)
-                put("title", "Remotion Offline Master v8.0")
+                put("schemaVersion", 100)
+                put("title", "Studio Motion v10.0")
                 put("defaultDurationSeconds", 8)
-                put("seed", 80)
+                put("seed", 100)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 80)
+            json.put("schemaVersion", 100)
         }
         if (propsDefaultsOverride != null && propsDefaultsOverride.isNotEmpty()) {
             val propsNode = json.opt("props")
