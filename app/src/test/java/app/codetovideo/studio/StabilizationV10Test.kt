@@ -142,7 +142,7 @@ class StabilizationV10Test {
             "5. NAMA TEMPLATE / PROYEK:",
             "6. VERSI RUNTIME & MODE ENGINE:",
             "7. NOMOR FRAME:",
-            "8. SIGNATURE API v10.0 TERVERIFIKASI YANG RELEVAN:",
+            "8. SIGNATURE API v11.0 TERVERIFIKASI YANG RELEVAN:",
             "9. PERILAKU DIHARAPKAN VS AKTUAL:",
             "10. STACK TRACE:",
             "11. LANGKAH REPRODUKSI:"
@@ -160,8 +160,8 @@ class StabilizationV10Test {
 
     @Test
     fun masterPromptV50_isSyncedToV100WithNonTruncatedModesAndZeroGhostApis() {
-        assertEquals("v10.0", AppVersion.DISPLAY)
-        assertEquals("v10.0.0", AppVersion.FULL)
+        assertEquals("v11.0", AppVersion.DISPLAY)
+        assertEquals("v11.0.0", AppVersion.FULL)
 
         // Compact labels that never truncate in mobile segmented toggles
         MasterPromptV50.HYBRID_ASSET_MODES.forEach { (_, label) ->
@@ -169,7 +169,7 @@ class StabilizationV10Test {
         }
 
         val prompt = MasterPromptV50.buildCopyablePrompt()
-        assertTrue(prompt.contains("v10.0.0"))
+        assertTrue(prompt.contains("v11.0.0"))
         assertTrue(prompt.contains("\"schemaVersion\": 100"))
         assertTrue(prompt.contains("sc.addStagePedestal"))
         assertTrue(prompt.contains("sc.cameraRig.orbitHero"))
@@ -177,8 +177,8 @@ class StabilizationV10Test {
         assertTrue(prompt.contains("sc.dispose()"))
 
         val tsxPrompt = MasterPromptV50.buildRemotionTsxSkillPrompt()
-        assertTrue(tsxPrompt.contains("v10.0.0"))
-        assertTrue(tsxPrompt.contains("\"schemaVersion\": 100"))
+        assertTrue(tsxPrompt.contains("v11.0.0"))
+        assertTrue(tsxPrompt.contains("\"schemaVersion\": 110"))
 
         val ghostApis = listOf(
             "sc.addMesh",

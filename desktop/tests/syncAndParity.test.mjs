@@ -21,7 +21,7 @@ test('sync-engine.mjs builds studio-engine.js with 100% SHA-256 parity to Androi
   });
   const summary = JSON.parse(out);
   assert.equal(summary.status, 'ok');
-  assert.equal(summary.engineModules, 19);
+  assert.equal(summary.engineModules, 27);
   assert.equal(summary.engineParityWithAndroid, true);
   assert.equal(summary.fontsSynced, 4);
   assert.equal(summary.wavsSynced, 24);
@@ -29,19 +29,23 @@ test('sync-engine.mjs builds studio-engine.js with 100% SHA-256 parity to Androi
   assert.equal(summary.bgmPresets, 7);
   assert.equal(summary.templatesSynced, 19);
   assert.equal(summary.v50FeatureDemos, 6);
-  assert.equal(summary.v50WizardFeatures, 10);
+  assert.equal(summary.v50WizardFeatures, 16);
 
   const desktopEngine = path.join(DESKTOP_ROOT, 'public', 'engine', 'studio-engine.js');
   const androidEngine = path.join(REPO_ROOT, 'app', 'src', 'main', 'assets', 'web', 'studio-engine.js');
   assert.equal(sha256File(desktopEngine), sha256File(androidEngine));
 });
 
-test('worker_parts ASCII sort places 04d0..04d5 strictly before 04d_studio3d_three.js', () => {
+test('worker_parts ASCII sort places 04d0..04d5 before 04d and 04m1..04m5 strictly before 05_studio_2d_entry.js', () => {
   const engineSrc = fs.readFileSync(path.join(DESKTOP_ROOT, 'public', 'engine', 'studio-engine.js'), 'utf8');
   const idxCalib = engineSrc.indexOf('scripts/worker_parts/04d0_studio3d_calibration.js');
   const idxVfx = engineSrc.indexOf('scripts/worker_parts/04d5_studio3d_vfx_props.js');
   const idxThree = engineSrc.indexOf('scripts/worker_parts/04d_studio3d_three.js');
-  assert.ok(idxCalib > 0 && idxVfx > idxCalib && idxThree > idxVfx, 'ASCII module order violated');
+  const idxV11Core = engineSrc.indexOf('scripts/worker_parts/04m1_v11_runtime_core.js');
+  const idxV11Post = engineSrc.indexOf('scripts/worker_parts/04m5_v11_post_hud_preflight.js');
+  const idxEntry = engineSrc.indexOf('scripts/worker_parts/05_studio_2d_entry.js');
+  assert.ok(idxCalib > 0 && idxVfx > idxCalib && idxThree > idxVfx, 'ASCII 04d module order violated');
+  assert.ok(idxV11Core > idxThree && idxV11Post > idxV11Core && idxEntry > idxV11Post, 'ASCII 04m v11 module order violated');
 });
 
 test('all 4 TTF fonts, Three.js r149, and 24 WAVs are staged cleanly for offline runtime', () => {

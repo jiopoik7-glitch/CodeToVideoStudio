@@ -239,30 +239,20 @@ class RenderController(private val context: Context, private val runtime: WebCan
             val total = settings.totalFrames()
             runtime.invalidatePayloadCache()
 
-            // v7.0 Pre-Export Black-Frame Preflight Guard:
-            // Before allocating MediaStore file & MediaCodec encoder, test 2 sample frames (15% and 50%)
-            // to guarantee the user never waits for a 15-second pure-black MP4 export.
-            val preflightCache = mutableMapOf<Int, ByteArray>()
-            if (settings.overlayExportMode.lowercase() != "pure_black" && total >= 4) {
-                val f1 = (total * 0.15f).toInt().coerceIn(0, total - 1)
-                val f2 = (total * 0.50f).toInt().coerceIn(0, total - 1)
-                val rgba1 = runtime.requestExportFrame(project, f1, false).get(35, TimeUnit.SECONDS)
-                check(rgba1.size == width * height * 4) { "Ukuran payload preflight frame $f1 tidak valid." }
-                preflightCache[f1] = rgba1
-                val blank1 = isRgbaFrameMostlyBlack(rgba1)
-                if (blank1) {
-                    val rgba2 = runtime.requestExportFrame(project, f2, false).get(35, TimeUnit.SECONDS)
-                    check(rgba2.size == width * height * 4) { "Ukuran payload preflight frame $f2 tidak valid." }
-                    preflightCache[f2] = rgba2
-                    val blank2 = isRgbaFrameMostlyBlack(rgba2)
-                    if (blank2) {
-                        throw IllegalStateException(
-                            "Preflight Anti-Layar-Hitam: Frame sampel ($f1 & $f2) terdeteksi >98% hitam/kosong. " +
-                            "Pastikan Engine Mode sesuai (gunakan Auto Studio) dan kode menggambar visual ke kanvas."
-                        )
-                    }
-                }
+            // v11.0 6-Stage Isolated Pre-Flight Gate (Stage A–F):
+            // Runs syntax, structural, shader, deterministic dry-run (Frame 0, Mid, End + Critical),
+            // and differentiated anti-blanking / anti-overexposure diagnostics BEFORE allocating
+            // MediaStore or MediaCodec resources. Blocks export ONLY on hard errors; warnings allow export.
+            val pfReport = runCatching {
+                runtime.runPreFlight(project).get(25, TimeUnit.SECONDS)
+            }.getOrNull()
+            if (pfReport != null && !pfReport.allowExport) {
+                val firstErr = pfReport.errors.firstOrNull()
+                    ?: "Ditemukan kesalahan kritis saat pemeriksaan Pre-Flight."
+                throw IllegalStateException("${pfReport.summaryLabelId}: $firstErr")
             }
+
+            val preflightCache = mutableMapOf<Int, ByteArray>()
 
             val aspectTag = settings.aspect.replace(":", "x")
             val displayName = "CodeToVideo_${aspectTag}_${System.currentTimeMillis()}.mp4"

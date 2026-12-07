@@ -8107,6 +8107,15 @@ function resetThreeContext() {
   __threeGeoCache.clear();
   __threeMatCache.clear();
   __threeTexCache.clear();
+  if (typeof __v11MaterialPoolCache !== "undefined" && __v11MaterialPoolCache) {
+    __v11MaterialPoolCache.clear();
+  }
+  if (typeof bumpV11RendererContextEpoch === "function") {
+    bumpV11RendererContextEpoch();
+  }
+  if (typeof disposeV11PostResources === "function") {
+    disposeV11PostResources();
+  }
   if (__threeEnvMap) {
     try { __threeEnvMap.dispose && __threeEnvMap.dispose(); } catch (_) {}
     __threeEnvMap = null;
@@ -8340,7 +8349,10 @@ function getPooledStdMat(opts) {
     return createPbrMaterial(o, {});
   }
   if (o.material && typeof o.material === "string") {
-    return createPbrMaterial(o.material, o);
+    const presetStr = o.material;
+    const stripped = Object.assign({}, o);
+    delete stripped.material;
+    return createPbrMaterial(presetStr, stripped);
   }
   if (o.material && o.material.isMaterial) {
     return o.material;
@@ -8359,40 +8371,63 @@ function getPooledStdMat(opts) {
   const texKey = o._texKey || "";
   const bumpS = Math.round((o.bumpScale || 0) * 1000);
   const sideVal = o.side !== undefined ? o.side : THREE.FrontSide;
-  const key = c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS + "|" + sideVal;
+  const mapId = o.map && typeof getStableObjectIdentityId === "function" ? getStableObjectIdentityId(o.map) : "";
+  const bumpId = o.bumpMap && typeof getStableObjectIdentityId === "function" ? getStableObjectIdentityId(o.bumpMap) : "";
+  const roughId = o.roughnessMap && typeof getStableObjectIdentityId === "function" ? getStableObjectIdentityId(o.roughnessMap) : "";
+  const matClass = (o.physical && typeof THREE.MeshPhysicalMaterial === "function") ? "Physical" : "Standard";
+  const key = typeof buildCanonicalCacheKey === "function"
+    ? buildCanonicalCacheKey("mat", matClass, {
+        c, e, ei, r, m, f, tr, op, envI, texKey, bumpS, sideVal,
+        mapId, bumpId, roughId,
+        cc: o.clearcoat, ccr: o.clearcoatRoughness, transm: o.transmission, ior: o.ior,
+        ab: !!o.allowBright
+      })
+    : (c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS + "|" + sideVal);
+
+  const buildMaterial = () => {
+    const matParams = {
+      color: c,
+      emissive: e,
+      emissiveIntensity: clampNum(o.emissiveIntensity || 0, 0, 1.6),
+      roughness: clampNum(o.roughness !== undefined ? o.roughness : 0.62, 0.04, 1.0),
+      metalness: clampNum(o.metalness !== undefined ? o.metalness : 0.06, 0, 1.0),
+      flatShading: !!o.flatShading,
+      transparent: !!o.transparent,
+      opacity: o.opacity !== undefined ? o.opacity : 1,
+      envMapIntensity: clampNum(o.envMapIntensity !== undefined ? o.envMapIntensity : defaultEnvI, 0, 1.2),
+      side: sideVal
+    };
+    if (o.map) matParams.map = o.map;
+    if (o.bumpMap) {
+      matParams.bumpMap = o.bumpMap;
+      matParams.bumpScale = o.bumpScale !== undefined ? o.bumpScale : 0.02;
+    }
+    if (o.roughnessMap) matParams.roughnessMap = o.roughnessMap;
+
+    let created;
+    if (o.physical && typeof THREE.MeshPhysicalMaterial === "function") {
+      if (o.clearcoat !== undefined) matParams.clearcoat = clampNum(o.clearcoat, 0, 0.85);
+      if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = clampNum(o.clearcoatRoughness, 0.08, 1.0);
+      if (o.transmission !== undefined) matParams.transmission = o.transmission;
+      if (o.ior !== undefined) matParams.ior = o.ior;
+      created = new THREE.MeshPhysicalMaterial(matParams);
+    } else {
+      created = new THREE.MeshStandardMaterial(matParams);
+    }
+    created.userData = Object.assign({}, created.userData, {
+      __ownership: "pool",
+      ...(o.allowBright ? { allowBright: true } : {})
+    });
+    return created;
+  };
+
+  if (typeof __v11MaterialPoolCache !== "undefined" && __v11MaterialPoolCache) {
+    return __v11MaterialPoolCache.getOrCreateSync(key, buildMaterial, { ownership: "pool" });
+  }
+
   let mat = __threeMatCache.get(key);
   if (mat) return mat;
-
-  const matParams = {
-    color: c,
-    emissive: e,
-    emissiveIntensity: clampNum(o.emissiveIntensity || 0, 0, 1.6),
-    roughness: clampNum(o.roughness !== undefined ? o.roughness : 0.62, 0.04, 1.0),
-    metalness: clampNum(o.metalness !== undefined ? o.metalness : 0.06, 0, 1.0),
-    flatShading: !!o.flatShading,
-    transparent: !!o.transparent,
-    opacity: o.opacity !== undefined ? o.opacity : 1,
-    envMapIntensity: clampNum(o.envMapIntensity !== undefined ? o.envMapIntensity : defaultEnvI, 0, 1.2),
-    side: sideVal
-  };
-  if (o.map) matParams.map = o.map;
-  if (o.bumpMap) {
-    matParams.bumpMap = o.bumpMap;
-    matParams.bumpScale = o.bumpScale !== undefined ? o.bumpScale : 0.02;
-  }
-  if (o.roughnessMap) matParams.roughnessMap = o.roughnessMap;
-
-  if (o.physical && typeof THREE.MeshPhysicalMaterial === "function") {
-    if (o.clearcoat !== undefined) matParams.clearcoat = clampNum(o.clearcoat, 0, 0.85);
-    if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = clampNum(o.clearcoatRoughness, 0.08, 1.0);
-    if (o.transmission !== undefined) matParams.transmission = o.transmission;
-    if (o.ior !== undefined) matParams.ior = o.ior;
-    mat = new THREE.MeshPhysicalMaterial(matParams);
-  } else {
-    mat = new THREE.MeshStandardMaterial(matParams);
-  }
-  if (o.allowBright) mat.userData = Object.assign({}, mat.userData, { allowBright: true });
-
+  mat = buildMaterial();
   if (__threeMatCache.size >= 160) {
     const firstKey = __threeMatCache.keys().next().value;
     const old = __threeMatCache.get(firstKey);
@@ -8619,6 +8654,11 @@ function createPbrMaterial(presetName, customOpts) {
       _texKey: "glow:" + col
     });
   }
+  if (o && typeof o === "object" && typeof o.material === "string") {
+    const safeOpts = Object.assign({}, o);
+    delete safeOpts.material;
+    return getPooledStdMat(safeOpts);
+  }
   return getPooledStdMat(o);
 }
 
@@ -8812,7 +8852,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         addModel: noop,
         loadModel: noop
       });
-      return {
+      const fallbackSc = {
         available: false,
         THREE: typeof THREE !== "undefined" ? THREE : null,
         scene: null,
@@ -8841,6 +8881,18 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
           targetCtx.restore();
         }
       };
+      if (typeof makeV11TopLevelScController === "function") {
+        const top = makeV11TopLevelScController();
+        fallbackSc.ik = top.ik;
+        fallbackSc.rig = top.rig;
+        fallbackSc.scatter = top.scatter;
+        fallbackSc.mesh = top.mesh;
+        fallbackSc.fx = top.fx;
+        fallbackSc.cam = top.cam;
+        fallbackSc.post = top.post;
+        fallbackSc.hud = top.hud;
+      }
+      return fallbackSc;
     }
 
     const sceneMode = String(o.mode || presetCfg.mode || "pbr").toLowerCase();
@@ -9819,6 +9871,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       __povCamera = povCamObj;
     }
 
+    const v11PostState = typeof createV11PostState === "function" ? createV11PostState() : null;
+
     const postApi = Object.freeze({
       preset(name, postOpts) {
         const key = String(name || "none").toLowerCase().trim();
@@ -9829,21 +9883,54 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         }
         return cfg;
       },
-      getActive: () => __activePostPreset
+      getActive: () => __activePostPreset,
+      configure(options) {
+        if (!v11PostState || typeof validateAndMergeV11PostConfig !== "function") {
+          return Object.freeze({ enabled: false, toneMapping: "none", exposure: 1.0, dither: false, bloom: Object.freeze({ enabled: false, threshold: 0.85, strength: 0.45, radius: 1.0 }) });
+        }
+        return validateAndMergeV11PostConfig(v11PostState, options);
+      },
+      getConfig() {
+        if (!v11PostState || typeof cloneFrozenPostConfig !== "function") {
+          return Object.freeze({ enabled: false, toneMapping: "none", exposure: 1.0, dither: false, bloom: Object.freeze({ enabled: false, threshold: 0.85, strength: 0.45, radius: 1.0 }) });
+        }
+        return cloneFrozenPostConfig(v11PostState);
+      }
     });
 
     function renderTo(targetCtx, alpha) {
       auditSceneMaterials(scene);
-      renderer.setClearColor(0x000000, o.transparent ? 0 : 1);
-      renderer.autoClear = true;
-      renderer.render(scene, camera);
+      // Validate camera finite state before WebGL draw
+      if (
+        !Number.isFinite(camera.position.x) ||
+        !Number.isFinite(camera.position.y) ||
+        !Number.isFinite(camera.position.z) ||
+        !Number.isFinite(camera.fov)
+      ) {
+        const err = new Error("[BLOCKED_NONFINITE_GRAPHICS_STATE] Camera position or FOV is non-finite (NaN/Infinity).");
+        err.code = "BLOCKED_NONFINITE_GRAPHICS_STATE";
+        throw err;
+      }
 
-      // Second pass for first-person POV props (clearDepth prevents wall clipping)
-      if (__povScene && __povCamera) {
-        renderer.autoClear = false;
-        renderer.clearDepth();
-        renderer.render(__povScene, __povCamera);
+      const usedV11Post = !!(
+        v11PostState &&
+        v11PostState.optedIn &&
+        typeof renderV11PostProcess === "function" &&
+        renderV11PostProcess(renderer, scene, camera, __povScene, __povCamera, W, H, !!o.transparent, v11PostState)
+      );
+
+      if (!usedV11Post) {
+        renderer.setClearColor(0x000000, o.transparent ? 0 : 1);
         renderer.autoClear = true;
+        renderer.render(scene, camera);
+
+        // Second pass for first-person POV props (clearDepth prevents wall clipping)
+        if (__povScene && __povCamera) {
+          renderer.autoClear = false;
+          renderer.clearDepth();
+          renderer.render(__povScene, __povCamera);
+          renderer.autoClear = true;
+        }
       }
 
       // Single color path: strictly source-over copy into 2D compositor (with optional 3D-only DoF bokeh)
@@ -10066,6 +10153,16 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     }
     if (typeof makeStudio3DOnlineApi === "function") {
       sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
+    }
+    // v11 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
+    if (typeof registerAdditiveNamespace === "function") {
+      if (typeof V11_IK_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "ik", V11_IK_NAMESPACE);
+      if (typeof makeV11RigNamespace === "function") registerAdditiveNamespace(sceneApi, "rig", makeV11RigNamespace(scene));
+      if (typeof V11_SCATTER_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "scatter", V11_SCATTER_NAMESPACE);
+      if (typeof V11_MESH_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "mesh", V11_MESH_NAMESPACE);
+      if (typeof makeV11FxNamespace === "function") registerAdditiveNamespace(sceneApi, "fx", makeV11FxNamespace(scene));
+      if (typeof V11_CAM_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "cam", V11_CAM_NAMESPACE);
+      if (typeof V11_HUD_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "hud", V11_HUD_NAMESPACE);
     }
     return sceneApi;
   }
@@ -17463,80 +17560,110 @@ function executeGlslShaderOnCanvas(targetCanvas, targetCtx, message, W, H, frame
   const isWebGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
 
   if (__omniGlslState.source !== shaderBody || !__omniGlslState.program) {
-    if (__omniGlslState.program) {
-      try { gl.deleteProgram(__omniGlslState.program); } catch (_) {}
-      __omniGlslState.program = null;
+    // v11 Stage 5: Scope-aware GLSL static check before touching WebGL handles
+    let lineMap = null;
+    if (typeof validateGlslSource === "function" && typeof buildGlslFragmentWithLineMap === "function") {
+      const staticCheck = validateGlslSource(shaderBody, { isWebGL2, wrapperMode: true });
+      if (!staticCheck.valid) {
+        const firstErr = staticCheck.errors[0];
+        const err = new Error(
+          `[${firstErr.code}] Line ${firstErr.line}: ${firstErr.message}` +
+          (firstErr.snippet ? ` | Source: ${firstErr.snippet}` : "")
+        );
+        err.code = firstErr.code;
+        err.userLine = firstErr.line;
+        err.diagnostics = staticCheck.errors;
+        throw err;
+      }
+      lineMap = buildGlslFragmentWithLineMap(shaderBody, { isWebGL2, validation: staticCheck });
     }
 
     const vsSource = isWebGL2
       ? `#version 300 es
-         in vec2 a_pos;
-         void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`
+in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`
       : `attribute vec2 a_pos;
-         void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 
     const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(shaderBody);
-    const fsSource = isWebGL2
-      ? `#version 300 es
-         precision highp float;
-         uniform vec3 iResolution;
-         uniform float iTime;
-         uniform float iTimeDelta;
-         uniform int iFrame;
-         uniform vec4 iMouse;
-         uniform sampler2D iChannel0;
-         out vec4 __ studioFragColor;
-         ${shaderBody}
-         ${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); __studioFragColor = col; }" : ""}`
-          .replace("__ studioFragColor", "__studioFragColor")
-      : `precision highp float;
-         uniform vec3 iResolution;
-         uniform float iTime;
-         uniform float iTimeDelta;
-         uniform int iFrame;
-         uniform vec4 iMouse;
-         uniform sampler2D iChannel0;
-         ${shaderBody}
-         ${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); gl_FragColor = col; }" : ""}`;
+    const fsSource = lineMap
+      ? lineMap.fragmentSource
+      : (isWebGL2
+          ? `#version 300 es
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform float iTimeDelta;
+uniform int iFrame;
+uniform vec4 iMouse;
+uniform sampler2D iChannel0;
+out vec4 __studioFragColor;
+${shaderBody}
+${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); __studioFragColor = col; }" : ""}`
+          : `precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform float iTimeDelta;
+uniform int iFrame;
+uniform vec4 iMouse;
+uniform sampler2D iChannel0;
+${shaderBody}
+${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); gl_FragColor = col; }" : ""}`);
 
-    const compileShader = (type, src) => {
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        const log = gl.getShaderInfoLog(sh) || "GLSL compile error";
-        gl.deleteShader(sh);
-        throw new Error("GLSL Shader Error: " + log);
-      }
-      return sh;
-    };
+    // Compile & link into a new handle FIRST so a compile error never destroys an unrelated previously valid program
+    const newProg = typeof compileAndLinkGlslProgram === "function"
+      ? compileAndLinkGlslProgram(gl, vsSource, fsSource, lineMap, shaderBody)
+      : (() => {
+          let vs = null;
+          let fs = null;
+          let p = null;
+          try {
+            vs = gl.createShader(gl.VERTEX_SHADER);
+            gl.shaderSource(vs, vsSource);
+            gl.compileShader(vs);
+            if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error("GLSL Vertex Error: " + gl.getShaderInfoLog(vs));
+            fs = gl.createShader(gl.FRAGMENT_SHADER);
+            gl.shaderSource(fs, fsSource);
+            gl.compileShader(fs);
+            if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error("GLSL Fragment Error: " + gl.getShaderInfoLog(fs));
+            p = gl.createProgram();
+            gl.attachShader(p, vs);
+            gl.attachShader(p, fs);
+            gl.linkProgram(p);
+            if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("GLSL Link Error: " + gl.getProgramInfoLog(p));
+            const out = p;
+            p = null;
+            return out;
+          } finally {
+            if (vs) try { gl.deleteShader(vs); } catch (_) {}
+            if (fs) try { gl.deleteShader(fs); } catch (_) {}
+            if (p) try { gl.deleteProgram(p); } catch (_) {}
+          }
+        })();
 
-    const vs = compileShader(gl.VERTEX_SHADER, vsSource);
-    const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
-    const prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(prog) || "GLSL link error";
-      gl.deleteProgram(prog);
-      throw new Error("GLSL Link Error: " + log);
+    // Dispose previous program only AFTER replacement succeeded
+    if (__omniGlslState.program) {
+      try { gl.deleteProgram(__omniGlslState.program); } catch (_) {}
     }
 
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-    const posLoc = gl.getAttribLocation(prog, "a_pos");
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    if (!__omniGlslState.quadBuf) {
+      __omniGlslState.quadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, __omniGlslState.quadBuf);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+        gl.STATIC_DRAW
+      );
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, __omniGlslState.quadBuf);
+    }
+    const posLoc = gl.getAttribLocation(newProg, "a_pos");
+    if (posLoc >= 0) {
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    }
 
-    __omniGlslState.program = prog;
+    __omniGlslState.program = newProg;
     __omniGlslState.source = shaderBody;
   }
 
@@ -19170,6 +19297,4539 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, rendererO
   });
 }
 
+// ===== scripts/worker_parts/04m1_v11_runtime_core.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.0.0 — CORE RUNTIME PROTECTION
+// Additive Registration, Cache State Machine, Ownership,
+// Isolated PRNG Streams, and WebGL2/Canvas 2D State Isolation
+// =======================================================
+
+const STUDIO_RUNTIME_VERSION = "11.0.0";
+const STUDIO_CONTRACT_VERSION = "11.0.0";
+
+const V11_CACHE_STATE = Object.freeze({
+  UNREGISTERED: "UNREGISTERED",
+  CREATING: "CREATING",
+  READY: "READY",
+  FAILED: "FAILED"
+});
+
+let __v11RendererContextEpoch = 1;
+let __v11NextObjectIdentityId = 1;
+const __v11ObjectIdentityMap = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+
+function getV11RendererContextEpoch() {
+  return __v11RendererContextEpoch;
+}
+
+function bumpV11RendererContextEpoch() {
+  __v11RendererContextEpoch++;
+  if (typeof __v11MaterialPoolCache !== "undefined" && __v11MaterialPoolCache) {
+    __v11MaterialPoolCache.invalidateEpoch(__v11RendererContextEpoch);
+  }
+  return __v11RendererContextEpoch;
+}
+
+function getStableObjectIdentityId(obj) {
+  if (!obj || (typeof obj !== "object" && typeof obj !== "function")) return "0";
+  if (typeof obj.uuid === "string" && obj.uuid.length > 0) return "u:" + obj.uuid;
+  if (typeof obj.id === "number" && Number.isFinite(obj.id)) return "i:" + obj.id;
+  if (__v11ObjectIdentityMap) {
+    let id = __v11ObjectIdentityMap.get(obj);
+    if (!id) {
+      id = "o:" + (__v11NextObjectIdentityId++);
+      __v11ObjectIdentityMap.set(obj, id);
+    }
+    return id;
+  }
+  return "o:anon";
+}
+
+/**
+ * Stable canonical serializer for cache keys:
+ * Handles unsorted keys, circular references, functions, textures/Three.js objects, and primitives.
+ */
+function canonicalizeCacheValue(val, seen) {
+  if (val === null) return "null";
+  if (val === undefined) return "undef";
+  const t = typeof val;
+  if (t === "number") {
+    if (Number.isNaN(val)) return "NaN";
+    if (!Number.isFinite(val)) return val > 0 ? "Inf" : "-Inf";
+    return Object.is(val, -0) ? "0" : String(Math.round(val * 100000) / 100000);
+  }
+  if (t === "boolean") return val ? "1" : "0";
+  if (t === "string") return JSON.stringify(val);
+  if (t === "function") return "fn:" + getStableObjectIdentityId(val);
+  if (t === "symbol") return "sym:" + String(val);
+
+  if (val.isTexture || val.isMaterial || val.isBufferGeometry || val.isObject3D || val.isWebGLRenderer) {
+    return (val.type || "ThreeObj") + "#" + getStableObjectIdentityId(val);
+  }
+  if (val.isColor && typeof val.getHexString === "function") {
+    return "col:#" + val.getHexString();
+  }
+  if (val.isVector3) {
+    return "v3:" + canonicalizeCacheValue(val.x) + "," + canonicalizeCacheValue(val.y) + "," + canonicalizeCacheValue(val.z);
+  }
+
+  const visited = seen || new Set();
+  if (visited.has(val)) return "[Circular]";
+  visited.add(val);
+  try {
+    if (Array.isArray(val)) {
+      return "[" + val.map((item) => canonicalizeCacheValue(item, visited)).join(",") + "]";
+    }
+    const keys = Object.keys(val).sort();
+    const parts = [];
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      if (val[k] === undefined) continue;
+      parts.push(JSON.stringify(k) + ":" + canonicalizeCacheValue(val[k], visited));
+    }
+    return "{" + parts.join(",") + "}";
+  } finally {
+    visited.delete(val);
+  }
+}
+
+function buildCanonicalCacheKey(resourceType, className, configObj, contextEpoch) {
+  const epoch = contextEpoch !== undefined ? contextEpoch : __v11RendererContextEpoch;
+  return (
+    String(resourceType || "res") + "|" +
+    String(className || "default") + "|e" + epoch + "|" +
+    canonicalizeCacheValue(configObj)
+  );
+}
+
+/**
+ * Explicit Resource Cache State Machine:
+ * UNREGISTERED -> CREATING -> READY | FAILED
+ * - Detects synchronous/re-entrant circular construction on the active call stack.
+ * - Shares pending Promises for legitimate concurrent async callers without treating them as recursion.
+ * - Cleans up partial resources on failure and never exposes FAILED entries as READY.
+ * - Tracks ownership & renderer context epoch so stale WebGL resources are never reused.
+ */
+function createResourceCacheMachine(options) {
+  const opts = options || {};
+  const name = String(opts.name || "ResourceCache");
+  const maxEntries = Math.max(8, Number(opts.maxEntries || 160));
+  const disposeFn = typeof opts.dispose === "function" ? opts.dispose : (res) => {
+    try { if (res && typeof res.dispose === "function") res.dispose(); } catch (_) {}
+  };
+
+  const entries = new Map();
+  const activeSyncKeys = new Set();
+  const activeAsyncTokens = new Set();
+
+  function getEntryState(key) {
+    const e = entries.get(key);
+    return e ? e.state : V11_CACHE_STATE.UNREGISTERED;
+  }
+
+  function evictIfNeeded() {
+    while (entries.size >= maxEntries) {
+      let evicted = false;
+      for (const [k, entry] of entries.entries()) {
+        if (entry.state === V11_CACHE_STATE.CREATING) continue;
+        if (entry.state === V11_CACHE_STATE.READY && entry.refCount <= 0 && entry.ownership === "pool") {
+          disposeFn(entry.value, k);
+          entries.delete(k);
+          evicted = true;
+          break;
+        }
+        if (entry.state === V11_CACHE_STATE.FAILED) {
+          entries.delete(k);
+          evicted = true;
+          break;
+        }
+      }
+      if (!evicted) {
+        // Fallback: evict oldest non-CREATING pooled entry
+        for (const [k, entry] of entries.entries()) {
+          if (entry.state !== V11_CACHE_STATE.CREATING) {
+            if (entry.state === V11_CACHE_STATE.READY && entry.ownership === "pool") {
+              disposeFn(entry.value, k);
+            }
+            entries.delete(k);
+            evicted = true;
+            break;
+          }
+        }
+      }
+      if (!evicted) break;
+    }
+  }
+
+  function getOrCreateSync(key, factoryFn, meta) {
+    const epoch = __v11RendererContextEpoch;
+    const existing = entries.get(key);
+
+    if (activeSyncKeys.has(key)) {
+      const err = new Error(
+        `[${name}:E_CIRCULAR_REENTRY] Circular material/resource construction detected for key "${key}".`
+      );
+      err.code = "E_CIRCULAR_REENTRY";
+      err.cacheKey = key;
+      throw err;
+    }
+
+    if (existing) {
+      if (existing.epoch !== epoch) {
+        if (existing.state === V11_CACHE_STATE.READY && existing.ownership === "pool") {
+          disposeFn(existing.value, key);
+        }
+        entries.delete(key);
+      } else if (existing.state === V11_CACHE_STATE.READY) {
+        return existing.value;
+      } else if (existing.state === V11_CACHE_STATE.CREATING) {
+        const err = new Error(
+          `[${name}:E_CIRCULAR_REENTRY] Synchronous re-entry while key "${key}" is CREATING.`
+        );
+        err.code = "E_CIRCULAR_REENTRY";
+        err.cacheKey = key;
+        throw err;
+      } else if (existing.state === V11_CACHE_STATE.FAILED) {
+        // Explicit retry allowed after FAILED state; remove stale failed record before retrying
+        entries.delete(key);
+      }
+    }
+
+    evictIfNeeded();
+    const record = {
+      key,
+      state: V11_CACHE_STATE.CREATING,
+      value: null,
+      error: null,
+      promise: null,
+      epoch,
+      ownership: (meta && meta.ownership) || "pool",
+      refCount: 0
+    };
+    entries.set(key, record);
+    activeSyncKeys.add(key);
+
+    let created = null;
+    try {
+      created = factoryFn();
+      if (created === null || created === undefined) {
+        throw new Error(`[${name}:E_EMPTY_RESOURCE] Factory returned null/undefined for "${key}".`);
+      }
+      record.value = created;
+      record.state = V11_CACHE_STATE.READY;
+      return created;
+    } catch (err) {
+      record.state = V11_CACHE_STATE.FAILED;
+      record.error = err;
+      record.value = null;
+      if (created && record.ownership === "pool") {
+        disposeFn(created, key);
+      }
+      throw err;
+    } finally {
+      activeSyncKeys.delete(key);
+    }
+  }
+
+  function getOrCreateAsync(key, asyncFactoryFn, callerToken, meta) {
+    const epoch = __v11RendererContextEpoch;
+    const existing = entries.get(key);
+
+    // Detect factory awaiting its own pending Promise via explicit re-entry token
+    if (callerToken && activeAsyncTokens.has(key + "::" + callerToken)) {
+      const err = new Error(
+        `[${name}:E_ASYNC_CIRCULAR_REENTRY] Async factory recursively awaited its own key "${key}".`
+      );
+      err.code = "E_ASYNC_CIRCULAR_REENTRY";
+      err.cacheKey = key;
+      return Promise.reject(err);
+    }
+
+    if (existing) {
+      if (existing.epoch !== epoch) {
+        if (existing.state === V11_CACHE_STATE.READY && existing.ownership === "pool") {
+          disposeFn(existing.value, key);
+        }
+        entries.delete(key);
+      } else if (existing.state === V11_CACHE_STATE.READY) {
+        return Promise.resolve(existing.value);
+      } else if (existing.state === V11_CACHE_STATE.CREATING && existing.promise) {
+        // Legitimate concurrent caller shares the same in-flight Promise
+        return existing.promise;
+      } else if (existing.state === V11_CACHE_STATE.FAILED) {
+        entries.delete(key);
+      }
+    }
+
+    evictIfNeeded();
+    const token = callerToken || ("tok_" + (__v11NextObjectIdentityId++));
+    const tokenKey = key + "::" + token;
+    const record = {
+      key,
+      state: V11_CACHE_STATE.CREATING,
+      value: null,
+      error: null,
+      promise: null,
+      epoch,
+      ownership: (meta && meta.ownership) || "pool",
+      refCount: 0
+    };
+    entries.set(key, record);
+    activeAsyncTokens.add(tokenKey);
+
+    const p = Promise.resolve()
+      .then(() => asyncFactoryFn(token))
+      .then((val) => {
+        activeAsyncTokens.delete(tokenKey);
+        if (val === null || val === undefined) {
+          throw new Error(`[${name}:E_EMPTY_RESOURCE] Async factory resolved to null/undefined for "${key}".`);
+        }
+        if (record.epoch !== __v11RendererContextEpoch) {
+          if (record.ownership === "pool") disposeFn(val, key);
+          record.state = V11_CACHE_STATE.FAILED;
+          const staleErr = new Error(`[${name}:E_STALE_CONTEXT] WebGL context invalidated while creating "${key}".`);
+          staleErr.code = "E_STALE_CONTEXT";
+          throw staleErr;
+        }
+        record.value = val;
+        record.state = V11_CACHE_STATE.READY;
+        record.promise = null;
+        return val;
+      })
+      .catch((err) => {
+        activeAsyncTokens.delete(tokenKey);
+        record.state = V11_CACHE_STATE.FAILED;
+        record.error = err;
+        record.value = null;
+        record.promise = null;
+        throw err;
+      });
+
+    record.promise = p;
+    return p;
+  }
+
+  function invalidate(key) {
+    const existing = entries.get(key);
+    if (!existing) return false;
+    if (existing.state === V11_CACHE_STATE.READY && existing.ownership === "pool") {
+      disposeFn(existing.value, key);
+    }
+    entries.delete(key);
+    return true;
+  }
+
+  function invalidateEpoch(newEpoch) {
+    for (const [k, entry] of entries.entries()) {
+      if (entry.epoch !== newEpoch) {
+        if (entry.state === V11_CACHE_STATE.READY && entry.ownership === "pool") {
+          disposeFn(entry.value, k);
+        }
+        entries.delete(k);
+      }
+    }
+  }
+
+  function clear() {
+    for (const [k, entry] of entries.entries()) {
+      if (entry.state === V11_CACHE_STATE.READY && entry.ownership === "pool") {
+        disposeFn(entry.value, k);
+      }
+    }
+    entries.clear();
+    activeSyncKeys.clear();
+    activeAsyncTokens.clear();
+  }
+
+  function stats() {
+    let ready = 0, creating = 0, failed = 0;
+    for (const e of entries.values()) {
+      if (e.state === V11_CACHE_STATE.READY) ready++;
+      else if (e.state === V11_CACHE_STATE.CREATING) creating++;
+      else if (e.state === V11_CACHE_STATE.FAILED) failed++;
+    }
+    return { size: entries.size, ready, creating, failed, epoch: __v11RendererContextEpoch };
+  }
+
+  return Object.freeze({
+    name,
+    STATES: V11_CACHE_STATE,
+    getState: getEntryState,
+    getOrCreateSync,
+    getOrCreateAsync,
+    invalidate,
+    invalidateEpoch,
+    clear,
+    stats
+  });
+}
+
+// Shared v11 material cache machine backing getPooledStdMat
+const __v11MaterialPoolCache = createResourceCacheMachine({
+  name: "StudioMaterialPool",
+  maxEntries: 160,
+  dispose: (mat) => {
+    try { if (mat && typeof mat.dispose === "function") mat.dispose(); } catch (_) {}
+  }
+});
+
+/**
+ * Isolated Deterministic PRNG Stream Factory (Section 18.2):
+ * Guarantees that changing counts/calls in one subsystem (e.g. scatter)
+ * never perturbs random numbers in another subsystem (e.g. glass fracture, skirt, camera drift).
+ */
+function createIsolatedPrngStream(seed, domainTag) {
+  const normalizedSeed = (seed === undefined || seed === null) ? 2026 : seed;
+  const tag = String(domainTag || "default");
+  return createSeededRng("v11|" + tag + "|" + String(normalizedSeed));
+}
+
+/**
+ * Collision-Safe Additive Namespace Registration (Section 3.1 / 3.2):
+ * - Never replaces an existing controller object.
+ * - Preserves existing v10 methods on any target namespace (e.g. sc.post.preset alongside sc.post.configure).
+ * - Rejects incompatible collisions with an actionable error instead of silently clobbering.
+ * - Never installs catch-all Proxies.
+ */
+function registerAdditiveNamespace(targetObj, namespaceName, methodMap, opts) {
+  if (!targetObj || typeof targetObj !== "object") {
+    throw new Error(`[v11:register] Target object required for namespace "${namespaceName}".`);
+  }
+  const o = opts || {};
+  const existing = targetObj[namespaceName];
+  if (existing !== undefined && existing !== null && typeof existing !== "object") {
+    throw new Error(
+      `[v11:register] Incompatible namespace collision on "${namespaceName}": existing value is ${typeof existing}.`
+    );
+  }
+
+  const merged = existing ? Object.assign({}, existing) : {};
+  const names = Object.keys(methodMap || {});
+  for (let i = 0; i < names.length; i++) {
+    const key = names[i];
+    const impl = methodMap[key];
+    if (Object.prototype.hasOwnProperty.call(merged, key)) {
+      if (merged[key] === impl) continue;
+      if (o.preserveExisting !== false && typeof merged[key] === "function") {
+        continue;
+      }
+      if (!o.allowOverride) {
+        throw new Error(
+          `[v11:register] Method collision on "${namespaceName}.${key}". Refusing silent overwrite.`
+        );
+      }
+    }
+    merged[key] = impl;
+  }
+
+  targetObj[namespaceName] = o.freeze !== false ? Object.freeze(merged) : merged;
+  return targetObj[namespaceName];
+}
+
+/**
+ * Strict Canvas 2D State Isolation Guard (Section 7.4):
+ * Saves/restores full Canvas 2D state and resets current path explicitly on exit.
+ */
+function withCanvasStateIsolated(c, drawFn) {
+  if (!c || typeof drawFn !== "function") return undefined;
+  if (typeof c.save === "function") c.save();
+  try {
+    return drawFn(c);
+  } finally {
+    if (typeof c.beginPath === "function") {
+      try { c.beginPath(); } catch (_) {}
+    }
+    if (typeof c.restore === "function") c.restore();
+  }
+}
+
+/**
+ * Strict WebGL2 / Three.js State Isolation Guard (Section 7.3):
+ * Captures and restores critical WebGL state (viewport, scissor, clearColor, blend, depth, framebuffer, colorMask)
+ * without assuming non-standard Three.js renderer helpers exist.
+ */
+function withWebGLStatePreserved(gl, fn) {
+  if (!gl || typeof fn !== "function") return fn ? fn(gl) : undefined;
+  const hasGetParam = typeof gl.getParameter === "function";
+  let prevViewport = null;
+  let prevScissor = null;
+  let prevScissorTest = false;
+  let prevBlend = false;
+  let prevDepthTest = false;
+  let prevDepthMask = true;
+  let prevColorMask = null;
+  let prevFbo = null;
+  let prevClearColor = null;
+
+  if (hasGetParam) {
+    try { prevViewport = gl.getParameter(gl.VIEWPORT); } catch (_) {}
+    try { prevScissor = gl.getParameter(gl.SCISSOR_BOX); } catch (_) {}
+    try { prevScissorTest = typeof gl.isEnabled === "function" ? !!gl.isEnabled(gl.SCISSOR_TEST) : false; } catch (_) {}
+    try { prevBlend = typeof gl.isEnabled === "function" ? !!gl.isEnabled(gl.BLEND) : false; } catch (_) {}
+    try { prevDepthTest = typeof gl.isEnabled === "function" ? !!gl.isEnabled(gl.DEPTH_TEST) : false; } catch (_) {}
+    try { prevDepthMask = gl.getParameter(gl.DEPTH_WRITEMASK); } catch (_) {}
+    try { prevColorMask = gl.getParameter(gl.COLOR_WRITEMASK); } catch (_) {}
+    try { prevFbo = gl.getParameter(gl.FRAMEBUFFER_BINDING); } catch (_) {}
+    try { prevClearColor = gl.getParameter(gl.COLOR_CLEAR_VALUE); } catch (_) {}
+  }
+
+  try {
+    return fn(gl);
+  } finally {
+    try {
+      if (typeof gl.bindFramebuffer === "function" && prevFbo !== undefined) {
+        gl.bindFramebuffer(gl.FRAMEBUFFER, prevFbo || null);
+      }
+      if (prevViewport && prevViewport.length >= 4 && typeof gl.viewport === "function") {
+        gl.viewport(prevViewport[0], prevViewport[1], prevViewport[2], prevViewport[3]);
+      }
+      if (prevScissor && prevScissor.length >= 4 && typeof gl.scissor === "function") {
+        gl.scissor(prevScissor[0], prevScissor[1], prevScissor[2], prevScissor[3]);
+      }
+      if (typeof gl.enable === "function" && typeof gl.disable === "function") {
+        if (prevScissorTest) gl.enable(gl.SCISSOR_TEST); else gl.disable(gl.SCISSOR_TEST);
+        if (prevBlend) gl.enable(gl.BLEND); else gl.disable(gl.BLEND);
+        if (prevDepthTest) gl.enable(gl.DEPTH_TEST); else gl.disable(gl.DEPTH_TEST);
+      }
+      if (typeof gl.depthMask === "function" && typeof prevDepthMask === "boolean") {
+        gl.depthMask(prevDepthMask);
+      }
+      if (prevColorMask && prevColorMask.length >= 4 && typeof gl.colorMask === "function") {
+        gl.colorMask(!!prevColorMask[0], !!prevColorMask[1], !!prevColorMask[2], !!prevColorMask[3]);
+      }
+      if (prevClearColor && prevClearColor.length >= 4 && typeof gl.clearColor === "function") {
+        gl.clearColor(prevClearColor[0], prevClearColor[1], prevClearColor[2], prevClearColor[3]);
+      }
+    } catch (_) {}
+  }
+}
+
+// Pre-Flight dry-run side-effect isolation flag (Section 10)
+let __v11DryRunActive = false;
+
+function isV11DryRunActive() {
+  return __v11DryRunActive;
+}
+
+function setV11DryRunActive(active) {
+  __v11DryRunActive = !!active;
+}
+
+// ===== scripts/worker_parts/04m2_v11_ik_and_rig.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.0.0 — CHARACTER MATHEMATICS
+// Analytical 2-Bone IK (`sc.ik`) & Articulated Mannequin (`sc.rig`)
+// Canonical Bone Axis: +Y | 100% Deterministic | 100% Offline
+// =======================================================
+
+function v11EnsureFiniteVec3(v, name) {
+  if (!v || typeof v !== "object") {
+    throw new Error(`[sc.ik] Invalid ${name}: expected THREE.Vector3 or finite {x, y, z}.`);
+  }
+  const x = Array.isArray(v) ? Number(v[0]) : Number(v.x);
+  const y = Array.isArray(v) ? Number(v[1]) : Number(v.y);
+  const z = Array.isArray(v) ? Number(v[2]) : Number(v.z);
+  if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+    throw new Error(`[sc.ik] Non-finite coordinates in ${name}: (${x}, ${y}, ${z}).`);
+  }
+  return { x, y, z };
+}
+
+function v11MakeVec3(x, y, z) {
+  if (typeof THREE !== "undefined" && typeof THREE.Vector3 === "function") {
+    return new THREE.Vector3(x || 0, y || 0, z || 0);
+  }
+  return {
+    x: x || 0,
+    y: y || 0,
+    z: z || 0,
+    isVector3: true,
+    set(nx, ny, nz) { this.x = nx; this.y = ny; this.z = nz; return this; },
+    copy(o) { this.x = o.x; this.y = o.y; this.z = o.z; return this; },
+    clone() { return v11MakeVec3(this.x, this.y, this.z); }
+  };
+}
+
+function v11MakeQuat(x, y, z, w) {
+  if (typeof THREE !== "undefined" && typeof THREE.Quaternion === "function") {
+    return new THREE.Quaternion(x || 0, y || 0, z || 0, w !== undefined ? w : 1);
+  }
+  return {
+    x: x || 0,
+    y: y || 0,
+    z: z || 0,
+    w: w !== undefined ? w : 1,
+    isQuaternion: true,
+    set(nx, ny, nz, nw) { this.x = nx; this.y = ny; this.z = nz; this.w = nw; return this; },
+    copy(q) { this.x = q.x; this.y = q.y; this.z = q.z; this.w = q.w; return this; },
+    normalize() {
+      const len = Math.hypot(this.x, this.y, this.z, this.w) || 1;
+      this.x /= len; this.y /= len; this.z /= len; this.w /= len;
+      return this;
+    },
+    invert() {
+      const l2 = this.x * this.x + this.y * this.y + this.z * this.z + this.w * this.w || 1;
+      this.x = -this.x / l2; this.y = -this.y / l2; this.z = -this.z / l2; this.w = this.w / l2;
+      return this;
+    },
+    multiply(q) {
+      const ax = this.x, ay = this.y, az = this.z, aw = this.w;
+      const bx = q.x, by = q.y, bz = q.z, bw = q.w;
+      this.x = aw * bx + ax * bw + ay * bz - az * by;
+      this.y = aw * by - ax * bz + ay * bw + az * bx;
+      this.z = aw * bz + ax * by - ay * bx + az * bw;
+      this.w = aw * bw - ax * bx - ay * by - az * bz;
+      return this;
+    }
+  };
+}
+
+/**
+ * Computes normalized swing quaternion rotating canonical +Y (0, 1, 0) onto unit vector (dx, dy, dz).
+ * Deterministically handles anti-parallel (-Y) singularity using a 180-deg rotation about +X.
+ */
+function v11SetQuatFromPlusYToUnitDir(q, dx, dy, dz) {
+  const len = Math.hypot(dx, dy, dz);
+  if (!Number.isFinite(len) || len < 1e-12) {
+    q.set(0, 0, 0, 1);
+    return q;
+  }
+  const ux = dx / len;
+  const uy = dy / len;
+  const uz = dz / len;
+  // dot((0,1,0), u) = uy
+  if (uy >= 0.9999999) {
+    q.set(0, 0, 0, 1);
+    return q;
+  }
+  if (uy <= -0.9999999) {
+    // Deterministic 180-deg rotation around +X maps +Y -> -Y
+    q.set(1, 0, 0, 0);
+    return q;
+  }
+  // cross((0,1,0), u) = (uz, 0, -ux); w = 1 + dot = 1 + uy
+  const qx = uz;
+  const qy = 0;
+  const qz = -ux;
+  const qw = 1 + uy;
+  const qLen = Math.hypot(qx, qy, qz, qw);
+  q.set(qx / qLen, qy / qLen, qz / qLen, qw / qLen);
+  return q;
+}
+
+/**
+ * Analytical 2-Bone Inverse Kinematics Solver (`sc.ik.solve2Bone`).
+ * Stateless, deterministic, allocation-conscious, canonical bone axis +Y.
+ * World-space fallback direction when root == target: (0, -1, 0).
+ */
+function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
+  const r = v11EnsureFiniteVec3(rootPos, "rootPos");
+  const t = v11EnsureFiniteVec3(targetPos, "targetPos");
+  const L1 = Number(len1);
+  const L2 = Number(len2);
+  if (!Number.isFinite(L1) || L1 <= 0) {
+    throw new Error(`[sc.ik.solve2Bone] Invalid len1: expected positive finite number, got ${len1}.`);
+  }
+  if (!Number.isFinite(L2) || L2 <= 0) {
+    throw new Error(`[sc.ik.solve2Bone] Invalid len2: expected positive finite number, got ${len2}.`);
+  }
+
+  let pole = null;
+  if (poleVector !== undefined && poleVector !== null) {
+    pole = v11EnsureFiniteVec3(poleVector, "poleVector");
+  }
+
+  // Scale-aware reach stability epsilon (Section 4.5)
+  const sumL = L1 + L2;
+  const minL = Math.min(L1, L2);
+  const eps = Math.min(
+    Math.max(1e-8 * Math.max(1, sumL), 1e-4 * sumL),
+    0.25 * minL
+  );
+  const dMin = Math.abs(L1 - L2) + eps;
+  const dMax = sumL - eps;
+  if (!(dMin < dMax) || !Number.isFinite(dMin) || !Number.isFinite(dMax)) {
+    throw new Error(`[sc.ik.solve2Bone] Numerically unusable bone lengths: len1=${L1}, len2=${L2} (dMin=${dMin}, dMax=${dMax}).`);
+  }
+
+  const diffX = t.x - r.x;
+  const diffY = t.y - r.y;
+  const diffZ = t.z - r.z;
+  const D = Math.hypot(diffX, diffY, diffZ);
+  const scaleTol = 1e-10 * Math.max(1, sumL);
+
+  let dx, dy, dz;
+  if (D < scaleTol) {
+    // Fixed documented world-space fallback axis when root and target coincide
+    dx = 0; dy = -1; dz = 0;
+  } else {
+    dx = diffX / D;
+    dy = diffY / D;
+    dz = diffZ / D;
+  }
+
+  const Dc = clampNum(D, dMin, dMax);
+  const clamped = D < dMin || D > dMax;
+
+  // Law of cosines in the (D_hat, P_hat) plane
+  const a = (L1 * L1 - L2 * L2 + Dc * Dc) / (2 * Dc);
+  const hSq = L1 * L1 - a * a;
+  const h = Math.sqrt(hSq > 0 ? hSq : 0);
+
+  // Project poleVector (evaluated as world-space pole POSITION relative to rootPos) perpendicular to D_hat
+  let px = 0, py = 0, pz = 0;
+  let pLen = 0;
+  if (pole) {
+    const relX = pole.x - r.x;
+    const relY = pole.y - r.y;
+    const relZ = pole.z - r.z;
+    const dotDP = relX * dx + relY * dy + relZ * dz;
+    px = relX - dotDP * dx;
+    py = relY - dotDP * dy;
+    pz = relZ - dotDP * dz;
+    pLen = Math.hypot(px, py, pz);
+  }
+
+  if (pLen < 1e-9 * Math.max(1, sumL)) {
+    // Deterministic least-aligned world basis fallback
+    const absZ = Math.abs(dz);
+    const absX = Math.abs(dx);
+    const absY = Math.abs(dy);
+    let bx = 0, by = 0, bz = 1;
+    if (absX < absZ && absX <= absY) {
+      bx = 1; by = 0; bz = 0;
+    } else if (absY < absZ && absY < absX) {
+      bx = 0; by = 1; bz = 0;
+    }
+    const dotDB = bx * dx + by * dy + bz * dz;
+    px = bx - dotDB * dx;
+    py = by - dotDB * dy;
+    pz = bz - dotDB * dz;
+    pLen = Math.hypot(px, py, pz) || 1;
+  }
+  px /= pLen;
+  py /= pLen;
+  pz /= pLen;
+
+  const midX = r.x + a * dx + h * px;
+  const midY = r.y + a * dy + h * py;
+  const midZ = r.z + a * dz + h * pz;
+
+  const endX = r.x + Dc * dx;
+  const endY = r.y + Dc * dy;
+  const endZ = r.z + Dc * dz;
+
+  // Reusable output container without aliasing any caller input vectors
+  const targetOut = (out && typeof out === "object") ? out : {};
+  const isAliased = (v) => v === rootPos || v === targetPos || v === poleVector;
+
+  const outRoot = (targetOut.rootPos && typeof targetOut.rootPos.set === "function" && !isAliased(targetOut.rootPos))
+    ? targetOut.rootPos.set(r.x, r.y, r.z)
+    : v11MakeVec3(r.x, r.y, r.z);
+
+  const outMid = (targetOut.midPos && typeof targetOut.midPos.set === "function" && !isAliased(targetOut.midPos))
+    ? targetOut.midPos.set(midX, midY, midZ)
+    : v11MakeVec3(midX, midY, midZ);
+
+  const outEnd = (targetOut.clampedEndPos && typeof targetOut.clampedEndPos.set === "function" && !isAliased(targetOut.clampedEndPos))
+    ? targetOut.clampedEndPos.set(endX, endY, endZ)
+    : v11MakeVec3(endX, endY, endZ);
+
+  const outUpperRot = (targetOut.upperRot && typeof targetOut.upperRot.set === "function")
+    ? targetOut.upperRot
+    : v11MakeQuat();
+  const outLowerRot = (targetOut.lowerRot && typeof targetOut.lowerRot.set === "function")
+    ? targetOut.lowerRot
+    : v11MakeQuat();
+
+  v11SetQuatFromPlusYToUnitDir(outUpperRot, midX - r.x, midY - r.y, midZ - r.z);
+  v11SetQuatFromPlusYToUnitDir(outLowerRot, endX - midX, endY - midY, endZ - midZ);
+
+  const reachObj = (targetOut.reach && typeof targetOut.reach === "object") ? targetOut.reach : {};
+  reachObj.requested = D;
+  reachObj.used = Dc;
+  reachObj.min = dMin;
+  reachObj.max = dMax;
+  reachObj.clamped = clamped;
+
+  targetOut.rootPos = outRoot;
+  targetOut.midPos = outMid;
+  targetOut.clampedEndPos = outEnd;
+  targetOut.upperRot = outUpperRot;
+  targetOut.lowerRot = outLowerRot;
+  targetOut.reach = reachObj;
+
+  return targetOut;
+}
+
+function worldToLocalQuaternion(parentWorldQuat, worldQuat, outQuat) {
+  const dst = (outQuat && typeof outQuat.copy === "function") ? outQuat : v11MakeQuat();
+  dst.copy(parentWorldQuat).invert().multiply(worldQuat).normalize();
+  return dst;
+}
+
+const V11_IK_NAMESPACE = Object.freeze({
+  solve2Bone: solve2BoneIK,
+  worldToLocalQuaternion
+});
+
+// =======================================================
+// ARTICULATED STYLIZED MANNEQUIN RIG (`sc.rig`)
+// =======================================================
+
+function v11CreateProceduralContactShadowTexture() {
+  const sz = 128;
+  const c = makeCanvas(sz, sz);
+  const g = c.getContext("2d");
+  if (g) {
+    g.clearRect(0, 0, sz, sz);
+    const rg = g.createRadialGradient(sz * 0.5, sz * 0.5, sz * 0.04, sz * 0.5, sz * 0.5, sz * 0.48);
+    rg.addColorStop(0.0, "rgba(0, 0, 0, 0.55)");
+    rg.addColorStop(0.45, "rgba(0, 0, 0, 0.28)");
+    rg.addColorStop(0.78, "rgba(0, 0, 0, 0.08)");
+    rg.addColorStop(1.0, "rgba(0, 0, 0, 0.0)");
+    g.fillStyle = rg;
+    g.fillRect(0, 0, sz, sz);
+  }
+  const tex = new THREE.CanvasTexture(c);
+  tex.needsUpdate = true;
+  return tex;
+}
+
+function v11ValidatePosProp(val, fallback, name) {
+  if (val === undefined || val === null) return fallback;
+  const n = Number(val);
+  if (!Number.isFinite(n) || n <= 0) {
+    throw new Error(`[sc.rig.createMannequin] Option "${name}" must be a positive finite number, got ${val}.`);
+  }
+  return n;
+}
+
+function createArticulatedMannequin(options, attachScene) {
+  if (typeof THREE === "undefined") {
+    throw new Error("[sc.rig.createMannequin] Three.js runtime is required to create a 3D mannequin.");
+  }
+  const opts = options || {};
+  const height = v11ValidatePosProp(opts.height, 1.72, "height");
+  const scale = height / 1.72;
+
+  const dims = Object.freeze({
+    height,
+    pelvisWidth: v11ValidatePosProp(opts.pelvisWidth, 0.24 * scale, "pelvisWidth"),
+    shoulderWidth: v11ValidatePosProp(opts.shoulderWidth, 0.38 * scale, "shoulderWidth"),
+    torsoLength: v11ValidatePosProp(opts.torsoLength, 0.46 * scale, "torsoLength"),
+    neckLength: v11ValidatePosProp(opts.neckLength, 0.09 * scale, "neckLength"),
+    headRadius: v11ValidatePosProp(opts.headRadius, 0.115 * scale, "headRadius"),
+    upperArmLength: v11ValidatePosProp(opts.upperArmLength, 0.28 * scale, "upperArmLength"),
+    lowerArmLength: v11ValidatePosProp(opts.lowerArmLength, 0.26 * scale, "lowerArmLength"),
+    handLength: v11ValidatePosProp(opts.handLength, 0.11 * scale, "handLength"),
+    upperLegLength: v11ValidatePosProp(opts.upperLegLength, 0.42 * scale, "upperLegLength"),
+    lowerLegLength: v11ValidatePosProp(opts.lowerLegLength, 0.40 * scale, "lowerLegLength"),
+    footLength: v11ValidatePosProp(opts.footLength, 0.20 * scale, "footLength"),
+    footHeight: v11ValidatePosProp(opts.footHeight, 0.07 * scale, "footHeight"),
+    soleOffset: v11ValidatePosProp(opts.soleOffset, 0.07 * scale, "soleOffset")
+  });
+
+  const ownedGeos = [];
+  const ownedMats = [];
+  const ownedTextures = [];
+  let disposed = false;
+
+  const trackGeo = (g) => { ownedGeos.push(g); return g; };
+  const makeOwnedMat = (hex, rough, metal) => {
+    const m = new THREE.MeshStandardMaterial({
+      color: clampAlbedoHex(hex || "#D8C8B8"),
+      roughness: clampNum(rough !== undefined ? rough : 0.72, 0.08, 1.0),
+      metalness: clampNum(metal !== undefined ? metal : 0.05, 0, 1.0)
+    });
+    m.userData = Object.assign({}, m.userData, { __ownership: "rig_owned" });
+    ownedMats.push(m);
+    return m;
+  };
+
+  // Respect borrowed caller-supplied materials (never disposed by rig.dispose())
+  const resolveMat = (custom, defaultHex, rough, metal) => {
+    if (custom && custom.isMaterial) return custom;
+    return makeOwnedMat(defaultHex, rough, metal);
+  };
+
+  const bodyMat = resolveMat(opts.material || opts.bodyMaterial, opts.bodyColor || "#C9A88C", 0.76, 0.04);
+  const jointMat = resolveMat(opts.jointMaterial, opts.jointColor || "#3D4756", 0.55, 0.22);
+  const accentMat = resolveMat(opts.accentMaterial, opts.accentColor || "#5A7696", 0.68, 0.08);
+  const footMat = resolveMat(opts.footMaterial, opts.footColor || "#2C3440", 0.62, 0.12);
+
+  // Build exact required anatomical hierarchy
+  const root = new THREE.Group();
+  root.name = opts.name || "v11_mannequin_root";
+
+  const pelvisY = dims.soleOffset + dims.upperLegLength + dims.lowerLegLength;
+  const pelvis = new THREE.Group();
+  pelvis.name = "pelvis";
+  pelvis.position.set(0, pelvisY, 0);
+  root.add(pelvis);
+
+  const pelvisMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(dims.pelvisWidth * 0.46, dims.pelvisWidth * 0.50, dims.torsoLength * 0.28, 16)),
+    accentMat
+  );
+  pelvisMesh.position.y = dims.torsoLength * 0.12;
+  pelvisMesh.castShadow = true;
+  pelvisMesh.receiveShadow = true;
+  pelvis.add(pelvisMesh);
+
+  const spineLen = dims.torsoLength * 0.45;
+  const chestLen = dims.torsoLength * 0.55;
+
+  const spine = new THREE.Group();
+  spine.name = "spine";
+  spine.position.set(0, dims.torsoLength * 0.20, 0);
+  pelvis.add(spine);
+
+  const spineMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(dims.pelvisWidth * 0.40, dims.pelvisWidth * 0.42, spineLen, 16)),
+    bodyMat
+  );
+  spineMesh.position.y = spineLen * 0.5;
+  spineMesh.castShadow = true;
+  spine.add(spineMesh);
+
+  const chest = new THREE.Group();
+  chest.name = "chest";
+  chest.position.set(0, spineLen, 0);
+  spine.add(chest);
+
+  const chestMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(dims.shoulderWidth * 0.44, dims.pelvisWidth * 0.40, chestLen, 18)),
+    accentMat
+  );
+  chestMesh.position.y = chestLen * 0.5;
+  chestMesh.castShadow = true;
+  chest.add(chestMesh);
+
+  const neck = new THREE.Group();
+  neck.name = "neck";
+  neck.position.set(0, chestLen, 0);
+  chest.add(neck);
+
+  const neckMesh = new THREE.Mesh(
+    trackGeo(new THREE.CylinderGeometry(dims.headRadius * 0.34, dims.headRadius * 0.40, dims.neckLength, 12)),
+    bodyMat
+  );
+  neckMesh.position.y = dims.neckLength * 0.5;
+  neck.add(neckMesh);
+
+  const head = new THREE.Group();
+  head.name = "head";
+  head.position.set(0, dims.neckLength, 0);
+  neck.add(head);
+
+  const headMesh = new THREE.Mesh(
+    trackGeo(new THREE.SphereGeometry(dims.headRadius, 18, 14)),
+    bodyMat
+  );
+  headMesh.position.y = dims.headRadius * 0.95;
+  headMesh.scale.set(0.92, 1.08, 0.96);
+  headMesh.castShadow = true;
+  head.add(headMesh);
+
+  // Helper to create +Y canonical limb segment (pivot at y=0, visual extends 0 -> +len)
+  function addLimbSegmentMesh(parentGrp, len, rTop, rBot, mat) {
+    const jointSphere = new THREE.Mesh(trackGeo(new THREE.SphereGeometry(Math.max(rTop, rBot) * 0.96, 12, 10)), jointMat);
+    parentGrp.add(jointSphere);
+    const seg = new THREE.Mesh(trackGeo(new THREE.CylinderGeometry(rTop, rBot, len, 14)), mat);
+    seg.position.y = len * 0.5;
+    seg.castShadow = true;
+    seg.receiveShadow = true;
+    parentGrp.add(seg);
+    return seg;
+  }
+
+  function buildArm(sideSign, sideName) {
+    const shoulder = new THREE.Group();
+    shoulder.name = sideName + "Shoulder";
+    shoulder.position.set(sideSign * dims.shoulderWidth * 0.52, chestLen * 0.86, 0);
+    chest.add(shoulder);
+
+    const upperArm = new THREE.Group();
+    upperArm.name = sideName + "UpperArm";
+    // Natural hanging rest pose: canonical +Y rotated downward (-Y) with slight outward offset
+    upperArm.rotation.z = sideSign * (Math.PI - 0.10);
+    shoulder.add(upperArm);
+    addLimbSegmentMesh(upperArm, dims.upperArmLength, 0.036 * scale, 0.044 * scale, bodyMat);
+
+    const lowerArm = new THREE.Group();
+    lowerArm.name = sideName + "LowerArm";
+    lowerArm.position.set(0, dims.upperArmLength, 0);
+    upperArm.add(lowerArm);
+    addLimbSegmentMesh(lowerArm, dims.lowerArmLength, 0.028 * scale, 0.035 * scale, bodyMat);
+
+    const hand = new THREE.Group();
+    hand.name = sideName + "Hand";
+    hand.position.set(0, dims.lowerArmLength, 0);
+    lowerArm.add(hand);
+    const handMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.055 * scale, dims.handLength, 0.028 * scale)),
+      bodyMat
+    );
+    handMesh.position.y = dims.handLength * 0.45;
+    handMesh.castShadow = true;
+    hand.add(handMesh);
+
+    return { shoulder, upperArm, lowerArm, hand };
+  }
+
+  function buildLeg(sideSign, sideName) {
+    const upperLeg = new THREE.Group();
+    upperLeg.name = sideName + "UpperLeg";
+    upperLeg.position.set(sideSign * dims.pelvisWidth * 0.36, 0, 0);
+    // Natural standing rest pose: canonical +Y points straight down (-Y)
+    upperLeg.rotation.z = Math.PI;
+    pelvis.add(upperLeg);
+    addLimbSegmentMesh(upperLeg, dims.upperLegLength, 0.052 * scale, 0.068 * scale, accentMat);
+
+    const lowerLeg = new THREE.Group();
+    lowerLeg.name = sideName + "LowerLeg";
+    lowerLeg.position.set(0, dims.upperLegLength, 0);
+    upperLeg.add(lowerLeg);
+    addLimbSegmentMesh(lowerLeg, dims.lowerLegLength, 0.038 * scale, 0.050 * scale, bodyMat);
+
+    const foot = new THREE.Group();
+    foot.name = sideName + "Foot";
+    foot.position.set(0, dims.lowerLegLength, 0);
+    // Counter-rotate foot so local +Y of foot points up while leg +Y points down
+    foot.rotation.z = Math.PI;
+    lowerLeg.add(foot);
+
+    const footMesh = new THREE.Mesh(
+      trackGeo(new THREE.BoxGeometry(0.082 * scale, dims.footHeight, dims.footLength)),
+      footMat
+    );
+    // Ankle pivot is at foot local (0, 0, 0); sole sits at y = -soleOffset
+    footMesh.position.set(0, -dims.soleOffset + dims.footHeight * 0.5, dims.footLength * 0.24);
+    footMesh.castShadow = true;
+    footMesh.receiveShadow = true;
+    foot.add(footMesh);
+
+    return { upperLeg, lowerLeg, foot };
+  }
+
+  const leftArm = buildArm(-1, "left");
+  const rightArm = buildArm(1, "right");
+  const leftLeg = buildLeg(-1, "left");
+  const rightLeg = buildLeg(1, "right");
+
+  const joints = Object.freeze({
+    root,
+    pelvis,
+    spine,
+    chest,
+    neck,
+    head,
+    leftShoulder: leftArm.shoulder,
+    leftUpperArm: leftArm.upperArm,
+    leftLowerArm: leftArm.lowerArm,
+    leftHand: leftArm.hand,
+    rightShoulder: rightArm.shoulder,
+    rightUpperArm: rightArm.upperArm,
+    rightLowerArm: rightArm.lowerArm,
+    rightHand: rightArm.hand,
+    leftUpperLeg: leftLeg.upperLeg,
+    leftLowerLeg: leftLeg.lowerLeg,
+    leftFoot: leftLeg.foot,
+    rightUpperLeg: rightLeg.upperLeg,
+    rightLowerLeg: rightLeg.lowerLeg,
+    rightFoot: rightLeg.foot
+  });
+
+  // Pre-allocated scratch buffers so per-frame IK calls avoid allocations
+  const scratch = {
+    vRoot: new THREE.Vector3(),
+    vTarget: new THREE.Vector3(),
+    vPole: new THREE.Vector3(),
+    vFootWorld: new THREE.Vector3(),
+    vPelvisWorld: new THREE.Vector3(),
+    vHeadWorld: new THREE.Vector3(),
+    vChestWorld: new THREE.Vector3(),
+    vDiff: new THREE.Vector3(),
+    qParent: new THREE.Quaternion(),
+    qUpperWorld: new THREE.Quaternion(),
+    qLowerWorld: new THREE.Quaternion(),
+    qLocal: new THREE.Quaternion(),
+    qRootWorld: new THREE.Quaternion(),
+    ikOut: {
+      rootPos: new THREE.Vector3(),
+      midPos: new THREE.Vector3(),
+      clampedEndPos: new THREE.Vector3(),
+      upperRot: new THREE.Quaternion(),
+      lowerRot: new THREE.Quaternion(),
+      reach: { requested: 0, used: 0, min: 0, max: 0, clamped: false }
+    }
+  };
+
+  let contactShadowMesh = null;
+
+  function ensureNotDisposed(methodName) {
+    if (disposed) {
+      throw new Error(`[sc.rig.${methodName}] Rig has already been disposed.`);
+    }
+  }
+
+  function resolveSide(side, methodName) {
+    const s = String(side || "").toLowerCase().trim();
+    if (s !== "left" && s !== "right") {
+      throw new Error(`[sc.rig.${methodName}] Invalid side "${side}": expected "left" or "right".`);
+    }
+    return s;
+  }
+
+  function evalGroundY(groundYOrFn, x, z, frameVal) {
+    if (typeof groundYOrFn === "function") {
+      const y = Number(groundYOrFn(x, z, frameVal !== undefined ? frameVal : 0));
+      if (!Number.isFinite(y)) {
+        throw new Error(`[sc.rig] groundYFn(${x}, ${z}, ${frameVal}) returned non-finite value ${y}.`);
+      }
+      return y;
+    }
+    const y = Number(groundYOrFn !== undefined ? groundYOrFn : 0);
+    if (!Number.isFinite(y)) {
+      throw new Error(`[sc.rig] groundY must be finite, got ${groundYOrFn}.`);
+    }
+    return y;
+  }
+
+  function apply2BoneToLimb(upperBone, lowerBone, endBone, len1, len2, targetVec, poleVec, keepEndUpright) {
+    root.updateMatrixWorld(true);
+    upperBone.getWorldPosition(scratch.vRoot);
+
+    const ik = solve2BoneIK(scratch.vRoot, targetVec, len1, len2, poleVec, scratch.ikOut);
+
+    // Convert upper world quaternion -> upper local quaternion relative to actual parent world quaternion
+    if (upperBone.parent) {
+      upperBone.parent.getWorldQuaternion(scratch.qParent);
+    } else {
+      scratch.qParent.identity();
+    }
+    worldToLocalQuaternion(scratch.qParent, ik.upperRot, scratch.qLocal);
+    upperBone.quaternion.copy(scratch.qLocal);
+    upperBone.updateMatrixWorld(true);
+
+    // Convert lower world quaternion -> lower local quaternion relative to updated upperBone world quaternion
+    upperBone.getWorldQuaternion(scratch.qUpperWorld);
+    worldToLocalQuaternion(scratch.qUpperWorld, ik.lowerRot, scratch.qLocal);
+    lowerBone.quaternion.copy(scratch.qLocal);
+    lowerBone.updateMatrixWorld(true);
+
+    if (keepEndUpright && endBone) {
+      root.getWorldQuaternion(scratch.qRootWorld);
+      lowerBone.getWorldQuaternion(scratch.qLowerWorld);
+      worldToLocalQuaternion(scratch.qLowerWorld, scratch.qRootWorld, scratch.qLocal);
+      endBone.quaternion.copy(scratch.qLocal);
+      endBone.updateMatrixWorld(true);
+    }
+
+    return ik;
+  }
+
+  function stepFoot(side, targetVec3, poleVec3, stepOpts) {
+    ensureNotDisposed("stepFoot");
+    const s = resolveSide(side, "stepFoot");
+    const o = stepOpts || {};
+    const leg = s === "left" ? leftLeg : rightLeg;
+    const tgt = v11EnsureFiniteVec3(targetVec3, "targetVec3");
+    const ankleY = o.isSoleTarget ? (tgt.y + dims.soleOffset) : tgt.y;
+    scratch.vTarget.set(tgt.x, ankleY, tgt.z);
+
+    if (poleVec3) {
+      const pv = v11EnsureFiniteVec3(poleVec3, "poleVec3");
+      scratch.vPole.set(pv.x, pv.y, pv.z);
+    } else {
+      // Forward knee pole relative to root facing (+Z)
+      root.updateMatrixWorld(true);
+      leg.upperLeg.getWorldPosition(scratch.vRoot);
+      scratch.vPole.set(0, -dims.upperLegLength * 0.5, 0.85 * scale);
+      root.getWorldQuaternion(scratch.qRootWorld);
+      scratch.vPole.applyQuaternion(scratch.qRootWorld).add(scratch.vRoot);
+    }
+
+    const ik = apply2BoneToLimb(
+      leg.upperLeg,
+      leg.lowerLeg,
+      leg.foot,
+      dims.upperLegLength,
+      dims.lowerLegLength,
+      scratch.vTarget,
+      scratch.vPole,
+      o.keepFootLevel !== false
+    );
+
+    return {
+      side: s,
+      anklePos: ik.clampedEndPos.clone(),
+      kneePos: ik.midPos.clone(),
+      soleY: ik.clampedEndPos.y - dims.soleOffset,
+      clamped: ik.reach.clamped,
+      reach: Object.assign({}, ik.reach)
+    };
+  }
+
+  function lockFootToGround(side, groundYOrFn, frame) {
+    ensureNotDisposed("lockFootToGround");
+    const s = resolveSide(side, "lockFootToGround");
+    const leg = s === "left" ? leftLeg : rightLeg;
+    root.updateMatrixWorld(true);
+    leg.foot.getWorldPosition(scratch.vFootWorld);
+    const fx = scratch.vFootWorld.x;
+    const fz = scratch.vFootWorld.z;
+    const groundY = evalGroundY(groundYOrFn, fx, fz, frame);
+    const res = stepFoot(s, { x: fx, y: groundY + dims.soleOffset, z: fz }, null, { keepFootLevel: true });
+    return {
+      side: s,
+      groundY,
+      soleOffset: dims.soleOffset,
+      anklePos: res.anklePos,
+      kneePos: res.kneePos,
+      soleY: res.anklePos.y - dims.soleOffset,
+      clamped: res.clamped,
+      reach: res.reach
+    };
+  }
+
+  function reachHand(side, targetVec3, poleVec3, reachOpts) {
+    ensureNotDisposed("reachHand");
+    const s = resolveSide(side, "reachHand");
+    const o = reachOpts || {};
+    const arm = s === "left" ? leftArm : rightArm;
+    const tgt = v11EnsureFiniteVec3(targetVec3, "targetVec3");
+    scratch.vTarget.set(tgt.x, tgt.y, tgt.z);
+
+    let clearanceApplied = false;
+    // Explicit radial clearance protection against head/torso/prop collisions
+    if (o.clearance) {
+      root.updateMatrixWorld(true);
+      const spheres = [];
+      if (o.clearance === true) {
+        head.getWorldPosition(scratch.vHeadWorld);
+        scratch.vHeadWorld.y += dims.headRadius * 0.95;
+        chest.getWorldPosition(scratch.vChestWorld);
+        scratch.vChestWorld.y += chestLen * 0.5;
+        spheres.push(
+          { cx: scratch.vHeadWorld.x, cy: scratch.vHeadWorld.y, cz: scratch.vHeadWorld.z, r: dims.headRadius * 1.35 },
+          { cx: scratch.vChestWorld.x, cy: scratch.vChestWorld.y, cz: scratch.vChestWorld.z, r: dims.shoulderWidth * 0.45 }
+        );
+      } else if (typeof o.clearance === "object") {
+        const list = Array.isArray(o.clearance) ? o.clearance : [o.clearance];
+        for (let i = 0; i < list.length; i++) {
+          const item = list[i];
+          if (item && item.center && Number.isFinite(Number(item.radius)) && Number(item.radius) > 0) {
+            const c = v11EnsureFiniteVec3(item.center, "clearance.center");
+            spheres.push({ cx: c.x, cy: c.y, cz: c.z, r: Number(item.radius) });
+          }
+        }
+      }
+      for (let i = 0; i < spheres.length; i++) {
+        const sp = spheres[i];
+        const dx = scratch.vTarget.x - sp.cx;
+        const dy = scratch.vTarget.y - sp.cy;
+        const dz = scratch.vTarget.z - sp.cz;
+        const dist = Math.hypot(dx, dy, dz);
+        if (dist < sp.r) {
+          const nx = dist > 1e-6 ? dx / dist : (s === "left" ? -1 : 1);
+          const ny = dist > 1e-6 ? dy / dist : 0;
+          const nz = dist > 1e-6 ? dz / dist : 1;
+          scratch.vTarget.set(sp.cx + nx * sp.r, sp.cy + ny * sp.r, sp.cz + nz * sp.r);
+          clearanceApplied = true;
+        }
+      }
+    }
+
+    // Target mode: "wrist" (default canonical) or "tip" (adjusts inward by handLength along shoulder->target)
+    if (o.targetMode === "tip") {
+      root.updateMatrixWorld(true);
+      arm.upperArm.getWorldPosition(scratch.vRoot);
+      scratch.vDiff.copy(scratch.vTarget).sub(scratch.vRoot);
+      const len = scratch.vDiff.length();
+      if (len > dims.handLength) {
+        scratch.vDiff.multiplyScalar((len - dims.handLength) / len);
+        scratch.vTarget.copy(scratch.vRoot).add(scratch.vDiff);
+      }
+    }
+
+    if (poleVec3) {
+      const pv = v11EnsureFiniteVec3(poleVec3, "poleVec3");
+      scratch.vPole.set(pv.x, pv.y, pv.z);
+    } else {
+      // Natural outward-and-back elbow pole relative to shoulder
+      root.updateMatrixWorld(true);
+      arm.upperArm.getWorldPosition(scratch.vRoot);
+      const sideSign = s === "left" ? -1 : 1;
+      scratch.vPole.set(sideSign * 0.45 * scale, -0.35 * scale, -0.55 * scale);
+      root.getWorldQuaternion(scratch.qRootWorld);
+      scratch.vPole.applyQuaternion(scratch.qRootWorld).add(scratch.vRoot);
+    }
+
+    const ik = apply2BoneToLimb(
+      arm.upperArm,
+      arm.lowerArm,
+      arm.hand,
+      dims.upperArmLength,
+      dims.lowerArmLength,
+      scratch.vTarget,
+      scratch.vPole,
+      false
+    );
+
+    return {
+      side: s,
+      targetMode: o.targetMode === "tip" ? "tip" : "wrist",
+      wristPos: ik.clampedEndPos.clone(),
+      elbowPos: ik.midPos.clone(),
+      clamped: ik.reach.clamped,
+      clearanceApplied,
+      reach: Object.assign({}, ik.reach)
+    };
+  }
+
+  function updateContactShadow(groundYOrFn, frame) {
+    ensureNotDisposed("updateContactShadow");
+    if (!contactShadowMesh) {
+      const shadowTex = v11CreateProceduralContactShadowTexture();
+      ownedTextures.push(shadowTex);
+      const shadowGeo = trackGeo(new THREE.PlaneGeometry(0.95 * scale, 0.95 * scale));
+      const shadowMat = new THREE.MeshBasicMaterial({
+        map: shadowTex,
+        transparent: true,
+        opacity: clampNum(opts.shadowOpacity !== undefined ? Number(opts.shadowOpacity) : 0.72, 0, 1),
+        depthWrite: false
+      });
+      shadowMat.userData = Object.assign({}, shadowMat.userData, { __ownership: "rig_owned", isOutline: true });
+      ownedMats.push(shadowMat);
+      contactShadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+      contactShadowMesh.name = "v11_contact_shadow";
+      contactShadowMesh.rotation.x = -Math.PI * 0.5;
+      contactShadowMesh.renderOrder = 1;
+      const targetParent = root.parent || attachScene || root;
+      targetParent.add(contactShadowMesh);
+    }
+
+    root.updateMatrixWorld(true);
+    pelvis.getWorldPosition(scratch.vPelvisWorld);
+    const gx = scratch.vPelvisWorld.x;
+    const gz = scratch.vPelvisWorld.z;
+    const gy = evalGroundY(groundYOrFn, gx, gz, frame);
+    const heightAboveGround = Math.max(0, scratch.vPelvisWorld.y - pelvisY - gy);
+    const spread = 1 + Math.min(0.6, heightAboveGround * 0.35);
+    const fade = clampNum(1 - heightAboveGround * 0.45, 0.15, 1.0);
+
+    if (contactShadowMesh.parent === root) {
+      // Convert world position to root-local when shadow is parented under root
+      scratch.vTarget.set(gx, gy + 0.008, gz);
+      root.worldToLocal(scratch.vTarget);
+      contactShadowMesh.position.copy(scratch.vTarget);
+    } else {
+      contactShadowMesh.position.set(gx, gy + 0.008, gz);
+    }
+    contactShadowMesh.scale.set(spread, spread, 1);
+    contactShadowMesh.material.opacity = clampNum((opts.shadowOpacity !== undefined ? Number(opts.shadowOpacity) : 0.72) * fade, 0, 1);
+    return contactShadowMesh;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (contactShadowMesh && contactShadowMesh.parent) {
+      contactShadowMesh.parent.remove(contactShadowMesh);
+    }
+    if (root.parent) {
+      root.parent.remove(root);
+    }
+    for (let i = 0; i < ownedGeos.length; i++) {
+      try { ownedGeos[i].dispose(); } catch (_) {}
+    }
+    for (let i = 0; i < ownedMats.length; i++) {
+      try { ownedMats[i].dispose(); } catch (_) {}
+    }
+    for (let i = 0; i < ownedTextures.length; i++) {
+      try { ownedTextures[i].dispose(); } catch (_) {}
+    }
+    ownedGeos.length = 0;
+    ownedMats.length = 0;
+    ownedTextures.length = 0;
+    contactShadowMesh = null;
+  }
+
+  if (attachScene && typeof attachScene.add === "function" && opts.autoAdd !== false) {
+    attachScene.add(root);
+  }
+  root.updateMatrixWorld(true);
+
+  return Object.freeze({
+    root,
+    joints,
+    bones: joints,
+    dimensions: dims,
+    lockFootToGround,
+    reachHand,
+    stepFoot,
+    updateContactShadow,
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function makeV11RigNamespace(attachScene) {
+  return Object.freeze({
+    createMannequin: (options) => createArticulatedMannequin(options, attachScene || null)
+  });
+}
+
+const V11_RIG_NAMESPACE = makeV11RigNamespace(null);
+
+// ===== scripts/worker_parts/04m3_v11_scatter_mesh_cam.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.0.0 — PROCEDURAL SYSTEMS & CAMERA
+// Deterministic Scatter (`sc.scatter`), Draped Skirt (`sc.mesh`),
+// Stateless Camera Choreography (`sc.cam`)
+// 100% Deterministic | 100% Offline | Zero External Assets
+// =======================================================
+
+// =======================================================
+// 1. DETERMINISTIC ENVIRONMENTAL SCATTER (`sc.scatter`)
+// =======================================================
+
+function v11ValidateExclusionZones(zones) {
+  if (!zones) return [];
+  if (!Array.isArray(zones)) {
+    throw new Error("[sc.scatter.distribute] excludeZones must be an array.");
+  }
+  const normalized = [];
+  for (let i = 0; i < zones.length; i++) {
+    const z = zones[i];
+    if (typeof z === "function") {
+      normalized.push({ kind: "predicate", fn: z });
+      continue;
+    }
+    if (!z || typeof z !== "object") {
+      throw new Error(`[sc.scatter.distribute] excludeZones[${i}] must be a box, circle, or predicate function.`);
+    }
+    const type = String(z.type || "").toLowerCase().trim();
+    const pad = z.padding !== undefined ? Number(z.padding) : 0;
+    if (!Number.isFinite(pad) || pad < 0) {
+      throw new Error(`[sc.scatter.distribute] excludeZones[${i}].padding must be >= 0.`);
+    }
+    if (type === "box") {
+      const minX = Number(z.minX), maxX = Number(z.maxX), minZ = Number(z.minZ), maxZ = Number(z.maxZ);
+      if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) {
+        throw new Error(`[sc.scatter.distribute] Box zone [${i}] has non-finite bounds.`);
+      }
+      if (minX > maxX || minZ > maxZ) {
+        throw new Error(`[sc.scatter.distribute] Box zone [${i}] has inverted bounds (min > max).`);
+      }
+      normalized.push({ kind: "box", minX: minX - pad, maxX: maxX + pad, minZ: minZ - pad, maxZ: maxZ + pad });
+    } else if (type === "circle") {
+      const cx = Number(z.x), cz = Number(z.z), r = Number(z.radius);
+      if (!Number.isFinite(cx) || !Number.isFinite(cz) || !Number.isFinite(r) || r < 0) {
+        throw new Error(`[sc.scatter.distribute] Circle zone [${i}] requires finite x, z and radius >= 0.`);
+      }
+      const effR = r + pad;
+      normalized.push({ kind: "circle", x: cx, z: cz, rSq: effR * effR });
+    } else if (type === "predicate" && (typeof z.fn === "function" || typeof z.test === "function")) {
+      normalized.push({ kind: "predicate", fn: z.fn || z.test });
+    } else {
+      throw new Error(`[sc.scatter.distribute] Unsupported excludeZones[${i}].type "${z.type}".`);
+    }
+  }
+  return normalized;
+}
+
+function v11IsPointExcluded(x, z, index, zones) {
+  for (let i = 0; i < zones.length; i++) {
+    const zone = zones[i];
+    if (zone.kind === "box") {
+      // Inclusive boundary convention
+      if (x >= zone.minX && x <= zone.maxX && z >= zone.minZ && z <= zone.maxZ) return true;
+    } else if (zone.kind === "circle") {
+      const dx = x - zone.x;
+      const dz = z - zone.z;
+      if (dx * dx + dz * dz <= zone.rSq) return true;
+    } else if (zone.kind === "predicate") {
+      if (zone.fn(x, z, index) === true) return true;
+    }
+  }
+  return false;
+}
+
+function distributeScatter(options) {
+  const o = options || {};
+  const seed = o.seed !== undefined ? o.seed : 2026;
+  const count = o.count !== undefined ? Math.floor(Number(o.count)) : 100;
+  if (!Number.isFinite(count) || count < 0 || count > 50000) {
+    throw new Error(`[sc.scatter.distribute] count must be an integer in [0, 50000], got ${o.count}.`);
+  }
+
+  const bounds = o.bounds || { minX: -10, maxX: 10, minZ: -10, maxZ: 10 };
+  const minX = Number(bounds.minX), maxX = Number(bounds.maxX);
+  const minZ = Number(bounds.minZ), maxZ = Number(bounds.maxZ);
+  if (!Number.isFinite(minX) || !Number.isFinite(maxX) || !Number.isFinite(minZ) || !Number.isFinite(maxZ)) {
+    throw new Error("[sc.scatter.distribute] bounds minX/maxX/minZ/maxZ must be finite numbers.");
+  }
+  if (minX >= maxX || minZ >= maxZ) {
+    throw new Error(`[sc.scatter.distribute] bounds require minX < maxX and minZ < maxZ.`);
+  }
+
+  const minDistanceRaw = o.minDistance !== undefined ? o.minDistance : o.minSpacing;
+  const minDistance = minDistanceRaw !== undefined ? Number(minDistanceRaw) : 0.3;
+  if (!Number.isFinite(minDistance) || minDistance < 0) {
+    throw new Error(`[sc.scatter.distribute] minDistance must be >= 0, got ${minDistanceRaw}.`);
+  }
+  const maxAttemptsPerItem = o.maxAttemptsPerItem !== undefined
+    ? Math.floor(Number(o.maxAttemptsPerItem))
+    : 32;
+  if (!Number.isFinite(maxAttemptsPerItem) || maxAttemptsPerItem < 1 || maxAttemptsPerItem > 512) {
+    throw new Error(`[sc.scatter.distribute] maxAttemptsPerItem must be in [1, 512], got ${o.maxAttemptsPerItem}.`);
+  }
+
+  const rotRange = o.rotationY || { min: 0, max: Math.PI * 2 };
+  const rotMin = Number(rotRange.min !== undefined ? rotRange.min : 0);
+  const rotMax = Number(rotRange.max !== undefined ? rotRange.max : Math.PI * 2);
+  const scaleRange = o.scale || { min: 0.8, max: 1.2 };
+  const scaleMin = Number(scaleRange.min !== undefined ? scaleRange.min : 0.8);
+  const scaleMax = Number(scaleRange.max !== undefined ? scaleRange.max : 1.2);
+  if (!Number.isFinite(rotMin) || !Number.isFinite(rotMax) || !Number.isFinite(scaleMin) || !Number.isFinite(scaleMax)) {
+    throw new Error("[sc.scatter.distribute] rotationY and scale ranges must be finite.");
+  }
+
+  const ySpec = o.y !== undefined ? o.y : 0;
+  if (typeof ySpec !== "function" && !Number.isFinite(Number(ySpec))) {
+    throw new Error("[sc.scatter.distribute] y must be a finite number or deterministic function(x, z, index).");
+  }
+
+  const zones = v11ValidateExclusionZones(o.excludeZones || o.exclude);
+  const rng = createIsolatedPrngStream(seed, "scatter");
+
+  const items = [];
+  const useSpacing = minDistance > 0;
+  const minDistSq = minDistance * minDistance;
+  const cellSize = useSpacing ? minDistance : 1;
+  const grid = new Map();
+
+  function cellKey(gx, gz) {
+    return gx + "," + gz;
+  }
+
+  function hasNeighborConflict(x, z) {
+    if (!useSpacing) return false;
+    const gx = Math.floor(x / cellSize);
+    const gz = Math.floor(z / cellSize);
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = grid.get(cellKey(gx + dx, gz + dz));
+        if (!bucket) continue;
+        for (let k = 0; k < bucket.length; k++) {
+          const item = bucket[k];
+          const ox = x - item.x;
+          const oz = z - item.z;
+          if (ox * ox + oz * oz < minDistSq) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  function insertIntoGrid(item) {
+    if (!useSpacing) return;
+    const gx = Math.floor(item.x / cellSize);
+    const gz = Math.floor(item.z / cellSize);
+    const k = cellKey(gx, gz);
+    let bucket = grid.get(k);
+    if (!bucket) {
+      bucket = [];
+      grid.set(k, bucket);
+    }
+    bucket.push(item);
+  }
+
+  const spanX = maxX - minX;
+  const spanZ = maxZ - minZ;
+
+  for (let i = 0; i < count; i++) {
+    let placedItem = null;
+    for (let attempt = 0; attempt < maxAttemptsPerItem; attempt++) {
+      const cx = minX + rng() * spanX;
+      const cz = minZ + rng() * spanZ;
+      if (v11IsPointExcluded(cx, cz, items.length, zones)) continue;
+      if (hasNeighborConflict(cx, cz)) continue;
+
+      const rotY = rotMin + rng() * (rotMax - rotMin);
+      const scVal = scaleMin + rng() * (scaleMax - scaleMin);
+      const cy = typeof ySpec === "function" ? Number(ySpec(cx, cz, items.length)) : Number(ySpec);
+      if (!Number.isFinite(cy)) {
+        throw new Error(`[sc.scatter.distribute] y callback returned non-finite height ${cy}.`);
+      }
+
+      placedItem = {
+        index: items.length,
+        x: cx,
+        y: cy,
+        z: cz,
+        rotationY: rotY,
+        scale: scVal
+      };
+      break;
+    }
+    if (placedItem) {
+      items.push(placedItem);
+      insertIntoGrid(placedItem);
+    }
+  }
+
+  return {
+    items,
+    requested: count,
+    placed: items.length,
+    complete: items.length === count
+  };
+}
+
+const V11_SCATTER_NAMESPACE = Object.freeze({
+  distribute: distributeScatter
+});
+
+// =======================================================
+// 2. PROCEDURAL DRAPED-SKIRT GEOMETRY (`sc.mesh`)
+// Coordinate convention: +Y vertical axis, waist at y = 0, hem at y = -height
+// =======================================================
+
+function createDrapedSkirtMesh(options) {
+  if (typeof THREE === "undefined") {
+    throw new Error("[sc.mesh.createDrapedSkirt] Three.js runtime is required.");
+  }
+  const o = options || {};
+  const radiusTop = Number(o.radiusTop !== undefined ? o.radiusTop : 0.24);
+  const radiusBottom = Number(o.radiusBottom !== undefined ? o.radiusBottom : 0.55);
+  const height = Number(o.height !== undefined ? o.height : 0.75);
+
+  if (!Number.isFinite(radiusTop) || radiusTop <= 0.01) {
+    throw new Error(`[sc.mesh.createDrapedSkirt] radiusTop must be > 0.01, got ${o.radiusTop}.`);
+  }
+  if (!Number.isFinite(radiusBottom) || radiusBottom <= 0.01) {
+    throw new Error(`[sc.mesh.createDrapedSkirt] radiusBottom must be > 0.01, got ${o.radiusBottom}.`);
+  }
+  if (!Number.isFinite(height) || height <= 0.01) {
+    throw new Error(`[sc.mesh.createDrapedSkirt] height must be > 0.01, got ${o.height}.`);
+  }
+
+  // Mobile-safe bounded segment limits (Section 13.7)
+  const radialSegments = clampNum(Math.round(Number(o.radialSegments !== undefined ? o.radialSegments : 64)), 8, 128);
+  const heightSegments = clampNum(Math.round(Number(o.heightSegments !== undefined ? o.heightSegments : 8)), 1, 32);
+  const pleatCount = clampNum(Math.round(Number(o.pleatCount !== undefined ? o.pleatCount : 12)), 1, 32);
+
+  const pleatAmp = clampNum(Number(o.pleatAmplitude !== undefined ? o.pleatAmplitude : 0.035), 0, radiusBottom * 0.35);
+  const waveAmp = clampNum(Number(o.waveAmplitude !== undefined ? o.waveAmplitude : 0.012), 0, radiusBottom * 0.25);
+  const seed = o.seed !== undefined ? o.seed : 2026;
+
+  const rng = createIsolatedPrngStream(seed, "draped_skirt");
+  const phasePrimary = rng() * Math.PI * 2;
+  const phaseSecondary = rng() * Math.PI * 2;
+  const phaseWaveA = rng() * Math.PI * 2;
+  const phaseWaveB = rng() * Math.PI * 2;
+
+  const cols = radialSegments + 1;
+  const rows = heightSegments + 1;
+  const vertCount = cols * rows;
+  const positions = new Float32Array(vertCount * 3);
+  const uvs = new Float32Array(vertCount * 2);
+
+  let pIdx = 0;
+  let uvIdx = 0;
+  for (let iy = 0; iy < rows; iy++) {
+    const v = iy / heightSegments; // 0 = waist (y=0), 1 = hem (y=-height)
+    // Smooth flare curve with subtle catenary fullness
+    const flareU = v * v * (3 - 2 * v) * 0.35 + v * 0.65;
+    const baseR = lerpNum(radiusTop, radiusBottom, flareU);
+    // Zero displacement at waist so garment meets waist seamlessly; smooth growth toward hem
+    const foldEnv = Math.pow(v, 1.35);
+    const waveEnv = Math.sin(v * Math.PI * 0.85) * v;
+    const yBase = -v * height;
+
+    for (let ix = 0; ix < cols; ix++) {
+      const u = ix / radialSegments;
+      const theta = u * Math.PI * 2;
+      // Primary soft pleats + gentle harmonic sub-fold
+      const pleatHarmonic =
+        Math.sin(theta * pleatCount + phasePrimary) * 0.78 +
+        Math.sin(theta * (pleatCount * 2) + phaseSecondary) * 0.22;
+      const organicWave =
+        Math.sin(theta * 3 + v * 2.4 + phaseWaveA) * 0.65 +
+        Math.cos(theta * 5 - v * 1.8 + phaseWaveB) * 0.35;
+
+      const r = Math.max(0.02, baseR + pleatHarmonic * pleatAmp * foldEnv + organicWave * waveAmp * waveEnv);
+      // Subtle vertical hem drape undulation
+      const hemWaveY = Math.sin(theta * pleatCount + phasePrimary) * pleatAmp * 0.18 * v * v;
+      const vx = Math.cos(theta) * r;
+      const vy = yBase + hemWaveY;
+      const vz = Math.sin(theta) * r;
+
+      positions[pIdx++] = vx;
+      positions[pIdx++] = vy;
+      positions[pIdx++] = vz;
+      uvs[uvIdx++] = u;
+      uvs[uvIdx++] = 1 - v;
+    }
+  }
+
+  const indices = [];
+  for (let iy = 0; iy < heightSegments; iy++) {
+    for (let ix = 0; ix < radialSegments; ix++) {
+      const a = iy * cols + ix;
+      const b = (iy + 1) * cols + ix;
+      const c = (iy + 1) * cols + (ix + 1);
+      const d = iy * cols + (ix + 1);
+      // Outward-facing CCW winding
+      indices.push(a, d, b);
+      indices.push(b, d, c);
+    }
+  }
+
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+  geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+  geo.setIndex(indices);
+  geo.computeVertexNormals();
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const callerSuppliedMat = !!(o.material && o.material.isMaterial);
+  const mat = callerSuppliedMat
+    ? o.material
+    : new THREE.MeshStandardMaterial({
+        color: clampAlbedoHex(o.color || "#B85C68"),
+        roughness: clampNum(o.roughness !== undefined ? Number(o.roughness) : 0.82, 0.08, 1.0),
+        metalness: clampNum(o.metalness !== undefined ? Number(o.metalness) : 0.02, 0, 1.0),
+        side: THREE.DoubleSide
+      });
+
+  if (!callerSuppliedMat) {
+    mat.userData = Object.assign({}, mat.userData, { __ownership: "mesh_owned" });
+  }
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = o.name || "v11_draped_skirt";
+  mesh.castShadow = o.castShadow !== false;
+  mesh.receiveShadow = o.receiveShadow !== false;
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (mesh.parent) mesh.parent.remove(mesh);
+    try { geo.dispose(); } catch (_) {}
+    if (!callerSuppliedMat) {
+      try { mat.dispose(); } catch (_) {}
+    }
+  };
+
+  mesh.userData = Object.assign({}, mesh.userData, {
+    __ownedGeometry: true,
+    __ownedMaterial: !callerSuppliedMat,
+    __ephemeralGeo: true,
+    __ephemeralMat: !callerSuppliedMat,
+    coordinateConvention: "waist_at_y0_hem_at_minus_height_plusY_up",
+    segments: { radialSegments, heightSegments, pleatCount },
+    dispose
+  });
+
+  return mesh;
+}
+
+const V11_MESH_NAMESPACE = Object.freeze({
+  createDrapedSkirt: createDrapedSkirtMesh
+});
+
+// =======================================================
+// 3. DETERMINISTIC CAMERA CHOREOGRAPHY (`sc.cam`)
+// Stateless absolute-time evaluation | Scrub-safe | Matrix-validated
+// =======================================================
+
+function v11ReadVec3(input, fallback, label) {
+  if (input === undefined || input === null) {
+    return { x: fallback[0], y: fallback[1], z: fallback[2] };
+  }
+  return v11EnsureFiniteVec3(input, label);
+}
+
+function v11EvalEase(easeOpt, u) {
+  const clamped = clampNum(u, 0, 1);
+  if (typeof easeOpt === "function") return clampNum(Number(easeOpt(clamped)), 0, 1);
+  if (typeof easeOpt === "string" && typeof ease === "function") return ease(easeOpt, clamped);
+  return ease.inOutCubic(clamped);
+}
+
+function v11ValidateMatrix16(mat, label) {
+  if (!mat || !mat.elements || mat.elements.length < 16) return;
+  for (let i = 0; i < 16; i++) {
+    if (!Number.isFinite(mat.elements[i])) {
+      throw new Error(`[sc.cam.applyShot] Non-finite value in camera ${label} at element ${i}.`);
+    }
+  }
+}
+
+/**
+ * Stateless absolute-time camera choreography (`sc.cam.applyShot`).
+ * Supported types: "orbit" | "pushIn" | "crane" | "pan" | "static"
+ * "pan" semantics: interpolates camera position (from/to if supplied) AND look-at target (fromTarget/toTarget if supplied).
+ */
+function applyCameraShot(camera, shotConfig, t) {
+  if (!camera || typeof camera !== "object" || !camera.position || typeof camera.lookAt !== "function") {
+    throw new Error("[sc.cam.applyShot] Valid THREE.Camera / THREE.PerspectiveCamera required.");
+  }
+  if (!shotConfig || typeof shotConfig !== "object") {
+    throw new Error("[sc.cam.applyShot] shotConfig object required.");
+  }
+  const timeSec = Number(t);
+  if (!Number.isFinite(timeSec)) {
+    throw new Error(`[sc.cam.applyShot] Explicit time t must be finite, got ${t}.`);
+  }
+
+  // Validate camera clipping planes
+  if (camera.near !== undefined && (!Number.isFinite(camera.near) || camera.near <= 0)) {
+    throw new Error(`[sc.cam.applyShot] Invalid camera.near=${camera.near}: must be > 0.`);
+  }
+  if (camera.far !== undefined && camera.near !== undefined && (!Number.isFinite(camera.far) || camera.far <= camera.near)) {
+    throw new Error(`[sc.cam.applyShot] Invalid camera.far=${camera.far}: must be > near (${camera.near}).`);
+  }
+
+  const type = String(shotConfig.type || "static").trim();
+  const SUPPORTED_TYPES = ["orbit", "pushIn", "crane", "pan", "static"];
+  if (SUPPORTED_TYPES.indexOf(type) === -1) {
+    throw new Error(`[sc.cam.applyShot] Unsupported shot type "${type}". Supported: ${SUPPORTED_TYPES.join(", ")}.`);
+  }
+
+  const startTime = Number(shotConfig.startTime !== undefined ? shotConfig.startTime : 0);
+  const duration = Number(shotConfig.duration !== undefined ? shotConfig.duration : 1);
+  if (!Number.isFinite(startTime) || !Number.isFinite(duration) || duration <= 0) {
+    throw new Error(`[sc.cam.applyShot] startTime must be finite and duration > 0.`);
+  }
+  const rawU = clampNum((timeSec - startTime) / duration, 0, 1);
+  const u = v11EvalEase(shotConfig.easing || shotConfig.ease, rawU);
+
+  const baseTarget = v11ReadVec3(shotConfig.target, [0, 1, 0], "shotConfig.target");
+  const startTarget = shotConfig.fromTarget ? v11ReadVec3(shotConfig.fromTarget, [0, 1, 0], "fromTarget") : baseTarget;
+  const endTarget = shotConfig.toTarget ? v11ReadVec3(shotConfig.toTarget, [0, 1, 0], "toTarget") : startTarget;
+
+  let tx = lerpNum(startTarget.x, endTarget.x, u);
+  let ty = lerpNum(startTarget.y, endTarget.y, u);
+  let tz = lerpNum(startTarget.z, endTarget.z, u);
+
+  let px = 0, py = 1.6, pz = 6;
+
+  if (type === "static") {
+    const pos = v11ReadVec3(shotConfig.position || shotConfig.from, [0, 1.6, 6], "position");
+    px = pos.x; py = pos.y; pz = pos.z;
+  } else if (type === "orbit") {
+    const center = v11ReadVec3(shotConfig.center || shotConfig.target, [tx, ty, tz], "center");
+    const rStart = Number(shotConfig.startRadius !== undefined ? shotConfig.startRadius : (shotConfig.radius !== undefined ? shotConfig.radius : 6));
+    const rEnd = Number(shotConfig.endRadius !== undefined ? shotConfig.endRadius : rStart);
+    const hStart = Number(shotConfig.startHeight !== undefined ? shotConfig.startHeight : (shotConfig.height !== undefined ? shotConfig.height : 1.6));
+    const hEnd = Number(shotConfig.endHeight !== undefined ? shotConfig.endHeight : hStart);
+    const aStart = Number(shotConfig.startAngle !== undefined ? shotConfig.startAngle : 0);
+    const aEnd = Number(shotConfig.endAngle !== undefined ? shotConfig.endAngle : Math.PI * 0.5);
+    if (!Number.isFinite(rStart) || !Number.isFinite(rEnd) || rStart <= 0 || rEnd <= 0) {
+      throw new Error("[sc.cam.applyShot] Orbit radius must be positive finite.");
+    }
+    const r = lerpNum(rStart, rEnd, u);
+    const h = lerpNum(hStart, hEnd, u);
+    const ang = lerpNum(aStart, aEnd, u);
+    px = center.x + Math.sin(ang) * r;
+    py = center.y + h;
+    pz = center.z + Math.cos(ang) * r;
+    if (!shotConfig.fromTarget && !shotConfig.toTarget) {
+      tx = center.x; ty = center.y; tz = center.z;
+    }
+  } else if (type === "pushIn") {
+    const fromPos = shotConfig.from
+      ? v11ReadVec3(shotConfig.from, [0, 1.6, 8], "from")
+      : v11ReadVec3(shotConfig.position, [0, 1.6, 8], "position");
+    if (shotConfig.to) {
+      const toPos = v11ReadVec3(shotConfig.to, [0, 1.6, 3], "to");
+      px = lerpNum(fromPos.x, toPos.x, u);
+      py = lerpNum(fromPos.y, toPos.y, u);
+      pz = lerpNum(fromPos.z, toPos.z, u);
+    } else {
+      const dirX = fromPos.x - tx;
+      const dirY = fromPos.y - ty;
+      const dirZ = fromPos.z - tz;
+      const baseDist = Math.hypot(dirX, dirY, dirZ) || 1;
+      const startDist = Number(shotConfig.startDistance !== undefined ? shotConfig.startDistance : baseDist);
+      const endDist = Number(shotConfig.endDistance !== undefined ? shotConfig.endDistance : Math.max(0.5, startDist * 0.55));
+      if (!Number.isFinite(startDist) || !Number.isFinite(endDist) || startDist <= 0 || endDist <= 0) {
+        throw new Error("[sc.cam.applyShot] pushIn distances must be positive finite.");
+      }
+      const dist = lerpNum(startDist, endDist, u);
+      px = tx + (dirX / baseDist) * dist;
+      py = ty + (dirY / baseDist) * dist;
+      pz = tz + (dirZ / baseDist) * dist;
+    }
+  } else if (type === "crane") {
+    const fromPos = v11ReadVec3(shotConfig.from || shotConfig.position, [0, 1.2, 6.5], "from");
+    const toPos = shotConfig.to
+      ? v11ReadVec3(shotConfig.to, [fromPos.x, fromPos.y + 3, fromPos.z], "to")
+      : {
+          x: fromPos.x,
+          y: Number(shotConfig.endY !== undefined ? shotConfig.endY : (fromPos.y + Number(shotConfig.rise !== undefined ? shotConfig.rise : 2.5))),
+          z: fromPos.z
+        };
+    if (!Number.isFinite(toPos.y)) {
+      throw new Error("[sc.cam.applyShot] crane endY/rise must be finite.");
+    }
+    px = lerpNum(fromPos.x, toPos.x, u);
+    py = lerpNum(fromPos.y, toPos.y, u);
+    pz = lerpNum(fromPos.z, toPos.z, u);
+  } else if (type === "pan") {
+    const fromPos = v11ReadVec3(shotConfig.from || shotConfig.position, [0, 1.6, 6], "from");
+    const toPos = shotConfig.to ? v11ReadVec3(shotConfig.to, [fromPos.x, fromPos.y, fromPos.z], "to") : fromPos;
+    px = lerpNum(fromPos.x, toPos.x, u);
+    py = lerpNum(fromPos.y, toPos.y, u);
+    pz = lerpNum(fromPos.z, toPos.z, u);
+  }
+
+  // Deterministic seeded handheld micro-drift (smooth continuous function of absolute time t)
+  if (shotConfig.handheld && shotConfig.handheld.enabled !== false) {
+    const hh = typeof shotConfig.handheld === "object" ? shotConfig.handheld : {};
+    const amp = clampNum(Number(hh.amplitude !== undefined ? hh.amplitude : 0.03), 0, 0.5);
+    const freq = clampNum(Number(hh.frequency !== undefined ? hh.frequency : 1.2), 0.05, 12);
+    const hhSeed = hh.seed !== undefined ? hh.seed : (shotConfig.seed !== undefined ? shotConfig.seed : 2026);
+    const hRng = createIsolatedPrngStream(hhSeed, "cam_handheld");
+    const p1 = hRng() * Math.PI * 2;
+    const p2 = hRng() * Math.PI * 2;
+    const p3 = hRng() * Math.PI * 2;
+    px += (Math.sin(timeSec * freq * 1.7 + p1) * 0.65 + Math.cos(timeSec * freq * 3.1 + p2) * 0.35) * amp;
+    py += (Math.cos(timeSec * freq * 1.4 + p2) * 0.65 + Math.sin(timeSec * freq * 2.7 + p3) * 0.35) * amp * 0.8;
+    pz += Math.sin(timeSec * freq * 1.1 + p3) * amp * 0.45;
+  }
+
+  // Validate non-zero look direction
+  const lookX = tx - px;
+  const lookY = ty - py;
+  const lookZ = tz - pz;
+  const lookLen = Math.hypot(lookX, lookY, lookZ);
+  if (!Number.isFinite(lookLen) || lookLen < 1e-6) {
+    throw new Error("[sc.cam.applyShot] Camera position and look-at target coincide (zero-length look direction).");
+  }
+
+  // Validate up vector and protect against parallel view/up singularity
+  const reqUp = v11ReadVec3(shotConfig.up, [0, 1, 0], "up");
+  let ux = reqUp.x, uy = reqUp.y, uz = reqUp.z;
+  let upLen = Math.hypot(ux, uy, uz);
+  if (upLen < 1e-6) {
+    ux = 0; uy = 1; uz = 0; upLen = 1;
+  } else {
+    ux /= upLen; uy /= upLen; uz /= upLen;
+  }
+  const dotViewUp = Math.abs((lookX / lookLen) * ux + (lookY / lookLen) * uy + (lookZ / lookLen) * uz);
+  if (dotViewUp > 0.9995) {
+    // Deterministic orthogonal fallback up axis
+    if (Math.abs(lookZ / lookLen) < 0.9) { ux = 0; uy = 0; uz = 1; }
+    else { ux = 1; uy = 0; uz = 0; }
+  }
+
+  // Optional FOV interpolation
+  let appliedFov = camera.fov;
+  if (shotConfig.fov !== undefined) {
+    let fovVal;
+    if (typeof shotConfig.fov === "number") {
+      fovVal = shotConfig.fov;
+    } else if (Array.isArray(shotConfig.fov) && shotConfig.fov.length >= 2) {
+      fovVal = lerpNum(Number(shotConfig.fov[0]), Number(shotConfig.fov[1]), u);
+    } else if (shotConfig.fov && typeof shotConfig.fov === "object") {
+      fovVal = lerpNum(Number(shotConfig.fov.start), Number(shotConfig.fov.end), u);
+    }
+    if (!Number.isFinite(fovVal) || fovVal < 5 || fovVal > 160) {
+      throw new Error(`[sc.cam.applyShot] Invalid FOV ${fovVal}: expected finite number in [5, 160].`);
+    }
+    camera.fov = fovVal;
+    appliedFov = fovVal;
+    if (typeof camera.updateProjectionMatrix === "function") {
+      camera.updateProjectionMatrix();
+    }
+  }
+
+  // Apply position, up, and lookAt cleanly (respecting parent transforms if present)
+  if (camera.parent && typeof camera.parent.updateMatrixWorld === "function") {
+    camera.parent.updateMatrixWorld(true);
+  }
+  camera.position.set(px, py, pz);
+  if (camera.up && typeof camera.up.set === "function") {
+    camera.up.set(ux, uy, uz);
+  }
+  camera.lookAt(tx, ty, tz);
+  if (typeof camera.updateMatrixWorld === "function") {
+    camera.updateMatrixWorld(true);
+  }
+
+  v11ValidateMatrix16(camera.matrixWorld, "matrixWorld");
+  v11ValidateMatrix16(camera.projectionMatrix, "projectionMatrix");
+
+  return {
+    type,
+    t: timeSec,
+    progress: u,
+    position: { x: px, y: py, z: pz },
+    target: { x: tx, y: ty, z: tz },
+    up: { x: ux, y: uy, z: uz },
+    fov: appliedFov
+  };
+}
+
+const V11_CAM_NAMESPACE = Object.freeze({
+  applyShot: applyCameraShot
+});
+
+// ===== scripts/worker_parts/04m4_v11_glsl_and_fx.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.0.0 — GLSL DIAGNOSTICS & MATERIAL FX
+// Scope-aware GLSL ES 3.00 validator, generated-to-user line
+// mapper, leak-free shader compiler/linker, procedural Voronoi
+// glass fracture material, and lightweight procedural light shaft.
+// 100% offline-first with honest capability reporting.
+// =======================================================
+
+const V11_GLSL_RESERVED_SYMBOLS = Object.freeze([
+  "__studioFragColor",
+  "iResolution",
+  "iTime",
+  "iTimeDelta",
+  "iFrame",
+  "iMouse",
+  "iChannel0",
+  "a_pos"
+]);
+
+const V11_GLSL_RESERVED_SET = new Set(V11_GLSL_RESERVED_SYMBOLS);
+
+const V11_GLSL_TYPE_KEYWORDS = new Set([
+  "void", "bool", "int", "uint", "float", "double",
+  "vec2", "vec3", "vec4", "bvec2", "bvec3", "bvec4",
+  "ivec2", "ivec3", "ivec4", "uvec2", "uvec3", "uvec4",
+  "mat2", "mat3", "mat4", "mat2x2", "mat2x3", "mat2x4",
+  "mat3x2", "mat3x3", "mat3x4", "mat4x2", "mat4x3", "mat4x4",
+  "sampler2D", "sampler3D", "samplerCube", "sampler2DShadow",
+  "samplerCubeShadow", "sampler2DArray", "isampler2D", "usampler2D"
+]);
+
+const V11_GLSL_QUALIFIER_KEYWORDS = new Set([
+  "const", "in", "out", "inout", "uniform", "centroid", "flat", "smooth",
+  "lowp", "mediump", "highp", "invariant", "varying", "attribute", "layout"
+]);
+
+const V11_GLSL_CONTROL_KEYWORDS = new Set([
+  "if", "else", "for", "while", "do", "switch", "case", "default",
+  "return", "break", "continue", "discard", "struct", "precision"
+]);
+
+function tokenizeGlslSource(source) {
+  const src = String(source || "");
+  const tokens = [];
+  const preprocessorDirectives = [];
+  const len = src.length;
+  let i = 0;
+  let line = 1;
+  let col = 1;
+  let atLineStart = true;
+
+  while (i < len) {
+    const ch = src[i];
+    const next = i + 1 < len ? src[i + 1] : "";
+
+    // Newlines
+    if (ch === "\r") {
+      if (next === "\n") i++;
+      i++;
+      line++;
+      col = 1;
+      atLineStart = true;
+      continue;
+    }
+    if (ch === "\n") {
+      i++;
+      line++;
+      col = 1;
+      atLineStart = true;
+      continue;
+    }
+
+    // Whitespace
+    if (ch === " " || ch === "\t" || ch === "\f" || ch === "\v") {
+      i++;
+      col++;
+      continue;
+    }
+
+    // Line comment
+    if (ch === "/" && next === "/") {
+      i += 2;
+      col += 2;
+      while (i < len && src[i] !== "\n" && src[i] !== "\r") {
+        i++;
+        col++;
+      }
+      continue;
+    }
+
+    // Block comment
+    if (ch === "/" && next === "*") {
+      i += 2;
+      col += 2;
+      while (i < len) {
+        if (src[i] === "*" && src[i + 1] === "/") {
+          i += 2;
+          col += 2;
+          break;
+        }
+        if (src[i] === "\r") {
+          if (src[i + 1] === "\n") i++;
+          i++;
+          line++;
+          col = 1;
+          atLineStart = true;
+        } else if (src[i] === "\n") {
+          i++;
+          line++;
+          col = 1;
+          atLineStart = true;
+        } else {
+          i++;
+          col++;
+        }
+      }
+      continue;
+    }
+
+    // Preprocessor directive at start of line
+    if (ch === "#" && atLineStart) {
+      const startLine = line;
+      let text = "";
+      while (i < len && src[i] !== "\n" && src[i] !== "\r") {
+        // Handle line continuation backslash
+        if (src[i] === "\\" && (src[i + 1] === "\n" || (src[i + 1] === "\r" && src[i + 2] === "\n"))) {
+          text += " ";
+          i += src[i + 1] === "\r" ? 3 : 2;
+          line++;
+          col = 1;
+          continue;
+        }
+        text += src[i];
+        i++;
+        col++;
+      }
+      preprocessorDirectives.push({ line: startLine, text: text.trim() });
+      atLineStart = false;
+      continue;
+    }
+
+    atLineStart = false;
+
+    // Identifier / keyword
+    if ((ch >= "a" && ch <= "z") || (ch >= "A" && ch <= "Z") || ch === "_") {
+      const startCol = col;
+      let val = "";
+      while (
+        i < len &&
+        ((src[i] >= "a" && src[i] <= "z") ||
+          (src[i] >= "A" && src[i] <= "Z") ||
+          (src[i] >= "0" && src[i] <= "9") ||
+          src[i] === "_")
+      ) {
+        val += src[i];
+        i++;
+        col++;
+      }
+      tokens.push({ type: "ident", value: val, line, col: startCol });
+      continue;
+    }
+
+    // Number literal
+    if ((ch >= "0" && ch <= "9") || (ch === "." && next >= "0" && next <= "9")) {
+      const startCol = col;
+      let val = "";
+      while (i < len && /[0-9a-fA-FxX.eE+-]/.test(src[i])) {
+        if ((src[i] === "+" || src[i] === "-") && !/[eE]$/.test(val)) break;
+        val += src[i];
+        i++;
+        col++;
+      }
+      tokens.push({ type: "number", value: val, line, col: startCol });
+      continue;
+    }
+
+    // Punctuation / operator
+    tokens.push({ type: "punct", value: ch, line, col });
+    i++;
+    col++;
+  }
+
+  return { tokens, preprocessorDirectives };
+}
+
+function getSourceLineSnippet(source, lineNum) {
+  const lines = String(source || "").split(/\r?\n/);
+  const idx = (lineNum | 0) - 1;
+  if (idx < 0 || idx >= lines.length) return "";
+  return lines[idx].trim().slice(0, 160);
+}
+
+/**
+ * Scope-aware GLSL ES 3.00 / WebGL1 static analyzer.
+ * Distinguishes struct fields and function-local variables from top-level global
+ * declarations so valid GLSL structs/locals never produce false positives.
+ */
+function validateGlslSource(source, opts) {
+  const o = opts || {};
+  const isWebGL2 = o.isWebGL2 !== false;
+  const isWrapperMode = o.wrapperMode !== false;
+  const src = String(source || "");
+  const errors = [];
+  const warnings = [];
+
+  if (!src.trim()) {
+    errors.push({
+      code: "E_GLSL_EMPTY_SOURCE",
+      line: 1,
+      message: "GLSL shader source is empty.",
+      snippet: ""
+    });
+    return {
+      valid: false,
+      errors,
+      warnings,
+      hasMain: false,
+      hasMainImage: false,
+      hasVersionDirective: false,
+      userOutputName: null,
+      declaredUniforms: new Map(),
+      declaredGlobals: new Map()
+    };
+  }
+
+  const { tokens, preprocessorDirectives } = tokenizeGlslSource(src);
+  let hasVersionDirective = false;
+  for (let i = 0; i < preprocessorDirectives.length; i++) {
+    const dir = preprocessorDirectives[i];
+    if (/^#\s*version\b/.test(dir.text)) {
+      hasVersionDirective = true;
+      if (isWebGL2 && !/^#\s*version\s+300\s+es\b/.test(dir.text)) {
+        warnings.push({
+          code: "W_GLSL_VERSION_DIRECTIVE",
+          line: dir.line,
+          message: `Directive '${dir.text}' will be normalized to '#version 300 es' for WebGL2.`,
+          snippet: getSourceLineSnippet(src, dir.line)
+        });
+      }
+    }
+  }
+
+  const structTypes = new Set();
+  const declaredGlobals = new Map(); // name -> { kind, type, line }
+  const declaredUniforms = new Map(); // name -> { type, line }
+  const declaredPrecisions = new Map(); // type -> line
+  const declaredOutputs = []; // { name, line }
+  let hasMain = false;
+  let hasMainImage = false;
+
+  // Scope stack: "global" | "struct" | "block"
+  const scopeStack = [];
+  let parenDepth = 0;
+  let braceBalance = 0;
+  let idx = 0;
+  const n = tokens.length;
+
+  const isTypeToken = (tok) =>
+    tok && tok.type === "ident" && (V11_GLSL_TYPE_KEYWORDS.has(tok.value) || structTypes.has(tok.value));
+
+  const currentScope = () => (scopeStack.length === 0 ? "global" : scopeStack[scopeStack.length - 1]);
+
+  // First check legacy WebGL1 identifiers & brace balance across all tokens
+  for (let tIdx = 0; tIdx < n; tIdx++) {
+    const tk = tokens[tIdx];
+    if (tk.type === "punct") {
+      if (tk.value === "{") braceBalance++;
+      else if (tk.value === "}") {
+        braceBalance--;
+        if (braceBalance < 0) {
+          errors.push({
+            code: "E_GLSL_UNBALANCED_BRACES",
+            line: tk.line,
+            message: "Unexpected closing '}' without matching opening '{'.",
+            snippet: getSourceLineSnippet(src, tk.line)
+          });
+          braceBalance = 0;
+        }
+      }
+    } else if (isWebGL2 && tk.type === "ident") {
+      if (tk.value === "gl_FragColor" || tk.value === "texture2D" || tk.value === "varying" || tk.value === "attribute") {
+        // Allow `attribute`/`varying` only if not followed by `(` and not member access `.varying`
+        const prev = tIdx > 0 ? tokens[tIdx - 1] : null;
+        if (!prev || prev.value !== ".") {
+          errors.push({
+            code: "E_GLSL_LEGACY_WEBGL1",
+            line: tk.line,
+            message: `Legacy WebGL1 symbol '${tk.value}' is not valid in GLSL ES 3.00.`,
+            snippet: getSourceLineSnippet(src, tk.line)
+          });
+        }
+      }
+    }
+  }
+  if (braceBalance > 0) {
+    const lastTok = tokens[n - 1];
+    errors.push({
+      code: "E_GLSL_UNBALANCED_BRACES",
+      line: lastTok ? lastTok.line : 1,
+      message: `Unclosed '{' detected (${braceBalance} block(s) missing closing '}').`,
+      snippet: getSourceLineSnippet(src, lastTok ? lastTok.line : 1)
+    });
+  }
+
+  // Wrapper pre-declared uniform types for conflict checks
+  const wrapperUniformTypes = new Map([
+    ["iResolution", "vec3"],
+    ["iTime", "float"],
+    ["iTimeDelta", "float"],
+    ["iFrame", "int"],
+    ["iMouse", "vec4"],
+    ["iChannel0", "sampler2D"]
+  ]);
+
+  // Statement-level scope-aware parse
+  while (idx < n) {
+    const tok = tokens[idx];
+
+    if (tok.type === "punct") {
+      if (tok.value === "{") {
+        scopeStack.push("block");
+        idx++;
+        continue;
+      }
+      if (tok.value === "}") {
+        if (scopeStack.length > 0) scopeStack.pop();
+        idx++;
+        continue;
+      }
+      if (tok.value === "(") parenDepth++;
+      else if (tok.value === ")") parenDepth = Math.max(0, parenDepth - 1);
+      idx++;
+      continue;
+    }
+
+    // Only parse top-level declarations when in global scope and outside parentheses
+    if (currentScope() !== "global" || parenDepth > 0) {
+      idx++;
+      continue;
+    }
+
+    // 1. precision <qual> <type>;
+    if (tok.type === "ident" && tok.value === "precision") {
+      const qual = tokens[idx + 1];
+      const typeTok = tokens[idx + 2];
+      if (qual && typeTok && typeTok.type === "ident") {
+        const key = typeTok.value;
+        if (declaredPrecisions.has(key)) {
+          errors.push({
+            code: "E_GLSL_DUPLICATE_PRECISION",
+            line: tok.line,
+            message: `Duplicate precision qualifier for '${key}' (first declared on line ${declaredPrecisions.get(key)}).`,
+            snippet: getSourceLineSnippet(src, tok.line)
+          });
+        } else {
+          declaredPrecisions.set(key, tok.line);
+        }
+      }
+      while (idx < n && !(tokens[idx].type === "punct" && tokens[idx].value === ";")) idx++;
+      idx++;
+      continue;
+    }
+
+    // 2. struct Name { fieldDecls }; (skip struct field names from global scope!)
+    if (tok.type === "ident" && tok.value === "struct") {
+      const nameTok = tokens[idx + 1];
+      if (nameTok && nameTok.type === "ident") {
+        structTypes.add(nameTok.value);
+      }
+      // Advance to opening '{'
+      while (idx < n && !(tokens[idx].type === "punct" && tokens[idx].value === "{")) idx++;
+      if (idx < n && tokens[idx].value === "{") {
+        let structDepth = 1;
+        idx++;
+        while (idx < n && structDepth > 0) {
+          if (tokens[idx].type === "punct") {
+            if (tokens[idx].value === "{") structDepth++;
+            else if (tokens[idx].value === "}") structDepth--;
+          }
+          idx++;
+        }
+      }
+      // Consume optional trailing struct variable declaration up to ';'
+      while (idx < n && !(tokens[idx].type === "punct" && tokens[idx].value === ";")) idx++;
+      idx++;
+      continue;
+    }
+
+    // 3. Top-level qualifiers + type + identifier (uniform, out, in, global var, or function)
+    const startIdx = idx;
+    const qualifiers = [];
+    while (idx < n && tokens[idx].type === "ident" && V11_GLSL_QUALIFIER_KEYWORDS.has(tokens[idx].value)) {
+      const q = tokens[idx].value;
+      qualifiers.push(q);
+      idx++;
+      // Skip layout(...) qualifier arguments
+      if (q === "layout" && idx < n && tokens[idx].value === "(") {
+        let pd = 1;
+        idx++;
+        while (idx < n && pd > 0) {
+          if (tokens[idx].value === "(") pd++;
+          else if (tokens[idx].value === ")") pd--;
+          idx++;
+        }
+      }
+    }
+
+    if (idx >= n || !isTypeToken(tokens[idx])) {
+      idx = startIdx + 1;
+      continue;
+    }
+
+    const typeTok = tokens[idx];
+    const declType = typeTok.value;
+    idx++;
+
+    if (idx >= n || tokens[idx].type !== "ident") {
+      continue;
+    }
+
+    const nameTok = tokens[idx];
+    const declName = nameTok.value;
+    const nextTok = tokens[idx + 1];
+
+    // Function declaration / definition: `<type> <name> ( ... ) { ... }`
+    if (nextTok && nextTok.type === "punct" && nextTok.value === "(") {
+      if (declName === "main") hasMain = true;
+      if (declName === "mainImage") hasMainImage = true;
+      // Advance past parameter list
+      idx += 2;
+      let pd = 1;
+      while (idx < n && pd > 0) {
+        if (tokens[idx].value === "(") pd++;
+        else if (tokens[idx].value === ")") pd--;
+        idx++;
+      }
+      // If function body `{`, push block scope (locals inside are ignored for global duplicate checks)
+      if (idx < n && tokens[idx].value === "{") {
+        scopeStack.push("block");
+        idx++;
+      } else if (idx < n && tokens[idx].value === ";") {
+        idx++;
+      }
+      continue;
+    }
+
+    // Variable / Uniform / Output declaration(s): `uniform float a, b;`
+    const isUniform = qualifiers.includes("uniform");
+    const isOut = qualifiers.includes("out");
+    const isIn = qualifiers.includes("in");
+    const kind = isUniform ? "uniform" : isOut ? "out" : isIn ? "in" : "global";
+
+    // Collect comma-separated declarators until ';'
+    while (idx < n) {
+      const cur = tokens[idx];
+      if (!cur || cur.type !== "ident") break;
+      const varName = cur.value;
+      const varLine = cur.line;
+
+      // Reserved wrapper internal symbol checks
+      if (isWrapperMode && varName === "__studioFragColor") {
+        errors.push({
+          code: "E_GLSL_RESERVED_SYMBOL",
+          line: varLine,
+          message: "Symbol '__studioFragColor' is reserved by the Studio GLSL runtime wrapper.",
+          snippet: getSourceLineSnippet(src, varLine)
+        });
+      }
+
+      if (isWrapperMode && isUniform && wrapperUniformTypes.has(varName)) {
+        const expectedType = wrapperUniformTypes.get(varName);
+        if (declType !== expectedType) {
+          errors.push({
+            code: "E_GLSL_UNIFORM_CONFLICT",
+            line: varLine,
+            message: `Uniform '${varName}' declared as '${declType}' conflicts with runtime wrapper type '${expectedType}'.`,
+            snippet: getSourceLineSnippet(src, varLine)
+          });
+        }
+      }
+
+      if (isUniform) {
+        if (declaredUniforms.has(varName)) {
+          const prev = declaredUniforms.get(varName);
+          const code = prev.type !== declType ? "E_GLSL_UNIFORM_CONFLICT" : "E_GLSL_DUPLICATE_DECL";
+          errors.push({
+            code,
+            line: varLine,
+            message: `Duplicate uniform '${varName}' (previously declared as '${prev.type}' on line ${prev.line}).`,
+            snippet: getSourceLineSnippet(src, varLine)
+          });
+        } else {
+          declaredUniforms.set(varName, { type: declType, line: varLine });
+        }
+      }
+
+      if (isOut) {
+        declaredOutputs.push({ name: varName, type: declType, line: varLine });
+        if (declaredOutputs.length > 1) {
+          errors.push({
+            code: "E_GLSL_DUPLICATE_OUTPUT",
+            line: varLine,
+            message: `Multiple fragment 'out' declarations detected ('${varName}' conflicts with '${declaredOutputs[0].name}' on line ${declaredOutputs[0].line}).`,
+            snippet: getSourceLineSnippet(src, varLine)
+          });
+        }
+      }
+
+      if (declaredGlobals.has(varName)) {
+        const prev = declaredGlobals.get(varName);
+        // Avoid double-reporting if uniform duplicate already recorded above
+        if (!(isUniform && prev.kind === "uniform")) {
+          errors.push({
+            code: "E_GLSL_DUPLICATE_DECL",
+            line: varLine,
+            message: `Duplicate global declaration '${varName}' (previously declared as ${prev.kind} on line ${prev.line}).`,
+            snippet: getSourceLineSnippet(src, varLine)
+          });
+        }
+      } else {
+        declaredGlobals.set(varName, { kind, type: declType, line: varLine });
+      }
+
+      // Skip array brackets and initializer expression up to ',' or ';'
+      idx++;
+      let initParen = 0;
+      let initBrace = 0;
+      while (idx < n) {
+        const t = tokens[idx];
+        if (t.type === "punct") {
+          if (t.value === "(") initParen++;
+          else if (t.value === ")") initParen = Math.max(0, initParen - 1);
+          else if (t.value === "{") initBrace++;
+          else if (t.value === "}") initBrace = Math.max(0, initBrace - 1);
+          else if (t.value === "," && initParen === 0 && initBrace === 0) {
+            idx++;
+            break;
+          } else if (t.value === ";" && initParen === 0 && initBrace === 0) {
+            break;
+          }
+        }
+        idx++;
+      }
+      if (idx < n && tokens[idx].type === "punct" && tokens[idx].value === ";") {
+        idx++;
+        break;
+      }
+    }
+  }
+
+  if (!hasMain && !hasMainImage) {
+    errors.push({
+      code: "E_GLSL_MISSING_ENTRY",
+      line: 1,
+      message: "GLSL shader must define either 'void main()' or Shadertoy 'void mainImage(out vec4 fragColor, in vec2 fragCoord)'.",
+      snippet: getSourceLineSnippet(src, 1)
+    });
+  }
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    warnings,
+    hasMain,
+    hasMainImage,
+    hasVersionDirective,
+    userOutputName: declaredOutputs.length > 0 ? declaredOutputs[0].name : null,
+    declaredUniforms,
+    declaredGlobals
+  };
+}
+
+/**
+ * Generates wrapped WebGL2 / WebGL1 fragment shader with an exact generated-line -> user-line map.
+ * Never duplicates uniforms or fragment outputs that the user already declared compatibly.
+ */
+function buildGlslFragmentWithLineMap(rawUserBody, opts) {
+  const o = opts || {};
+  const isWebGL2 = o.isWebGL2 !== false;
+  const userSource = String(rawUserBody || "");
+  const validation = o.validation || validateGlslSource(userSource, { isWebGL2, wrapperMode: true });
+  const declaredUniforms = validation.declaredUniforms || new Map();
+
+  // Strip user #version directive lines in-place (replace with empty comment so line count stays 1:1!)
+  const userLines = userSource.split(/\r?\n/);
+  const cleanedUserLines = userLines.map((ln) =>
+    /^\s*#\s*version\b/.test(ln) ? "// [stripped user #version for wrapper]" : ln
+  );
+
+  const headerLines = [];
+  if (isWebGL2) {
+    headerLines.push("#version 300 es");
+  }
+  if (!userSource.match(/^\s*precision\s+(?:lowp|mediump|highp)\s+float\s*;/m)) {
+    headerLines.push("precision highp float;");
+  }
+
+  const wrapperUniforms = [
+    ["iResolution", "uniform vec3 iResolution;"],
+    ["iTime", "uniform float iTime;"],
+    ["iTimeDelta", "uniform float iTimeDelta;"],
+    ["iFrame", "uniform int iFrame;"],
+    ["iMouse", "uniform vec4 iMouse;"],
+    ["iChannel0", "uniform sampler2D iChannel0;"]
+  ];
+  for (let i = 0; i < wrapperUniforms.length; i++) {
+    const [uName, uDecl] = wrapperUniforms[i];
+    if (!declaredUniforms.has(uName)) {
+      headerLines.push(uDecl);
+    }
+  }
+
+  const needsSyntheticOutput = isWebGL2 && !validation.userOutputName;
+  if (needsSyntheticOutput) {
+    headerLines.push("out vec4 __studioFragColor;");
+  }
+
+  const prefixLineCount = headerLines.length;
+  const trailerLines = [];
+  if (validation.hasMainImage && !validation.hasMain) {
+    const outSym = isWebGL2 ? (validation.userOutputName || "__studioFragColor") : "gl_FragColor";
+    trailerLines.push(
+      `void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); ${outSym} = col; }`
+    );
+  }
+
+  const allLines = headerLines.concat(cleanedUserLines, trailerLines);
+  const fragmentSource = allLines.join("\n");
+
+  return {
+    fragmentSource,
+    prefixLineCount,
+    userLineCount: userLines.length,
+    totalLineCount: allLines.length,
+    validation,
+    mapGeneratedLineToUserLine(genLine) {
+      const g = Number(genLine) | 0;
+      if (g <= 0) return { userLine: 1, region: "unknown" };
+      if (g <= prefixLineCount) {
+        return { userLine: 1, region: "wrapper_header" };
+      }
+      const uLine = g - prefixLineCount;
+      if (uLine <= userLines.length) {
+        return { userLine: uLine, region: "user" };
+      }
+      return { userLine: Math.max(1, userLines.length), region: "wrapper_footer" };
+    }
+  };
+}
+
+function mapGlslInfoLog(rawLog, lineMap, rawUserSource) {
+  const logStr = String(rawLog || "").trim();
+  if (!logStr) {
+    return { formatted: "Unknown GLSL error", diagnostics: [] };
+  }
+  const lines = logStr.split(/\r?\n/).filter((s) => s.trim().length > 0);
+  const diagnostics = [];
+
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i].trim();
+    // Match ANGLE/Chromium ("ERROR: 0:18: msg"), Mesa ("0:18(4): error: msg"), or Adreno ("ERROR: 0:18: ...")
+    const m =
+      line.match(/^(ERROR|WARNING)\s*:\s*\d+\s*:\s*(\d+)\s*:\s*(.*)$/i) ||
+      line.match(/^\d+\s*:\s*(\d+)\s*(?:\(\d+\))?\s*:\s*(error|warning)\s*:\s*(.*)$/i);
+
+    let severity = "ERROR";
+    let generatedLine = null;
+    let msg = line;
+    if (m) {
+      if (/^(ERROR|WARNING)$/i.test(m[1])) {
+        severity = m[1].toUpperCase();
+        generatedLine = parseInt(m[2], 10);
+        msg = m[3].trim();
+      } else {
+        generatedLine = parseInt(m[1], 10);
+        severity = m[2].toUpperCase();
+        msg = m[3].trim();
+      }
+    }
+
+    let userLine = null;
+    let region = "unknown";
+    let snippet = "";
+    if (generatedLine !== null && lineMap && typeof lineMap.mapGeneratedLineToUserLine === "function") {
+      const mapped = lineMap.mapGeneratedLineToUserLine(generatedLine);
+      userLine = mapped.userLine;
+      region = mapped.region;
+      snippet = getSourceLineSnippet(rawUserSource, userLine);
+    }
+
+    diagnostics.push({
+      severity,
+      generatedLine,
+      userLine,
+      region,
+      message: msg,
+      snippet
+    });
+  }
+
+  const first = diagnostics[0];
+  let formatted = logStr;
+  if (first && first.userLine !== null) {
+    formatted = `[GLSL ${first.severity}] Line ${first.userLine}: ${first.message}` +
+      (first.snippet ? ` | Source: ${first.snippet}` : "");
+  }
+  return { formatted, diagnostics };
+}
+
+/**
+ * Safely compiles vertex & fragment shaders and links a WebGL program.
+ * Always deletes temporary shader objects and failed program handles on any failure.
+ */
+function compileAndLinkGlslProgram(gl, vsSource, fsSource, lineMap, rawUserSource) {
+  if (!gl) {
+    const err = new Error("[E_GLSL_NO_CONTEXT] WebGL context is unavailable.");
+    err.code = "E_GLSL_NO_CONTEXT";
+    throw err;
+  }
+
+  let vs = null;
+  let fs = null;
+  let prog = null;
+
+  try {
+    vs = gl.createShader(gl.VERTEX_SHADER);
+    if (!vs) {
+      const err = new Error("[E_GLSL_VERTEX_COMPILE] Failed to allocate vertex shader handle.");
+      err.code = "E_GLSL_VERTEX_COMPILE";
+      throw err;
+    }
+    gl.shaderSource(vs, vsSource);
+    gl.compileShader(vs);
+    if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) {
+      const driverLog = gl.getShaderInfoLog(vs) || "Vertex shader compilation failed.";
+      const err = new Error(`[E_GLSL_VERTEX_COMPILE] Vertex Shader Error: ${driverLog}`);
+      err.code = "E_GLSL_VERTEX_COMPILE";
+      err.stage = "vertex";
+      err.driverLog = driverLog;
+      throw err;
+    }
+
+    fs = gl.createShader(gl.FRAGMENT_SHADER);
+    if (!fs) {
+      const err = new Error("[E_GLSL_FRAGMENT_COMPILE] Failed to allocate fragment shader handle.");
+      err.code = "E_GLSL_FRAGMENT_COMPILE";
+      throw err;
+    }
+    gl.shaderSource(fs, fsSource);
+    gl.compileShader(fs);
+    if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) {
+      const driverLog = gl.getShaderInfoLog(fs) || "Fragment shader compilation failed.";
+      const mapped = mapGlslInfoLog(driverLog, lineMap, rawUserSource);
+      const first = mapped.diagnostics[0] || null;
+      const err = new Error(`[E_GLSL_FRAGMENT_COMPILE] ${mapped.formatted}`);
+      err.code = "E_GLSL_FRAGMENT_COMPILE";
+      err.stage = "fragment";
+      err.driverLog = driverLog;
+      err.userLine = first ? first.userLine : null;
+      err.snippet = first ? first.snippet : "";
+      err.diagnostics = mapped.diagnostics;
+      throw err;
+    }
+
+    prog = gl.createProgram();
+    if (!prog) {
+      const err = new Error("[E_GLSL_LINK] Failed to allocate WebGL program handle.");
+      err.code = "E_GLSL_LINK";
+      throw err;
+    }
+    gl.attachShader(prog, vs);
+    gl.attachShader(prog, fs);
+    gl.linkProgram(prog);
+
+    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
+      const driverLog = gl.getProgramInfoLog(prog) || "Program link failed.";
+      const err = new Error(`[E_GLSL_LINK] GLSL Link Error: ${driverLog}`);
+      err.code = "E_GLSL_LINK";
+      err.stage = "link";
+      err.driverLog = driverLog;
+      throw err;
+    }
+
+    const linkedProgram = prog;
+    prog = null; // Ownership transferred to caller
+    return linkedProgram;
+  } finally {
+    if (vs) {
+      try { gl.deleteShader(vs); } catch (_) {}
+    }
+    if (fs) {
+      try { gl.deleteShader(fs); } catch (_) {}
+    }
+    if (prog) {
+      try { gl.deleteProgram(prog); } catch (_) {}
+    }
+  }
+}
+
+// =======================================================
+// sc.fx — Procedural Glass Fracture & Lightweight Light Shafts
+// 100% offline-first, seeded, honest capability metadata
+// =======================================================
+
+const V11_GLASS_FRACTURE_VERT = `
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vLocalPos;
+varying vec2 vUv;
+
+void main() {
+  vUv = uv;
+  vLocalPos = position;
+  vec4 wp = modelMatrix * vec4(position, 1.0);
+  vWorldPos = wp.xyz;
+  vWorldNormal = normalize(mat3(modelMatrix) * normal);
+  gl_Position = projectionMatrix * viewMatrix * wp;
+}
+`;
+
+const V11_GLASS_FRACTURE_FRAG = `
+precision highp float;
+
+uniform vec3 uBaseColor;
+uniform vec3 uEdgeColor;
+uniform vec3 uCrackColor;
+uniform float uSeedOffset;
+uniform float uCellScale;
+uniform float uCrackWidth;
+uniform float uCrackIntensity;
+uniform float uFresnelPower;
+uniform float uFresnelStrength;
+uniform float uRoughness;
+uniform float uOpacity;
+uniform float uEnvIntensity;
+uniform vec3 uKeyDir;
+uniform vec3 uRimDir;
+
+varying vec3 vWorldPos;
+varying vec3 vWorldNormal;
+varying vec3 vLocalPos;
+varying vec2 vUv;
+
+vec2 hash22(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973));
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.xx + p3.yz) * p3.zy);
+}
+
+// Returns vec4(minDist1, edgeDist_F2_minus_F1, cellIdX, cellIdY)
+vec4 voronoiCrack(vec2 x, float seedOff) {
+  vec2 n = floor(x);
+  vec2 f = fract(x);
+
+  float md1 = 8.0;
+  float md2 = 8.0;
+  vec2 mr = vec2(0.0);
+  vec2 mg = vec2(0.0);
+  vec2 bestCell = vec2(0.0);
+
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = vec2(float(i), float(j));
+      vec2 o = hash22(n + g + vec2(seedOff, seedOff * 1.37));
+      vec2 r = g + o - f;
+      float d = dot(r, r);
+      if (d < md1) {
+        md2 = md1;
+        md1 = d;
+        mr = r;
+        mg = g;
+        bestCell = n + g;
+      } else if (d < md2) {
+        md2 = d;
+      }
+    }
+  }
+
+  // Exact distance to closest Voronoi cell border
+  float edgeDist = 8.0;
+  for (int j = -1; j <= 1; j++) {
+    for (int i = -1; i <= 1; i++) {
+      vec2 g = mg + vec2(float(i), float(j));
+      vec2 o = hash22(n + g + vec2(seedOff, seedOff * 1.37));
+      vec2 r = g + o - f;
+      if (dot(mr - r, mr - r) > 0.00001) {
+        edgeDist = min(edgeDist, dot(0.5 * (mr + r), normalize(r - mr)));
+      }
+    }
+  }
+  return vec4(sqrt(md1), edgeDist, bestCell.x, bestCell.y);
+}
+
+vec3 sampleProceduralStudioEnv(vec3 reflDir) {
+  vec3 d = normalize(reflDir);
+  float h = clamp(d.y * 0.5 + 0.5, 0.0, 1.0);
+  vec3 horizon = vec3(0.28, 0.34, 0.44);
+  vec3 zenith = vec3(0.10, 0.14, 0.22);
+  vec3 ground = vec3(0.06, 0.08, 0.12);
+  vec3 env = mix(ground, horizon, smoothstep(0.0, 0.52, h));
+  env = mix(env, zenith, smoothstep(0.52, 1.0, h));
+  // Softbox studio strip highlights
+  float stripA = pow(max(dot(d, normalize(vec3(0.6, 0.72, 0.35))), 0.0), 18.0);
+  float stripB = pow(max(dot(d, normalize(vec3(-0.7, 0.45, -0.55))), 0.0), 12.0);
+  env += vec3(0.95, 0.98, 1.0) * stripA * 0.85;
+  env += vec3(0.55, 0.80, 1.0) * stripB * 0.45;
+  return env;
+}
+
+void main() {
+  vec3 N = normalize(vWorldNormal);
+  if (!gl_FrontFacing) N = -N;
+  vec3 V = normalize(cameraPosition - vWorldPos);
+
+  // Triplanar-inspired UV projection mixed with local coordinates for seamless fracture
+  vec2 pCoord = (vUv * 0.65 + (vLocalPos.xy + vLocalPos.zy * 0.45) * 0.35) * uCellScale;
+  vec4 vPrimary = voronoiCrack(pCoord, uSeedOffset);
+  vec4 vSecondary = voronoiCrack(pCoord * 2.35 + vec2(4.1, -2.7), uSeedOffset + 19.3);
+
+  float primaryCrack = 1.0 - smoothstep(0.0, max(0.002, uCrackWidth), vPrimary.y);
+  float microCrack = (1.0 - smoothstep(0.0, max(0.001, uCrackWidth * 0.55), vSecondary.y)) * 0.55;
+  float crackMask = clamp((primaryCrack + microCrack) * uCrackIntensity, 0.0, 1.0);
+
+  // Deterministic facet normal tilt per Voronoi crystal cell
+  vec2 cellRand = hash22(vPrimary.zw + vec2(uSeedOffset));
+  vec3 facetJitter = normalize(vec3((cellRand.x - 0.5) * 0.28, (cellRand.y - 0.5) * 0.28, 1.0));
+  vec3 perturbedN = normalize(mix(N, normalize(N + facetJitter * 0.35), 0.45));
+
+  // Schlick Fresnel rim
+  float ndotv = clamp(dot(perturbedN, V), 0.0, 1.0);
+  float fresnel = pow(1.0 - ndotv, max(1.0, uFresnelPower)) * uFresnelStrength;
+
+  // Procedural offline studio reflection & crisp specular glints
+  vec3 R = reflect(-V, perturbedN);
+  vec3 envCol = sampleProceduralStudioEnv(R) * uEnvIntensity * (1.0 - uRoughness * 0.65);
+
+  vec3 Hkey = normalize(uKeyDir + V);
+  vec3 Hrim = normalize(uRimDir + V);
+  float specExp = mix(140.0, 18.0, clamp(uRoughness, 0.0, 1.0));
+  float specKey = pow(max(dot(perturbedN, Hkey), 0.0), specExp);
+  float specRim = pow(max(dot(perturbedN, Hrim), 0.0), specExp * 0.65) * 0.6;
+  float glint = pow(max(dot(perturbedN, Hkey), 0.0), 180.0) * (0.45 + cellRand.x * 0.85);
+
+  vec3 facetTint = uBaseColor * (0.88 + 0.24 * cellRand.y);
+  vec3 color = facetTint * 0.42 + envCol * 0.62;
+  color += uEdgeColor * fresnel * 0.95;
+  color += vec3(1.0, 0.98, 0.96) * (specKey * 0.85 + specRim * 0.45 + glint * 0.65);
+  color = mix(color, uCrackColor * (1.15 + fresnel * 0.5), crackMask);
+
+  float alpha = clamp(uOpacity + fresnel * 0.38 + crackMask * 0.35, 0.12, 0.98);
+  gl_FragColor = vec4(color, alpha);
+}
+`;
+
+const V11_LIGHT_SHAFT_VERT = `
+varying vec2 vUv;
+varying vec3 vNormalView;
+varying vec3 vViewPos;
+
+void main() {
+  vUv = uv;
+  vec4 mvPos = modelViewMatrix * vec4(position, 1.0);
+  vViewPos = -mvPos.xyz;
+  vNormalView = normalize(normalMatrix * normal);
+  gl_Position = projectionMatrix * mvPos;
+}
+`;
+
+const V11_LIGHT_SHAFT_FRAG = `
+precision highp float;
+
+uniform vec3 uColor;
+uniform float uOpacity;
+uniform float uSeedOffset;
+uniform float uNoiseStrength;
+uniform float uFadePower;
+
+varying vec2 vUv;
+varying vec3 vNormalView;
+varying vec3 vViewPos;
+
+float hash12(vec2 p) {
+  vec3 p3 = fract(vec3(p.xyx) * 0.1031);
+  p3 += dot(p3, p3.yzx + 33.33);
+  return fract((p3.x + p3.y) * p3.z);
+}
+
+void main() {
+  vec3 N = normalize(vNormalView);
+  vec3 V = normalize(vViewPos);
+  // Soft silhouette falloff (brightest through center of cone, fades at grazing edge)
+  float edgeSoft = pow(abs(dot(N, V)), max(0.5, uFadePower));
+  // Longitudinal fade: strong near source (vUv.y = 1), soft fade toward tip (vUv.y = 0)
+  float axialFade = smoothstep(0.0, 0.28, vUv.y) * (1.0 - smoothstep(0.72, 1.0, vUv.y));
+  // Subtle deterministic ray streaks
+  float streak = 0.5 + 0.5 * sin(vUv.x * 37.699 + uSeedOffset * 6.2831 + hash12(vec2(floor(vUv.x * 16.0), uSeedOffset)) * 2.0);
+  float modNoise = mix(1.0, 0.65 + 0.35 * streak, clamp(uNoiseStrength, 0.0, 1.0));
+  float alpha = clamp(edgeSoft * axialFade * modNoise * uOpacity, 0.0, 1.0);
+  gl_FragColor = vec4(uColor * alpha, alpha);
+}
+`;
+
+function createGlassFractureMaterial(options) {
+  if (typeof THREE === "undefined") {
+    throw new Error("[E_FX_NO_THREE] THREE is unavailable for sc.fx.createGlassFractureMaterial.");
+  }
+  const o = options && typeof options === "object" ? options : {};
+  const seed = Number.isFinite(Number(o.seed)) ? (Number(o.seed) | 0) : 1107;
+  const rng = createIsolatedPrngStream(seed, "glass_fracture");
+  const seedOffset = rng() * 100.0;
+
+  const baseColor = new THREE.Color(o.color || "#B8DCFF");
+  const edgeColor = new THREE.Color(o.edgeColor || "#E4F4FF");
+  const crackColor = new THREE.Color(o.crackColor || "#FFFFFF");
+  const cellScale = clampNum(Number(o.cellScale ?? 6.5), 1.0, 32.0);
+  const crackWidth = clampNum(Number(o.crackWidth ?? 0.045), 0.005, 0.25);
+  const crackIntensity = clampNum(Number(o.crackIntensity ?? 0.92), 0.0, 1.5);
+  const roughness = clampNum(Number(o.roughness ?? 0.14), 0.02, 0.95);
+  const fresnelPower = clampNum(Number(o.fresnelPower ?? 3.2), 1.0, 8.0);
+  const fresnelStrength = clampNum(Number(o.fresnelStrength ?? 0.95), 0.0, 2.0);
+  const opacity = clampNum(Number(o.opacity ?? 0.58), 0.1, 1.0);
+  const envIntensity = clampNum(Number(o.envMapIntensity ?? 1.05), 0.0, 2.5);
+  const side = o.side !== undefined ? o.side : THREE.FrontSide;
+  const forceFallback = o.forceFallback === true;
+
+  let mat = null;
+  let fallbackModeActive = false;
+  let shaderCompilationStatus = "ready";
+
+  if (!forceFallback) {
+    try {
+      mat = new THREE.ShaderMaterial({
+        uniforms: {
+          uBaseColor: { value: baseColor },
+          uEdgeColor: { value: edgeColor },
+          uCrackColor: { value: crackColor },
+          uSeedOffset: { value: seedOffset },
+          uCellScale: { value: cellScale },
+          uCrackWidth: { value: crackWidth },
+          uCrackIntensity: { value: crackIntensity },
+          uFresnelPower: { value: fresnelPower },
+          uFresnelStrength: { value: fresnelStrength },
+          uRoughness: { value: roughness },
+          uOpacity: { value: opacity },
+          uEnvIntensity: { value: envIntensity },
+          uKeyDir: { value: new THREE.Vector3(0.55, 0.72, 0.42).normalize() },
+          uRimDir: { value: new THREE.Vector3(-0.65, 0.45, -0.60).normalize() }
+        },
+        vertexShader: V11_GLASS_FRACTURE_VERT,
+        fragmentShader: V11_GLASS_FRACTURE_FRAG,
+        transparent: true,
+        depthWrite: o.depthWrite === true,
+        side
+      });
+    } catch (_) {
+      fallbackModeActive = true;
+      shaderCompilationStatus = "fallback";
+    }
+  } else {
+    fallbackModeActive = true;
+    shaderCompilationStatus = "fallback";
+  }
+
+  if (!mat) {
+    const FallbackCtor = THREE.MeshPhysicalMaterial || THREE.MeshStandardMaterial;
+    mat = new FallbackCtor({
+      color: baseColor,
+      roughness,
+      metalness: clampNum(Number(o.metalness ?? 0.12), 0, 1),
+      transparent: true,
+      opacity: clampNum(opacity + 0.15, 0.2, 0.95),
+      side
+    });
+    fallbackModeActive = true;
+    shaderCompilationStatus = "fallback";
+  }
+
+  const capabilities = Object.freeze({
+    voronoiFracture: !fallbackModeActive,
+    multiScaleCracks: !fallbackModeActive,
+    fresnelRim: true,
+    specularGlints: true,
+    proceduralOfflineEnv: true,
+    trueSceneRefraction: false
+  });
+
+  mat.userData = Object.assign({}, mat.userData || {}, {
+    proceduralGlassActive: !fallbackModeActive,
+    environmentReflectionAvailable: true,
+    trueSceneRefractionAvailable: false,
+    fallbackModeActive,
+    shaderCompilationStatus,
+    capabilities,
+    seed,
+    __v11Kind: "glass_fracture",
+    __ownership: "user"
+  });
+
+  return mat;
+}
+
+function createLightShaft(options, attachScene) {
+  if (typeof THREE === "undefined") {
+    throw new Error("[E_FX_NO_THREE] THREE is unavailable for sc.fx.createLightShaft.");
+  }
+  const o = options && typeof options === "object" ? options : {};
+  const seed = Number.isFinite(Number(o.seed)) ? (Number(o.seed) | 0) : 2203;
+  const rng = createIsolatedPrngStream(seed, "light_shaft");
+  const seedOffset = rng() * 25.0;
+
+  const length = clampNum(Number(o.length ?? 6.0), 0.25, 80.0);
+  const topRadius = clampNum(Number(o.topRadius ?? 0.35), 0.02, 20.0);
+  const bottomRadius = clampNum(Number(o.bottomRadius ?? 1.85), 0.05, 40.0);
+  const radialSegments = Math.max(8, Math.min(48, Math.round(Number(o.radialSegments ?? 24))));
+  const color = new THREE.Color(o.color || "#FFE8B8");
+  const opacity = clampNum(Number(o.opacity ?? 0.26), 0.01, 0.9);
+  const noiseStrength = clampNum(Number(o.noiseStrength ?? 0.45), 0.0, 1.0);
+  const fadePower = clampNum(Number(o.fadePower ?? 1.65), 0.5, 6.0);
+
+  const geo = new THREE.CylinderGeometry(topRadius, bottomRadius, length, radialSegments, 1, true);
+  // Shift pivot so top source sits at local (0, 0, 0) and shaft extends down -Y
+  geo.translate(0, -length * 0.5, 0);
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms: {
+      uColor: { value: color },
+      uOpacity: { value: opacity },
+      uSeedOffset: { value: seedOffset },
+      uNoiseStrength: { value: noiseStrength },
+      uFadePower: { value: fadePower }
+    },
+    vertexShader: V11_LIGHT_SHAFT_VERT,
+    fragmentShader: V11_LIGHT_SHAFT_FRAG,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    side: THREE.DoubleSide
+  });
+
+  const mesh = new THREE.Mesh(geo, mat);
+  mesh.name = String(o.name || "v11_light_shaft");
+  mesh.castShadow = false;
+  mesh.receiveShadow = false;
+  mesh.renderOrder = 2;
+
+  if (Array.isArray(o.position) && o.position.length >= 3) {
+    mesh.position.set(Number(o.position[0]) || 0, Number(o.position[1]) || 0, Number(o.position[2]) || 0);
+  } else if (o.position && typeof o.position === "object") {
+    mesh.position.set(Number(o.position.x) || 0, Number(o.position.y) || 0, Number(o.position.z) || 0);
+  }
+  if (Array.isArray(o.rotation) && o.rotation.length >= 3) {
+    mesh.rotation.set(Number(o.rotation[0]) || 0, Number(o.rotation[1]) || 0, Number(o.rotation[2]) || 0);
+  }
+
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (mesh.parent) mesh.parent.remove(mesh);
+    try { geo.dispose(); } catch (_) {}
+    try { mat.dispose(); } catch (_) {}
+  };
+
+  mesh.userData = {
+    isVolumetricRayMarch: false,
+    technique: "procedural_translucent_cone",
+    seed,
+    __v11Kind: "light_shaft",
+    __ownership: "user",
+    noOutline: true,
+    dispose
+  };
+
+  if (attachScene && o.attach !== false && typeof attachScene.add === "function") {
+    attachScene.add(mesh);
+  }
+
+  return mesh;
+}
+
+function makeV11FxNamespace(attachScene) {
+  return Object.freeze({
+    createGlassFractureMaterial,
+    createLightShaft: (options) => createLightShaft(options, attachScene)
+  });
+}
+
+const V11_FX_NAMESPACE = makeV11FxNamespace(null);
+
+// ===== scripts/worker_parts/04m5_v11_post_hud_preflight.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.0.0 — POST-PROCESSING, SAFE-ZONE HUD
+// & 6-STAGE ISOLATED PRE-FLIGHT DIAGNOSTICS ENGINE
+// - sc.post.configure(options): Single ACES Filmic, selective
+//   downsampled bloom, ordered Bayer 4x4 RGB-only dithering.
+// - sc.hud: getSafeZone, title, subtitle with avoidRects collision
+//   avoidance and strict Canvas 2D state isolation.
+// - runV11PreFlight(message): 6-stage side-effect-isolated check
+//   with differentiated anti-blanking & anti-overexposure.
+// =======================================================
+
+const V11_POST_DEFAULT_CONFIG = Object.freeze({
+  enabled: false,
+  toneMapping: "none", // "none" | "aces"
+  exposure: 1.0,
+  dither: false,
+  bloom: Object.freeze({
+    enabled: false,
+    threshold: 0.85,
+    strength: 0.45,
+    radius: 1.0
+  })
+});
+
+function createV11PostState() {
+  return {
+    optedIn: false,
+    toneMapping: "none",
+    exposure: 1.0,
+    dither: false,
+    bloom: {
+      enabled: false,
+      threshold: 0.85,
+      strength: 0.45,
+      radius: 1.0
+    }
+  };
+}
+
+function cloneFrozenPostConfig(st) {
+  return Object.freeze({
+    enabled: !!st.optedIn,
+    toneMapping: st.toneMapping,
+    exposure: st.exposure,
+    dither: !!st.dither,
+    bloom: Object.freeze({
+      enabled: !!st.bloom.enabled,
+      threshold: st.bloom.threshold,
+      strength: st.bloom.strength,
+      radius: st.bloom.radius
+    })
+  });
+}
+
+function validateAndMergeV11PostConfig(currentState, options) {
+  if (options === undefined || options === null) {
+    return cloneFrozenPostConfig(currentState);
+  }
+  if (typeof options !== "object" || Array.isArray(options)) {
+    const err = new Error("[E_POST_INVALID_CONFIG] sc.post.configure(options) requires an options object.");
+    err.code = "E_POST_INVALID_CONFIG";
+    throw err;
+  }
+
+  let nextTone = currentState.toneMapping;
+  if (options.toneMapping !== undefined) {
+    const tm = String(options.toneMapping).toLowerCase().trim();
+    if (tm !== "none" && tm !== "aces") {
+      const err = new Error(`[E_POST_INVALID_CONFIG] Unsupported toneMapping '${options.toneMapping}'. Expected 'none' or 'aces'.`);
+      err.code = "E_POST_INVALID_CONFIG";
+      throw err;
+    }
+    nextTone = tm;
+  }
+
+  let nextExposure = currentState.exposure;
+  if (options.exposure !== undefined) {
+    const ex = Number(options.exposure);
+    if (!Number.isFinite(ex) || ex <= 0 || ex > 8.0) {
+      const err = new Error(`[E_POST_INVALID_CONFIG] Invalid exposure '${options.exposure}'. Expected finite number in (0, 8].`);
+      err.code = "E_POST_INVALID_CONFIG";
+      throw err;
+    }
+    nextExposure = ex;
+  }
+
+  let nextDither = currentState.dither;
+  if (options.dither !== undefined) {
+    if (typeof options.dither !== "boolean") {
+      const err = new Error("[E_POST_INVALID_CONFIG] 'dither' must be a boolean.");
+      err.code = "E_POST_INVALID_CONFIG";
+      throw err;
+    }
+    nextDither = options.dither;
+  }
+
+  const nextBloom = {
+    enabled: currentState.bloom.enabled,
+    threshold: currentState.bloom.threshold,
+    strength: currentState.bloom.strength,
+    radius: currentState.bloom.radius
+  };
+
+  if (options.bloom !== undefined) {
+    if (typeof options.bloom === "boolean") {
+      nextBloom.enabled = options.bloom;
+    } else if (options.bloom && typeof options.bloom === "object" && !Array.isArray(options.bloom)) {
+      if (options.bloom.enabled !== undefined) {
+        if (typeof options.bloom.enabled !== "boolean") {
+          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.enabled' must be a boolean.");
+          err.code = "E_POST_INVALID_CONFIG";
+          throw err;
+        }
+        nextBloom.enabled = options.bloom.enabled;
+      }
+      if (options.bloom.threshold !== undefined) {
+        const th = Number(options.bloom.threshold);
+        if (!Number.isFinite(th) || th < 0 || th > 10) {
+          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.threshold' must be finite in [0, 10].");
+          err.code = "E_POST_INVALID_CONFIG";
+          throw err;
+        }
+        nextBloom.threshold = th;
+      }
+      if (options.bloom.strength !== undefined) {
+        const str = Number(options.bloom.strength);
+        if (!Number.isFinite(str) || str < 0 || str > 5) {
+          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.strength' must be finite in [0, 5].");
+          err.code = "E_POST_INVALID_CONFIG";
+          throw err;
+        }
+        nextBloom.strength = str;
+      }
+      if (options.bloom.radius !== undefined) {
+        const rad = Number(options.bloom.radius);
+        if (!Number.isFinite(rad) || rad < 0.1 || rad > 8) {
+          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.radius' must be finite in [0.1, 8].");
+          err.code = "E_POST_INVALID_CONFIG";
+          throw err;
+        }
+        nextBloom.radius = rad;
+      }
+    } else {
+      const err = new Error("[E_POST_INVALID_CONFIG] 'bloom' must be a boolean or config object.");
+      err.code = "E_POST_INVALID_CONFIG";
+      throw err;
+    }
+  }
+
+  currentState.toneMapping = nextTone;
+  currentState.exposure = nextExposure;
+  currentState.dither = nextDither;
+  currentState.bloom = nextBloom;
+  currentState.optedIn = nextTone !== "none" || nextDither || nextBloom.enabled;
+  return cloneFrozenPostConfig(currentState);
+}
+
+// Reusable WebGL2/Three.js Post-Processing Pipeline (Strictly upstream of Canvas 2D compositor)
+let __v11PostPipeline = null;
+
+const V11_POST_VERT = `
+varying vec2 vUv;
+void main() {
+  vUv = uv;
+  gl_Position = vec4(position.xy, 0.0, 1.0);
+}
+`;
+
+const V11_POST_BRIGHT_FRAG = `
+precision highp float;
+uniform sampler2D tDiffuse;
+uniform float uThreshold;
+varying vec2 vUv;
+
+void main() {
+  vec4 c = texture2D(tDiffuse, vUv);
+  float luma = dot(c.rgb, vec3(0.2126, 0.7152, 0.0722));
+  float knee = max(0.05, uThreshold * 0.25);
+  float soft = clamp((luma - uThreshold + knee) / (2.0 * knee), 0.0, 1.0);
+  float contrib = max(luma - uThreshold, 0.0) + soft * soft * knee;
+  float scale = contrib / max(luma, 0.0001);
+  gl_FragColor = vec4(c.rgb * clamp(scale, 0.0, 4.0), c.a);
+}
+`;
+
+const V11_POST_BLUR_FRAG = `
+precision highp float;
+uniform sampler2D tDiffuse;
+uniform vec2 uDirection;
+uniform vec2 uTexelSize;
+uniform float uRadius;
+varying vec2 vUv;
+
+void main() {
+  vec2 stepUv = uDirection * uTexelSize * uRadius;
+  vec4 sum = texture2D(tDiffuse, vUv) * 0.227027;
+  sum += texture2D(tDiffuse, vUv + stepUv * 1.384615) * 0.316216;
+  sum += texture2D(tDiffuse, vUv - stepUv * 1.384615) * 0.316216;
+  sum += texture2D(tDiffuse, vUv + stepUv * 3.230769) * 0.070270;
+  sum += texture2D(tDiffuse, vUv - stepUv * 3.230769) * 0.070270;
+  gl_FragColor = sum;
+}
+`;
+
+const V11_POST_COMPOSITE_FRAG = `
+precision highp float;
+uniform sampler2D tScene;
+uniform sampler2D tBloom;
+uniform int uToneMapping; // 0 = none, 1 = aces
+uniform float uExposure;
+uniform float uBloomEnabled;
+uniform float uBloomStrength;
+uniform float uDitherEnabled;
+varying vec2 vUv;
+
+// Narkowicz 2015 ACES Filmic fitted curve (single authoritative pass)
+vec3 acesFilmic(vec3 x) {
+  const float a = 2.51;
+  const float b = 0.03;
+  const float c = 2.43;
+  const float d = 0.59;
+  const float e = 0.14;
+  return clamp((x * (a * x + b)) / (x * (c * x + d) + e), 0.0, 1.0);
+}
+
+// Ordered Bayer 4x4 quantization dither in [-0.5/255, +0.5/255], RGB-only
+float bayer4x4(vec2 fragCoord) {
+  int x = int(mod(floor(fragCoord.x), 4.0));
+  int y = int(mod(floor(fragCoord.y), 4.0));
+  int idx = y * 4 + x;
+  float m = 0.0;
+  if (idx == 0) m = 0.0;
+  else if (idx == 1) m = 8.0;
+  else if (idx == 2) m = 2.0;
+  else if (idx == 3) m = 10.0;
+  else if (idx == 4) m = 12.0;
+  else if (idx == 5) m = 4.0;
+  else if (idx == 6) m = 14.0;
+  else if (idx == 7) m = 6.0;
+  else if (idx == 8) m = 3.0;
+  else if (idx == 9) m = 11.0;
+  else if (idx == 10) m = 1.0;
+  else if (idx == 11) m = 9.0;
+  else if (idx == 12) m = 15.0;
+  else if (idx == 13) m = 7.0;
+  else if (idx == 14) m = 13.0;
+  else m = 5.0;
+  return ((m + 0.5) / 16.0 - 0.5) / 255.0;
+}
+
+void main() {
+  vec4 base = texture2D(tScene, vUv);
+  vec3 col = base.rgb;
+  if (uBloomEnabled > 0.5) {
+    vec3 bloomCol = texture2D(tBloom, vUv).rgb;
+    col += bloomCol * uBloomStrength;
+  }
+  col *= uExposure;
+  if (uToneMapping == 1) {
+    col = acesFilmic(max(col, vec3(0.0)));
+  } else {
+    col = clamp(col, 0.0, 1.0);
+  }
+  if (uDitherEnabled > 0.5) {
+    float d = bayer4x4(gl_FragCoord.xy);
+    col = clamp(col + vec3(d), 0.0, 1.0);
+  }
+  // Preserve alpha strictly unmodified by dither/tone-mapping
+  gl_FragColor = vec4(col, base.a);
+}
+`;
+
+function disposeV11PostResources() {
+  if (!__v11PostPipeline) return;
+  const p = __v11PostPipeline;
+  __v11PostPipeline = null;
+  try { if (p.sceneTarget) p.sceneTarget.dispose(); } catch (_) {}
+  try { if (p.brightTarget) p.brightTarget.dispose(); } catch (_) {}
+  try { if (p.blurTempTarget) p.blurTempTarget.dispose(); } catch (_) {}
+  try { if (p.bloomTarget) p.bloomTarget.dispose(); } catch (_) {}
+  try { if (p.quadGeo) p.quadGeo.dispose(); } catch (_) {}
+  try { if (p.brightMat) p.brightMat.dispose(); } catch (_) {}
+  try { if (p.blurMat) p.blurMat.dispose(); } catch (_) {}
+  try { if (p.compositeMat) p.compositeMat.dispose(); } catch (_) {}
+}
+
+function ensureV11PostPipeline(renderer, W, H) {
+  if (typeof THREE === "undefined" || !renderer) return null;
+  const epoch = typeof getV11RendererContextEpoch === "function" ? getV11RendererContextEpoch() : 0;
+  const bw = Math.max(2, Math.floor(W * 0.5));
+  const bh = Math.max(2, Math.floor(H * 0.5));
+
+  if (
+    __v11PostPipeline &&
+    __v11PostPipeline.epoch === epoch &&
+    __v11PostPipeline.width === W &&
+    __v11PostPipeline.height === H
+  ) {
+    return __v11PostPipeline;
+  }
+
+  disposeV11PostResources();
+
+  // Detect half-float render target support cleanly; fall back to UnsignedByte LDR honestly
+  let targetType = THREE.UnsignedByteType;
+  let hdrTargetAvailable = false;
+  try {
+    const gl = renderer.getContext ? renderer.getContext() : null;
+    if (gl && renderer.capabilities && renderer.capabilities.isWebGL2) {
+      const hasColorBufFloat = !!(gl.getExtension("EXT_color_buffer_float") || gl.getExtension("EXT_color_buffer_half_float"));
+      if (hasColorBufFloat && THREE.HalfFloatType !== undefined) {
+        targetType = THREE.HalfFloatType;
+        hdrTargetAvailable = true;
+      }
+    }
+  } catch (_) {}
+
+  const rtOpts = {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+    type: targetType,
+    depthBuffer: true,
+    stencilBuffer: false
+  };
+  const rtNoDepth = {
+    minFilter: THREE.LinearFilter,
+    magFilter: THREE.LinearFilter,
+    format: THREE.RGBAFormat,
+    type: targetType,
+    depthBuffer: false,
+    stencilBuffer: false
+  };
+
+  const sceneTarget = new THREE.WebGLRenderTarget(W, H, rtOpts);
+  const brightTarget = new THREE.WebGLRenderTarget(bw, bh, rtNoDepth);
+  const blurTempTarget = new THREE.WebGLRenderTarget(bw, bh, rtNoDepth);
+  const bloomTarget = new THREE.WebGLRenderTarget(bw, bh, rtNoDepth);
+
+  const quadGeo = new THREE.PlaneGeometry(2, 2);
+  const quadCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+
+  const brightMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tDiffuse: { value: null },
+      uThreshold: { value: 0.85 }
+    },
+    vertexShader: V11_POST_VERT,
+    fragmentShader: V11_POST_BRIGHT_FRAG,
+    depthTest: false,
+    depthWrite: false
+  });
+  const blurMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tDiffuse: { value: null },
+      uDirection: { value: new THREE.Vector2(1, 0) },
+      uTexelSize: { value: new THREE.Vector2(1 / bw, 1 / bh) },
+      uRadius: { value: 1.0 }
+    },
+    vertexShader: V11_POST_VERT,
+    fragmentShader: V11_POST_BLUR_FRAG,
+    depthTest: false,
+    depthWrite: false
+  });
+  const compositeMat = new THREE.ShaderMaterial({
+    uniforms: {
+      tScene: { value: null },
+      tBloom: { value: null },
+      uToneMapping: { value: 0 },
+      uExposure: { value: 1.0 },
+      uBloomEnabled: { value: 0.0 },
+      uBloomStrength: { value: 0.45 },
+      uDitherEnabled: { value: 0.0 }
+    },
+    vertexShader: V11_POST_VERT,
+    fragmentShader: V11_POST_COMPOSITE_FRAG,
+    depthTest: false,
+    depthWrite: false
+  });
+
+  const quadMesh = new THREE.Mesh(quadGeo, compositeMat);
+  const quadScene = new THREE.Scene();
+  quadScene.add(quadMesh);
+
+  __v11PostPipeline = {
+    epoch,
+    width: W,
+    height: H,
+    bloomWidth: bw,
+    bloomHeight: bh,
+    hdrTargetAvailable,
+    ldrFallbackActive: !hdrTargetAvailable,
+    sceneTarget,
+    brightTarget,
+    blurTempTarget,
+    bloomTarget,
+    quadGeo,
+    quadCam,
+    quadMesh,
+    quadScene,
+    brightMat,
+    blurMat,
+    compositeMat
+  };
+  return __v11PostPipeline;
+}
+
+/**
+ * Executes single-pass ACES Filmic, selective bloom, and Bayer 4x4 RGB dithering
+ * inside Three.js WebGLRenderTargets upstream of Canvas 2D readback.
+ */
+function renderV11PostProcess(renderer, scene, camera, povScene, povCamera, W, H, transparentBg, postCfg) {
+  if (!renderer || typeof renderer.setRenderTarget !== "function") return false;
+  const pipe = ensureV11PostPipeline(renderer, W, H);
+  if (!pipe) return false;
+
+  const prevToneMapping = renderer.toneMapping;
+  const prevRenderTarget = renderer.getRenderTarget ? renderer.getRenderTarget() : null;
+  const prevAutoClear = renderer.autoClear;
+
+  try {
+    // CRITICAL: Prevent double ACES tone mapping — disable renderer toneMapping during offscreen capture
+    renderer.toneMapping = THREE.NoToneMapping;
+
+    // 1. Render 3D scene (+ optional POV pass) into sceneTarget
+    renderer.setRenderTarget(pipe.sceneTarget);
+    renderer.setClearColor(0x000000, transparentBg ? 0 : 1);
+    renderer.autoClear = true;
+    renderer.render(scene, camera);
+
+    if (povScene && povCamera) {
+      renderer.autoClear = false;
+      renderer.clearDepth();
+      renderer.render(povScene, povCamera);
+      renderer.autoClear = true;
+    }
+
+    // 2. Selective Bloom (bright-pass -> horizontal blur -> vertical blur)
+    const bloomOn = !!(postCfg.bloom && postCfg.bloom.enabled && postCfg.bloom.strength > 0.0001);
+    if (bloomOn) {
+      pipe.brightMat.uniforms.tDiffuse.value = pipe.sceneTarget.texture;
+      pipe.brightMat.uniforms.uThreshold.value = postCfg.bloom.threshold;
+      pipe.quadMesh.material = pipe.brightMat;
+      renderer.setRenderTarget(pipe.brightTarget);
+      renderer.render(pipe.quadScene, pipe.quadCam);
+
+      pipe.blurMat.uniforms.tDiffuse.value = pipe.brightTarget.texture;
+      pipe.blurMat.uniforms.uDirection.value.set(1, 0);
+      pipe.blurMat.uniforms.uTexelSize.value.set(1 / pipe.bloomWidth, 1 / pipe.bloomHeight);
+      pipe.blurMat.uniforms.uRadius.value = postCfg.bloom.radius;
+      pipe.quadMesh.material = pipe.blurMat;
+      renderer.setRenderTarget(pipe.blurTempTarget);
+      renderer.render(pipe.quadScene, pipe.quadCam);
+
+      pipe.blurMat.uniforms.tDiffuse.value = pipe.blurTempTarget.texture;
+      pipe.blurMat.uniforms.uDirection.value.set(0, 1);
+      pipe.quadMesh.material = pipe.blurMat;
+      renderer.setRenderTarget(pipe.bloomTarget);
+      renderer.render(pipe.quadScene, pipe.quadCam);
+    }
+
+    // 3. Final composite pass onto renderer default framebuffer (single ACES + bloom + Bayer dither)
+    pipe.compositeMat.uniforms.tScene.value = pipe.sceneTarget.texture;
+    pipe.compositeMat.uniforms.tBloom.value = pipe.bloomTarget.texture;
+    pipe.compositeMat.uniforms.uToneMapping.value = postCfg.toneMapping === "aces" ? 1 : 0;
+    pipe.compositeMat.uniforms.uExposure.value = postCfg.exposure;
+    pipe.compositeMat.uniforms.uBloomEnabled.value = bloomOn ? 1.0 : 0.0;
+    pipe.compositeMat.uniforms.uBloomStrength.value = bloomOn ? postCfg.bloom.strength : 0.0;
+    pipe.compositeMat.uniforms.uDitherEnabled.value = postCfg.dither ? 1.0 : 0.0;
+
+    pipe.quadMesh.material = pipe.compositeMat;
+    renderer.setRenderTarget(null);
+    renderer.setClearColor(0x000000, transparentBg ? 0 : 1);
+    renderer.autoClear = true;
+    renderer.render(pipe.quadScene, pipe.quadCam);
+    return true;
+  } finally {
+    try { renderer.setRenderTarget(prevRenderTarget); } catch (_) {}
+    renderer.toneMapping = prevToneMapping;
+    renderer.autoClear = prevAutoClear;
+  }
+}
+
+// =======================================================
+// sc.hud — Safe-Zone Typography, Subtitles & Collision Avoidance
+// =======================================================
+
+const V11_HUD_SAFE_ZONES = Object.freeze({
+  "9:16": Object.freeze({ left: 0.08, top: 0.14, right: 0.86, bottom: 0.78 }),
+  "16:9": Object.freeze({ left: 0.06, top: 0.08, right: 0.94, bottom: 0.88 }),
+  "1:1": Object.freeze({ left: 0.08, top: 0.09, right: 0.92, bottom: 0.86 }),
+  "4:5": Object.freeze({ left: 0.08, top: 0.11, right: 0.90, bottom: 0.82 })
+});
+
+function resolveAspectSafeZoneSpec(aspectRatio, width, height) {
+  let key = null;
+  let numericRatio = null;
+
+  if (typeof aspectRatio === "string") {
+    const trimmed = aspectRatio.trim();
+    if (V11_HUD_SAFE_ZONES[trimmed]) {
+      key = trimmed;
+    } else if (trimmed.includes(":")) {
+      const parts = trimmed.split(":");
+      const a = Number(parts[0]);
+      const b = Number(parts[1]);
+      if (Number.isFinite(a) && Number.isFinite(b) && a > 0 && b > 0) {
+        numericRatio = a / b;
+      }
+    } else if (Number.isFinite(Number(trimmed)) && Number(trimmed) > 0) {
+      numericRatio = Number(trimmed);
+    }
+  } else if (typeof aspectRatio === "number" && Number.isFinite(aspectRatio) && aspectRatio > 0) {
+    numericRatio = aspectRatio;
+  } else if (Number.isFinite(Number(width)) && Number.isFinite(Number(height)) && Number(width) > 0 && Number(height) > 0) {
+    numericRatio = Number(width) / Number(height);
+  }
+
+  if (!key) {
+    if (numericRatio === null) {
+      key = "9:16";
+    } else if (numericRatio < 0.68) {
+      key = "9:16";
+    } else if (numericRatio < 0.90) {
+      key = "4:5";
+    } else if (numericRatio < 1.18) {
+      key = "1:1";
+    } else {
+      key = "16:9";
+    }
+  }
+
+  const base = V11_HUD_SAFE_ZONES[key];
+  const safeWidth = Number((base.right - base.left).toFixed(6));
+  const safeHeight = Number((base.bottom - base.top).toFixed(6));
+  const cx = Number(((base.left + base.right) * 0.5).toFixed(6));
+  const cy = Number(((base.top + base.bottom) * 0.5).toFixed(6));
+
+  const wPx = Number(width);
+  const hPx = Number(height);
+  const hasPx = Number.isFinite(wPx) && Number.isFinite(hPx) && wPx > 0 && hPx > 0;
+  const px = hasPx
+    ? Object.freeze({
+        x: Math.round(base.left * wPx),
+        y: Math.round(base.top * hPx),
+        left: Math.round(base.left * wPx),
+        top: Math.round(base.top * hPx),
+        right: Math.round(base.right * wPx),
+        bottom: Math.round(base.bottom * hPx),
+        width: Math.round(safeWidth * wPx),
+        height: Math.round(safeHeight * hPx),
+        cx: Math.round(cx * wPx),
+        cy: Math.round(cy * hPx)
+      })
+    : null;
+
+  return Object.freeze({
+    aspectRatio: key,
+    left: base.left,
+    top: base.top,
+    right: base.right,
+    bottom: base.bottom,
+    width: safeWidth,
+    height: safeHeight,
+    safeWidth,
+    safeHeight,
+    cx,
+    cy,
+    px
+  });
+}
+
+function normalizeAvoidRects(avoidRects) {
+  if (!Array.isArray(avoidRects)) return [];
+  const out = [];
+  for (let i = 0; i < avoidRects.length; i++) {
+    const r = avoidRects[i];
+    if (!r || typeof r !== "object") continue;
+    let x = Number(r.x ?? r.left);
+    let y = Number(r.y ?? r.top);
+    let w = r.width !== undefined ? Number(r.width) : (r.w !== undefined ? Number(r.w) : (Number(r.right) - x));
+    let h = r.height !== undefined ? Number(r.height) : (r.h !== undefined ? Number(r.h) : (Number(r.bottom) - y));
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(w) && Number.isFinite(h) && w > 0 && h > 0) {
+      out.push({ x, y, width: w, height: h });
+    }
+  }
+  return out;
+}
+
+function rectsOverlapArea(a, b) {
+  const ox = Math.max(0, Math.min(a.x + a.width, b.x + b.width) - Math.max(a.x, b.x));
+  const oy = Math.max(0, Math.min(a.y + a.height, b.y + b.height) - Math.max(a.y, b.y));
+  return ox * oy;
+}
+
+function wrapHudLines(ctx, text, maxWidth, maxLines) {
+  const raw = String(text ?? "").trim();
+  if (!raw) return [];
+  const paragraphs = raw.split(/\r?\n/);
+  const lines = [];
+  const measure = (s) => {
+    if (ctx && typeof ctx.measureText === "function") {
+      const m = ctx.measureText(s);
+      if (m && Number.isFinite(m.width)) return m.width;
+    }
+    return s.length * 14;
+  };
+
+  for (let p = 0; p < paragraphs.length; p++) {
+    const words = paragraphs[p].trim().split(/\s+/).filter(Boolean);
+    if (words.length === 0) continue;
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const candidate = current + " " + words[i];
+      if (measure(candidate) <= maxWidth) {
+        current = candidate;
+      } else {
+        lines.push(current);
+        current = words[i];
+        if (maxLines && lines.length >= maxLines) break;
+      }
+    }
+    if (!maxLines || lines.length < maxLines) {
+      lines.push(current);
+    }
+    if (maxLines && lines.length >= maxLines) break;
+  }
+  return maxLines ? lines.slice(0, maxLines) : lines;
+}
+
+function computeAnchoredHudBox(anchor, safePx, blockW, blockH, padX, padY) {
+  const boxW = Math.min(safePx.width, blockW + padX * 2);
+  const boxH = blockH + padY * 2;
+  let x = safePx.cx - boxW * 0.5;
+  let y = safePx.top;
+  let textAlign = "center";
+
+  switch (anchor) {
+    case "top-left":
+      x = safePx.left;
+      y = safePx.top;
+      textAlign = "left";
+      break;
+    case "bottom-left":
+      x = safePx.left;
+      y = safePx.bottom - boxH;
+      textAlign = "left";
+      break;
+    case "center":
+      x = safePx.cx - boxW * 0.5;
+      y = safePx.cy - boxH * 0.5;
+      textAlign = "center";
+      break;
+    case "bottom-center":
+      x = safePx.cx - boxW * 0.5;
+      y = safePx.bottom - boxH;
+      textAlign = "center";
+      break;
+    case "top-center":
+    default:
+      x = safePx.cx - boxW * 0.5;
+      y = safePx.top;
+      textAlign = "center";
+      break;
+  }
+
+  x = clampNum(x, safePx.left, Math.max(safePx.left, safePx.right - boxW));
+  y = clampNum(y, safePx.top, Math.max(safePx.top, safePx.bottom - boxH));
+  return { x, y, width: boxW, height: boxH, textAlign };
+}
+
+function renderV11HudText(ctx, text, opts, kind) {
+  if (!ctx || typeof ctx.fillText !== "function") {
+    throw new Error(`[E_HUD_INVALID_CTX] sc.hud.${kind} requires a valid CanvasRenderingContext2D.`);
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const str = String(text ?? "").trim();
+  const canvasW = Number(o.width ?? (ctx.canvas ? ctx.canvas.width : 1080)) || 1080;
+  const canvasH = Number(o.height ?? (ctx.canvas ? ctx.canvas.height : 1920)) || 1920;
+  const safeZone = resolveAspectSafeZoneSpec(o.aspectRatio, canvasW, canvasH);
+  const safePx = safeZone.px;
+
+  if (!str) {
+    return {
+      drawn: false,
+      anchor: o.anchor || (kind === "title" ? "top-center" : "bottom-center"),
+      bounds: { x: safePx.left, y: safePx.top, width: 0, height: 0 },
+      collided: false,
+      shifted: false,
+      lines: [],
+      safeZone
+    };
+  }
+
+  const isTitle = kind === "title";
+  const baseScale = Math.min(canvasW, canvasH) / 1080;
+  const fontSize = Math.max(12, Math.round(Number(o.fontSize ?? (isTitle ? 58 : 34) * baseScale)));
+  const fontWeight = String(o.fontWeight ?? (isTitle ? "800" : "600"));
+  const fontFamily = String(o.fontFamily || "'Plus Jakarta Sans', 'Inter', sans-serif");
+  const color = String(o.color || (isTitle ? "#FFFFFF" : "#F3F6FA"));
+  const alpha = clampNum(Number(o.opacity ?? 1.0), 0, 1);
+  const lineHeight = Math.round(fontSize * clampNum(Number(o.lineHeight ?? (isTitle ? 1.18 : 1.32)), 1.0, 2.2));
+  const padX = Math.round(Number(o.paddingX ?? (isTitle ? 20 : 18) * baseScale));
+  const padY = Math.round(Number(o.paddingY ?? (isTitle ? 14 : 12) * baseScale));
+  const maxWidth = Math.max(40, Math.min(safePx.width - padX * 2, Number(o.maxWidth ?? (safePx.width - padX * 2))));
+  const maxLines = Math.max(1, Math.min(6, Math.round(Number(o.maxLines ?? (isTitle ? 3 : 3)))));
+  const legibility = String(o.legibility || "shadow").toLowerCase().trim();
+  const requestedAnchor = String(o.anchor || (isTitle ? "top-center" : "bottom-center")).toLowerCase().trim();
+  const avoidRects = normalizeAvoidRects(o.avoidRects);
+
+  let result = null;
+  withCanvasStateIsolated(ctx, () => {
+    ctx.setTransform(1, 0, 0, 1, 0, 0);
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    ctx.textBaseline = "top";
+
+    const lines = wrapHudLines(ctx, str, maxWidth, maxLines);
+    let maxLineW = 0;
+    for (let i = 0; i < lines.length; i++) {
+      const m = typeof ctx.measureText === "function" ? ctx.measureText(lines[i]) : { width: lines[i].length * fontSize * 0.55 };
+      maxLineW = Math.max(maxLineW, Number(m && m.width) || 0);
+    }
+    const blockW = Math.min(maxWidth, maxLineW);
+    const blockH = lines.length * lineHeight;
+
+    // Candidate anchors ordered by priority for hero collision avoidance
+    const fallbackOrder = isTitle
+      ? ["top-center", "bottom-center", "top-left", "bottom-left", "center"]
+      : ["bottom-center", "top-center", "bottom-left", "top-left", "center"];
+    const candidateAnchors = [requestedAnchor].concat(fallbackOrder.filter((a) => a !== requestedAnchor));
+
+    let chosenAnchor = requestedAnchor;
+    let chosenBox = computeAnchoredHudBox(requestedAnchor, safePx, blockW, blockH, padX, padY);
+    const scoreBox = (box) => {
+      let overlap = 0;
+      for (let i = 0; i < avoidRects.length; i++) {
+        overlap += rectsOverlapArea(box, avoidRects[i]);
+      }
+      return overlap;
+    };
+
+    const initialOverlap = scoreBox(chosenBox);
+    let bestOverlap = initialOverlap;
+    let shifted = false;
+
+    if (initialOverlap > 0) {
+      for (let c = 1; c < candidateAnchors.length; c++) {
+        const candAnchor = candidateAnchors[c];
+        const candBox = computeAnchoredHudBox(candAnchor, safePx, blockW, blockH, padX, padY);
+        const ov = scoreBox(candBox);
+        if (ov < bestOverlap) {
+          bestOverlap = ov;
+          chosenAnchor = candAnchor;
+          chosenBox = candBox;
+          shifted = true;
+          if (ov === 0) break;
+        }
+      }
+    }
+
+    // Optional manual pixel offset (clamped inside safe zone)
+    if (Number.isFinite(Number(o.offsetX))) {
+      chosenBox.x = clampNum(chosenBox.x + Number(o.offsetX), safePx.left, Math.max(safePx.left, safePx.right - chosenBox.width));
+    }
+    if (Number.isFinite(Number(o.offsetY))) {
+      chosenBox.y = clampNum(chosenBox.y + Number(o.offsetY), safePx.top, Math.max(safePx.top, safePx.bottom - chosenBox.height));
+    }
+
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = "source-over";
+
+    // Legibility backdrop: "scrim" (feathered gradient), "shadow" (default), or "none"
+    if (legibility === "scrim") {
+      const scrimPad = Math.round(14 * baseScale);
+      const sx = Math.max(0, chosenBox.x - scrimPad);
+      const sy = Math.max(0, chosenBox.y - scrimPad);
+      const sw = Math.min(canvasW - sx, chosenBox.width + scrimPad * 2);
+      const sh = Math.min(canvasH - sy, chosenBox.height + scrimPad * 2);
+      const scrimAlpha = clampNum(Number(o.scrimOpacity ?? 0.56), 0.1, 0.92);
+      if (typeof ctx.createLinearGradient === "function") {
+        const grad = ctx.createLinearGradient(sx, sy, sx, sy + sh);
+        grad.addColorStop(0, `rgba(6, 10, 18, ${(scrimAlpha * 0.25).toFixed(3)})`);
+        grad.addColorStop(0.25, `rgba(6, 10, 18, ${scrimAlpha.toFixed(3)})`);
+        grad.addColorStop(0.75, `rgba(6, 10, 18, ${scrimAlpha.toFixed(3)})`);
+        grad.addColorStop(1, `rgba(6, 10, 18, ${(scrimAlpha * 0.25).toFixed(3)})`);
+        ctx.fillStyle = grad;
+      } else {
+        ctx.fillStyle = `rgba(6, 10, 18, ${scrimAlpha.toFixed(3)})`;
+      }
+      ctx.beginPath();
+      const rad = Math.round(14 * baseScale);
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(sx, sy, sw, sh, rad);
+      } else {
+        ctx.rect(sx, sy, sw, sh);
+      }
+      ctx.fill();
+    } else if (legibility === "shadow") {
+      ctx.shadowColor = String(o.shadowColor || "rgba(0, 0, 0, 0.72)");
+      ctx.shadowBlur = Math.max(2, Math.round(Number(o.shadowBlur ?? 12 * baseScale)));
+      ctx.shadowOffsetX = 0;
+      ctx.shadowOffsetY = Math.round(Number(o.shadowOffsetY ?? 3 * baseScale));
+    } else {
+      ctx.shadowColor = "transparent";
+      ctx.shadowBlur = 0;
+    }
+
+    ctx.fillStyle = color;
+    ctx.textAlign = chosenBox.textAlign;
+    const textX = chosenBox.textAlign === "center"
+      ? chosenBox.x + chosenBox.width * 0.5
+      : chosenBox.x + padX;
+    let curY = chosenBox.y + padY;
+
+    for (let i = 0; i < lines.length; i++) {
+      ctx.fillText(lines[i], textX, curY);
+      curY += lineHeight;
+    }
+
+    if (typeof __studioLayerState !== "undefined") {
+      if (isTitle) __studioLayerState.markHud();
+      else __studioLayerState.markCaptions();
+    }
+
+    result = {
+      drawn: true,
+      anchor: chosenAnchor,
+      bounds: {
+        x: Math.round(chosenBox.x),
+        y: Math.round(chosenBox.y),
+        width: Math.round(chosenBox.width),
+        height: Math.round(chosenBox.height)
+      },
+      collided: initialOverlap > 0,
+      shifted,
+      remainingOverlap: bestOverlap,
+      lines,
+      safeZone
+    };
+  });
+
+  return result;
+}
+
+const V11_HUD_NAMESPACE = Object.freeze({
+  getSafeZone: resolveAspectSafeZoneSpec,
+  title: (ctx, text, opts) => renderV11HudText(ctx, text, opts, "title"),
+  subtitle: (ctx, text, opts) => renderV11HudText(ctx, text, opts, "subtitle")
+});
+
+// =======================================================
+// Top-Level v11 `sc` Controller (for 2D scripts & contract tests)
+// =======================================================
+
+function makeV11TopLevelScController() {
+  const postState = createV11PostState();
+  const postNamespace = Object.freeze({
+    configure: (options) => validateAndMergeV11PostConfig(postState, options),
+    getConfig: () => cloneFrozenPostConfig(postState)
+  });
+
+  return Object.freeze({
+    version: STUDIO_RUNTIME_VERSION,
+    ik: typeof V11_IK_NAMESPACE !== "undefined" ? V11_IK_NAMESPACE : null,
+    rig: typeof V11_RIG_NAMESPACE !== "undefined" ? V11_RIG_NAMESPACE : null,
+    scatter: typeof V11_SCATTER_NAMESPACE !== "undefined" ? V11_SCATTER_NAMESPACE : null,
+    mesh: typeof V11_MESH_NAMESPACE !== "undefined" ? V11_MESH_NAMESPACE : null,
+    fx: typeof V11_FX_NAMESPACE !== "undefined" ? V11_FX_NAMESPACE : null,
+    cam: typeof V11_CAM_NAMESPACE !== "undefined" ? V11_CAM_NAMESPACE : null,
+    post: postNamespace,
+    hud: V11_HUD_NAMESPACE
+  });
+}
+
+// =======================================================
+// 6-STAGE ISOLATED PRE-FLIGHT VALIDATION ENGINE
+// Stage A: Source Integrity
+// Stage B: Structural Validation
+// Stage C: Shader Validation
+// Stage D: Deterministic Dry-Run (Frame 0, Mid, End + Critical)
+// Stage E: Graphics & Pixel Diagnostics (Differentiated Anti-Blanking & Overexposure)
+// Stage F: Readiness Decision (READY / READY WITH WARNINGS / BLOCKED BY ERRORS)
+// =======================================================
+
+const V11_KNOWN_SC_NAMESPACES = Object.freeze({
+  ik: new Set(["solve2Bone", "worldToLocalQuaternion"]),
+  rig: new Set(["createMannequin"]),
+  scatter: new Set(["distribute"]),
+  mesh: new Set(["createDrapedSkirt"]),
+  fx: new Set(["createGlassFractureMaterial", "createLightShaft"]),
+  cam: new Set(["applyShot"]),
+  post: new Set(["configure", "getConfig", "preset", "getActive"]),
+  hud: new Set(["getSafeZone", "title", "subtitle"])
+});
+
+let __v11PreFlightCanvas = null;
+let __v11PreFlightCtx = null;
+
+function ensureV11PreFlightSurface(W, H) {
+  if (!__v11PreFlightCanvas) {
+    __v11PreFlightCanvas = makeCanvas(W, H);
+    __v11PreFlightCtx = __v11PreFlightCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
+  }
+  if (__v11PreFlightCanvas.width !== W || __v11PreFlightCanvas.height !== H) {
+    __v11PreFlightCanvas.width = W;
+    __v11PreFlightCanvas.height = H;
+  }
+  return { canvas: __v11PreFlightCanvas, ctx: __v11PreFlightCtx };
+}
+
+function parseStudioMetaBlockForPreFlight(source) {
+  const m = String(source || "").match(/\/\*\s*<studio-meta>([\s\S]*?)<\/studio-meta>\s*\*\//i);
+  if (!m) return { found: false, meta: null, error: null };
+  try {
+    const parsed = JSON.parse(m[1].trim());
+    return { found: true, meta: parsed, error: null };
+  } catch (err) {
+    return {
+      found: true,
+      meta: null,
+      error: `Metadata JSON dalam /*<studio-meta>*/ tidak valid: ${err.message}`
+    };
+  }
+}
+
+function collectPreFlightSampleFrames(totalFrames, fps, metaObj, rawSource) {
+  const maxF = Math.max(0, (totalFrames | 0) - 1);
+  const frameSet = new Set([0, Math.floor(maxF * 0.5), maxF]);
+
+  // Include explicit criticalFrames from metadata
+  if (metaObj && Array.isArray(metaObj.criticalFrames)) {
+    for (let i = 0; i < metaObj.criticalFrames.length; i++) {
+      const cf = Math.round(Number(metaObj.criticalFrames[i]));
+      if (Number.isFinite(cf) && cf >= 0 && cf <= maxF) frameSet.add(cf);
+    }
+  }
+  // Include scene boundary frames from metadata `scenes` if present
+  if (metaObj && Array.isArray(metaObj.scenes)) {
+    let cursorSec = 0;
+    for (let i = 0; i < metaObj.scenes.length; i++) {
+      const scDef = metaObj.scenes[i];
+      if (!scDef || typeof scDef !== "object") continue;
+      if (Number.isFinite(Number(scDef.startSec))) {
+        const f = clampNum(Math.round(Number(scDef.startSec) * fps), 0, maxF);
+        frameSet.add(f);
+      } else if (Number.isFinite(Number(scDef.dur))) {
+        const f = clampNum(Math.round(cursorSec * fps), 0, maxF);
+        frameSet.add(f);
+        cursorSec += Math.max(0, Number(scDef.dur));
+      }
+    }
+  }
+  // Keep dry-run bounded (max 6 frames) so mobile Pre-Flight stays fast
+  return Array.from(frameSet).sort((a, b) => a - b).slice(0, 6);
+}
+
+function analyzePreFlightFramePixels(ctx, W, H) {
+  if (!ctx || typeof ctx.getImageData !== "function" || W < 2 || H < 2) {
+    return { validBuffer: false };
+  }
+  try {
+    const stepsX = Math.min(16, W);
+    const stepsY = Math.min(16, H);
+    let total = 0;
+    let nonTransparent = 0;
+    let nonBlack = 0;
+    let nearWhite = 0;
+    let sumLuma = 0;
+
+    for (let gy = 0; gy < stepsY; gy++) {
+      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / stepsY) * H));
+      for (let gx = 0; gx < stepsX; gx++) {
+        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / stepsX) * W));
+        const d = ctx.getImageData(px, py, 1, 1).data;
+        if (!d || d.length < 4) return { validBuffer: false };
+        total++;
+        const r = d[0], g = d[1], b = d[2], a = d[3];
+        if (a >= 8) {
+          nonTransparent++;
+          const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+          sumLuma += luma;
+          if (r > 4 || g > 4 || b > 4) nonBlack++;
+          if (r >= 250 && g >= 250 && b >= 250 && a >= 250) nearWhite++;
+        }
+      }
+    }
+
+    const avgLuma = total > 0 ? sumLuma / total : 0;
+    const nearWhiteRatio = total > 0 ? nearWhite / total : 0;
+    const nonTransparentRatio = total > 0 ? nonTransparent / total : 0;
+    const nonBlackRatio = total > 0 ? nonBlack / total : 0;
+
+    return {
+      validBuffer: true,
+      totalSamples: total,
+      nonTransparent,
+      nonBlack,
+      nearWhite,
+      avgLuma,
+      nearWhiteRatio,
+      nonTransparentRatio,
+      nonBlackRatio
+    };
+  } catch (_) {
+    return { validBuffer: false };
+  }
+}
+
+async function runV11PreFlight(message) {
+  const startedAt = typeof performance !== "undefined" ? performance.now() : Date.now();
+  const msg = message && typeof message === "object" ? message : {};
+  const rawSource = String(msg.sourceBody || "");
+  const cleanSource = typeof sanitizeUserSourceJS === "function" ? sanitizeUserSourceJS(rawSource) : rawSource;
+
+  const errors = [];
+  const warnings = [];
+  const stageStatus = {
+    sourceIntegrity: "PASS",
+    structuralValidation: "PASS",
+    shaderValidation: "SKIPPED",
+    deterministicDryRun: "SKIPPED",
+    graphicsAndPixelDiagnostics: "SKIPPED",
+    readinessDecision: "READY"
+  };
+
+  const pushError = (stage, code, messageEn, messageId, extra) => {
+    errors.push(Object.assign({
+      severity: "error",
+      stage,
+      code,
+      message: messageEn,
+      messageId: messageId || messageEn
+    }, extra || {}));
+  };
+  const pushWarning = (stage, code, messageEn, messageId, extra) => {
+    warnings.push(Object.assign({
+      severity: "warning",
+      stage,
+      code,
+      message: messageEn,
+      messageId: messageId || messageEn
+    }, extra || {}));
+  };
+
+  // --- STAGE A: Source Integrity ---
+  const metaCheck = parseStudioMetaBlockForPreFlight(cleanSource);
+  if (metaCheck.error) {
+    stageStatus.sourceIntegrity = "FAIL";
+    pushError("sourceIntegrity", "E_META_INVALID_JSON", metaCheck.error, metaCheck.error);
+  }
+  const mergedMeta = Object.assign({}, metaCheck.meta || {}, msg.meta || {});
+  const runtimeMode = typeof detectOmniRuntimeMode === "function"
+    ? detectOmniRuntimeMode(cleanSource, msg.runtimeMode)
+    : "studio-v6";
+
+  if (!cleanSource.trim()) {
+    stageStatus.sourceIntegrity = "FAIL";
+    pushError("sourceIntegrity", "E_EMPTY_SOURCE", "Source script is empty.", "Kode komposisi kosong.");
+  }
+
+  // Check remote CDN URLs if offline kill-switch is flagged
+  const cleanNoComments = typeof stripJsCommentsForScan === "function" ? stripJsCommentsForScan(cleanSource) : cleanSource;
+  if (/\b(?:cdn\.jsdelivr\.net|unpkg\.com|cdnjs\.cloudflare\.com|esm\.sh)\b/i.test(cleanNoComments)) {
+    pushWarning(
+      "sourceIntegrity",
+      "W_EXTERNAL_CDN_REFERENCE",
+      "Script references an external CDN URL; offline mode cannot fetch external scripts.",
+      "Skrip merujuk URL CDN eksternal; mode offline tidak dapat mengunduh pustaka eksternal."
+    );
+  }
+
+  let compiledBody = null;
+  if (errors.length === 0 && (runtimeMode === "studio-v6" || runtimeMode === "web-creative")) {
+    try {
+      compiledBody = compileUserBody(cleanSource);
+    } catch (err) {
+      stageStatus.sourceIntegrity = "FAIL";
+      const loc = typeof extractLineColumn === "function" ? extractLineColumn(err) : { line: null, column: null };
+      pushError(
+        "sourceIntegrity",
+        "E_SYNTAX_ERROR",
+        `JavaScript syntax error: ${err.message}`,
+        `Kesalahan sintaks JavaScript: ${err.message}`,
+        { line: loc.line, column: loc.column }
+      );
+    }
+  } else if (errors.length === 0 && runtimeMode === "remotion-native") {
+    if (typeof window !== "undefined" && window.Sucrase && typeof window.Sucrase.transform === "function") {
+      try {
+        window.Sucrase.transform(cleanSource, { transforms: ["typescript", "jsx", "imports"] });
+      } catch (err) {
+        stageStatus.sourceIntegrity = "FAIL";
+        pushError(
+          "sourceIntegrity",
+          "E_TSX_TRANSPILE_ERROR",
+          `TSX transpile error: ${err.message}`,
+          `Kesalahan transpilasi TSX: ${err.message}`
+        );
+      }
+    }
+  }
+
+  // --- STAGE B: Structural Validation ---
+  if (errors.length === 0 && (runtimeMode === "studio-v6" || runtimeMode === "web-creative")) {
+    // Token-aware nondeterministic API scan (warnings only)
+    const nondetMatches = cleanNoComments.match(/\b(?:Date\.now\s*\(|new\s+Date\s*\(|performance\.now\s*\()/g);
+    if (nondetMatches && nondetMatches.length > 0) {
+      stageStatus.structuralValidation = "WARN";
+      pushWarning(
+        "structuralValidation",
+        "W_NONDETERMINISTIC_CLOCK",
+        `Detected wall-clock API (${nondetMatches[0]}) in render script; use 't' or 'frame' for deterministic export.`,
+        `Terdeteksi panggilan jam sistem (${nondetMatches[0]}); gunakan variabel 't' atau 'frame' agar ekspor tetap deterministik.`
+      );
+    }
+
+    // Check unknown v11 sc.<namespace>.<method> calls
+    const scCallRe = /\bsc\.(ik|rig|scatter|mesh|fx|cam|post|hud)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
+    let m;
+    while ((m = scCallRe.exec(cleanNoComments)) !== null) {
+      const ns = m[1];
+      const method = m[2];
+      const allowed = V11_KNOWN_SC_NAMESPACES[ns];
+      if (allowed && !allowed.has(method)) {
+        stageStatus.structuralValidation = "WARN";
+        pushWarning(
+          "structuralValidation",
+          "W_UNKNOWN_SC_METHOD",
+          `Unknown v11 API call 'sc.${ns}.${method}' is not in runtime-api-contract.json.`,
+          `Pemanggilan API 'sc.${ns}.${method}' tidak terdaftar di kontrak runtime v11.`
+        );
+      }
+    }
+  }
+
+  // --- STAGE C: Shader Validation ---
+  if (errors.length === 0 && runtimeMode === "glsl-shader") {
+    const shaderBody = cleanSource.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
+    const staticCheck = typeof validateGlslSource === "function"
+      ? validateGlslSource(shaderBody, { isWebGL2: true, wrapperMode: true })
+      : { valid: true, errors: [], warnings: [] };
+
+    if (!staticCheck.valid) {
+      stageStatus.shaderValidation = "FAIL";
+      for (let i = 0; i < staticCheck.errors.length; i++) {
+        const e = staticCheck.errors[i];
+        pushError(
+          "shaderValidation",
+          e.code || "E_GLSL_STATIC",
+          `Line ${e.line}: ${e.message}`,
+          `Shader GLSL baris ${e.line}: ${e.message}`,
+          { line: e.line, snippet: e.snippet }
+        );
+      }
+    } else {
+      stageStatus.shaderValidation = "PASS";
+      for (let i = 0; i < staticCheck.warnings.length; i++) {
+        const w = staticCheck.warnings[i];
+        pushWarning("shaderValidation", w.code, w.message, w.message, { line: w.line });
+      }
+    }
+  }
+
+  // --- STAGE D & E: Isolated Deterministic Dry-Run + Graphics/Pixel Diagnostics ---
+  const W = clampNum(Math.round(Number(msg.W ?? msg.width ?? 360)), 64, 720);
+  const H = clampNum(Math.round(Number(msg.H ?? msg.height ?? 640)), 64, 1280);
+  const fps = [24, 30, 60].includes(Number(msg.fps)) ? Number(msg.fps) : 30;
+  const totalFrames = clampNum(Math.round(Number(msg.totalFrames ?? Math.round((Number(msg.durationSec ?? msg.D ?? 5) || 5) * fps))), 1, 10800);
+  const D = Number(msg.D ?? msg.durationSec ?? (totalFrames / fps));
+  const sampledFrames = collectPreFlightSampleFrames(totalFrames, fps, mergedMeta, cleanSource);
+  const frameDiagnostics = [];
+
+  if (errors.length === 0 && (runtimeMode === "studio-v6" || runtimeMode === "web-creative" || runtimeMode === "p5-native" || runtimeMode === "glsl-shader")) {
+    stageStatus.deterministicDryRun = "PASS";
+    stageStatus.graphicsAndPixelDiagnostics = "PASS";
+
+    const { canvas: pfCanvas, ctx: pfCtx } = ensureV11PreFlightSurface(W, H);
+    const isDarkIntent = /\b(noir|dark|fade|night|midnight|shadow|cinematic_dark)\b/i.test(
+      String(mergedMeta.title || "") + " " + String(mergedMeta.style || "") + " " + String(mergedMeta.lightingPreset || "")
+    );
+    const overlayMode = msg.overlayExportMode ? String(msg.overlayExportMode).toLowerCase() : "normal";
+
+    setV11DryRunActive(true);
+    try {
+      const pfMsg = Object.assign({}, msg, {
+        W,
+        H,
+        fps,
+        D,
+        totalFrames,
+        sourceBody: cleanSource
+      });
+
+      for (let i = 0; i < sampledFrames.length; i++) {
+        const f = sampledFrames[i];
+        try {
+          if (runtimeMode === "glsl-shader") {
+            executeGlslShaderOnCanvas(pfCanvas, pfCtx, pfMsg, W, H, f, fps, D, totalFrames);
+          } else if (runtimeMode === "p5-native") {
+            executeP5SketchOnCanvas(pfCanvas, pfCtx, pfMsg, W, H, f, fps, D, totalFrames);
+          } else if (runtimeMode === "web-creative") {
+            executeWebCreativeOnCanvas(pfCanvas, pfCtx, pfMsg, W, H, f, fps, D, totalFrames, false);
+          } else if (compiledBody) {
+            executeSingleSampleOn(pfCanvas, pfCtx, compiledBody, pfMsg, W, H, f, fps, D, totalFrames, false);
+          }
+        } catch (err) {
+          stageStatus.deterministicDryRun = "FAIL";
+          const loc = typeof extractLineColumn === "function" ? extractLineColumn(err) : { line: null, column: null };
+          pushError(
+            "deterministicDryRun",
+            err && err.code ? err.code : "E_DRY_RUN_EXCEPTION",
+            `Runtime error at frame ${f}: ${err && err.message ? err.message : String(err)}`,
+            `Kesalahan runtime pada frame ${f}: ${err && err.message ? err.message : String(err)}`,
+            { frame: f, line: err.userLine || loc.line || null }
+          );
+          break;
+        }
+
+        // Stage E: Pixel & graphics state check on this sampled frame
+        const px = analyzePreFlightFramePixels(pfCtx, W, H);
+        if (!px.validBuffer) {
+          stageStatus.graphicsAndPixelDiagnostics = "FAIL";
+          pushError(
+            "graphicsAndPixelDiagnostics",
+            "BLOCKED_INVALID_FRAMEBUFFER",
+            `Invalid or unreadable framebuffer at frame ${f}.`,
+            `Framebuffer tidak valid atau gagal dibaca pada frame ${f}.`,
+            { frame: f }
+          );
+          break;
+        }
+
+        // Verify Three.js camera matrix finiteness if a 3D scene was rendered
+        if (typeof __threeScene !== "undefined" && __threeScene && typeof __threeRenderer !== "undefined" && __threeRenderer) {
+          const gl = __threeRenderer.getContext ? __threeRenderer.getContext() : null;
+          if (gl && typeof gl.checkFramebufferStatus === "function") {
+            const fbStatus = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+            if (fbStatus !== gl.FRAMEBUFFER_COMPLETE) {
+              stageStatus.graphicsAndPixelDiagnostics = "FAIL";
+              pushError(
+                "graphicsAndPixelDiagnostics",
+                "BLOCKED_INVALID_FRAMEBUFFER",
+                `WebGL framebuffer incomplete (0x${fbStatus.toString(16)}) at frame ${f}.`,
+                `Framebuffer WebGL tidak lengkap (0x${fbStatus.toString(16)}) pada frame ${f}.`,
+                { frame: f }
+              );
+              break;
+            }
+          }
+        }
+
+        frameDiagnostics.push({
+          frame: f,
+          avgLuma: Number(px.avgLuma.toFixed(2)),
+          nonTransparentRatio: Number(px.nonTransparentRatio.toFixed(4)),
+          nonBlackRatio: Number(px.nonBlackRatio.toFixed(4)),
+          nearWhiteRatio: Number(px.nearWhiteRatio.toFixed(4))
+        });
+      }
+    } finally {
+      setV11DryRunActive(false);
+    }
+
+    // Differentiated Anti-Blanking & Anti-Overexposure evaluation across ALL sampled frames
+    if (errors.length === 0 && frameDiagnostics.length > 0 && overlayMode === "normal") {
+      const anyBrightFrame = frameDiagnostics.some((fd) => fd.nonBlackRatio > 0.01);
+
+      for (let i = 0; i < frameDiagnostics.length; i++) {
+        const fd = frameDiagnostics[i];
+        if (fd.nonTransparentRatio === 0) {
+          stageStatus.graphicsAndPixelDiagnostics = "WARN";
+          pushWarning(
+            "graphicsAndPixelDiagnostics",
+            "WARN_SUSPECTED_BLANK",
+            `Frame ${fd.frame} is fully transparent (0% painted pixels).`,
+            `Frame ${fd.frame} transparan kosong (0% piksel tergambar).`,
+            { frame: fd.frame }
+          );
+        } else if (fd.nonBlackRatio === 0) {
+          stageStatus.graphicsAndPixelDiagnostics = "WARN";
+          if ((fd.frame === 0 && anyBrightFrame) || isDarkIntent) {
+            pushWarning(
+              "graphicsAndPixelDiagnostics",
+              "WARN_INTENTIONAL_DARK_SCENE",
+              `Frame ${fd.frame} is completely dark (possible fade-in or intentional dark/noir opening).`,
+              `Frame ${fd.frame} gelap penuh (kemungkinan fade-in atau adegan gelap/noir yang disengaja).`,
+              { frame: fd.frame }
+            );
+          } else {
+            pushWarning(
+              "graphicsAndPixelDiagnostics",
+              "WARN_SUSPECTED_BLANK",
+              `Frame ${fd.frame} rendered solid black (0% lit pixels). Check lighting, camera target, or ctx draw calls.`,
+              `Frame ${fd.frame} merender hitam polos (0% piksel terang). Periksa pencahayaan, target kamera, atau gambar ke ctx.`,
+              { frame: fd.frame }
+            );
+          }
+        }
+
+        // Differentiated Anti-Overexposure (>98% near-white coverage -> warning ONLY, never mutates pixels/lighting)
+        if (fd.nearWhiteRatio > 0.98) {
+          stageStatus.graphicsAndPixelDiagnostics = "WARN";
+          pushWarning(
+            "graphicsAndPixelDiagnostics",
+            "WARN_OVEREXPOSURE",
+            `Frame ${fd.frame} has ${(fd.nearWhiteRatio * 100).toFixed(1)}% near-white coverage (possible overexposure or intentional high-key white studio).`,
+            `Frame ${fd.frame} memiliki ${(fd.nearWhiteRatio * 100).toFixed(1)}% area mendekati putih pekat (potensi overexposure atau studio high-key putih).`,
+            { frame: fd.frame, nearWhiteRatio: fd.nearWhiteRatio }
+          );
+        }
+      }
+    }
+  }
+
+  // --- STAGE F: Readiness Decision ---
+  const status = errors.length > 0
+    ? "BLOCKED BY ERRORS"
+    : warnings.length > 0
+      ? "READY WITH WARNINGS"
+      : "READY";
+  stageStatus.readinessDecision = status;
+
+  const allowExport = errors.length === 0;
+  const summaryLabel = status === "READY"
+    ? "Pre-Flight Passed • Sampled Frames Verified (0, Mid, End + Critical)"
+    : status === "READY WITH WARNINGS"
+      ? "Pre-Flight Passed with Warnings • Sampled Frames Verified (0, Mid, End + Critical)"
+      : "Pre-Flight Blocked • Critical Errors Detected";
+
+  const summaryLabelId = status === "READY"
+    ? "Pre-Flight Lolos • Frame Sampel Terverifikasi (0, Tengah, Akhir + Kritis)"
+    : status === "READY WITH WARNINGS"
+      ? "Pre-Flight Lolos dengan Peringatan • Frame Sampel Terverifikasi (Ekspor Diizinkan)"
+      : "Pre-Flight Diblokir • Ditemukan Kesalahan Kritis";
+
+  const durationMs = Number(((typeof performance !== "undefined" ? performance.now() : Date.now()) - startedAt).toFixed(2));
+
+  return {
+    version: STUDIO_RUNTIME_VERSION,
+    contractVersion: STUDIO_CONTRACT_VERSION,
+    status,
+    allowExport,
+    summaryLabel,
+    summaryLabelId,
+    runtimeMode,
+    sampledFrames,
+    frameDiagnostics,
+    stages: stageStatus,
+    errors,
+    warnings,
+    durationMs
+  };
+}
+
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
 // =======================================================
 // SOFTWARE 3D FALLBACK (d3), 2D MOTION PRO SUITE (ui, fx) & WORKER ENTRY
@@ -20304,7 +24964,7 @@ function compileUserBody(rawSourceBody) {
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
-    "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online",
+    "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online", "sc",
     "props", "duration", "totalFrames", "meta",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
@@ -20408,7 +25068,9 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
         pitch: clampNum(Number(opts.pitch ?? 1.0), 0.5, 2.0),
         reverb: String(opts.reverb || "none")
       };
-      recordedCues.push(cue);
+      if (typeof isV11DryRunActive !== "function" || !isV11DryRunActive()) {
+        recordedCues.push(cue);
+      }
       return cue;
     },
     cues: recordedCues
@@ -20454,6 +25116,8 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     window.online = online;
   }
 
+  const topLevelSc = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : null;
+
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
   let detIdx = ((message.seed | 0) ^ (Math.round(clampedFrame * 100) * 2654435761)) | 0;
@@ -20467,7 +25131,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D, dkv, online,
+      audio, sfx, music, phys2D, phys3D, dkv, online, topLevelSc,
       P, D, totalFrames, Object.freeze(message.meta || {})
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
@@ -20532,13 +25196,18 @@ function scriptUses3d(sourceBody) {
 }
 
 const StudioEngine = {
+  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.0.0",
+  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.0.0",
+
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v7.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.0…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
+      version: StudioEngine.VERSION,
+      contractVersion: StudioEngine.CONTRACT_VERSION,
       fontsLoaded: __fontsLoaded,
       threeLoaded: __threeReady,
       softwareGpu: __gpuProfile.isSoftware,
@@ -20558,6 +25227,8 @@ const StudioEngine = {
 
   getStatus() {
     return {
+      version: StudioEngine.VERSION,
+      contractVersion: StudioEngine.CONTRACT_VERSION,
       fontsLoaded: __fontsLoaded,
       threeLoaded: __threeReady,
       softwareGpu: __gpuProfile.isSoftware,
@@ -20572,6 +25243,22 @@ const StudioEngine = {
 
   extractLineColumn,
   inspectCanvasBlankness,
+  runPreFlight: typeof runV11PreFlight === "function" ? runV11PreFlight : null,
+  validateGlsl: typeof validateGlslSource === "function" ? validateGlslSource : null,
+  buildGlslFragmentWithLineMap: typeof buildGlslFragmentWithLineMap === "function" ? buildGlslFragmentWithLineMap : null,
+  mapGlslInfoLog: typeof mapGlslInfoLog === "function" ? mapGlslInfoLog : null,
+  compileAndLinkGlslProgram: typeof compileAndLinkGlslProgram === "function" ? compileAndLinkGlslProgram : null,
+  createResourceCacheMachine: typeof createResourceCacheMachine === "function" ? createResourceCacheMachine : null,
+  getTopLevelSc: typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController : null,
+  disposeV11PostResources: typeof disposeV11PostResources === "function" ? disposeV11PostResources : null,
+  getV11ApiSurface() {
+    const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
+    return {
+      version: StudioEngine.VERSION,
+      contractVersion: StudioEngine.CONTRACT_VERSION,
+      sc: top
+    };
+  },
 
   async renderPreviewToCanvas(displayCanvas, message) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();

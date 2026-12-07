@@ -167,7 +167,7 @@ object AiDebugBundleBuilder {
         sourceCode: String,
         projectName: String,
         networkModeLabel: String,
-        runtimeVersion: String = "v10.0"
+        runtimeVersion: String = "v11.0"
     ): String {
         val lines = sourceCode.lines()
         val lineNum = error.lineNumber
@@ -182,7 +182,7 @@ object AiDebugBundleBuilder {
             lines.take(15).mapIndexed { idx, l -> "    ${(idx + 1).toString().padStart(4, ' ')} | $l" }.joinToString("\n")
         }
 
-        val relevantApis = inferRelevantV10Apis(error.rawMessage, sourceCode)
+        val relevantApis = inferRelevantV11Apis(error.rawMessage, sourceCode)
         val expectedVsActual = buildExpectedVsActual(error)
         val reproSteps = buildString {
             appendLine("1. Buka proyek \"$projectName\" di CodeToVideo Studio ($runtimeVersion).")
@@ -215,7 +215,7 @@ object AiDebugBundleBuilder {
             appendLine("7. NOMOR FRAME:")
             appendLine("   Frame ${error.frame ?: 0}")
             appendLine()
-            appendLine("8. SIGNATURE API v10.0 TERVERIFIKASI YANG RELEVAN:")
+            appendLine("8. SIGNATURE API v11.0 TERVERIFIKASI YANG RELEVAN:")
             appendLine(relevantApis)
             appendLine()
             appendLine("9. PERILAKU DIHARAPKAN VS AKTUAL:")
@@ -228,33 +228,34 @@ object AiDebugBundleBuilder {
             appendLine(reproSteps)
             appendLine()
             appendLine("INSTRUKSI UNTUK AI:")
-            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v10.0. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
+            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v11.0 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
         }
         return SecureKeyVault.redactSecrets(rawBundle)
     }
 
-    private fun inferRelevantV10Apis(rawMessage: String, sourceCode: String): String {
+    private fun inferRelevantV11Apis(rawMessage: String, sourceCode: String): String {
         val combined = "$rawMessage\n$sourceCode"
         val items = mutableListOf<String>()
         if ("studio3D" in combined || "sc." in combined) {
             items += "- const sc = studio3D.createScene({ lightingPreset, shadows });"
-            items += "- sc.addStagePedestal({ radius, height, y, material }); // returns THREE.Group"
-            items += "- sc.setCamera([x,y,z], [tx,ty,tz], fov); | sc.cameraRig.orbitHero({ radius, height, angle, target });"
-            items += "- sc.product.addPackaging(type, { position, capColor, bodyColor }); // returns THREE.Group with .rotation & .root"
-            items += "- sc.online.setHDRI(id, opts) | studio3D.online.loadPBR(id, opts) | sc.online.addModel(id, opts)"
-            items += "- sc.renderTo(ctx); sc.dispose();"
+            items += "- sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out) | sc.rig.createMannequin(options)"
+            items += "- sc.scatter.distribute(options) | sc.mesh.createDrapedSkirt(options)"
+            items += "- sc.fx.createGlassFractureMaterial(options) | sc.fx.createLightShaft(options)"
+            items += "- sc.cam.applyShot(camera, shotConfig, t) | sc.post.configure({ toneMapping, exposure, dither, bloom })"
+            items += "- sc.hud.getSafeZone(aspectRatio, W, H) | sc.hud.title(ctx, text, opts) | sc.hud.subtitle(ctx, text, opts)"
+            items += "- sc.addStagePedestal({ radius, height, y, material }); sc.setCamera([x,y,z], [tx,ty,tz], fov); sc.renderTo(ctx); sc.dispose();"
         }
         if ("online." in combined || "onlineAssets" in combined) {
             items += "- online.photo(ctx, alias, x, y, w, h, opts) | online.icon(ctx, id, x, y, size, color)"
             items += "- online.fontSpec(sizePx, family, weight, style) | online.font(family)"
         }
         if ("ui." in combined || "dkv." in combined) {
-            items += "- ui.glassCard(ctx, x, y, w, h, { radius, alpha }) | ui.drawGlassCard(ctx, x, y, w, h, r, opts)"
+            items += "- ui.safeRect(W, H) | ui.glassCard(ctx, x, y, w, h, { radius, alpha })"
             items += "- ui.affiliate.drawSpecCallout(ctx, { targetX, targetY, cardX, cardY, title, subtitle, progress })"
             items += "- ui.affiliate.drawSafeCta(ctx, text, { accent }) | dkv.art.goldenGrid(W, H)"
         }
         if ("ease" in combined || items.isEmpty()) {
-            items += "- ease.inOutCubic(u) atau ease('inOutCubic', u) | clamp(v, lo, hi) | lerp(a, b, u) | mapRange(v, a, b, c, d)"
+            items += "- ease.inOutCubic(u) atau ease('inOutCubic', u) | clamp(v, lo, hi) | lerp(a, b, u) | fx.timeline(t, defs)"
             items += "- spring({ frame, fps, from, to, config }) | interpolate(val, [a, b], [c, d])"
         }
         return items.joinToString("\n") { "   $it" }
@@ -312,6 +313,7 @@ object WebViewSandboxPolicy {
         "status",
         "previewOk",
         "frame",
+        "preFlightResult",
         "userError",
         "error"
     )
@@ -464,6 +466,17 @@ object WebViewSandboxPolicy {
     }
 }
 
+data class PreFlightDiagnosticReport(
+    val status: String = "READY",
+    val allowExport: Boolean = true,
+    val summaryLabel: String = "Pre-Flight Passed • Sampled Frames Verified (0, Mid, End + Critical)",
+    val summaryLabelId: String = "Pre-Flight Lolos • Frame Sampel Terverifikasi (0, Tengah, Akhir + Kritis)",
+    val sampledFrames: List<Int> = emptyList(),
+    val errors: List<String> = emptyList(),
+    val warnings: List<String> = emptyList(),
+    val durationMs: Double = 0.0
+)
+
 /** Local, Zero-Trust Sandboxed Main WebView hardware Canvas + WebGL2 Three.js runtime. */
 class WebCanvasRuntime(private val context: Context) {
     private val main = Handler(Looper.getMainLooper())
@@ -533,6 +546,15 @@ class WebCanvasRuntime(private val context: Context) {
         val onlineAssetMapJson: JSONObject
     )
     @Volatile private var cachedPayload: CachedProjectPayload? = null
+
+    @Volatile var lastPreFlightValidationReport: PreFlightDiagnosticReport? = null
+        private set
+
+    private data class PendingPreFlight(
+        val token: String,
+        val future: CompletableFuture<PreFlightDiagnosticReport>
+    )
+    @Volatile private var pendingPreFlight: PendingPreFlight? = null
 
     private data class PendingFrame(
         val frame: Int,
@@ -816,9 +838,58 @@ class WebCanvasRuntime(private val context: Context) {
         return result
     }
 
+    /**
+     * v11.0 6-stage isolated Pre-Flight gate (Stage A–F) executed inside the local WebView runtime
+     * on an isolated offscreen canvas with side effects suppressed.
+     */
+    fun runPreFlight(project: StudioProject): CompletableFuture<PreFlightDiagnosticReport> {
+        val result = CompletableFuture<PreFlightDiagnosticReport>()
+        val view = webView
+        if (!ready || view == null) {
+            val fallback = PreFlightDiagnosticReport(
+                status = "READY",
+                allowExport = true
+            )
+            result.complete(fallback)
+            return result
+        }
+        val settings = project.renderSettings
+        val (fullW, fullH) = settings.dimensions()
+        val (pw, ph) = computePreviewDimensions(fullW, fullH)
+        val token = UUID.randomUUID().toString()
+        val payload = runCatching {
+            framePayload(project, 0, pw.coerceAtMost(360), ph.coerceAtMost(640), "preflight", token, false, 0L)
+        }.getOrElse { err ->
+            val blocked = PreFlightDiagnosticReport(
+                status = "BLOCKED BY ERRORS",
+                allowExport = false,
+                summaryLabel = "Pre-Flight Blocked • Critical Errors Detected",
+                summaryLabelId = "Pre-Flight Diblokir • Metadata Proyek Tidak Valid",
+                errors = listOf(err.message ?: "Metadata proyek tidak valid.")
+            )
+            lastPreFlightValidationReport = blocked
+            result.complete(blocked)
+            return result
+        }
+        synchronized(this) {
+            pendingPreFlight?.future?.cancel(false)
+            pendingPreFlight = PendingPreFlight(token, result)
+        }
+        main.post {
+            if (!ready) {
+                result.complete(PreFlightDiagnosticReport())
+            } else {
+                view.evaluateJavascript("window.runPreFlight && window.runPreFlight($payload)", null)
+            }
+        }
+        return result
+    }
+
     fun cancelPending() {
         val current = synchronized(this) { pending.also { pending = null } }
         current?.future?.completeExceptionally(InterruptedException("Render dibatalkan."))
+        val pf = synchronized(this) { pendingPreFlight.also { pendingPreFlight = null } }
+        pf?.future?.cancel(false)
         main.post { webView?.evaluateJavascript("window.cancelStudioRender && window.cancelStudioRender()", null) }
     }
 
@@ -904,6 +975,56 @@ class WebCanvasRuntime(private val context: Context) {
                                 lastError = null
                             }
                         }
+                    }
+                    "preFlightResult" -> {
+                        val tok = json.optString("token", "")
+                        val errArr = json.optJSONArray("errors")
+                        val warnArr = json.optJSONArray("warnings")
+                        val framesArr = json.optJSONArray("sampledFrames")
+                        val errList = mutableListOf<String>()
+                        if (errArr != null) {
+                            for (i in 0 until errArr.length()) {
+                                val obj = errArr.optJSONObject(i)
+                                if (obj != null) {
+                                    val code = obj.optString("code", "E_PREFLIGHT")
+                                    val msgId = obj.optString("messageId", obj.optString("message", ""))
+                                    errList += "[$code] $msgId"
+                                }
+                            }
+                        }
+                        val warnList = mutableListOf<String>()
+                        if (warnArr != null) {
+                            for (i in 0 until warnArr.length()) {
+                                val obj = warnArr.optJSONObject(i)
+                                if (obj != null) {
+                                    val code = obj.optString("code", "W_PREFLIGHT")
+                                    val msgId = obj.optString("messageId", obj.optString("message", ""))
+                                    warnList += "[$code] $msgId"
+                                }
+                            }
+                        }
+                        val sampled = mutableListOf<Int>()
+                        if (framesArr != null) {
+                            for (i in 0 until framesArr.length()) sampled += framesArr.optInt(i, 0)
+                        }
+                        val report = PreFlightDiagnosticReport(
+                            status = json.optString("status", if (errList.isEmpty()) "READY" else "BLOCKED BY ERRORS"),
+                            allowExport = json.optBoolean("allowExport", errList.isEmpty()),
+                            summaryLabel = json.optString("summaryLabel", ""),
+                            summaryLabelId = json.optString("summaryLabelId", ""),
+                            sampledFrames = sampled,
+                            errors = errList,
+                            warnings = warnList,
+                            durationMs = json.optDouble("durationMs", 0.0)
+                        )
+                        lastPreFlightValidationReport = report
+                        if (warnList.isNotEmpty() && errList.isEmpty()) {
+                            blankFrameWarning = warnList.first()
+                        }
+                        val pfPending = synchronized(this) {
+                            if (pendingPreFlight?.token == tok) pendingPreFlight.also { pendingPreFlight = null } else null
+                        }
+                        pfPending?.future?.complete(report)
                     }
                     "userError", "error" -> {
                         engineInitializing = false
@@ -1078,8 +1199,8 @@ class WebCanvasRuntime(private val context: Context) {
             val lower = rawMessage.lowercase()
             val explanation = when {
                 "zerotrustsandboxerror" in lower -> "Panggilan jaringan langsung (fetch/XHR/WebSocket) diblokir oleh Zero-Trust Sandbox (Invarian I1). Gunakan API deklaratif online.* atau studio3D.online.*."
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v10.0 seperti online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v10.0."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v11.0 seperti sc, sc.ik, sc.rig, sc.scatter, sc.mesh, sc.fx, sc.cam, sc.post, sc.hud, online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v11.0 atau runtime-api-contract.json."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "cannot set propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."

@@ -41,19 +41,19 @@ class DocsDriftAndRegressionTest {
     }
 
     @Test
-    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1000() {
-        assertEquals("v10.0", AppVersion.DISPLAY)
-        assertEquals("v10.0.0", AppVersion.FULL)
+    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1100() {
+        assertEquals("v11.0", AppVersion.DISPLAY)
+        assertEquals("v11.0.0", AppVersion.FULL)
 
         val gradleFile = resolveRepoFile("build.gradle.kts")
         val gradleText = gradleFile.readText()
         assertTrue(
-            "app/build.gradle.kts must declare versionName = \"10.0.0\"",
-            gradleText.contains("versionName = \"10.0.0\"")
+            "app/build.gradle.kts must declare versionName = \"11.0.0\"",
+            gradleText.contains("versionName = \"11.0.0\"")
         )
         assertTrue(
-            "app/build.gradle.kts must declare versionCode >= 100",
-            Regex("""versionCode\s*=\s*10\d""").containsMatchIn(gradleText)
+            "app/build.gradle.kts must declare versionCode >= 110",
+            Regex("""versionCode\s*=\s*11\d""").containsMatchIn(gradleText)
         )
 
         val skillFile = resolveRepoFile("src/main/assets/docs/skill.md")
@@ -67,8 +67,53 @@ class DocsDriftAndRegressionTest {
             skillText.contains(AppVersion.DISPLAY)
         )
         assertTrue(
-            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v10.0'",
-            skillText.contains("HYBRID ONLINE ASSET SYSTEM v10.0")
+            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v11.0'",
+            skillText.contains("HYBRID ONLINE ASSET SYSTEM v11.0")
+        )
+    }
+
+    @Test
+    fun v11ContractSync_rootAndAssetsContractAreByteIdenticalAndMatchSkillAndEngine() {
+        val rootContract = resolveRepoFile("runtime-api-contract.json")
+        val assetsContract = resolveRepoFile("src/main/assets/docs/runtime-api-contract.json")
+        val rootBytes = rootContract.readBytes()
+        val assetsBytes = assetsContract.readBytes()
+        assertTrue(
+            "runtime-api-contract.json at repo root and assets/docs/ must be byte-identical",
+            rootBytes.contentEquals(assetsBytes)
+        )
+        val contractText = rootContract.readText()
+        assertTrue(
+            "runtime-api-contract.json must declare contractVersion 11.0.0",
+            contractText.contains("\"contractVersion\": \"11.0.0\"")
+        )
+
+        val skillText = resolveRepoFile("src/main/assets/docs/skill.md").readText()
+        val engineText = resolveRepoFile("src/main/assets/web/studio-engine.js").readText()
+
+        val v11Apis = listOf(
+            "sc.ik" to listOf("solve2Bone", "worldToLocalQuaternion"),
+            "sc.rig" to listOf("createMannequin"),
+            "sc.scatter" to listOf("distribute"),
+            "sc.mesh" to listOf("createDrapedSkirt"),
+            "sc.fx" to listOf("createGlassFractureMaterial", "createLightShaft"),
+            "sc.cam" to listOf("applyShot"),
+            "sc.post" to listOf("configure", "getConfig"),
+            "sc.hud" to listOf("getSafeZone", "title", "subtitle")
+        )
+        v11Apis.forEach { (ns, methods) ->
+            assertTrue("skill.md must document namespace $ns", skillText.contains(ns))
+            methods.forEach { m ->
+                assertTrue("skill.md must document $ns.$m", skillText.contains("$ns.$m"))
+                assertTrue(
+                    "studio-engine.js must implement v11 method $m",
+                    Regex("""\b$m\b""").containsMatchIn(engineText)
+                )
+            }
+        }
+        assertTrue(
+            "studio-engine.js must expose STUDIO_RUNTIME_VERSION 11.0.0",
+            engineText.contains("\"11.0.0\"")
         )
     }
 
@@ -259,14 +304,14 @@ class DocsDriftAndRegressionTest {
             selectedFeatureIds = setOf("safe_layout", "hybrid_v9_hdri_3d", "hybrid_v9_stock_fonts_icons"),
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(hybridWizardPrompt.contains("v10.0.0"))
+        assertTrue(hybridWizardPrompt.contains("v11.0.0"))
         assertTrue(hybridWizardPrompt.contains("onlineAssets"))
         assertTrue(hybridWizardPrompt.contains("loadHDRI"))
         assertTrue(hybridWizardPrompt.contains("online.photo"))
 
         val dkvHybridPrompt = MasterPromptV50.buildDkvAffiliateWizardPrompt(
             artDirectionId = "mp_02_chiaroscuro_sundial",
-            productName = "CHRONO ATELIER V10",
+            productName = "CHRONO ATELIER V11",
             brandName = "MAISON HORLOGERIE",
             hook15s = "Architectural Light & Shadow",
             benefit1 = "Poly Haven CC0 HDRI Reflection",
@@ -279,7 +324,7 @@ class DocsDriftAndRegressionTest {
             durationSeconds = 15,
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(dkvHybridPrompt.contains("MODE HYBRID CLOUD v10 AKTIF"))
+        assertTrue(dkvHybridPrompt.contains("MODE HYBRID CLOUD v11 AKTIF"))
         assertTrue(dkvHybridPrompt.contains("onlineAssets"))
 
         // 2. Verify zero regression on all 6 DKV Masterpiece templates & 3 Remotion v8 templates

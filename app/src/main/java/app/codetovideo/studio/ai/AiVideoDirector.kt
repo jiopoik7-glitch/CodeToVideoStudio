@@ -181,13 +181,17 @@ object AiVideoDirector {
     private fun buildSystemPrompt(context: Context): String {
         val skillDoc = runCatching {
             context.assets.open("docs/skill.md").bufferedReader(Charsets.UTF_8).use { it.readText() }
-        }.getOrDefault("").take(18_000)
+        }.getOrDefault("").take(22_000)
+        val contractVersion = runCatching {
+            val raw = context.assets.open("docs/runtime-api-contract.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
+            JSONObject(raw).optString("contractVersion", "11.0.0")
+        }.getOrDefault("11.0.0")
 
         return buildString {
             appendLine(MasterPromptV50.buildCopyablePrompt())
             if (skillDoc.isNotBlank()) {
                 appendLine()
-                appendLine("=== DOKUMENTASI LENGKAP ENGINE v10.0 (skill.md) ===")
+                appendLine("=== DOKUMENTASI LENGKAP ENGINE v11.0 (skill.md • contractVersion $contractVersion) ===")
                 appendLine(skillDoc)
             }
         }

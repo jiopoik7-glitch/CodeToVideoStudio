@@ -653,9 +653,9 @@ test("v10.0 ALL 5 built-in Remotion TSX templates transpile via Sucrase and eval
   }
 });
 
-test("v10.0 SKILL.md Golden Examples: all 3 canonical examples execute cleanly with zero external URLs or ghost APIs", async () => {
+test("v10.0/v11.0 SKILL.md Golden Examples: all canonical examples execute cleanly with zero external URLs or ghost APIs", async () => {
   const skillMd = fs.readFileSync(path.join(ROOT, "app/src/main/assets/docs/skill.md"), "utf8");
-  assert.ok(skillMd.includes("v10.0.0"), "SKILL.md must declare v10.0.0");
+  assert.ok(skillMd.includes("v11.0.0"), "SKILL.md must declare v11.0.0");
   assert.ok(!/https?:\/\/[a-zA-Z0-9]/.test(skillMd), "SKILL.md must contain zero external URLs");
 
   const section = skillMd.split("## 8. Canonical Golden Examples")[1] || "";
@@ -667,7 +667,7 @@ test("v10.0 SKILL.md Golden Examples: all 3 canonical examples execute cleanly w
   while ((m = jsRe.exec(section)) !== null) jsExamples.push({ name: m[1].trim(), code: m[2].trim() });
   while ((m = tsxRe.exec(section)) !== null) tsxExamples.push({ name: m[1].trim(), code: m[2].trim() });
 
-  assert.equal(jsExamples.length, 2, "Expected 2 JS Golden Examples in SKILL.md");
+  assert.ok(jsExamples.length >= 3, `Expected >= 3 JS Golden Examples in SKILL.md, found ${jsExamples.length}`);
   assert.equal(tsxExamples.length, 1, "Expected 1 Remotion TSX Golden Example in SKILL.md");
 
   const sandbox = createStudioSandbox();

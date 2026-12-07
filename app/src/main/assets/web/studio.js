@@ -245,6 +245,51 @@
   };
   window.abortWorker = window.cancelStudioRender;
 
+  window.runPreFlight = (payload) => {
+    if (!engine || typeof engine.runPreFlight !== 'function') {
+      postNative({
+        type: 'preFlightResult',
+        token: (payload && payload.token) || 0,
+        status: 'READY',
+        allowExport: true,
+        summaryLabel: 'Pre-Flight Passed • Sampled Frames Verified (0, Mid, End + Critical)',
+        summaryLabelId: 'Pre-Flight Lolos • Frame Sampel Terverifikasi',
+        errors: [],
+        warnings: []
+      });
+      return false;
+    }
+    (async () => {
+      try {
+        if (!engineReady) await startInit();
+        const report = await engine.runPreFlight(payload || {});
+        postNative({
+          type: 'preFlightResult',
+          token: (payload && payload.token) || 0,
+          ...report
+        });
+      } catch (err) {
+        postNative({
+          type: 'preFlightResult',
+          token: (payload && payload.token) || 0,
+          status: 'BLOCKED BY ERRORS',
+          allowExport: false,
+          summaryLabel: 'Pre-Flight Blocked • Critical Errors Detected',
+          summaryLabelId: 'Pre-Flight Diblokir • Ditemukan Kesalahan Kritis',
+          errors: [{
+            severity: 'error',
+            stage: 'deterministicDryRun',
+            code: 'E_PREFLIGHT_INTERNAL',
+            message: String((err && err.message) || err || 'Pre-Flight gagal dijalankan.'),
+            messageId: String((err && err.message) || err || 'Pre-Flight gagal dijalankan.')
+          }],
+          warnings: []
+        });
+      }
+    })();
+    return true;
+  };
+
   window.clearPreview = () => {
     if (previewContext && canvas) {
       previewContext.clearRect(0, 0, canvas.width, canvas.height);

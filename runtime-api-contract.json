@@ -1,0 +1,377 @@
+{
+  "contractVersion": "11.0.0",
+  "engineName": "CodeToVideo Studio",
+  "runtimeCompatibility": {
+    "minRuntimeVersion": "10.0.0",
+    "targetRuntimeVersion": "11.0.0",
+    "threeRevision": "149",
+    "offlineFirstParity": true,
+    "mediaCodecIsolation": true
+  },
+  "exposureModel": {
+    "topLevelSc": true,
+    "sceneInstanceSc": true,
+    "collisionPolicy": "additive_preserve_v10",
+    "proxyUsage": "forbidden"
+  },
+  "legacyVerifiedApis": {
+    "fx.timeline": {
+      "signature": "fx.timeline(tSec, defs)",
+      "returns": "{ id, index, localT, localP, dur, isTransition, transU, fromId, toId, scenes, active(id), at(id) }",
+      "deterministic": true,
+      "offline": true
+    },
+    "ui.safeRect": {
+      "signature": "ui.safeRect(w, h, ratio)",
+      "returns": "{ x, y, w, h, left, top, right, bottom, cx, cy, padX, padTop, padBottom, ratio }",
+      "deterministic": true,
+      "offline": true
+    },
+    "studio3D.createScene": {
+      "signature": "studio3D.createScene(opts)",
+      "returns": "Studio3DSceneApi (with v10 methods + additive v11 sc.* namespaces)",
+      "deterministic": true,
+      "offline": true
+    },
+    "sc.post.preset": {
+      "signature": "sc.post.preset(name, postOpts)",
+      "preservedFrom": "10.0.0"
+    },
+    "sc.post.getActive": {
+      "signature": "sc.post.getActive()",
+      "preservedFrom": "10.0.0"
+    },
+    "sc.addStagePedestal": {
+      "signature": "sc.addStagePedestal(opts)",
+      "preservedFrom": "10.0.0"
+    },
+    "sc.setCamera": {
+      "signature": "sc.setCamera(pos, target, fov)",
+      "preservedFrom": "10.0.0"
+    },
+    "sc.cameraRig.orbitHero": {
+      "signature": "sc.cameraRig.orbitHero(opts)",
+      "preservedFrom": "10.0.0"
+    },
+    "online": {
+      "methods": [
+        "photo",
+        "drawPhoto",
+        "font",
+        "fontSpec",
+        "icon",
+        "drawIcon",
+        "lottie",
+        "drawLottie",
+        "isReady",
+        "isOnlineMode",
+        "getFallbacks"
+      ]
+    },
+    "studio3D.online": {
+      "methods": [
+        "loadHDRI",
+        "setHDRI",
+        "loadModel",
+        "addModel",
+        "loadPBR"
+      ]
+    }
+  },
+  "v11Namespaces": {
+    "ik": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "solve2Bone": {
+          "signature": "sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out)",
+          "parameters": {
+            "rootPos": "THREE.Vector3 | [x,y,z] | {x,y,z}",
+            "targetPos": "THREE.Vector3 | [x,y,z] | {x,y,z}",
+            "len1": "positive finite number",
+            "len2": "positive finite number",
+            "poleVector": "optional world-space pole position THREE.Vector3 | [x,y,z] | {x,y,z}",
+            "out": "optional reusable output buffer (never aliases inputs)"
+          },
+          "canonicalBoneAxis": "+Y",
+          "returns": "{ upperQuat, lowerQuat, midPos, endPos, clamped, reachable, poleDegenerate }",
+          "errorCodes": ["E_IK_INVALID_INPUT"]
+        },
+        "worldToLocalQuaternion": {
+          "signature": "sc.ik.worldToLocalQuaternion(parentWorldQuat, childWorldQuat, out)",
+          "returns": "THREE.Quaternion",
+          "errorCodes": ["E_IK_INVALID_INPUT"]
+        }
+      }
+    },
+    "rig": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createMannequin": {
+          "signature": "sc.rig.createMannequin(options)",
+          "parameters": {
+            "height": "number (default 1.72, clamped [0.4, 4.0])",
+            "color": "string hex (default '#D8DCE6')",
+            "accentColor": "string hex (default '#38BDF8')",
+            "material": "optional borrowed THREE.Material (never disposed by rig.dispose())",
+            "castShadow": "boolean (default true)",
+            "receiveShadow": "boolean (default true)",
+            "contactShadow": "boolean (default true)",
+            "attach": "boolean (default true when created via sceneApi.rig)"
+          },
+          "hierarchy": [
+            "root -> pelvis -> spine -> chest -> neck -> head",
+            "chest -> leftShoulder -> leftUpperArm -> leftLowerArm -> leftHand",
+            "chest -> rightShoulder -> rightUpperArm -> rightLowerArm -> rightHand",
+            "pelvis -> leftUpperLeg -> leftLowerLeg -> leftFoot",
+            "pelvis -> rightUpperLeg -> rightLowerLeg -> rightFoot"
+          ],
+          "returns": "{ root, bones, limbs, measurements, contactShadow, lockFootToGround, reachHand, stepFoot, updateContactShadow, dispose }",
+          "instanceMethods": {
+            "lockFootToGround": "rig.lockFootToGround(side, groundYOrFn, frame)",
+            "reachHand": "rig.reachHand(side, targetVec3, poleVec3, opts)",
+            "stepFoot": "rig.stepFoot(side, targetVec3, poleVec3, opts)",
+            "updateContactShadow": "rig.updateContactShadow(groundYOrFn, frame)",
+            "dispose": "rig.dispose()"
+          },
+          "ownership": "Disposes only rig-owned geometries, materials, and contact shadow textures; never disposes caller-supplied borrowed materials.",
+          "errorCodes": ["E_RIG_NO_THREE", "E_RIG_INVALID_SIDE"]
+        }
+      }
+    },
+    "scatter": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "distribute": {
+          "signature": "sc.scatter.distribute(options)",
+          "parameters": {
+            "count": "integer >= 0",
+            "seed": "integer (default 1101)",
+            "bounds": "{ minX, maxX, minZ, maxZ }",
+            "minSpacing": "number >= 0 (default 0.5)",
+            "maxAttemptsPerItem": "integer [1..256] (default 32)",
+            "y": "number | ((x, z, index) => number)",
+            "scaleRange": "[minScale, maxScale] (default [0.85, 1.15])",
+            "rotationYRange": "[minRad, maxRad] (default [0, 2*PI])",
+            "exclusions": "Array<{ type: 'box'|'circle'|'predicate', ... , padding?: number }>"
+          },
+          "returns": "{ items: [{ x, y, z, rotationY, scale, index }], requested, placed, complete }",
+          "errorCodes": ["E_SCATTER_INVALID_OPTIONS"]
+        }
+      }
+    },
+    "mesh": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createDrapedSkirt": {
+          "signature": "sc.mesh.createDrapedSkirt(options)",
+          "parameters": {
+            "waistRadius": "number (default 0.24)",
+            "hemRadius": "number (default 0.68)",
+            "height": "number (default 0.92)",
+            "radialSegments": "integer [8..128] (default 48)",
+            "heightSegments": "integer [1..32] (default 16)",
+            "pleatCount": "integer [1..32] (default 10)",
+            "pleatDepth": "number (default 0.065)",
+            "waveAmp": "number (default 0.025)",
+            "seed": "integer (default 1103)",
+            "color": "string hex (default '#D8C9B8')",
+            "material": "optional borrowed THREE.Material"
+          },
+          "returns": "THREE.Mesh (+Y up, waist at y=0, hem at y=-height, with userData.dispose)",
+          "ownership": "Tracks borrowed vs owned material; userData.dispose() never disposes borrowed material.",
+          "errorCodes": ["E_MESH_NO_THREE", "E_MESH_INVALID_OPTIONS"]
+        }
+      }
+    },
+    "fx": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createGlassFractureMaterial": {
+          "signature": "sc.fx.createGlassFractureMaterial(options)",
+          "parameters": {
+            "color": "string hex (default '#B8DCFF')",
+            "edgeColor": "string hex (default '#E4F4FF')",
+            "crackColor": "string hex (default '#FFFFFF')",
+            "seed": "integer (default 1107)",
+            "cellScale": "number [1..32] (default 6.5)",
+            "crackWidth": "number [0.005..0.25] (default 0.045)",
+            "crackIntensity": "number [0..1.5] (default 0.92)",
+            "roughness": "number [0.02..0.95] (default 0.14)",
+            "fresnelPower": "number [1..8] (default 3.2)",
+            "fresnelStrength": "number [0..2] (default 0.95)",
+            "opacity": "number [0.1..1.0] (default 0.58)",
+            "forceFallback": "boolean (default false)"
+          },
+          "returns": "THREE.ShaderMaterial | THREE.MeshPhysicalMaterial with honest userData capability metadata (trueSceneRefractionAvailable: false)",
+          "errorCodes": ["E_FX_NO_THREE"]
+        },
+        "createLightShaft": {
+          "signature": "sc.fx.createLightShaft(options)",
+          "parameters": {
+            "color": "string hex (default '#FFE8B8')",
+            "opacity": "number [0.01..0.9] (default 0.26)",
+            "length": "number [0.25..80] (default 6.0)",
+            "topRadius": "number [0.02..20] (default 0.35)",
+            "bottomRadius": "number [0.05..40] (default 1.85)",
+            "radialSegments": "integer [8..48] (default 24)",
+            "seed": "integer (default 2203)",
+            "position": "[x,y,z] | {x,y,z}",
+            "rotation": "[x,y,z]"
+          },
+          "returns": "THREE.Mesh (lightweight translucent cone; userData.isVolumetricRayMarch === false; userData.dispose)",
+          "errorCodes": ["E_FX_NO_THREE"]
+        }
+      }
+    },
+    "cam": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "applyShot": {
+          "signature": "sc.cam.applyShot(camera, shotConfig, t)",
+          "parameters": {
+            "camera": "THREE.Camera",
+            "shotConfig": "{ type: 'orbit'|'pushIn'|'crane'|'pan'|'static', startTime, duration, ease, target, targetStart, targetEnd, fov, fovStart, fovEnd, radius, radiusStart, radiusEnd, startAngle, endAngle, height, heightStart, heightEnd, from, to, position, handheld: { amplitude, frequency, seed } }",
+            "t": "absolute finite time in seconds"
+          },
+          "returns": "{ u, position, target, fov, parallelUpFallback }",
+          "errorCodes": ["E_CAM_INVALID_CAMERA", "E_CAM_INVALID_TIME", "E_CAM_INVALID_CONFIG", "E_CAM_NONFINITE_STATE"]
+        }
+      }
+    },
+    "post": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "optIn": true,
+      "methods": {
+        "configure": {
+          "signature": "sc.post.configure(options)",
+          "parameters": {
+            "toneMapping": "'none' | 'aces' (default 'none')",
+            "exposure": "finite number in (0, 8] (default 1.0)",
+            "dither": "boolean (default false; Bayer 4x4 RGB-only)",
+            "bloom": "boolean | { enabled, threshold, strength, radius }"
+          },
+          "returns": "Frozen normalized config snapshot { enabled, toneMapping, exposure, dither, bloom }",
+          "errorCodes": ["E_POST_INVALID_CONFIG"]
+        },
+        "getConfig": {
+          "signature": "sc.post.getConfig()",
+          "returns": "Frozen normalized config snapshot"
+        }
+      }
+    },
+    "hud": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "getSafeZone": {
+          "signature": "sc.hud.getSafeZone(aspectRatio, width, height)",
+          "parameters": {
+            "aspectRatio": "'9:16' | '16:9' | '1:1' | '4:5' | number",
+            "width": "optional pixel width",
+            "height": "optional pixel height"
+          },
+          "returns": "{ aspectRatio, left, top, right, bottom, width, height, safeWidth, safeHeight, cx, cy, px }"
+        },
+        "title": {
+          "signature": "sc.hud.title(ctx, text, opts)",
+          "parameters": {
+            "ctx": "CanvasRenderingContext2D",
+            "text": "string",
+            "opts": "{ anchor, legibility: 'shadow'|'scrim'|'none', fontSize, fontFamily, fontWeight, color, opacity, maxWidth, maxLines, avoidRects, aspectRatio, width, height }"
+          },
+          "returns": "{ drawn, anchor, bounds, collided, shifted, remainingOverlap, lines, safeZone }",
+          "errorCodes": ["E_HUD_INVALID_CTX"]
+        },
+        "subtitle": {
+          "signature": "sc.hud.subtitle(ctx, text, opts)",
+          "parameters": {
+            "ctx": "CanvasRenderingContext2D",
+            "text": "string",
+            "opts": "{ anchor, legibility: 'shadow'|'scrim'|'none', fontSize, fontFamily, fontWeight, color, opacity, maxWidth, maxLines, avoidRects, aspectRatio, width, height }"
+          },
+          "returns": "{ drawn, anchor, bounds, collided, shifted, remainingOverlap, lines, safeZone }",
+          "errorCodes": ["E_HUD_INVALID_CTX"]
+        }
+      }
+    }
+  },
+  "preFlight": {
+    "stages": [
+      "sourceIntegrity",
+      "structuralValidation",
+      "shaderValidation",
+      "deterministicDryRun",
+      "graphicsAndPixelDiagnostics",
+      "readinessDecision"
+    ],
+    "statuses": ["READY", "READY WITH WARNINGS", "BLOCKED BY ERRORS"],
+    "exportPolicy": {
+      "allowExportOnWarnings": true,
+      "blockOnlyOnHardErrors": true
+    },
+    "diagnosticCodes": [
+      "E_META_INVALID_JSON",
+      "E_EMPTY_SOURCE",
+      "E_SYNTAX_ERROR",
+      "E_TSX_TRANSPILE_ERROR",
+      "E_DRY_RUN_EXCEPTION",
+      "BLOCKED_INVALID_FRAMEBUFFER",
+      "BLOCKED_NONFINITE_GRAPHICS_STATE",
+      "WARN_SUSPECTED_BLANK",
+      "WARN_INTENTIONAL_DARK_SCENE",
+      "WARN_OVEREXPOSURE",
+      "W_NONDETERMINISTIC_CLOCK",
+      "W_UNKNOWN_SC_METHOD",
+      "W_EXTERNAL_CDN_REFERENCE"
+    ]
+  },
+  "glslDiagnostics": {
+    "reservedSymbols": [
+      "__studioFragColor",
+      "iResolution",
+      "iTime",
+      "iTimeDelta",
+      "iFrame",
+      "iMouse",
+      "iChannel0",
+      "a_pos"
+    ],
+    "errorCodes": [
+      "E_GLSL_EMPTY_SOURCE",
+      "E_GLSL_UNBALANCED_BRACES",
+      "E_GLSL_LEGACY_WEBGL1",
+      "E_GLSL_DUPLICATE_PRECISION",
+      "E_GLSL_RESERVED_SYMBOL",
+      "E_GLSL_UNIFORM_CONFLICT",
+      "E_GLSL_DUPLICATE_DECL",
+      "E_GLSL_DUPLICATE_OUTPUT",
+      "E_GLSL_MISSING_ENTRY",
+      "E_GLSL_VERTEX_COMPILE",
+      "E_GLSL_FRAGMENT_COMPILE",
+      "E_GLSL_LINK"
+    ]
+  },
+  "resourceCacheMachine": {
+    "states": ["UNREGISTERED", "CREATING", "READY", "FAILED"],
+    "errorCodes": [
+      "E_CIRCULAR_REENTRY",
+      "E_ASYNC_CIRCULAR_REENTRY",
+      "E_STALE_CONTEXT"
+    ]
+  }
+}

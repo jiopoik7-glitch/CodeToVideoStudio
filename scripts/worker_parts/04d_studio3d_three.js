@@ -46,6 +46,15 @@ function resetThreeContext() {
   __threeGeoCache.clear();
   __threeMatCache.clear();
   __threeTexCache.clear();
+  if (typeof __v11MaterialPoolCache !== "undefined" && __v11MaterialPoolCache) {
+    __v11MaterialPoolCache.clear();
+  }
+  if (typeof bumpV11RendererContextEpoch === "function") {
+    bumpV11RendererContextEpoch();
+  }
+  if (typeof disposeV11PostResources === "function") {
+    disposeV11PostResources();
+  }
   if (__threeEnvMap) {
     try { __threeEnvMap.dispose && __threeEnvMap.dispose(); } catch (_) {}
     __threeEnvMap = null;
@@ -279,7 +288,10 @@ function getPooledStdMat(opts) {
     return createPbrMaterial(o, {});
   }
   if (o.material && typeof o.material === "string") {
-    return createPbrMaterial(o.material, o);
+    const presetStr = o.material;
+    const stripped = Object.assign({}, o);
+    delete stripped.material;
+    return createPbrMaterial(presetStr, stripped);
   }
   if (o.material && o.material.isMaterial) {
     return o.material;
@@ -298,40 +310,63 @@ function getPooledStdMat(opts) {
   const texKey = o._texKey || "";
   const bumpS = Math.round((o.bumpScale || 0) * 1000);
   const sideVal = o.side !== undefined ? o.side : THREE.FrontSide;
-  const key = c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS + "|" + sideVal;
+  const mapId = o.map && typeof getStableObjectIdentityId === "function" ? getStableObjectIdentityId(o.map) : "";
+  const bumpId = o.bumpMap && typeof getStableObjectIdentityId === "function" ? getStableObjectIdentityId(o.bumpMap) : "";
+  const roughId = o.roughnessMap && typeof getStableObjectIdentityId === "function" ? getStableObjectIdentityId(o.roughnessMap) : "";
+  const matClass = (o.physical && typeof THREE.MeshPhysicalMaterial === "function") ? "Physical" : "Standard";
+  const key = typeof buildCanonicalCacheKey === "function"
+    ? buildCanonicalCacheKey("mat", matClass, {
+        c, e, ei, r, m, f, tr, op, envI, texKey, bumpS, sideVal,
+        mapId, bumpId, roughId,
+        cc: o.clearcoat, ccr: o.clearcoatRoughness, transm: o.transmission, ior: o.ior,
+        ab: !!o.allowBright
+      })
+    : (c + "|" + e + "|" + ei + "|" + r + "|" + m + "|" + f + "|" + tr + "|" + op + "|" + envI + "|" + texKey + "|" + bumpS + "|" + sideVal);
+
+  const buildMaterial = () => {
+    const matParams = {
+      color: c,
+      emissive: e,
+      emissiveIntensity: clampNum(o.emissiveIntensity || 0, 0, 1.6),
+      roughness: clampNum(o.roughness !== undefined ? o.roughness : 0.62, 0.04, 1.0),
+      metalness: clampNum(o.metalness !== undefined ? o.metalness : 0.06, 0, 1.0),
+      flatShading: !!o.flatShading,
+      transparent: !!o.transparent,
+      opacity: o.opacity !== undefined ? o.opacity : 1,
+      envMapIntensity: clampNum(o.envMapIntensity !== undefined ? o.envMapIntensity : defaultEnvI, 0, 1.2),
+      side: sideVal
+    };
+    if (o.map) matParams.map = o.map;
+    if (o.bumpMap) {
+      matParams.bumpMap = o.bumpMap;
+      matParams.bumpScale = o.bumpScale !== undefined ? o.bumpScale : 0.02;
+    }
+    if (o.roughnessMap) matParams.roughnessMap = o.roughnessMap;
+
+    let created;
+    if (o.physical && typeof THREE.MeshPhysicalMaterial === "function") {
+      if (o.clearcoat !== undefined) matParams.clearcoat = clampNum(o.clearcoat, 0, 0.85);
+      if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = clampNum(o.clearcoatRoughness, 0.08, 1.0);
+      if (o.transmission !== undefined) matParams.transmission = o.transmission;
+      if (o.ior !== undefined) matParams.ior = o.ior;
+      created = new THREE.MeshPhysicalMaterial(matParams);
+    } else {
+      created = new THREE.MeshStandardMaterial(matParams);
+    }
+    created.userData = Object.assign({}, created.userData, {
+      __ownership: "pool",
+      ...(o.allowBright ? { allowBright: true } : {})
+    });
+    return created;
+  };
+
+  if (typeof __v11MaterialPoolCache !== "undefined" && __v11MaterialPoolCache) {
+    return __v11MaterialPoolCache.getOrCreateSync(key, buildMaterial, { ownership: "pool" });
+  }
+
   let mat = __threeMatCache.get(key);
   if (mat) return mat;
-
-  const matParams = {
-    color: c,
-    emissive: e,
-    emissiveIntensity: clampNum(o.emissiveIntensity || 0, 0, 1.6),
-    roughness: clampNum(o.roughness !== undefined ? o.roughness : 0.62, 0.04, 1.0),
-    metalness: clampNum(o.metalness !== undefined ? o.metalness : 0.06, 0, 1.0),
-    flatShading: !!o.flatShading,
-    transparent: !!o.transparent,
-    opacity: o.opacity !== undefined ? o.opacity : 1,
-    envMapIntensity: clampNum(o.envMapIntensity !== undefined ? o.envMapIntensity : defaultEnvI, 0, 1.2),
-    side: sideVal
-  };
-  if (o.map) matParams.map = o.map;
-  if (o.bumpMap) {
-    matParams.bumpMap = o.bumpMap;
-    matParams.bumpScale = o.bumpScale !== undefined ? o.bumpScale : 0.02;
-  }
-  if (o.roughnessMap) matParams.roughnessMap = o.roughnessMap;
-
-  if (o.physical && typeof THREE.MeshPhysicalMaterial === "function") {
-    if (o.clearcoat !== undefined) matParams.clearcoat = clampNum(o.clearcoat, 0, 0.85);
-    if (o.clearcoatRoughness !== undefined) matParams.clearcoatRoughness = clampNum(o.clearcoatRoughness, 0.08, 1.0);
-    if (o.transmission !== undefined) matParams.transmission = o.transmission;
-    if (o.ior !== undefined) matParams.ior = o.ior;
-    mat = new THREE.MeshPhysicalMaterial(matParams);
-  } else {
-    mat = new THREE.MeshStandardMaterial(matParams);
-  }
-  if (o.allowBright) mat.userData = Object.assign({}, mat.userData, { allowBright: true });
-
+  mat = buildMaterial();
   if (__threeMatCache.size >= 160) {
     const firstKey = __threeMatCache.keys().next().value;
     const old = __threeMatCache.get(firstKey);
@@ -558,6 +593,11 @@ function createPbrMaterial(presetName, customOpts) {
       _texKey: "glow:" + col
     });
   }
+  if (o && typeof o === "object" && typeof o.material === "string") {
+    const safeOpts = Object.assign({}, o);
+    delete safeOpts.material;
+    return getPooledStdMat(safeOpts);
+  }
   return getPooledStdMat(o);
 }
 
@@ -751,7 +791,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         addModel: noop,
         loadModel: noop
       });
-      return {
+      const fallbackSc = {
         available: false,
         THREE: typeof THREE !== "undefined" ? THREE : null,
         scene: null,
@@ -780,6 +820,18 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
           targetCtx.restore();
         }
       };
+      if (typeof makeV11TopLevelScController === "function") {
+        const top = makeV11TopLevelScController();
+        fallbackSc.ik = top.ik;
+        fallbackSc.rig = top.rig;
+        fallbackSc.scatter = top.scatter;
+        fallbackSc.mesh = top.mesh;
+        fallbackSc.fx = top.fx;
+        fallbackSc.cam = top.cam;
+        fallbackSc.post = top.post;
+        fallbackSc.hud = top.hud;
+      }
+      return fallbackSc;
     }
 
     const sceneMode = String(o.mode || presetCfg.mode || "pbr").toLowerCase();
@@ -1758,6 +1810,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       __povCamera = povCamObj;
     }
 
+    const v11PostState = typeof createV11PostState === "function" ? createV11PostState() : null;
+
     const postApi = Object.freeze({
       preset(name, postOpts) {
         const key = String(name || "none").toLowerCase().trim();
@@ -1768,21 +1822,54 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         }
         return cfg;
       },
-      getActive: () => __activePostPreset
+      getActive: () => __activePostPreset,
+      configure(options) {
+        if (!v11PostState || typeof validateAndMergeV11PostConfig !== "function") {
+          return Object.freeze({ enabled: false, toneMapping: "none", exposure: 1.0, dither: false, bloom: Object.freeze({ enabled: false, threshold: 0.85, strength: 0.45, radius: 1.0 }) });
+        }
+        return validateAndMergeV11PostConfig(v11PostState, options);
+      },
+      getConfig() {
+        if (!v11PostState || typeof cloneFrozenPostConfig !== "function") {
+          return Object.freeze({ enabled: false, toneMapping: "none", exposure: 1.0, dither: false, bloom: Object.freeze({ enabled: false, threshold: 0.85, strength: 0.45, radius: 1.0 }) });
+        }
+        return cloneFrozenPostConfig(v11PostState);
+      }
     });
 
     function renderTo(targetCtx, alpha) {
       auditSceneMaterials(scene);
-      renderer.setClearColor(0x000000, o.transparent ? 0 : 1);
-      renderer.autoClear = true;
-      renderer.render(scene, camera);
+      // Validate camera finite state before WebGL draw
+      if (
+        !Number.isFinite(camera.position.x) ||
+        !Number.isFinite(camera.position.y) ||
+        !Number.isFinite(camera.position.z) ||
+        !Number.isFinite(camera.fov)
+      ) {
+        const err = new Error("[BLOCKED_NONFINITE_GRAPHICS_STATE] Camera position or FOV is non-finite (NaN/Infinity).");
+        err.code = "BLOCKED_NONFINITE_GRAPHICS_STATE";
+        throw err;
+      }
 
-      // Second pass for first-person POV props (clearDepth prevents wall clipping)
-      if (__povScene && __povCamera) {
-        renderer.autoClear = false;
-        renderer.clearDepth();
-        renderer.render(__povScene, __povCamera);
+      const usedV11Post = !!(
+        v11PostState &&
+        v11PostState.optedIn &&
+        typeof renderV11PostProcess === "function" &&
+        renderV11PostProcess(renderer, scene, camera, __povScene, __povCamera, W, H, !!o.transparent, v11PostState)
+      );
+
+      if (!usedV11Post) {
+        renderer.setClearColor(0x000000, o.transparent ? 0 : 1);
         renderer.autoClear = true;
+        renderer.render(scene, camera);
+
+        // Second pass for first-person POV props (clearDepth prevents wall clipping)
+        if (__povScene && __povCamera) {
+          renderer.autoClear = false;
+          renderer.clearDepth();
+          renderer.render(__povScene, __povCamera);
+          renderer.autoClear = true;
+        }
       }
 
       // Single color path: strictly source-over copy into 2D compositor (with optional 3D-only DoF bokeh)
@@ -2005,6 +2092,16 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     }
     if (typeof makeStudio3DOnlineApi === "function") {
       sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
+    }
+    // v11 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
+    if (typeof registerAdditiveNamespace === "function") {
+      if (typeof V11_IK_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "ik", V11_IK_NAMESPACE);
+      if (typeof makeV11RigNamespace === "function") registerAdditiveNamespace(sceneApi, "rig", makeV11RigNamespace(scene));
+      if (typeof V11_SCATTER_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "scatter", V11_SCATTER_NAMESPACE);
+      if (typeof V11_MESH_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "mesh", V11_MESH_NAMESPACE);
+      if (typeof makeV11FxNamespace === "function") registerAdditiveNamespace(sceneApi, "fx", makeV11FxNamespace(scene));
+      if (typeof V11_CAM_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "cam", V11_CAM_NAMESPACE);
+      if (typeof V11_HUD_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "hud", V11_HUD_NAMESPACE);
     }
     return sceneApi;
   }

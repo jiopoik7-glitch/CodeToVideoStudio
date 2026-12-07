@@ -1131,7 +1131,7 @@ function compileUserBody(rawSourceBody) {
     "ctx", "W", "H", "S", "t", "D", "p", "frame", "fps", "P", "ease", "rand",
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
-    "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online",
+    "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online", "sc",
     "props", "duration", "totalFrames", "meta",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
@@ -1235,7 +1235,9 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
         pitch: clampNum(Number(opts.pitch ?? 1.0), 0.5, 2.0),
         reverb: String(opts.reverb || "none")
       };
-      recordedCues.push(cue);
+      if (typeof isV11DryRunActive !== "function" || !isV11DryRunActive()) {
+        recordedCues.push(cue);
+      }
       return cue;
     },
     cues: recordedCues
@@ -1281,6 +1283,8 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     window.online = online;
   }
 
+  const topLevelSc = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : null;
+
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
   let detIdx = ((message.seed | 0) ^ (Math.round(clampedFrame * 100) * 2654435761)) | 0;
@@ -1294,7 +1298,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       targetCtx, W, H, S, t, D, p, clampedFrame, fps, P, ease, rand,
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
-      audio, sfx, music, phys2D, phys3D, dkv, online,
+      audio, sfx, music, phys2D, phys3D, dkv, online, topLevelSc,
       P, D, totalFrames, Object.freeze(message.meta || {})
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
@@ -1359,13 +1363,18 @@ function scriptUses3d(sourceBody) {
 }
 
 const StudioEngine = {
+  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.0.0",
+  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.0.0",
+
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Omni-Engine v7.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.0…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
+      version: StudioEngine.VERSION,
+      contractVersion: StudioEngine.CONTRACT_VERSION,
       fontsLoaded: __fontsLoaded,
       threeLoaded: __threeReady,
       softwareGpu: __gpuProfile.isSoftware,
@@ -1385,6 +1394,8 @@ const StudioEngine = {
 
   getStatus() {
     return {
+      version: StudioEngine.VERSION,
+      contractVersion: StudioEngine.CONTRACT_VERSION,
       fontsLoaded: __fontsLoaded,
       threeLoaded: __threeReady,
       softwareGpu: __gpuProfile.isSoftware,
@@ -1399,6 +1410,22 @@ const StudioEngine = {
 
   extractLineColumn,
   inspectCanvasBlankness,
+  runPreFlight: typeof runV11PreFlight === "function" ? runV11PreFlight : null,
+  validateGlsl: typeof validateGlslSource === "function" ? validateGlslSource : null,
+  buildGlslFragmentWithLineMap: typeof buildGlslFragmentWithLineMap === "function" ? buildGlslFragmentWithLineMap : null,
+  mapGlslInfoLog: typeof mapGlslInfoLog === "function" ? mapGlslInfoLog : null,
+  compileAndLinkGlslProgram: typeof compileAndLinkGlslProgram === "function" ? compileAndLinkGlslProgram : null,
+  createResourceCacheMachine: typeof createResourceCacheMachine === "function" ? createResourceCacheMachine : null,
+  getTopLevelSc: typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController : null,
+  disposeV11PostResources: typeof disposeV11PostResources === "function" ? disposeV11PostResources : null,
+  getV11ApiSurface() {
+    const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
+    return {
+      version: StudioEngine.VERSION,
+      contractVersion: StudioEngine.CONTRACT_VERSION,
+      sc: top
+    };
+  },
 
   async renderPreviewToCanvas(displayCanvas, message) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();

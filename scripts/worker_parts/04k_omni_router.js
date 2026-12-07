@@ -157,80 +157,110 @@ function executeGlslShaderOnCanvas(targetCanvas, targetCtx, message, W, H, frame
   const isWebGL2 = typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext;
 
   if (__omniGlslState.source !== shaderBody || !__omniGlslState.program) {
-    if (__omniGlslState.program) {
-      try { gl.deleteProgram(__omniGlslState.program); } catch (_) {}
-      __omniGlslState.program = null;
+    // v11 Stage 5: Scope-aware GLSL static check before touching WebGL handles
+    let lineMap = null;
+    if (typeof validateGlslSource === "function" && typeof buildGlslFragmentWithLineMap === "function") {
+      const staticCheck = validateGlslSource(shaderBody, { isWebGL2, wrapperMode: true });
+      if (!staticCheck.valid) {
+        const firstErr = staticCheck.errors[0];
+        const err = new Error(
+          `[${firstErr.code}] Line ${firstErr.line}: ${firstErr.message}` +
+          (firstErr.snippet ? ` | Source: ${firstErr.snippet}` : "")
+        );
+        err.code = firstErr.code;
+        err.userLine = firstErr.line;
+        err.diagnostics = staticCheck.errors;
+        throw err;
+      }
+      lineMap = buildGlslFragmentWithLineMap(shaderBody, { isWebGL2, validation: staticCheck });
     }
 
     const vsSource = isWebGL2
       ? `#version 300 es
-         in vec2 a_pos;
-         void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`
+in vec2 a_pos;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`
       : `attribute vec2 a_pos;
-         void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
+void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }`;
 
     const hasMainImage = /\bvoid\s+mainImage\s*\(/.test(shaderBody);
-    const fsSource = isWebGL2
-      ? `#version 300 es
-         precision highp float;
-         uniform vec3 iResolution;
-         uniform float iTime;
-         uniform float iTimeDelta;
-         uniform int iFrame;
-         uniform vec4 iMouse;
-         uniform sampler2D iChannel0;
-         out vec4 __ studioFragColor;
-         ${shaderBody}
-         ${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); __studioFragColor = col; }" : ""}`
-          .replace("__ studioFragColor", "__studioFragColor")
-      : `precision highp float;
-         uniform vec3 iResolution;
-         uniform float iTime;
-         uniform float iTimeDelta;
-         uniform int iFrame;
-         uniform vec4 iMouse;
-         uniform sampler2D iChannel0;
-         ${shaderBody}
-         ${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); gl_FragColor = col; }" : ""}`;
+    const fsSource = lineMap
+      ? lineMap.fragmentSource
+      : (isWebGL2
+          ? `#version 300 es
+precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform float iTimeDelta;
+uniform int iFrame;
+uniform vec4 iMouse;
+uniform sampler2D iChannel0;
+out vec4 __studioFragColor;
+${shaderBody}
+${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); __studioFragColor = col; }" : ""}`
+          : `precision highp float;
+uniform vec3 iResolution;
+uniform float iTime;
+uniform float iTimeDelta;
+uniform int iFrame;
+uniform vec4 iMouse;
+uniform sampler2D iChannel0;
+${shaderBody}
+${hasMainImage ? "void main() { vec4 col = vec4(0.0, 0.0, 0.0, 1.0); mainImage(col, gl_FragCoord.xy); gl_FragColor = col; }" : ""}`);
 
-    const compileShader = (type, src) => {
-      const sh = gl.createShader(type);
-      gl.shaderSource(sh, src);
-      gl.compileShader(sh);
-      if (!gl.getShaderParameter(sh, gl.COMPILE_STATUS)) {
-        const log = gl.getShaderInfoLog(sh) || "GLSL compile error";
-        gl.deleteShader(sh);
-        throw new Error("GLSL Shader Error: " + log);
-      }
-      return sh;
-    };
+    // Compile & link into a new handle FIRST so a compile error never destroys an unrelated previously valid program
+    const newProg = typeof compileAndLinkGlslProgram === "function"
+      ? compileAndLinkGlslProgram(gl, vsSource, fsSource, lineMap, shaderBody)
+      : (() => {
+          let vs = null;
+          let fs = null;
+          let p = null;
+          try {
+            vs = gl.createShader(gl.VERTEX_SHADER);
+            gl.shaderSource(vs, vsSource);
+            gl.compileShader(vs);
+            if (!gl.getShaderParameter(vs, gl.COMPILE_STATUS)) throw new Error("GLSL Vertex Error: " + gl.getShaderInfoLog(vs));
+            fs = gl.createShader(gl.FRAGMENT_SHADER);
+            gl.shaderSource(fs, fsSource);
+            gl.compileShader(fs);
+            if (!gl.getShaderParameter(fs, gl.COMPILE_STATUS)) throw new Error("GLSL Fragment Error: " + gl.getShaderInfoLog(fs));
+            p = gl.createProgram();
+            gl.attachShader(p, vs);
+            gl.attachShader(p, fs);
+            gl.linkProgram(p);
+            if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error("GLSL Link Error: " + gl.getProgramInfoLog(p));
+            const out = p;
+            p = null;
+            return out;
+          } finally {
+            if (vs) try { gl.deleteShader(vs); } catch (_) {}
+            if (fs) try { gl.deleteShader(fs); } catch (_) {}
+            if (p) try { gl.deleteProgram(p); } catch (_) {}
+          }
+        })();
 
-    const vs = compileShader(gl.VERTEX_SHADER, vsSource);
-    const fs = compileShader(gl.FRAGMENT_SHADER, fsSource);
-    const prog = gl.createProgram();
-    gl.attachShader(prog, vs);
-    gl.attachShader(prog, fs);
-    gl.linkProgram(prog);
-    gl.deleteShader(vs);
-    gl.deleteShader(fs);
-    if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) {
-      const log = gl.getProgramInfoLog(prog) || "GLSL link error";
-      gl.deleteProgram(prog);
-      throw new Error("GLSL Link Error: " + log);
+    // Dispose previous program only AFTER replacement succeeded
+    if (__omniGlslState.program) {
+      try { gl.deleteProgram(__omniGlslState.program); } catch (_) {}
     }
 
-    const buf = gl.createBuffer();
-    gl.bindBuffer(gl.ARRAY_BUFFER, buf);
-    gl.bufferData(
-      gl.ARRAY_BUFFER,
-      new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
-      gl.STATIC_DRAW
-    );
-    const posLoc = gl.getAttribLocation(prog, "a_pos");
-    gl.enableVertexAttribArray(posLoc);
-    gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    if (!__omniGlslState.quadBuf) {
+      __omniGlslState.quadBuf = gl.createBuffer();
+      gl.bindBuffer(gl.ARRAY_BUFFER, __omniGlslState.quadBuf);
+      gl.bufferData(
+        gl.ARRAY_BUFFER,
+        new Float32Array([-1, -1, 1, -1, -1, 1, -1, 1, 1, -1, 1, 1]),
+        gl.STATIC_DRAW
+      );
+    } else {
+      gl.bindBuffer(gl.ARRAY_BUFFER, __omniGlslState.quadBuf);
+    }
+    const posLoc = gl.getAttribLocation(newProg, "a_pos");
+    if (posLoc >= 0) {
+      gl.enableVertexAttribArray(posLoc);
+      gl.vertexAttribPointer(posLoc, 2, gl.FLOAT, false, 0, 0);
+    }
 
-    __omniGlslState.program = prog;
+    __omniGlslState.program = newProg;
     __omniGlslState.source = shaderBody;
   }
 
