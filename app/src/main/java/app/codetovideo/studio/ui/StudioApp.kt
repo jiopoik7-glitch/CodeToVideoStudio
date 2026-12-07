@@ -14,11 +14,13 @@ import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.ui.draw.alpha
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -240,7 +242,7 @@ private fun CraftSecondaryCta(
     val p = LocalStudioPalette.current
     Box(
         modifier = modifier
-            .height(42.dp)
+            .height(44.dp)
             .liquidGlass(cornerRadius = 50.dp, strong = true)
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = 14.dp),
@@ -603,7 +605,7 @@ private fun PageColumn(
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(scrollState)
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 128.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 136.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
         content = content
     )
@@ -629,6 +631,8 @@ fun StudioApp(activity: MainActivity) {
     var refreshGallery by remember { mutableIntStateOf(0) }
     var previewTick by remember { mutableIntStateOf(0) }
     var creatorMode by remember { mutableStateOf(false) }
+    var lastExportedVideoUri by remember { mutableStateOf<Uri?>(null) }
+    var lastExportedSummary by remember { mutableStateOf("") }
 
     val networkMode by NetworkModeManager.modeFlow.collectAsState()
     var showAiSettings by remember { mutableStateOf(false) }
@@ -1037,8 +1041,11 @@ fun StudioApp(activity: MainActivity) {
                                         onComplete = { result ->
                                             isRendering = false
                                             liveRenderBitmap = null
-                                            result.onSuccess {
+                                            result.onSuccess { outUri ->
                                                 renderMessage = "MP4 selesai disimpan ke Movies/CodeToVideoStudio"
+                                                val (ew, eh) = project.renderSettings.dimensions()
+                                                lastExportedSummary = "${ew}×${eh} • ${project.renderSettings.fps} FPS"
+                                                lastExportedVideoUri = outUri
                                                 refreshGallery++
                                                 Toast.makeText(activity, "Video tersimpan di Galeri", Toast.LENGTH_LONG).show()
                                             }.onFailure { error ->
@@ -1070,8 +1077,10 @@ fun StudioApp(activity: MainActivity) {
                                         onComplete = { result ->
                                             isRendering = false
                                             liveRenderBitmap = null
-                                            result.onSuccess {
+                                            result.onSuccess { outUri ->
                                                 renderMessage = "Draft Kilat 480p tersimpan ke Galeri"
+                                                lastExportedSummary = "480p Draft • ${draftProject.renderSettings.fps} FPS"
+                                                lastExportedVideoUri = outUri
                                                 refreshGallery++
                                                 Toast.makeText(activity, "Draft Kilat 480p tersimpan di Galeri", Toast.LENGTH_LONG).show()
                                             }.onFailure { error ->
@@ -1423,6 +1432,26 @@ fun StudioApp(activity: MainActivity) {
                         ).show()
                     },
                     onCancel = { pendingSecurityScanScript = null }
+                )
+            }
+            lastExportedVideoUri?.let { exportedUri ->
+                PostExportSuccessSheet(
+                    activity = activity,
+                    videoUri = exportedUri,
+                    summaryText = lastExportedSummary,
+                    onShare = {
+                        val intent = Intent(Intent.ACTION_SEND).apply {
+                            type = "video/mp4"
+                            putExtra(Intent.EXTRA_STREAM, exportedUri)
+                            addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        }
+                        activity.startActivity(Intent.createChooser(intent, "Bagikan video MP4"))
+                    },
+                    onOpenGallery = {
+                        lastExportedVideoUri = null
+                        selectedTab = StudioTab.GALLERY
+                    },
+                    onDismiss = { lastExportedVideoUri = null }
                 )
             }
         }
@@ -2518,18 +2547,26 @@ private fun RenderScreen(
     onCancel: () -> Unit
 ) {
     val p = LocalStudioPalette.current
+    val haptic = LocalHapticFeedback.current
     // Default to Frame 0 so every project opens on a clean deterministic first frame
     var previewFrame by remember(project.projectId) { mutableIntStateOf(0) }
     var isPlayingPreview by remember { mutableStateOf(false) }
     var previewHalfSpeed by remember { mutableStateOf(false) }
     var capturingCover by remember { mutableStateOf(false) }
     var previewExpanded by remember { mutableStateOf(false) }
+    var showGrid3x3 by remember { mutableStateOf(false) }
+    var stageFillMode by remember { mutableStateOf(false) }
     var showAudition by remember { mutableStateOf(false) }
     var activeSubTab by remember { mutableStateOf(RenderSubTab.TIMELINE) }
 
     val renderScroll = rememberScrollState()
     val coroutineScope = rememberCoroutineScope()
-    val previewHeight by animateDpAsState(if (previewExpanded) 460.dp else 258.dp, spring(0.78f, 400f), label = "prev_h")
+    val previewHeight by animateDpAsState(if (previewExpanded) 500.dp else 264.dp, spring(0.78f, 400f), label = "prev_h")
+    val stageReadyAlpha by animateFloatAsState(if (ready && !engineInitializing) 1f else 0.72f, tween(260), label = "stage_alpha")
+
+    LaunchedEffect(stageFillMode, ready) {
+        if (ready) runtime.setPreviewFitMode(stageFillMode)
+    }
 
     val parsedMeta = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull() }
     val effectiveAudio = remember(project.audioCueOverrides, parsedMeta) { project.effectiveAudioConfig(parsedMeta) }
@@ -2733,7 +2770,7 @@ private fun RenderScreen(
                 }
             }
 
-            // Header Row 2: Compact action chips (Cover HD, Safe Zone icon-chip, Expand, Refresh)
+            // Header Row 2: Compact action chips (Cover HD & Refresh)
             Row(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -2757,50 +2794,37 @@ private fun RenderScreen(
                     }
                 )
                 CraftActionChip(
-                    label = "Safe Zone",
-                    icon = CraftIcon.SAFE_ZONE,
-                    filled = project.renderSettings.showSafeZone,
-                    onClick = {
-                        onProjectChange(
-                            project.copy(renderSettings = project.renderSettings.copy(showSafeZone = !project.renderSettings.showSafeZone))
-                        )
-                    },
-                    modifier = Modifier.testTag("safe_zone_toggle")
-                )
-                CraftActionChip(
-                    label = if (previewExpanded) "Perkecil" else "Perbesar",
-                    icon = if (previewExpanded) CraftIcon.COLLAPSE else CraftIcon.EXPAND,
-                    onClick = { previewExpanded = !previewExpanded }
-                )
-                CraftActionChip(
                     label = "Refresh",
                     icon = CraftIcon.REFRESH,
                     onClick = { if (!isRendering && ready) { isPlayingPreview = false; onPreview(previewFrame) } }
                 )
             }
 
-            // Preview Canvas Container
+            // Preview Canvas Container with Director's Quick Overlay Strip
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(previewHeight)
-                    .clip(RoundedCornerShape(12.dp))
+                    .clip(RoundedCornerShape(14.dp))
                     .background(Color(0xFF06080D))
-                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(12.dp)),
+                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp)),
                 contentAlignment = Alignment.Center
             ) {
                 AndroidView(
                     factory = { runtime.createWebView() },
-                    modifier = Modifier.fillMaxSize(),
+                    modifier = Modifier.fillMaxSize().alpha(stageReadyAlpha),
                     update = {}
                 )
                 if (isRendering && liveBitmap != null) {
                     Image(
                         bitmap = liveBitmap.asImageBitmap(),
                         contentDescription = "Live Render Frame",
-                        contentScale = ContentScale.Fit,
+                        contentScale = if (stageFillMode) ContentScale.Crop else ContentScale.Fit,
                         modifier = Modifier.fillMaxSize().background(Color(0xFF06080D))
                     )
+                }
+                if (showGrid3x3 && !isRendering) {
+                    RuleOfThirdsGridOverlay(modifier = Modifier.fillMaxSize())
                 }
                 if (project.renderSettings.showSafeZone && !isRendering) {
                     TikTokSafeZoneOverlay(modifier = Modifier.fillMaxSize())
@@ -2808,10 +2832,62 @@ private fun RenderScreen(
                 if (!isRendering && (!ready || engineInitializing)) {
                     PreviewInitLoadingPill(stageMessage = if (!ready) "Memuat Canvas..." else initStageMessage)
                 }
+                if (!isRendering) {
+                    // Director's Quick Overlay Strip (floating glass pill bar at bottom-right edge of stage)
+                    Row(
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(8.dp)
+                            .liquidGlass(cornerRadius = 50.dp, strong = true)
+                            .padding(horizontal = 6.dp, vertical = 4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        StageOverlayPillBtn(
+                            label = "Safe Zone",
+                            icon = CraftIcon.SAFE_ZONE,
+                            active = project.renderSettings.showSafeZone,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                onProjectChange(
+                                    project.copy(renderSettings = project.renderSettings.copy(showSafeZone = !project.renderSettings.showSafeZone))
+                                )
+                            },
+                            modifier = Modifier.testTag("safe_zone_toggle")
+                        )
+                        StageOverlayPillBtn(
+                            label = "Grid 3×3",
+                            icon = CraftIcon.GRID,
+                            active = showGrid3x3,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showGrid3x3 = !showGrid3x3
+                            }
+                        )
+                        StageOverlayPillBtn(
+                            label = if (stageFillMode) "Fill" else "Fit",
+                            icon = CraftIcon.FIT_FILL,
+                            active = stageFillMode,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                stageFillMode = !stageFillMode
+                            }
+                        )
+                        StageOverlayPillBtn(
+                            label = if (previewExpanded) "Tutup" else "Penuh",
+                            icon = if (previewExpanded) CraftIcon.COLLAPSE else CraftIcon.EXPAND,
+                            active = previewExpanded,
+                            onClick = {
+                                haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                previewExpanded = !previewExpanded
+                            }
+                        )
+                    }
+                }
                 if (!isRendering && runtimeError != null) {
                     Row(
                         modifier = Modifier
-                            .align(Alignment.BottomCenter)
+                            .align(Alignment.TopCenter)
                             .padding(10.dp)
                             .liquidGlass(cornerRadius = 12.dp, strong = true, accentTint = p.errorRed)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
@@ -2844,23 +2920,70 @@ private fun RenderScreen(
                         Box(Modifier.size(7.dp).clip(CircleShape).background(p.errorRed))
                         val fpsTxt = String.format(Locale.US, "%.1f", speedFps)
                         val hudTxt = if (speedFps > 0.1) "LIVE $pct% - $fpsTxt fps - ETA ${etaSec}s" else "LIVE $pct%"
-                        Text(hudTxt, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily)
+                        Text(
+                            text = hudTxt,
+                            color = Color.White,
+                            fontSize = 10.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioMonoFamily,
+                            style = TextStyle(fontFeatureSettings = "tnum")
+                        )
                     }
                 }
             }
 
-            // Scrubber + Frame readout
+            // Scrubber + Tabular Frame readout + Chapter/Cue Magnetic Ruler
             val displayFrame = if (isRendering) renderDone else (previewFrame + 1)
             val totalF = project.renderSettings.totalFrames()
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Frame $displayFrame / $totalF", color = p.textSecondary, fontSize = 11.sp, fontFamily = StudioMonoFamily)
+                Text(
+                    text = "Frame $displayFrame / $totalF",
+                    color = p.textSecondary,
+                    fontSize = 11.sp,
+                    fontFamily = StudioMonoFamily,
+                    style = TextStyle(fontFeatureSettings = "tnum")
+                )
                 Spacer(Modifier.weight(1f))
                 Text(
-                    "%.2fs / %ds".format(Locale.US, (displayFrame - 1).coerceAtLeast(0).toFloat() / project.renderSettings.fps.coerceAtLeast(1), project.renderSettings.durationSeconds),
+                    text = "%.2fs / %ds".format(Locale.US, (displayFrame - 1).coerceAtLeast(0).toFloat() / project.renderSettings.fps.coerceAtLeast(1), project.renderSettings.durationSeconds),
                     color = p.textMuted,
                     fontSize = 11.sp,
-                    fontFamily = StudioMonoFamily
+                    fontFamily = StudioMonoFamily,
+                    style = TextStyle(fontFeatureSettings = "tnum")
                 )
+            }
+            val scenesList = parsedMeta?.scenes.orEmpty()
+            val durTotalSec = project.renderSettings.durationSeconds.coerceAtLeast(1).toFloat()
+            if (scenesList.isNotEmpty() || effectiveAudio.cues.isNotEmpty()) {
+                Canvas(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(p.surfaceTier2)
+                ) {
+                    val w = size.width
+                    val h = size.height
+                    scenesList.forEachIndexed { idx, sc ->
+                        val sx = ((sc.startSeconds.toFloat() / durTotalSec).coerceIn(0f, 1f)) * w
+                        val ex = ((sc.endSeconds.toFloat() / durTotalSec).coerceIn(0f, 1f)) * w
+                        if (idx > 0) {
+                            drawLine(p.accent.copy(alpha = 0.7f), Offset(sx, 0f), Offset(sx, h), strokeWidth = 1.5.dp.toPx())
+                        }
+                        if (ex > sx) {
+                            drawRect(
+                                color = if (idx % 2 == 0) p.accent.copy(alpha = 0.14f) else Color.Transparent,
+                                topLeft = Offset(sx, 0f),
+                                size = Size(ex - sx, h)
+                            )
+                        }
+                    }
+                    effectiveAudio.cues.forEach { cue ->
+                        val cueSec = cue.resolvedSeconds(durTotalSec.toDouble()).toFloat()
+                        val cx = ((cueSec / durTotalSec).coerceIn(0f, 1f)) * w
+                        drawCircle(p.readyGreen, radius = 2.5.dp.toPx(), center = Offset(cx, h * 0.5f))
+                    }
+                }
             }
             CraftSlider(
                 value = if (isRendering) renderDone.toFloat() else previewFrame.toFloat(),
@@ -2868,8 +2991,7 @@ private fun RenderScreen(
                 valueRange = 0f..(totalF - 1).coerceAtLeast(1).toFloat()
             )
 
-            // Scene Jump Chips
-            val scenesList = parsedMeta?.scenes.orEmpty()
+            // Chapter Pills (haptic-enabled jump chips)
             if (scenesList.isNotEmpty()) {
                 Row(
                     modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -2880,21 +3002,23 @@ private fun RenderScreen(
                         val isActiveScene = currentPlayheadSec >= scene.startSeconds && currentPlayheadSec < scene.endSeconds
                         Box(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(7.dp))
+                                .clip(RoundedCornerShape(50))
                                 .background(if (isActiveScene) p.accent else p.surfaceTier2)
-                                .border(1.dp, if (isActiveScene) p.accent else p.hairlineBorder, RoundedCornerShape(7.dp))
+                                .border(1.dp, if (isActiveScene) p.accent else p.hairlineBorder, RoundedCornerShape(50))
                                 .clickable(enabled = !isRendering) {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     isPlayingPreview = false
                                     previewFrame = (scene.startSeconds * project.renderSettings.fps).roundToInt()
                                         .coerceIn(0, (totalF - 1).coerceAtLeast(0))
                                 }
-                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                .padding(horizontal = 10.dp, vertical = 6.dp)
                         ) {
                             Text(
                                 text = "${scene.label} (${scene.startSeconds.roundToInt()}s)",
                                 color = if (isActiveScene) p.onAccent else p.textPrimary,
                                 fontSize = 10.sp,
                                 fontWeight = if (isActiveScene) FontWeight.Bold else FontWeight.Medium,
+                                style = TextStyle(fontFeatureSettings = "tnum"),
                                 maxLines = 1,
                                 softWrap = false
                             )
@@ -2903,18 +3027,22 @@ private fun RenderScreen(
                 }
             }
 
-            // Transport buttons — zero truncation across compact phone widths
+            // Transport buttons — >= 44dp touch targets, zero truncation across compact phone widths
             Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
                 CraftPrimaryCta(
                     text = if (isPlayingPreview) "Jeda" else "Putar",
                     icon = if (isPlayingPreview) CraftIcon.PAUSE else CraftIcon.PLAY,
-                    onClick = { isPlayingPreview = !isPlayingPreview },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        isPlayingPreview = !isPlayingPreview
+                    },
                     enabled = ready && !isRendering,
                     modifier = Modifier.weight(1.2f)
                 )
                 CraftSecondaryCta(
                     text = "-1F",
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         isPlayingPreview = false
                         previewFrame = (previewFrame - 1).coerceAtLeast(0)
                     },
@@ -2924,6 +3052,7 @@ private fun RenderScreen(
                 CraftSecondaryCta(
                     text = "+1F",
                     onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                         isPlayingPreview = false
                         previewFrame = (previewFrame + 1).coerceAtMost((totalF - 1).coerceAtLeast(0))
                     },
@@ -2932,7 +3061,10 @@ private fun RenderScreen(
                 )
                 CraftSecondaryCta(
                     text = if (previewHalfSpeed) "0.5x" else "1.0x",
-                    onClick = { previewHalfSpeed = !previewHalfSpeed },
+                    onClick = {
+                        haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                        previewHalfSpeed = !previewHalfSpeed
+                    },
                     enabled = ready && !isRendering,
                     modifier = Modifier.weight(0.62f)
                 )
@@ -3241,11 +3373,12 @@ private fun RenderScreen(
                     }
                     val blurSelected = when (project.renderSettings.motionBlurSamples) {
                         4 -> "4x"
+                        3 -> "3x"
                         2 -> "2x"
                         else -> "Off"
                     }
-                    CraftSegmentBar("Motion Blur", listOf("Off", "2x", "4x"), blurSelected) { pick ->
-                        val samples = when (pick) { "4x" -> 4; "2x" -> 2; else -> 1 }
+                    CraftSegmentBar("Shutter Motion Blur", listOf("Off", "2x", "3x", "4x"), blurSelected) { pick ->
+                        val samples = when (pick) { "4x" -> 4; "3x" -> 3; "2x" -> 2; else -> 1 }
                         onProjectChange(project.copy(renderSettings = project.renderSettings.copy(motionBlurSamples = samples)))
                     }
                     CraftSegmentBar("Kualitas Bitrate", listOf("low", "medium", "high", "ultra"), project.renderSettings.quality) {
@@ -3371,19 +3504,129 @@ private fun RenderScreen(
                         "${w}x${h} px - ${project.renderSettings.fps} FPS - ${project.renderSettings.totalFrames()} frames - ${if (project.renderSettings.includeAudio) "H.264 + AAC" else "H.264"}",
                         color = p.textSecondary,
                         fontSize = 11.5.sp,
-                        fontFamily = StudioMonoFamily
+                        fontFamily = StudioMonoFamily,
+                        style = TextStyle(fontFeatureSettings = "tnum")
                     )
 
                     if (isRendering) {
-                        LinearProgressIndicator(
-                            progress = { if (renderTotal > 0) renderDone.toFloat() / renderTotal else 0f },
-                            modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
-                            color = p.accent,
-                            trackColor = p.surfaceTier2
-                        )
-                        Text(renderMessage, color = p.textSecondary, fontSize = 11.5.sp)
-                        CraftSecondaryCta("Batal Render", icon = CraftIcon.STOP, onClick = onCancel, modifier = Modifier.fillMaxWidth())
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .liquidGlass(cornerRadius = 16.dp, strong = true, accentTint = p.accent)
+                                .padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text("Live Render Monitor", color = p.textPrimary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                val fpsStr = String.format(Locale.US, "%.1f", speedFps)
+                                Text(
+                                    text = if (speedFps > 0.1) "$pct% • $fpsStr fps • ETA ${etaSec}s" else "$pct%",
+                                    color = p.accent,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = StudioMonoFamily,
+                                    style = TextStyle(fontFeatureSettings = "tnum")
+                                )
+                            }
+                            LinearProgressIndicator(
+                                progress = { if (renderTotal > 0) renderDone.toFloat() / renderTotal else 0f },
+                                modifier = Modifier.fillMaxWidth().height(7.dp).clip(CircleShape),
+                                color = p.accent,
+                                trackColor = p.surfaceTier2
+                            )
+                            Text(renderMessage, color = p.textSecondary, fontSize = 11.5.sp, style = TextStyle(fontFeatureSettings = "tnum"))
+                            CraftSecondaryCta("Batal Render", icon = CraftIcon.STOP, onClick = onCancel, modifier = Modifier.fillMaxWidth())
+                        }
                     } else {
+                        // 3 Human-Friendly Export Profile Cards
+                        val isDraftProfile = project.renderSettings.longEdge == 720 && project.renderSettings.fps == 30
+                        val isSosmedProfile = project.renderSettings.longEdge == 1080 && project.renderSettings.fps == 30 && project.renderSettings.quality == "high"
+                        val isCinemaProfile = project.renderSettings.longEdge == 1080 && project.renderSettings.fps == 60 && project.renderSettings.quality == "ultra"
+
+                        Text("Profil Ekspor Siap Pakai", color = p.textSecondary, fontSize = 11.5.sp, fontWeight = FontWeight.Medium)
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            ExportProfileCard(
+                                title = "Draft Kilat",
+                                subtitle = "720p • 30fps • Cepat untuk cek gerak",
+                                selected = isDraftProfile,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onProjectChange(
+                                        project.copy(
+                                            renderSettings = project.renderSettings.copy(
+                                                longEdge = 720,
+                                                fps = 30,
+                                                quality = "medium",
+                                                motionBlurSamples = 1
+                                            )
+                                        )
+                                    )
+                                }
+                            )
+                            ExportProfileCard(
+                                title = "Sosmed Crisp",
+                                subtitle = "1080p • 30fps • Seimbang untuk Reels/TikTok/Shorts",
+                                selected = isSosmedProfile,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onProjectChange(
+                                        project.copy(
+                                            renderSettings = project.renderSettings.copy(
+                                                longEdge = 1080,
+                                                fps = 30,
+                                                quality = "high",
+                                                motionBlurSamples = 1
+                                            )
+                                        )
+                                    )
+                                }
+                            )
+                            ExportProfileCard(
+                                title = "Cinema Master",
+                                subtitle = "1080p • 60fps • Bitrate tinggi + opsi Shutter Motion Blur",
+                                selected = isCinemaProfile,
+                                onClick = {
+                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    onProjectChange(
+                                        project.copy(
+                                            renderSettings = project.renderSettings.copy(
+                                                longEdge = 1080,
+                                                fps = 60,
+                                                quality = "ultra"
+                                            )
+                                        )
+                                    )
+                                },
+                                trailingContent = {
+                                    Row(
+                                        Modifier.fillMaxWidth().padding(top = 4.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Text(
+                                            text = "Shutter Motion Blur 180° (3×)",
+                                            color = p.textSecondary,
+                                            fontSize = 10.5.sp,
+                                            fontFamily = StudioSansFamily
+                                        )
+                                        CraftSwitch(
+                                            checked = project.renderSettings.motionBlurSamples > 1,
+                                            onCheckedChange = { enabled ->
+                                                onProjectChange(
+                                                    project.copy(
+                                                        renderSettings = project.renderSettings.copy(
+                                                            motionBlurSamples = if (enabled) 3 else 1,
+                                                            shutterAngle = 180
+                                                        )
+                                                    )
+                                                )
+                                            }
+                                        )
+                                    }
+                                }
+                            )
+                        }
+
                         CraftPrimaryCta(
                             text = "Render MP4 (${w}x${h})",
                             icon = CraftIcon.EXPORT,
@@ -3529,7 +3772,8 @@ private fun GalleryScreen(
                             color = p.accent,
                             fontSize = 10.5.sp,
                             fontFamily = StudioMonoFamily,
-                            fontWeight = FontWeight.SemiBold
+                            fontWeight = FontWeight.SemiBold,
+                            style = TextStyle(fontFeatureSettings = "tnum")
                         )
                         Text(video.dateLabel(), color = p.textMuted, fontSize = 10.sp)
                     }
@@ -3639,7 +3883,8 @@ private fun ProjectsScreen(
                             else "${item.renderSettings.aspect} - ${item.renderSettings.fps} FPS - ${item.renderSettings.durationSeconds}s",
                             color = if (isCurrent) p.readyGreen else p.textMuted,
                             fontSize = 10.5.sp,
-                            fontFamily = StudioMonoFamily
+                            fontFamily = StudioMonoFamily,
+                            style = TextStyle(fontFeatureSettings = "tnum")
                         )
                     }
                     CraftActionChip(if (isCurrent) "Aktif" else "Buka", filled = !isCurrent, onClick = { onOpen(item) })
@@ -3677,4 +3922,177 @@ private fun ProjectsScreen(
             }
         )
     }
+}
+
+@Composable
+private fun StageOverlayPillBtn(
+    label: String,
+    icon: CraftIcon,
+    active: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val p = LocalStudioPalette.current
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(50))
+            .background(if (active) p.accent else Color.Transparent)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 8.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        StudioIcon(icon, tint = if (active) p.onAccent else p.textPrimary, size = 12.dp)
+        Text(
+            text = label,
+            color = if (active) p.onAccent else p.textPrimary,
+            fontSize = 9.5.sp,
+            fontWeight = if (active) FontWeight.Bold else FontWeight.SemiBold,
+            fontFamily = StudioSansFamily,
+            maxLines = 1,
+            softWrap = false
+        )
+    }
+}
+
+@Composable
+private fun ExportProfileCard(
+    title: String,
+    subtitle: String,
+    selected: Boolean,
+    onClick: () -> Unit,
+    trailingContent: (@Composable () -> Unit)? = null
+) {
+    val p = LocalStudioPalette.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .liquidGlass(cornerRadius = 16.dp, strong = selected, accentTint = if (selected) p.accent else null)
+            .clickable(onClick = onClick)
+            .padding(horizontal = 13.dp, vertical = 10.dp),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = title,
+                color = if (selected) p.accent else p.textPrimary,
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.Bold,
+                fontFamily = StudioSansFamily,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Box(
+                modifier = Modifier
+                    .size(16.dp)
+                    .clip(CircleShape)
+                    .background(if (selected) p.accent else p.surfaceTier2)
+                    .border(1.dp, if (selected) p.accent else p.hairlineBorder, CircleShape),
+                contentAlignment = Alignment.Center
+            ) {
+                if (selected) {
+                    StudioIcon(CraftIcon.CHECK, tint = p.onAccent, size = 10.dp)
+                }
+            }
+        }
+        Text(
+            text = subtitle,
+            color = p.textSecondary,
+            fontSize = 11.sp,
+            fontFamily = StudioSansFamily,
+            style = TextStyle(fontFeatureSettings = "tnum")
+        )
+        if (trailingContent != null) {
+            trailingContent()
+        }
+    }
+}
+
+@Composable
+private fun PostExportSuccessSheet(
+    activity: MainActivity,
+    videoUri: Uri,
+    summaryText: String,
+    onShare: () -> Unit,
+    onOpenGallery: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val p = LocalStudioPalette.current
+    var sizeText by remember(videoUri) { mutableStateOf("") }
+    var fileNameText by remember(videoUri) { mutableStateOf("Video MP4") }
+
+    LaunchedEffect(videoUri) {
+        val info = withContext(Dispatchers.IO) {
+            runCatching {
+                activity.contentResolver.query(videoUri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) {
+                        val name = c.getString(0).orEmpty()
+                        val bytes = c.getLong(1)
+                        name to GalleryRepository(activity).sizeLabel(bytes)
+                    } else null
+                }
+            }.getOrNull()
+        }
+        if (info != null) {
+            if (info.first.isNotBlank()) fileNameText = info.first
+            sizeText = info.second
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = p.dockFill,
+        title = {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Box(
+                    modifier = Modifier.size(28.dp).clip(CircleShape).background(p.readyGreen.copy(alpha = 0.2f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    StudioIcon(CraftIcon.CHECK, tint = p.readyGreen, size = 15.dp)
+                }
+                Column(Modifier.weight(1f)) {
+                    Text("Ekspor MP4 Selesai", color = p.textPrimary, fontSize = 15.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                    Text(
+                        listOf(summaryText, sizeText).filter { it.isNotBlank() }.joinToString(" • "),
+                        color = p.accent,
+                        fontSize = 10.5.sp,
+                        fontFamily = StudioMonoFamily,
+                        style = TextStyle(fontFeatureSettings = "tnum")
+                    )
+                }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(fileNameText, color = p.textSecondary, fontSize = 11.sp, fontFamily = StudioMonoFamily, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                AndroidView(
+                    factory = { ctx ->
+                        VideoView(ctx).apply {
+                            setMediaController(MediaController(ctx))
+                            setVideoURI(videoUri)
+                            setOnPreparedListener { player -> player.isLooping = true; start() }
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(210.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(p.codeBg)
+                )
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                    CraftPrimaryCta("Bagikan", icon = CraftIcon.SHARE, onClick = onShare, modifier = Modifier.weight(1f))
+                    CraftSecondaryCta("Buka di Galeri", icon = CraftIcon.GALLERY, onClick = onOpenGallery, modifier = Modifier.weight(1.2f))
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text("Tutup", color = p.accent, fontWeight = FontWeight.Bold)
+            }
+        }
+    )
 }

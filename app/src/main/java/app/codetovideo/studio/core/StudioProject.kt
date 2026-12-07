@@ -53,7 +53,8 @@ data class RenderSettings(
     val bgmVolume: Float = 0.75f,
     val bgmLoop: Boolean = true,
     val autoDucking: Boolean = true,
-    val motionBlurSamples: Int = 1, // 1 = Off, 2 = 2x, 4 = 4x
+    val motionBlurSamples: Int = 1, // 1 = Off, 2 = 2x, 3 = 3x Cinema, 4 = 4x
+    val shutterAngle: Int = 180,
     val showSafeZone: Boolean = false,
     val colorGradePreset: String = "none",
     val overlayExportMode: String = "normal", // normal | pure_black | chroma_green
@@ -171,6 +172,7 @@ data class StudioProject(
             put("bgmLoop", renderSettings.bgmLoop)
             put("autoDucking", renderSettings.autoDucking)
             put("motionBlurSamples", renderSettings.motionBlurSamples)
+            put("shutterAngle", renderSettings.shutterAngle)
             put("showSafeZone", renderSettings.showSafeZone)
             put("colorGradePreset", renderSettings.colorGradePreset)
             put("overlayExportMode", renderSettings.overlayExportMode)
@@ -234,7 +236,8 @@ data class StudioProject(
             }
             val subCfg = StudioSubtitleConfig.fromJson(json.optJSONObject("subtitleConfig"))
             val assetLock = ProjectAssetLock.fromJson(json.optJSONObject("assetLock"))
-            val mb = settings.optInt("motionBlurSamples", 1).let { if (it in setOf(1, 2, 4)) it else 1 }
+            val mb = settings.optInt("motionBlurSamples", 1).let { if (it in setOf(1, 2, 3, 4)) it else 1 }
+            val shutter = settings.optInt("shutterAngle", 180).coerceIn(15, 360)
             val grade = settings.optString("colorGradePreset", "none").let { if (it in COLOR_GRADE_PRESETS) it else "none" }
             val overlay = settings.optString("overlayExportMode", "normal").let { if (it in OVERLAY_EXPORT_MODES) it else "normal" }
             val rtMode = settings.optString("runtimeMode", "auto").let { if (it in RUNTIME_MODES) it else "auto" }
@@ -264,6 +267,7 @@ data class StudioProject(
                     bgmLoop = settings.optBoolean("bgmLoop", true),
                     autoDucking = settings.optBoolean("autoDucking", true),
                     motionBlurSamples = mb,
+                    shutterAngle = shutter,
                     showSafeZone = settings.optBoolean("showSafeZone", false),
                     colorGradePreset = grade,
                     overlayExportMode = overlay,

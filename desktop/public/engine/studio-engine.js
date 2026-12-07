@@ -8883,6 +8883,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       };
       if (typeof makeV11TopLevelScController === "function") {
         const top = makeV11TopLevelScController();
+        fallbackSc.light = top.light;
+        fallbackSc.anim = Object.freeze(Object.assign({}, STUDIO3D_ANIM_API, top.anim || {}));
         fallbackSc.ik = top.ik;
         fallbackSc.rig = top.rig;
         fallbackSc.scatter = top.scatter;
@@ -9916,7 +9918,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         v11PostState &&
         v11PostState.optedIn &&
         typeof renderV11PostProcess === "function" &&
-        renderV11PostProcess(renderer, scene, camera, __povScene, __povCamera, W, H, !!o.transparent, v11PostState)
+        renderV11PostProcess(renderer, scene, camera, __povScene, __povCamera, W, H, !!o.transparent, v11PostState, frame)
       );
 
       if (!usedV11Post) {
@@ -10154,8 +10156,10 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     if (typeof makeStudio3DOnlineApi === "function") {
       sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
     }
-    // v11 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
+    // v11/v11.5 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
     if (typeof registerAdditiveNamespace === "function") {
+      if (typeof makeV115LightNamespace === "function") registerAdditiveNamespace(sceneApi, "light", makeV115LightNamespace(scene, renderer));
+      if (typeof V115_ANIM_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "anim", V115_ANIM_NAMESPACE);
       if (typeof V11_IK_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "ik", V11_IK_NAMESPACE);
       if (typeof makeV11RigNamespace === "function") registerAdditiveNamespace(sceneApi, "rig", makeV11RigNamespace(scene));
       if (typeof V11_SCATTER_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "scatter", V11_SCATTER_NAMESPACE);
@@ -19304,8 +19308,8 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, rendererO
 // Isolated PRNG Streams, and WebGL2/Canvas 2D State Isolation
 // =======================================================
 
-const STUDIO_RUNTIME_VERSION = "11.0.0";
-const STUDIO_CONTRACT_VERSION = "11.0.0";
+const STUDIO_RUNTIME_VERSION = "11.5.0";
+const STUDIO_CONTRACT_VERSION = "11.5.0";
 
 const V11_CACHE_STATE = Object.freeze({
   UNREGISTERED: "UNREGISTERED",
@@ -20318,6 +20322,12 @@ function createArticulatedMannequin(options, attachScene) {
   const leftLeg = buildLeg(-1, "left");
   const rightLeg = buildLeg(1, "right");
 
+  const restChestY = chest.position.y;
+  const restLeftShoulderY = leftArm.shoulder.position.y;
+  const restRightShoulderY = rightArm.shoulder.position.y;
+  neck.rotation.order = "YXZ";
+  head.rotation.order = "YXZ";
+
   const joints = Object.freeze({
     root,
     pelvis,
@@ -20633,6 +20643,79 @@ function createArticulatedMannequin(options, attachScene) {
     return contactShadowMesh;
   }
 
+  function applyIdleBreath(t, intensity) {
+    ensureNotDisposed("applyIdleBreath");
+    const tSec = Number(t !== undefined ? t : 0);
+    if (!Number.isFinite(tSec)) {
+      throw new Error(`[sc.rig.applyIdleBreath] Time t must be finite, got ${t}.`);
+    }
+    const amp = clampNum(intensity !== undefined ? Number(intensity) : 1.0, 0, 3.0);
+    const breathPhase = tSec * 1.65;
+    const chestRise = Math.sin(breathPhase) * 0.009 * scale * amp;
+    const sway = Math.sin(tSec * 1.05 + 0.6) * 0.022 * amp;
+    const torsoTilt = Math.sin(breathPhase) * 0.018 * amp;
+    const shoulderRelax = Math.sin(breathPhase - 0.35) * 0.006 * scale * amp;
+
+    chest.position.y = restChestY + chestRise;
+    spine.rotation.z = sway;
+    spine.rotation.x = torsoTilt;
+    leftArm.shoulder.position.y = restLeftShoulderY - shoulderRelax;
+    rightArm.shoulder.position.y = restRightShoulderY - shoulderRelax;
+    chest.updateMatrixWorld(true);
+
+    return {
+      phase: breathPhase,
+      chestRise,
+      sway,
+      shoulderRelax
+    };
+  }
+
+  function lookAtTarget(targetVec3, weight) {
+    ensureNotDisposed("lookAtTarget");
+    const tgt = v11EnsureFiniteVec3(targetVec3, "targetVec3");
+    const w = clampNum(weight !== undefined ? Number(weight) : 1.0, 0, 1);
+
+    root.updateMatrixWorld(true);
+    scratch.vTarget.set(tgt.x, tgt.y, tgt.z);
+    chest.worldToLocal(scratch.vTarget);
+
+    const dx = scratch.vTarget.x - neck.position.x;
+    const dy = scratch.vTarget.y - (neck.position.y + dims.neckLength * 0.5);
+    const dz = scratch.vTarget.z - neck.position.z;
+    const horiz = Math.hypot(dx, dz);
+
+    const rawYaw = (horiz < 1e-6 && Math.abs(dx) < 1e-6) ? 0 : Math.atan2(dx, dz);
+    const rawPitch = (horiz < 1e-6 && Math.abs(dy) < 1e-6) ? 0 : -Math.atan2(dy, Math.max(1e-6, horiz));
+
+    const maxYaw = (75 * Math.PI) / 180;
+    const minPitch = (-40 * Math.PI) / 180; // Upward tilt limit
+    const maxPitch = (35 * Math.PI) / 180;  // Downward tilt limit
+
+    const clampedYaw = clampNum(rawYaw, -maxYaw, maxYaw);
+    const clampedPitch = clampNum(rawPitch, minPitch, maxPitch);
+    const clamped = Math.abs(rawYaw - clampedYaw) > 1e-6 || Math.abs(rawPitch - clampedPitch) > 1e-6;
+
+    const neckYaw = clampedYaw * 0.35 * w;
+    const headYaw = clampedYaw * 0.65 * w;
+    const neckPitch = clampedPitch * 0.35 * w;
+    const headPitch = clampedPitch * 0.65 * w;
+
+    neck.rotation.set(neckPitch, neckYaw, 0);
+    head.rotation.set(headPitch, headYaw, 0);
+    neck.updateMatrixWorld(true);
+
+    return {
+      yaw: clampedYaw * w,
+      pitch: clampedPitch * w,
+      neckYaw,
+      headYaw,
+      neckPitch,
+      headPitch,
+      clamped
+    };
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -20671,6 +20754,8 @@ function createArticulatedMannequin(options, attachScene) {
     reachHand,
     stepFoot,
     updateContactShadow,
+    applyIdleBreath,
+    lookAtTarget,
     dispose,
     isDisposed: () => disposed
   });
@@ -22475,6 +22560,634 @@ function makeV11FxNamespace(attachScene) {
 
 const V11_FX_NAMESPACE = makeV11FxNamespace(null);
 
+// ===== scripts/worker_parts/04m4b_v115_light_anim.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.5.0 — CINEMA LIGHTING, ANALYTICAL MOTION & SHUTTER MATH
+// - sc.light: 6 calibrated offline 3-point + procedural PMREM IBL rigs
+// - sc.anim: stateless analytical spring, cinema easings, waveChain follow-through
+// - computeShutterSubFrames: deterministic export shutter motion blur math
+// 100% Deterministic | 100% Offline-First | Zero Math.random() / Date.now()
+// =======================================================
+
+const V115_LIGHTING_PRESETS = Object.freeze({
+  goldenHour: Object.freeze({
+    name: "goldenHour",
+    keyColor: "#F6B46A",
+    keyIntensity: 1.18,
+    keyPos: Object.freeze([12, 7.5, 9]),
+    fillSkyColor: "#9CC6F0",
+    fillGroundColor: "#3A291C",
+    fillIntensity: 0.48,
+    rimColor: "#F28C5E",
+    rimIntensity: 0.42,
+    rimPos: Object.freeze([-9, 6.5, -10]),
+    fogColor: "#4A3528",
+    fogDensity: 0.011,
+    exposure: 0.96,
+    envIntensity: 0.55,
+    ibl: Object.freeze({
+      zenith: "#1D2B4A",
+      horizon: "#C8784A",
+      ground: "#241812",
+      spots: Object.freeze([
+        { x: 0.24, y: 0.34, rx: 46, ry: 22, color: "#F6B46A", alpha: 0.62 },
+        { x: 0.75, y: 0.24, rx: 42, ry: 18, color: "#8EC0EE", alpha: 0.38 },
+        { x: 0.50, y: 0.48, rx: 64, ry: 14, color: "#F0A870", alpha: 0.34 }
+      ])
+    })
+  }),
+  midnightNoir: Object.freeze({
+    name: "midnightNoir",
+    keyColor: "#8AB8E6",
+    keyIntensity: 1.06,
+    keyPos: Object.freeze([-10, 14, 8]),
+    fillSkyColor: "#334B6B",
+    fillGroundColor: "#080D16",
+    fillIntensity: 0.36,
+    rimColor: "#E89A54",
+    rimIntensity: 0.52,
+    rimPos: Object.freeze([8, 5, -9]),
+    fogColor: "#0A111E",
+    fogDensity: 0.014,
+    exposure: 0.94,
+    envIntensity: 0.48,
+    ibl: Object.freeze({
+      zenith: "#050A14",
+      horizon: "#162A48",
+      ground: "#07090F",
+      spots: Object.freeze([
+        { x: 0.28, y: 0.22, rx: 38, ry: 18, color: "#8AB8E6", alpha: 0.52 },
+        { x: 0.78, y: 0.38, rx: 28, ry: 14, color: "#E89A54", alpha: 0.48 },
+        { x: 0.50, y: 0.14, rx: 44, ry: 12, color: "#4D74A6", alpha: 0.28 }
+      ])
+    })
+  }),
+  keynoteStudio: Object.freeze({
+    name: "keynoteStudio",
+    keyColor: "#EFF4FA",
+    keyIntensity: 1.14,
+    keyPos: Object.freeze([8, 14, 11]),
+    fillSkyColor: "#CBD6E4",
+    fillGroundColor: "#141B29",
+    fillIntensity: 0.46,
+    rimColor: "#68B5F8",
+    rimIntensity: 0.44,
+    rimPos: Object.freeze([-9, 8, -10]),
+    fogColor: "#0E1420",
+    fogDensity: 0.008,
+    exposure: 0.96,
+    envIntensity: 0.65,
+    ibl: Object.freeze({
+      zenith: "#101724",
+      horizon: "#2B394F",
+      ground: "#0C111B",
+      spots: Object.freeze([
+        { x: 0.25, y: 0.22, rx: 52, ry: 18, color: "#ECF2F8", alpha: 0.62 },
+        { x: 0.72, y: 0.26, rx: 46, ry: 16, color: "#B8D8F5", alpha: 0.50 },
+        { x: 0.50, y: 0.12, rx: 64, ry: 12, color: "#E2EAF4", alpha: 0.55 }
+      ])
+    })
+  }),
+  botanicalSunbeam: Object.freeze({
+    name: "botanicalSunbeam",
+    keyColor: "#F7E7BE",
+    keyIntensity: 1.14,
+    keyPos: Object.freeze([9, 13, 8]),
+    fillSkyColor: "#CBE6D0",
+    fillGroundColor: "#243826",
+    fillIntensity: 0.50,
+    rimColor: "#7AC792",
+    rimIntensity: 0.36,
+    rimPos: Object.freeze([-8, 7, -9]),
+    fogColor: "#243A2E",
+    fogDensity: 0.010,
+    exposure: 0.96,
+    envIntensity: 0.52,
+    ibl: Object.freeze({
+      zenith: "#152B21",
+      horizon: "#3E6B52",
+      ground: "#182419",
+      spots: Object.freeze([
+        { x: 0.26, y: 0.20, rx: 42, ry: 18, color: "#F7E7BE", alpha: 0.56 },
+        { x: 0.42, y: 0.26, rx: 28, ry: 14, color: "#DCECC8", alpha: 0.40 },
+        { x: 0.74, y: 0.40, rx: 48, ry: 20, color: "#68B884", alpha: 0.38 }
+      ])
+    })
+  }),
+  warmEditorial: Object.freeze({
+    name: "warmEditorial",
+    keyColor: "#F4DEC2",
+    keyIntensity: 1.08,
+    keyPos: Object.freeze([9, 13, 12]),
+    fillSkyColor: "#EDE2D4",
+    fillGroundColor: "#4A3C30",
+    fillIntensity: 0.50,
+    rimColor: "#D9945C",
+    rimIntensity: 0.34,
+    rimPos: Object.freeze([-10, 7, -8]),
+    fogColor: "#524438",
+    fogDensity: 0.007,
+    exposure: 0.96,
+    envIntensity: 0.50,
+    ibl: Object.freeze({
+      zenith: "#2C231B",
+      horizon: "#7B6756",
+      ground: "#282019",
+      spots: Object.freeze([
+        { x: 0.30, y: 0.24, rx: 56, ry: 24, color: "#F4DEC2", alpha: 0.52 },
+        { x: 0.72, y: 0.30, rx: 44, ry: 20, color: "#DEC8B0", alpha: 0.38 },
+        { x: 0.16, y: 0.46, rx: 32, ry: 14, color: "#D9945C", alpha: 0.30 }
+      ])
+    })
+  }),
+  overcastFilm: Object.freeze({
+    name: "overcastFilm",
+    keyColor: "#D6E2EE",
+    keyIntensity: 0.98,
+    keyPos: Object.freeze([5, 16, 9]),
+    fillSkyColor: "#BCCAD8",
+    fillGroundColor: "#2A313C",
+    fillIntensity: 0.56,
+    rimColor: "#94AEC8",
+    rimIntensity: 0.32,
+    rimPos: Object.freeze([-7, 9, -9]),
+    fogColor: "#2E3844",
+    fogDensity: 0.012,
+    exposure: 0.98,
+    envIntensity: 0.46,
+    ibl: Object.freeze({
+      zenith: "#35414F",
+      horizon: "#69798A",
+      ground: "#222933",
+      spots: Object.freeze([
+        { x: 0.50, y: 0.18, rx: 90, ry: 28, color: "#DCE6F0", alpha: 0.44 },
+        { x: 0.22, y: 0.34, rx: 54, ry: 22, color: "#B8C8D8", alpha: 0.32 }
+      ])
+    })
+  })
+});
+
+const V115_LIGHTING_PRESET_NAMES = Object.freeze(Object.keys(V115_LIGHTING_PRESETS));
+
+function buildProceduralStudioIblEnvMap(renderer, presetSpec) {
+  if (typeof THREE === "undefined") return { envMap: null, ownedTargets: [] };
+  const ownedTargets = [];
+  const ew = 256;
+  const eh = 128;
+  const c = makeCanvas(ew, eh);
+  const g = c.getContext("2d");
+  const ibl = presetSpec.ibl;
+
+  if (g) {
+    const bg = g.createLinearGradient(0, 0, 0, eh);
+    bg.addColorStop(0.0, ibl.zenith);
+    bg.addColorStop(0.46, ibl.horizon);
+    bg.addColorStop(0.54, ibl.ground);
+    bg.addColorStop(1.0, ibl.ground);
+    g.fillStyle = bg;
+    g.fillRect(0, 0, ew, eh);
+
+    for (let i = 0; i < ibl.spots.length; i++) {
+      const sp = ibl.spots[i];
+      g.save();
+      g.globalAlpha = clampNum(sp.alpha, 0, 0.78);
+      const cx = sp.x * ew;
+      const cy = sp.y * eh;
+      const rg = g.createRadialGradient(cx, cy, 1, cx, cy, Math.max(sp.rx, sp.ry));
+      rg.addColorStop(0.0, sp.color);
+      rg.addColorStop(0.55, sp.color);
+      rg.addColorStop(1.0, "rgba(0,0,0,0)");
+      g.fillStyle = rg;
+      g.beginPath();
+      if (typeof g.ellipse === "function") {
+        g.ellipse(cx, cy, sp.rx, sp.ry, 0, 0, Math.PI * 2);
+      } else {
+        g.arc(cx, cy, Math.max(sp.rx, sp.ry), 0, Math.PI * 2);
+      }
+      g.fill();
+      g.restore();
+    }
+  }
+
+  const tex = new THREE.CanvasTexture(c);
+  if (typeof applyColorTexEncoding === "function") {
+    applyColorTexEncoding(tex);
+  }
+  if (typeof THREE.EquirectangularReflectionMapping !== "undefined") {
+    tex.mapping = THREE.EquirectangularReflectionMapping;
+  }
+  tex.needsUpdate = true;
+
+  if (renderer && typeof THREE.PMREMGenerator === "function") {
+    try {
+      const pmrem = new THREE.PMREMGenerator(renderer);
+      if (typeof pmrem.compileEquirectangularShader === "function") {
+        pmrem.compileEquirectangularShader();
+      }
+      const rt = pmrem.fromEquirectangular(tex);
+      try { tex.dispose(); } catch (_) {}
+      try { pmrem.dispose(); } catch (_) {}
+      if (rt && rt.texture) {
+        ownedTargets.push(rt);
+        return { envMap: rt.texture, ownedTargets };
+      }
+    } catch (_) {
+      // Fallback cleanly to equirectangular CanvasTexture in mock/limited WebGL environments
+    }
+  }
+
+  ownedTargets.push(tex);
+  return { envMap: tex, ownedTargets };
+}
+
+function applyLightPreset(sceneOrPreset, rendererOrOpts, maybePresetName, maybeOpts) {
+  if (typeof THREE === "undefined") {
+    const err = new Error("[E_LIGHT_NO_THREE] Three.js runtime is required for sc.light.applyPreset.");
+    err.code = "E_LIGHT_NO_THREE";
+    throw err;
+  }
+
+  let scene = sceneOrPreset;
+  let renderer = rendererOrOpts;
+  let presetName = maybePresetName;
+  let opts = maybeOpts;
+
+  // Support shorthand signature (presetName, opts) when called on bound sceneApi.light
+  if (typeof sceneOrPreset === "string") {
+    presetName = sceneOrPreset;
+    opts = rendererOrOpts;
+    scene = this && this.__boundScene ? this.__boundScene : null;
+    renderer = this && this.__boundRenderer ? this.__boundRenderer : null;
+  }
+
+  if (!scene || typeof scene.add !== "function") {
+    const err = new Error("[E_LIGHT_INVALID_INPUT] Valid THREE.Scene is required for sc.light.applyPreset(scene, renderer, presetName, opts).");
+    err.code = "E_LIGHT_INVALID_INPUT";
+    throw err;
+  }
+
+  const rawName = String(presetName || "keynoteStudio").trim();
+  const spec = V115_LIGHTING_PRESETS[rawName];
+  if (!spec) {
+    const err = new Error(
+      `[E_LIGHT_UNKNOWN_PRESET] Unknown lighting preset '${rawName}'. Available: ${V115_LIGHTING_PRESET_NAMES.join(", ")}.`
+    );
+    err.code = "E_LIGHT_UNKNOWN_PRESET";
+    throw err;
+  }
+
+  const o = opts && typeof opts === "object" ? opts : {};
+  const intensityScale = clampNum(Number(o.intensity !== undefined ? o.intensity : 1.0), 0.2, 1.35);
+  const shadowMapSize = clampNum(Math.round(Number(o.shadowMapSize !== undefined ? o.shadowMapSize : 1024)), 256, 2048);
+  const shadowBias = Number.isFinite(Number(o.shadowBias)) ? Number(o.shadowBias) : -0.0004;
+  const shadowNormalBias = Number.isFinite(Number(o.shadowNormalBias)) ? Number(o.shadowNormalBias) : 0.025;
+  const shadowRadius = clampNum(Number(o.shadowRadius !== undefined ? o.shadowRadius : 2.5), 0.5, 8.0);
+  const castShadow = o.castShadow !== false;
+  const applyFog = o.fog !== false;
+  const targetExposure = clampNum(
+    Number(o.exposure !== undefined ? o.exposure : spec.exposure),
+    STUDIO3D_CALIBRATION.MIN_EXPOSURE,
+    STUDIO3D_CALIBRATION.MAX_EXPOSURE
+  );
+
+  // Remove any previously applied sc.light rig on this scene so repeated calls remain clean
+  const prevEnv = scene.environment || null;
+  const prevFog = scene.fog || null;
+  if (Array.isArray(scene.children)) {
+    for (let i = scene.children.length - 1; i >= 0; i--) {
+      const ch = scene.children[i];
+      if (ch && ch.userData && ch.userData.__v115LightRig) {
+        if (typeof scene.remove === "function") scene.remove(ch);
+      }
+    }
+  }
+
+  const group = new THREE.Group();
+  group.name = "v115_light_rig_" + spec.name;
+  group.userData = { __v115LightRig: true, preset: spec.name };
+
+  const keyLight = new THREE.DirectionalLight(
+    spec.keyColor,
+    clampNum(spec.keyIntensity * intensityScale, 0.1, 1.35)
+  );
+  keyLight.name = "v115_key_light";
+  keyLight.position.set(spec.keyPos[0], spec.keyPos[1], spec.keyPos[2]);
+  keyLight.castShadow = castShadow;
+  if (keyLight.shadow) {
+    if (keyLight.shadow.mapSize && typeof keyLight.shadow.mapSize.set === "function") {
+      keyLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
+    }
+    keyLight.shadow.bias = shadowBias;
+    keyLight.shadow.normalBias = shadowNormalBias;
+    keyLight.shadow.radius = shadowRadius;
+    if (keyLight.shadow.camera) {
+      keyLight.shadow.camera.near = 0.5;
+      keyLight.shadow.camera.far = 40;
+      keyLight.shadow.camera.left = -10;
+      keyLight.shadow.camera.right = 10;
+      keyLight.shadow.camera.top = 10;
+      keyLight.shadow.camera.bottom = -10;
+      if (typeof keyLight.shadow.camera.updateProjectionMatrix === "function") {
+        keyLight.shadow.camera.updateProjectionMatrix();
+      }
+    }
+  }
+  group.add(keyLight);
+
+  const fillLight = new THREE.HemisphereLight(
+    spec.fillSkyColor,
+    spec.fillGroundColor,
+    clampNum(spec.fillIntensity * intensityScale, 0.08, 0.72)
+  );
+  fillLight.name = "v115_fill_light";
+  group.add(fillLight);
+
+  const rimLight = new THREE.DirectionalLight(
+    spec.rimColor,
+    clampNum(spec.rimIntensity * intensityScale, 0.05, 0.75)
+  );
+  rimLight.name = "v115_rim_light";
+  rimLight.position.set(spec.rimPos[0], spec.rimPos[1], spec.rimPos[2]);
+  rimLight.castShadow = false;
+  group.add(rimLight);
+
+  scene.add(group);
+
+  // Build deterministic offline PMREM IBL environment
+  const { envMap, ownedTargets } = buildProceduralStudioIblEnvMap(renderer, spec);
+  if (envMap) {
+    scene.environment = envMap;
+  }
+
+  let appliedFog = null;
+  if (applyFog && typeof THREE.FogExp2 === "function") {
+    const density = clampNum(
+      Number(o.fogDensity !== undefined ? o.fogDensity : spec.fogDensity),
+      0,
+      0.08
+    );
+    if (density > 0) {
+      appliedFog = new THREE.FogExp2(o.fogColor || spec.fogColor, density);
+      scene.fog = appliedFog;
+    }
+  }
+
+  if (renderer && typeof renderer === "object" && typeof configureRendererColorPipeline === "function") {
+    configureRendererColorPipeline(renderer, { mode: "pbr", exposure: targetExposure });
+  }
+
+  let disposed = false;
+  const dispose = () => {
+    if (disposed) return;
+    disposed = true;
+    if (group.parent && typeof group.parent.remove === "function") {
+      group.parent.remove(group);
+    }
+    if (scene.environment === envMap) {
+      scene.environment = prevEnv;
+    }
+    if (appliedFog && scene.fog === appliedFog) {
+      scene.fog = prevFog;
+    }
+    for (let i = 0; i < ownedTargets.length; i++) {
+      try {
+        if (ownedTargets[i] && typeof ownedTargets[i].dispose === "function") {
+          ownedTargets[i].dispose();
+        }
+      } catch (_) {}
+    }
+    ownedTargets.length = 0;
+  };
+
+  return Object.freeze({
+    preset: spec.name,
+    group,
+    lights: Object.freeze({ key: keyLight, fill: fillLight, rim: rimLight }),
+    envMap,
+    fog: appliedFog,
+    exposure: targetExposure,
+    envIntensity: spec.envIntensity,
+    shadowConfig: Object.freeze({
+      castShadow,
+      mapSize: shadowMapSize,
+      bias: shadowBias,
+      normalBias: shadowNormalBias,
+      radius: shadowRadius
+    }),
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function makeV115LightNamespace(boundScene, boundRenderer) {
+  const ctxHolder = {
+    __boundScene: boundScene || null,
+    __boundRenderer: boundRenderer || null
+  };
+  return Object.freeze({
+    applyPreset: (sceneOrPreset, rendererOrOpts, presetName, opts) =>
+      applyLightPreset.call(ctxHolder, sceneOrPreset, rendererOrOpts, presetName, opts),
+    listPresets: () => V115_LIGHTING_PRESET_NAMES
+  });
+}
+
+const V115_LIGHT_NAMESPACE = makeV115LightNamespace(null, null);
+
+// =======================================================
+// SECONDARY MOTION & ANALYTICAL ANIMATION (`sc.anim`)
+// Pure, stateless, deterministic analytical functions
+// =======================================================
+
+function animSpring(t, delay, config) {
+  const tNum = Number(t);
+  if (!Number.isFinite(tNum)) {
+    throw new Error(`[sc.anim.spring] Time t must be finite, got ${t}.`);
+  }
+  let del = 0;
+  let cfg = config;
+  if (typeof delay === "object" && delay !== null && config === undefined) {
+    cfg = delay;
+    del = 0;
+  } else {
+    del = Number(delay || 0);
+    if (!Number.isFinite(del)) del = 0;
+  }
+
+  const c = cfg && typeof cfg === "object" ? cfg : {};
+  const stiffness = Number(c.stiffness !== undefined ? c.stiffness : 180);
+  const damping = Number(c.damping !== undefined ? c.damping : 18);
+  const mass = Number(c.mass !== undefined ? c.mass : 1.0);
+  if (!Number.isFinite(stiffness) || stiffness <= 0 || !Number.isFinite(mass) || mass <= 0) {
+    throw new Error(`[sc.anim.spring] stiffness and mass must be positive finite numbers.`);
+  }
+  const safeDamping = Math.max(0.01, Number.isFinite(damping) ? damping : 18);
+
+  const dt = tNum - del;
+  if (dt <= 0) return 0;
+
+  const omega0 = Math.sqrt(stiffness / mass);
+  const zeta = safeDamping / (2 * Math.sqrt(stiffness * mass));
+
+  let val;
+  if (zeta < 0.9999) {
+    const wd = omega0 * Math.sqrt(1 - zeta * zeta);
+    const env = Math.exp(-zeta * omega0 * dt);
+    val = 1 - env * (Math.cos(wd * dt) + (zeta * omega0 / Math.max(1e-6, wd)) * Math.sin(wd * dt));
+  } else if (zeta <= 1.0001) {
+    val = 1 - Math.exp(-omega0 * dt) * (1 + omega0 * dt);
+  } else {
+    const sq = Math.sqrt(zeta * zeta - 1);
+    const r1 = -omega0 * (zeta - sq);
+    const r2 = -omega0 * (zeta + sq);
+    val = 1 - (r2 * Math.exp(r1 * dt) - r1 * Math.exp(r2 * dt)) / (r2 - r1);
+  }
+
+  if (Math.abs(1 - val) < 1e-5 && dt > 0.5) return 1;
+  return val;
+}
+
+function animEase(type, p) {
+  const u = clampNum(Number(p) || 0, 0, 1);
+  if (u <= 0) return 0;
+  if (u >= 1) return 1;
+  const key = String(type || "expoOut").trim();
+  switch (key) {
+    case "expoOut":
+      return u >= 1 ? 1 : 1 - Math.pow(2, -10 * u);
+    case "quintInOut":
+      return u < 0.5 ? 16 * u * u * u * u * u : 1 - Math.pow(-2 * u + 2, 5) / 2;
+    case "backOut": {
+      const c1 = 1.70158;
+      const c3 = c1 + 1;
+      return 1 + c3 * Math.pow(u - 1, 3) + c1 * Math.pow(u - 1, 2);
+    }
+    case "anticipation": {
+      if (u <= 0) return 0;
+      if (u >= 1) return 1;
+      // Smooth wind-up dip (-0.11 around u=0.22) followed by decisive acceleration to 1.0
+      if (u < 0.28) {
+        const s = u / 0.28;
+        return -0.11 * Math.sin(s * Math.PI * 0.85);
+      }
+      const k = (u - 0.28) / 0.72;
+      const endDip = -0.11 * Math.sin(0.85 * Math.PI);
+      const easeK = 1 - Math.pow(1 - k, 3);
+      return endDip + (1 - endDip) * easeK;
+    }
+    case "cinematicDrift": {
+      // Silky asymmetric S-curve ideal for slow architectural pans and hero reveals
+      const s = u * u * (3 - 2 * u);
+      return s * 0.65 + (1 - Math.pow(1 - u, 2.4)) * 0.35;
+    }
+    default:
+      if (typeof ease === "function") {
+        return ease(key, u);
+      }
+      return u * u * (3 - 2 * u);
+  }
+}
+
+function animWaveChain(index, count, t, opts) {
+  const idx = Math.max(0, Number(index) || 0);
+  const total = Math.max(1, Number(count) || 1);
+  const tNum = Number(t);
+  if (!Number.isFinite(tNum)) {
+    throw new Error(`[sc.anim.waveChain] Time t must be finite, got ${t}.`);
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const ratio = total > 1 ? clampNum(idx / (total - 1), 0, 1) : 1;
+  const amplitude = Number(o.amplitude !== undefined ? o.amplitude : 0.25);
+  const frequency = Number(o.frequency !== undefined ? o.frequency : 2.4);
+  const phaseLag = Number(o.phaseLag !== undefined ? o.phaseLag : 0.45);
+  const damping = clampNum(Number(o.damping !== undefined ? o.damping : 0.12), 0, 2.5);
+  const falloff = clampNum(Number(o.stiffnessFalloff !== undefined ? o.stiffnessFalloff : 1.35), 0.3, 4.0);
+  const windBias = Number(o.windBias !== undefined ? o.windBias : 0);
+  const seed = o.seed !== undefined ? o.seed : 1150;
+
+  const rng = createIsolatedPrngStream(seed, "wave_chain");
+  const basePhase = rng() * Math.PI * 2;
+  const env = Math.pow(Math.max(0.05, ratio), falloff) * Math.exp(-damping * ratio);
+  const phase = tNum * frequency - idx * phaseLag + basePhase;
+  const primary = Math.sin(phase);
+  const secondary = Math.cos(phase * 1.7 + idx * 0.25) * 0.28;
+  const wave = (primary + secondary) * amplitude * env;
+  const angle = windBias * ratio + wave;
+  const velocity = (Math.cos(phase) * frequency - Math.sin(phase * 1.7 + idx * 0.25) * frequency * 1.7 * 0.28) * amplitude * env;
+
+  return {
+    angle,
+    offset: wave,
+    ratio,
+    velocity
+  };
+}
+
+const V115_ANIM_NAMESPACE = Object.freeze({
+  spring: animSpring,
+  ease: animEase,
+  waveChain: animWaveChain
+});
+
+// =======================================================
+// DETERMINISTIC EXPORT SHUTTER MOTION BLUR MATH
+// Evaluates fractional sub-frame timestamps:
+//   t_sub = t + (k / samples - 0.5) * (shutterAngle / 360) / fps
+// =======================================================
+
+function computeShutterSubFrames(frame, fps, totalFrames, mbOpts) {
+  const f = Number(frame);
+  const safeFps = [24, 30, 60].includes(Number(fps)) ? Number(fps) : Math.max(1, Number(fps) || 30);
+  const safeTotal = Math.max(1, Math.round(Number(totalFrames) || 1));
+  const maxFrame = Math.max(0, safeTotal - 1);
+  const clampedFrame = clampNum(Number.isFinite(f) ? f : 0, 0, maxFrame);
+  const baseTime = clampedFrame / safeFps;
+  const maxTime = maxFrame / safeFps;
+
+  let enabled = false;
+  let samples = 1;
+  let shutterAngle = 180;
+
+  if (typeof mbOpts === "number") {
+    samples = clampNum(Math.round(mbOpts), 1, 8);
+    enabled = samples > 1;
+  } else if (mbOpts && typeof mbOpts === "object") {
+    enabled = !!mbOpts.enabled;
+    const rawSamples = mbOpts.samples !== undefined ? Number(mbOpts.samples) : (enabled ? 3 : 1);
+    samples = enabled ? clampNum(Math.round(rawSamples), 1, 8) : 1;
+    shutterAngle = clampNum(Number(mbOpts.shutterAngle !== undefined ? mbOpts.shutterAngle : 180), 15, 360);
+    if (samples <= 1) enabled = false;
+  }
+
+  if (!enabled) {
+    return Object.freeze({
+      enabled: false,
+      samples: 1,
+      shutterAngle,
+      baseTime,
+      subTimes: Object.freeze([baseTime]),
+      subFrames: Object.freeze([clampedFrame])
+    });
+  }
+
+  const subTimes = [];
+  const subFrames = [];
+  const shutterWindowSec = (shutterAngle / 360) / safeFps;
+  for (let k = 0; k < samples; k++) {
+    const tSub = clampNum(baseTime + (k / samples - 0.5) * shutterWindowSec, 0, maxTime);
+    subTimes.push(tSub);
+    subFrames.push(clampNum(tSub * safeFps, 0, maxFrame));
+  }
+
+  return Object.freeze({
+    enabled: true,
+    samples,
+    shutterAngle,
+    baseTime,
+    subTimes: Object.freeze(subTimes),
+    subFrames: Object.freeze(subFrames)
+  });
+}
+
 // ===== scripts/worker_parts/04m5_v11_post_hud_preflight.js =====
 // =======================================================
 // CODETOVIDEO STUDIO v11.0.0 — POST-PROCESSING, SAFE-ZONE HUD
@@ -22497,8 +23210,35 @@ const V11_POST_DEFAULT_CONFIG = Object.freeze({
     threshold: 0.85,
     strength: 0.45,
     radius: 1.0
+  }),
+  dof: Object.freeze({
+    enabled: false,
+    focusDistance: 5.0,
+    aperture: 0.025,
+    maxBlur: 0.012
+  }),
+  grain: Object.freeze({
+    enabled: false,
+    intensity: 0.035,
+    size: 1.0
+  }),
+  vignette: Object.freeze({
+    enabled: false,
+    offset: 0.95,
+    darkness: 0.42
+  }),
+  chromaticAberration: Object.freeze({
+    enabled: false,
+    strength: 0.0018
+  }),
+  motionBlur: Object.freeze({
+    enabled: false,
+    samples: 3,
+    shutterAngle: 180
   })
 });
+
+let __v115LastMotionBlurConfig = null;
 
 function createV11PostState() {
   return {
@@ -22511,6 +23251,31 @@ function createV11PostState() {
       threshold: 0.85,
       strength: 0.45,
       radius: 1.0
+    },
+    dof: {
+      enabled: false,
+      focusDistance: 5.0,
+      aperture: 0.025,
+      maxBlur: 0.012
+    },
+    grain: {
+      enabled: false,
+      intensity: 0.035,
+      size: 1.0
+    },
+    vignette: {
+      enabled: false,
+      offset: 0.95,
+      darkness: 0.42
+    },
+    chromaticAberration: {
+      enabled: false,
+      strength: 0.0018
+    },
+    motionBlur: {
+      enabled: false,
+      samples: 3,
+      shutterAngle: 180
     }
   };
 }
@@ -22526,8 +23291,47 @@ function cloneFrozenPostConfig(st) {
       threshold: st.bloom.threshold,
       strength: st.bloom.strength,
       radius: st.bloom.radius
+    }),
+    dof: Object.freeze({
+      enabled: !!st.dof.enabled,
+      focusDistance: st.dof.focusDistance,
+      aperture: st.dof.aperture,
+      maxBlur: st.dof.maxBlur
+    }),
+    grain: Object.freeze({
+      enabled: !!st.grain.enabled,
+      intensity: st.grain.intensity,
+      size: st.grain.size
+    }),
+    vignette: Object.freeze({
+      enabled: !!st.vignette.enabled,
+      offset: st.vignette.offset,
+      darkness: st.vignette.darkness
+    }),
+    chromaticAberration: Object.freeze({
+      enabled: !!st.chromaticAberration.enabled,
+      strength: st.chromaticAberration.strength
+    }),
+    motionBlur: Object.freeze({
+      enabled: !!st.motionBlur.enabled,
+      samples: st.motionBlur.samples,
+      shutterAngle: st.motionBlur.shutterAngle
     })
   });
+}
+
+function v115ThrowPostErr(msg) {
+  const err = new Error(`[E_POST_INVALID_CONFIG] ${msg}`);
+  err.code = "E_POST_INVALID_CONFIG";
+  throw err;
+}
+
+function v115ReadPostNum(val, min, max, label) {
+  const n = Number(val);
+  if (!Number.isFinite(n) || n < min || n > max) {
+    v115ThrowPostErr(`'${label}' must be finite in [${min}, ${max}].`);
+  }
+  return n;
 }
 
 function validateAndMergeV11PostConfig(currentState, options) {
@@ -22535,18 +23339,14 @@ function validateAndMergeV11PostConfig(currentState, options) {
     return cloneFrozenPostConfig(currentState);
   }
   if (typeof options !== "object" || Array.isArray(options)) {
-    const err = new Error("[E_POST_INVALID_CONFIG] sc.post.configure(options) requires an options object.");
-    err.code = "E_POST_INVALID_CONFIG";
-    throw err;
+    v115ThrowPostErr("sc.post.configure(options) requires an options object.");
   }
 
   let nextTone = currentState.toneMapping;
   if (options.toneMapping !== undefined) {
     const tm = String(options.toneMapping).toLowerCase().trim();
     if (tm !== "none" && tm !== "aces") {
-      const err = new Error(`[E_POST_INVALID_CONFIG] Unsupported toneMapping '${options.toneMapping}'. Expected 'none' or 'aces'.`);
-      err.code = "E_POST_INVALID_CONFIG";
-      throw err;
+      v115ThrowPostErr(`Unsupported toneMapping '${options.toneMapping}'. Expected 'none' or 'aces'.`);
     }
     nextTone = tm;
   }
@@ -22555,9 +23355,7 @@ function validateAndMergeV11PostConfig(currentState, options) {
   if (options.exposure !== undefined) {
     const ex = Number(options.exposure);
     if (!Number.isFinite(ex) || ex <= 0 || ex > 8.0) {
-      const err = new Error(`[E_POST_INVALID_CONFIG] Invalid exposure '${options.exposure}'. Expected finite number in (0, 8].`);
-      err.code = "E_POST_INVALID_CONFIG";
-      throw err;
+      v115ThrowPostErr(`Invalid exposure '${options.exposure}'. Expected finite number in (0, 8].`);
     }
     nextExposure = ex;
   }
@@ -22565,71 +23363,132 @@ function validateAndMergeV11PostConfig(currentState, options) {
   let nextDither = currentState.dither;
   if (options.dither !== undefined) {
     if (typeof options.dither !== "boolean") {
-      const err = new Error("[E_POST_INVALID_CONFIG] 'dither' must be a boolean.");
-      err.code = "E_POST_INVALID_CONFIG";
-      throw err;
+      v115ThrowPostErr("'dither' must be a boolean.");
     }
     nextDither = options.dither;
   }
 
-  const nextBloom = {
-    enabled: currentState.bloom.enabled,
-    threshold: currentState.bloom.threshold,
-    strength: currentState.bloom.strength,
-    radius: currentState.bloom.radius
-  };
-
+  const nextBloom = Object.assign({}, currentState.bloom);
   if (options.bloom !== undefined) {
     if (typeof options.bloom === "boolean") {
       nextBloom.enabled = options.bloom;
     } else if (options.bloom && typeof options.bloom === "object" && !Array.isArray(options.bloom)) {
       if (options.bloom.enabled !== undefined) {
-        if (typeof options.bloom.enabled !== "boolean") {
-          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.enabled' must be a boolean.");
-          err.code = "E_POST_INVALID_CONFIG";
-          throw err;
-        }
+        if (typeof options.bloom.enabled !== "boolean") v115ThrowPostErr("'bloom.enabled' must be a boolean.");
         nextBloom.enabled = options.bloom.enabled;
       }
-      if (options.bloom.threshold !== undefined) {
-        const th = Number(options.bloom.threshold);
-        if (!Number.isFinite(th) || th < 0 || th > 10) {
-          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.threshold' must be finite in [0, 10].");
-          err.code = "E_POST_INVALID_CONFIG";
-          throw err;
-        }
-        nextBloom.threshold = th;
+      if (options.bloom.threshold !== undefined) nextBloom.threshold = v115ReadPostNum(options.bloom.threshold, 0, 10, "bloom.threshold");
+      if (options.bloom.strength !== undefined) nextBloom.strength = v115ReadPostNum(options.bloom.strength, 0, 5, "bloom.strength");
+      if (options.bloom.radius !== undefined) nextBloom.radius = v115ReadPostNum(options.bloom.radius, 0.1, 8, "bloom.radius");
+    } else {
+      v115ThrowPostErr("'bloom' must be a boolean or config object.");
+    }
+  }
+
+  const nextDof = Object.assign({}, currentState.dof);
+  if (options.dof !== undefined) {
+    if (typeof options.dof === "boolean") {
+      nextDof.enabled = options.dof;
+    } else if (options.dof && typeof options.dof === "object" && !Array.isArray(options.dof)) {
+      if (options.dof.enabled !== undefined) {
+        if (typeof options.dof.enabled !== "boolean") v115ThrowPostErr("'dof.enabled' must be a boolean.");
+        nextDof.enabled = options.dof.enabled;
       }
-      if (options.bloom.strength !== undefined) {
-        const str = Number(options.bloom.strength);
-        if (!Number.isFinite(str) || str < 0 || str > 5) {
-          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.strength' must be finite in [0, 5].");
-          err.code = "E_POST_INVALID_CONFIG";
-          throw err;
-        }
-        nextBloom.strength = str;
+      if (options.dof.focusDistance !== undefined) nextDof.focusDistance = v115ReadPostNum(options.dof.focusDistance, 0.1, 200, "dof.focusDistance");
+      if (options.dof.aperture !== undefined) nextDof.aperture = v115ReadPostNum(options.dof.aperture, 0.001, 0.25, "dof.aperture");
+      if (options.dof.maxBlur !== undefined) nextDof.maxBlur = v115ReadPostNum(options.dof.maxBlur, 0, 0.08, "dof.maxBlur");
+    } else {
+      v115ThrowPostErr("'dof' must be a boolean or config object.");
+    }
+  }
+
+  const nextGrain = Object.assign({}, currentState.grain);
+  if (options.grain !== undefined) {
+    if (typeof options.grain === "boolean") {
+      nextGrain.enabled = options.grain;
+    } else if (options.grain && typeof options.grain === "object" && !Array.isArray(options.grain)) {
+      if (options.grain.enabled !== undefined) {
+        if (typeof options.grain.enabled !== "boolean") v115ThrowPostErr("'grain.enabled' must be a boolean.");
+        nextGrain.enabled = options.grain.enabled;
       }
-      if (options.bloom.radius !== undefined) {
-        const rad = Number(options.bloom.radius);
-        if (!Number.isFinite(rad) || rad < 0.1 || rad > 8) {
-          const err = new Error("[E_POST_INVALID_CONFIG] 'bloom.radius' must be finite in [0.1, 8].");
-          err.code = "E_POST_INVALID_CONFIG";
-          throw err;
-        }
-        nextBloom.radius = rad;
+      if (options.grain.intensity !== undefined) nextGrain.intensity = v115ReadPostNum(options.grain.intensity, 0, 0.25, "grain.intensity");
+      if (options.grain.size !== undefined) nextGrain.size = v115ReadPostNum(options.grain.size, 0.5, 4.0, "grain.size");
+    } else {
+      v115ThrowPostErr("'grain' must be a boolean or config object.");
+    }
+  }
+
+  const nextVignette = Object.assign({}, currentState.vignette);
+  if (options.vignette !== undefined) {
+    if (typeof options.vignette === "boolean") {
+      nextVignette.enabled = options.vignette;
+    } else if (options.vignette && typeof options.vignette === "object" && !Array.isArray(options.vignette)) {
+      if (options.vignette.enabled !== undefined) {
+        if (typeof options.vignette.enabled !== "boolean") v115ThrowPostErr("'vignette.enabled' must be a boolean.");
+        nextVignette.enabled = options.vignette.enabled;
+      }
+      if (options.vignette.offset !== undefined) nextVignette.offset = v115ReadPostNum(options.vignette.offset, 0.2, 2.0, "vignette.offset");
+      if (options.vignette.darkness !== undefined) nextVignette.darkness = v115ReadPostNum(options.vignette.darkness, 0, 1.0, "vignette.darkness");
+    } else {
+      v115ThrowPostErr("'vignette' must be a boolean or config object.");
+    }
+  }
+
+  const nextChroma = Object.assign({}, currentState.chromaticAberration);
+  if (options.chromaticAberration !== undefined) {
+    if (typeof options.chromaticAberration === "boolean") {
+      nextChroma.enabled = options.chromaticAberration;
+    } else if (options.chromaticAberration && typeof options.chromaticAberration === "object" && !Array.isArray(options.chromaticAberration)) {
+      if (options.chromaticAberration.enabled !== undefined) {
+        if (typeof options.chromaticAberration.enabled !== "boolean") v115ThrowPostErr("'chromaticAberration.enabled' must be a boolean.");
+        nextChroma.enabled = options.chromaticAberration.enabled;
+      }
+      if (options.chromaticAberration.strength !== undefined) {
+        nextChroma.strength = v115ReadPostNum(options.chromaticAberration.strength, 0, 0.02, "chromaticAberration.strength");
       }
     } else {
-      const err = new Error("[E_POST_INVALID_CONFIG] 'bloom' must be a boolean or config object.");
-      err.code = "E_POST_INVALID_CONFIG";
-      throw err;
+      v115ThrowPostErr("'chromaticAberration' must be a boolean or config object.");
     }
+  }
+
+  const nextMotionBlur = Object.assign({}, currentState.motionBlur);
+  if (options.motionBlur !== undefined) {
+    if (typeof options.motionBlur === "boolean") {
+      nextMotionBlur.enabled = options.motionBlur;
+    } else if (options.motionBlur && typeof options.motionBlur === "object" && !Array.isArray(options.motionBlur)) {
+      if (options.motionBlur.enabled !== undefined) {
+        if (typeof options.motionBlur.enabled !== "boolean") v115ThrowPostErr("'motionBlur.enabled' must be a boolean.");
+        nextMotionBlur.enabled = options.motionBlur.enabled;
+      }
+      if (options.motionBlur.samples !== undefined) {
+        nextMotionBlur.samples = Math.round(v115ReadPostNum(options.motionBlur.samples, 1, 8, "motionBlur.samples"));
+      }
+      if (options.motionBlur.shutterAngle !== undefined) {
+        nextMotionBlur.shutterAngle = v115ReadPostNum(options.motionBlur.shutterAngle, 15, 360, "motionBlur.shutterAngle");
+      }
+    } else {
+      v115ThrowPostErr("'motionBlur' must be a boolean or config object.");
+    }
+    __v115LastMotionBlurConfig = Object.assign({}, nextMotionBlur);
   }
 
   currentState.toneMapping = nextTone;
   currentState.exposure = nextExposure;
   currentState.dither = nextDither;
   currentState.bloom = nextBloom;
-  currentState.optedIn = nextTone !== "none" || nextDither || nextBloom.enabled;
+  currentState.dof = nextDof;
+  currentState.grain = nextGrain;
+  currentState.vignette = nextVignette;
+  currentState.chromaticAberration = nextChroma;
+  currentState.motionBlur = nextMotionBlur;
+  currentState.optedIn =
+    nextTone !== "none" ||
+    nextDither ||
+    nextBloom.enabled ||
+    nextDof.enabled ||
+    nextGrain.enabled ||
+    nextVignette.enabled ||
+    nextChroma.enabled;
   return cloneFrozenPostConfig(currentState);
 }
 
@@ -22684,11 +23543,29 @@ const V11_POST_COMPOSITE_FRAG = `
 precision highp float;
 uniform sampler2D tScene;
 uniform sampler2D tBloom;
+uniform sampler2D tDepth;
 uniform int uToneMapping; // 0 = none, 1 = aces
 uniform float uExposure;
 uniform float uBloomEnabled;
 uniform float uBloomStrength;
 uniform float uDitherEnabled;
+uniform float uDofEnabled;
+uniform float uHasDepthTex;
+uniform float uDofFocusDistance;
+uniform float uDofAperture;
+uniform float uDofMaxBlur;
+uniform float uCameraNear;
+uniform float uCameraFar;
+uniform vec2 uTexelSize;
+uniform float uChromaEnabled;
+uniform float uChromaStrength;
+uniform float uGrainEnabled;
+uniform float uGrainIntensity;
+uniform float uGrainSize;
+uniform float uFrame;
+uniform float uVignetteEnabled;
+uniform float uVignetteOffset;
+uniform float uVignetteDarkness;
 varying vec2 vUv;
 
 // Narkowicz 2015 ACES Filmic fitted curve (single authoritative pass)
@@ -22726,9 +23603,58 @@ float bayer4x4(vec2 fragCoord) {
   return ((m + 0.5) / 16.0 - 0.5) / 255.0;
 }
 
+float linearizeDepth(float z) {
+  float ndc = z * 2.0 - 1.0;
+  return (2.0 * uCameraNear * uCameraFar) / max(0.0001, (uCameraFar + uCameraNear - ndc * (uCameraFar - uCameraNear)));
+}
+
+float deterministicGrainHash(vec2 coord, float frameIdx) {
+  vec2 cell = floor(coord / max(0.5, uGrainSize));
+  float h = sin(dot(cell, vec2(12.9898, 78.233)) + frameIdx * 19.1731) * 43758.5453;
+  return fract(h) - 0.5;
+}
+
+vec4 sampleOpticalDof(vec2 uv) {
+  vec4 center = texture2D(tScene, uv);
+  if (uDofEnabled < 0.5) return center;
+  float coc = 0.0;
+  if (uHasDepthTex > 0.5) {
+    float rawZ = texture2D(tDepth, uv).r;
+    float viewDist = linearizeDepth(rawZ);
+    coc = clamp(abs(viewDist - uDofFocusDistance) * uDofAperture * 0.25, 0.0, uDofMaxBlur);
+  } else {
+    float radial = length(uv - vec2(0.5));
+    coc = clamp(smoothstep(0.18, 0.72, radial) * uDofAperture * 0.65, 0.0, uDofMaxBlur);
+  }
+  if (coc <= 0.0002) return center;
+
+  vec2 aspectStep = vec2(coc, coc * (uTexelSize.y / max(0.00001, uTexelSize.x)));
+  vec4 acc = center;
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2( 0.9239,  0.3827), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2( 0.3827,  0.9239), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2(-0.3827,  0.9239), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2(-0.9239,  0.3827), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2(-0.9239, -0.3827), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2(-0.3827, -0.9239), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2( 0.3827, -0.9239), 0.001, 0.999));
+  acc += texture2D(tScene, clamp(uv + aspectStep * vec2( 0.9239, -0.3827), 0.001, 0.999));
+  return acc / 9.0;
+}
+
 void main() {
-  vec4 base = texture2D(tScene, vUv);
+  vec4 base = sampleOpticalDof(vUv);
   vec3 col = base.rgb;
+
+  if (uChromaEnabled > 0.5 && uChromaStrength > 0.00001) {
+    vec2 radial = vUv - vec2(0.5);
+    float distSq = dot(radial, radial);
+    vec2 shift = radial * uChromaStrength * (0.35 + distSq * 2.2);
+    float rCh = texture2D(tScene, clamp(vUv + shift, 0.001, 0.999)).r;
+    float bCh = texture2D(tScene, clamp(vUv - shift, 0.001, 0.999)).b;
+    col.r = mix(col.r, rCh, 0.85);
+    col.b = mix(col.b, bCh, 0.85);
+  }
+
   if (uBloomEnabled > 0.5) {
     vec3 bloomCol = texture2D(tBloom, vUv).rgb;
     col += bloomCol * uBloomStrength;
@@ -22739,11 +23665,20 @@ void main() {
   } else {
     col = clamp(col, 0.0, 1.0);
   }
+  if (uVignetteEnabled > 0.5) {
+    float dist = length((vUv - vec2(0.5)) * 1.4142135);
+    float vig = smoothstep(uVignetteOffset, max(0.05, uVignetteOffset - 0.65), dist);
+    col *= mix(1.0 - clamp(uVignetteDarkness, 0.0, 1.0), 1.0, vig);
+  }
+  if (uGrainEnabled > 0.5 && uGrainIntensity > 0.0) {
+    float g = deterministicGrainHash(gl_FragCoord.xy, uFrame) * uGrainIntensity;
+    col = clamp(col + vec3(g), 0.0, 1.0);
+  }
   if (uDitherEnabled > 0.5) {
     float d = bayer4x4(gl_FragCoord.xy);
     col = clamp(col + vec3(d), 0.0, 1.0);
   }
-  // Preserve alpha strictly unmodified by dither/tone-mapping
+  // Preserve alpha strictly unmodified by optics/grain/dither/tone-mapping
   gl_FragColor = vec4(col, base.a);
 }
 `;
@@ -22752,6 +23687,7 @@ function disposeV11PostResources() {
   if (!__v11PostPipeline) return;
   const p = __v11PostPipeline;
   __v11PostPipeline = null;
+  try { if (p.sceneTarget && p.sceneTarget.depthTexture) p.sceneTarget.depthTexture.dispose(); } catch (_) {}
   try { if (p.sceneTarget) p.sceneTarget.dispose(); } catch (_) {}
   try { if (p.brightTarget) p.brightTarget.dispose(); } catch (_) {}
   try { if (p.blurTempTarget) p.blurTempTarget.dispose(); } catch (_) {}
@@ -22782,6 +23718,8 @@ function ensureV11PostPipeline(renderer, W, H) {
   // Detect half-float render target support cleanly; fall back to UnsignedByte LDR honestly
   let targetType = THREE.UnsignedByteType;
   let hdrTargetAvailable = false;
+  let hasDepthTexture = false;
+  let depthTex = null;
   try {
     const gl = renderer.getContext ? renderer.getContext() : null;
     if (gl && renderer.capabilities && renderer.capabilities.isWebGL2) {
@@ -22790,8 +23728,16 @@ function ensureV11PostPipeline(renderer, W, H) {
         targetType = THREE.HalfFloatType;
         hdrTargetAvailable = true;
       }
+      if (typeof THREE.DepthTexture === "function" && (gl.DEPTH_COMPONENT24 !== undefined || gl.getExtension("WEBGL_depth_texture"))) {
+        depthTex = new THREE.DepthTexture(W, H);
+        if (THREE.UnsignedIntType !== undefined) depthTex.type = THREE.UnsignedIntType;
+        hasDepthTexture = true;
+      }
     }
-  } catch (_) {}
+  } catch (_) {
+    depthTex = null;
+    hasDepthTexture = false;
+  }
 
   const rtOpts = {
     minFilter: THREE.LinearFilter,
@@ -22801,6 +23747,9 @@ function ensureV11PostPipeline(renderer, W, H) {
     depthBuffer: true,
     stencilBuffer: false
   };
+  if (depthTex) {
+    rtOpts.depthTexture = depthTex;
+  }
   const rtNoDepth = {
     minFilter: THREE.LinearFilter,
     magFilter: THREE.LinearFilter,
@@ -22844,11 +23793,29 @@ function ensureV11PostPipeline(renderer, W, H) {
     uniforms: {
       tScene: { value: null },
       tBloom: { value: null },
+      tDepth: { value: null },
       uToneMapping: { value: 0 },
       uExposure: { value: 1.0 },
       uBloomEnabled: { value: 0.0 },
       uBloomStrength: { value: 0.45 },
-      uDitherEnabled: { value: 0.0 }
+      uDitherEnabled: { value: 0.0 },
+      uDofEnabled: { value: 0.0 },
+      uHasDepthTex: { value: hasDepthTexture ? 1.0 : 0.0 },
+      uDofFocusDistance: { value: 5.0 },
+      uDofAperture: { value: 0.025 },
+      uDofMaxBlur: { value: 0.012 },
+      uCameraNear: { value: 0.1 },
+      uCameraFar: { value: 100.0 },
+      uTexelSize: { value: new THREE.Vector2(1 / W, 1 / H) },
+      uChromaEnabled: { value: 0.0 },
+      uChromaStrength: { value: 0.0018 },
+      uGrainEnabled: { value: 0.0 },
+      uGrainIntensity: { value: 0.035 },
+      uGrainSize: { value: 1.0 },
+      uFrame: { value: 0.0 },
+      uVignetteEnabled: { value: 0.0 },
+      uVignetteOffset: { value: 0.95 },
+      uVignetteDarkness: { value: 0.42 }
     },
     vertexShader: V11_POST_VERT,
     fragmentShader: V11_POST_COMPOSITE_FRAG,
@@ -22868,6 +23835,7 @@ function ensureV11PostPipeline(renderer, W, H) {
     bloomHeight: bh,
     hdrTargetAvailable,
     ldrFallbackActive: !hdrTargetAvailable,
+    hasDepthTexture,
     sceneTarget,
     brightTarget,
     blurTempTarget,
@@ -22884,10 +23852,10 @@ function ensureV11PostPipeline(renderer, W, H) {
 }
 
 /**
- * Executes single-pass ACES Filmic, selective bloom, and Bayer 4x4 RGB dithering
- * inside Three.js WebGLRenderTargets upstream of Canvas 2D readback.
+ * Executes single-pass ACES Filmic, selective bloom, optical DoF, chromatic aberration,
+ * deterministic film grain, lens vignette, and Bayer 4x4 RGB dithering upstream of Canvas 2D readback.
  */
-function renderV11PostProcess(renderer, scene, camera, povScene, povCamera, W, H, transparentBg, postCfg) {
+function renderV11PostProcess(renderer, scene, camera, povScene, povCamera, W, H, transparentBg, postCfg, frameNum) {
   if (!renderer || typeof renderer.setRenderTarget !== "function") return false;
   const pipe = ensureV11PostPipeline(renderer, W, H);
   if (!pipe) return false;
@@ -22937,14 +23905,41 @@ function renderV11PostProcess(renderer, scene, camera, povScene, povCamera, W, H
       renderer.render(pipe.quadScene, pipe.quadCam);
     }
 
-    // 3. Final composite pass onto renderer default framebuffer (single ACES + bloom + Bayer dither)
-    pipe.compositeMat.uniforms.tScene.value = pipe.sceneTarget.texture;
-    pipe.compositeMat.uniforms.tBloom.value = pipe.bloomTarget.texture;
-    pipe.compositeMat.uniforms.uToneMapping.value = postCfg.toneMapping === "aces" ? 1 : 0;
-    pipe.compositeMat.uniforms.uExposure.value = postCfg.exposure;
-    pipe.compositeMat.uniforms.uBloomEnabled.value = bloomOn ? 1.0 : 0.0;
-    pipe.compositeMat.uniforms.uBloomStrength.value = bloomOn ? postCfg.bloom.strength : 0.0;
-    pipe.compositeMat.uniforms.uDitherEnabled.value = postCfg.dither ? 1.0 : 0.0;
+    // 3. Final composite pass onto renderer default framebuffer (single ACES + bloom + v11.5 optics + Bayer dither)
+    const u = pipe.compositeMat.uniforms;
+    u.tScene.value = pipe.sceneTarget.texture;
+    u.tBloom.value = pipe.bloomTarget.texture;
+    u.tDepth.value = pipe.hasDepthTexture && pipe.sceneTarget.depthTexture ? pipe.sceneTarget.depthTexture : null;
+    u.uToneMapping.value = postCfg.toneMapping === "aces" ? 1 : 0;
+    u.uExposure.value = postCfg.exposure;
+    u.uBloomEnabled.value = bloomOn ? 1.0 : 0.0;
+    u.uBloomStrength.value = bloomOn ? postCfg.bloom.strength : 0.0;
+    u.uDitherEnabled.value = postCfg.dither ? 1.0 : 0.0;
+
+    const dof = postCfg.dof || {};
+    u.uDofEnabled.value = dof.enabled ? 1.0 : 0.0;
+    u.uHasDepthTex.value = pipe.hasDepthTexture && pipe.sceneTarget.depthTexture ? 1.0 : 0.0;
+    u.uDofFocusDistance.value = Number(dof.focusDistance || 5.0);
+    u.uDofAperture.value = Number(dof.aperture || 0.025);
+    u.uDofMaxBlur.value = Number(dof.maxBlur || 0.012);
+    u.uCameraNear.value = camera && Number.isFinite(camera.near) ? camera.near : 0.1;
+    u.uCameraFar.value = camera && Number.isFinite(camera.far) ? camera.far : 100.0;
+    u.uTexelSize.value.set(1 / W, 1 / H);
+
+    const chroma = postCfg.chromaticAberration || {};
+    u.uChromaEnabled.value = chroma.enabled ? 1.0 : 0.0;
+    u.uChromaStrength.value = Number(chroma.strength || 0.0018);
+
+    const grain = postCfg.grain || {};
+    u.uGrainEnabled.value = grain.enabled ? 1.0 : 0.0;
+    u.uGrainIntensity.value = Number(grain.intensity || 0.035);
+    u.uGrainSize.value = Number(grain.size || 1.0);
+    u.uFrame.value = Number.isFinite(Number(frameNum)) ? Number(frameNum) : 0.0;
+
+    const vig = postCfg.vignette || {};
+    u.uVignetteEnabled.value = vig.enabled ? 1.0 : 0.0;
+    u.uVignetteOffset.value = Number(vig.offset || 0.95);
+    u.uVignetteDarkness.value = Number(vig.darkness || 0.42);
 
     pipe.quadMesh.material = pipe.compositeMat;
     renderer.setRenderTarget(null);
@@ -23320,14 +24315,272 @@ function renderV11HudText(ctx, text, opts, kind) {
   return result;
 }
 
+function buildSquirclePath(ctx, cx, cy, rx, ry, n) {
+  if (!ctx || typeof ctx.beginPath !== "function") {
+    throw new Error("[E_HUD_INVALID_CTX] sc.hud.squircle requires a valid CanvasRenderingContext2D.");
+  }
+  const cX = Number(cx) || 0;
+  const cY = Number(cy) || 0;
+  const rX = Math.max(1, Number(rx) || 1);
+  const rY = Math.max(1, Number(ry) || 1);
+  const exp = clampNum(Number(n !== undefined ? n : 4.2), 2.0, 12.0);
+  const power = 2.0 / exp;
+  const steps = 72;
+
+  ctx.beginPath();
+  for (let i = 0; i <= steps; i++) {
+    const theta = (i / steps) * Math.PI * 2;
+    const cosT = Math.cos(theta);
+    const sinT = Math.sin(theta);
+    const x = cX + Math.sign(cosT) * Math.pow(Math.abs(cosT), power) * rX;
+    const y = cY + Math.sign(sinT) * Math.pow(Math.abs(sinT), power) * rY;
+    if (i === 0) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  return { cx: cX, cy: cY, rx: rX, ry: rY, n: exp, points: steps };
+}
+
+function drawV115GlassCard(ctx, rect, opts) {
+  if (!ctx || typeof ctx.fill !== "function") {
+    throw new Error("[E_HUD_INVALID_CTX] sc.hud.glassCard requires a valid CanvasRenderingContext2D.");
+  }
+  let rObj = rect;
+  let o = opts && typeof opts === "object" ? opts : {};
+  if (typeof rect === "number") {
+    rObj = { x: rect, y: Number(opts) || 0, w: Number(arguments[3]) || 200, h: Number(arguments[4]) || 120 };
+    o = arguments[5] && typeof arguments[5] === "object" ? arguments[5] : {};
+  }
+  const x = Number(rObj && (rObj.x ?? rObj.left) || 0);
+  const y = Number(rObj && (rObj.y ?? rObj.top) || 0);
+  const w = Math.max(8, Number(rObj && (rObj.w ?? rObj.width) || 200));
+  const h = Math.max(8, Number(rObj && (rObj.h ?? rObj.height) || 120));
+  const isLight = !!o.light;
+  const alpha = clampNum(Number(o.alpha ?? 1.0), 0, 1);
+  const squircleN = o.squircleN !== undefined ? Number(o.squircleN) : 4.4;
+  const radius = Number(o.radius ?? Math.min(w, h) * 0.16);
+  const sheenProgress = o.sheenProgress !== undefined ? Number(o.sheenProgress) : 0.35;
+  const pad = Math.round(Math.min(w, h) * 0.10);
+
+  const traceCardPath = () => {
+    if (squircleN > 0) {
+      buildSquirclePath(ctx, x + w * 0.5, y + h * 0.5, w * 0.5, h * 0.5, squircleN);
+    } else {
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") ctx.roundRect(x, y, w, h, radius);
+      else ctx.rect(x, y, w, h);
+    }
+  };
+
+  withCanvasStateIsolated(ctx, () => {
+    ctx.globalAlpha *= alpha;
+    ctx.globalCompositeOperation = "source-over";
+
+    // Layer 1: Elevation shadow + frosted translucent glass body
+    ctx.save();
+    ctx.shadowColor = isLight ? "rgba(15, 23, 42, 0.14)" : "rgba(0, 0, 0, 0.45)";
+    ctx.shadowBlur = Number(o.shadowBlur ?? 32);
+    ctx.shadowOffsetX = 0;
+    ctx.shadowOffsetY = Number(o.shadowOffsetY ?? 12);
+    if (typeof ctx.createLinearGradient === "function") {
+      const fillGrad = ctx.createLinearGradient(x, y, x + w * 0.2, y + h);
+      if (o.tint) {
+        fillGrad.addColorStop(0, String(o.tint));
+        fillGrad.addColorStop(1, isLight ? "rgba(255,255,255,0.68)" : "rgba(255,255,255,0.06)");
+      } else if (isLight) {
+        fillGrad.addColorStop(0, "rgba(255, 255, 255, 0.86)");
+        fillGrad.addColorStop(0.5, "rgba(246, 250, 255, 0.72)");
+        fillGrad.addColorStop(1, "rgba(255, 255, 255, 0.78)");
+      } else {
+        fillGrad.addColorStop(0, "rgba(255, 255, 255, 0.16)");
+        fillGrad.addColorStop(0.48, "rgba(255, 255, 255, 0.06)");
+        fillGrad.addColorStop(1, "rgba(255, 255, 255, 0.11)");
+      }
+      ctx.fillStyle = fillGrad;
+    } else {
+      ctx.fillStyle = o.tint || (isLight ? "rgba(255,255,255,0.82)" : "rgba(255,255,255,0.12)");
+    }
+    traceCardPath();
+    ctx.fill();
+    ctx.restore();
+
+    // Layer 2: Clipped caustic highlight & moving diagonal specular sheen
+    ctx.save();
+    traceCardPath();
+    ctx.clip();
+
+    if (o.caustic !== false && typeof ctx.createRadialGradient === "function") {
+      const specR = Math.max(w, h) * 0.8;
+      const caustic = ctx.createRadialGradient(x + w * 0.2, y - h * 0.08, 0, x + w * 0.2, y - h * 0.08, specR);
+      caustic.addColorStop(0, isLight ? "rgba(255,255,255,0.75)" : "rgba(255,255,255,0.22)");
+      caustic.addColorStop(0.45, isLight ? "rgba(255,255,255,0.18)" : "rgba(255,255,255,0.04)");
+      caustic.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = caustic;
+      ctx.fillRect(x, y, w, h);
+    }
+
+    if (sheenProgress >= 0 && typeof ctx.createLinearGradient === "function") {
+      const u = ((sheenProgress % 1) + 1) % 1;
+      const sx = lerpNum(x - w * 0.5, x + w * 1.5, u);
+      const beam = ctx.createLinearGradient(sx - w * 0.22, y, sx + w * 0.22, y + h);
+      beam.addColorStop(0, "rgba(255,255,255,0)");
+      beam.addColorStop(0.5, isLight ? "rgba(255,255,255,0.52)" : "rgba(210,236,255,0.18)");
+      beam.addColorStop(1, "rgba(255,255,255,0)");
+      ctx.fillStyle = beam;
+      ctx.fillRect(x, y, w, h);
+    }
+    ctx.restore();
+
+    // Layer 3: Dual-edge chromatic specular rim
+    if (typeof ctx.createLinearGradient === "function") {
+      const rim = ctx.createLinearGradient(x, y, x + w, y + h);
+      if (o.chromatic !== false) {
+        rim.addColorStop(0, isLight ? "rgba(255,255,255,0.96)" : "rgba(255,255,255,0.58)");
+        rim.addColorStop(0.36, isLight ? "rgba(148,205,255,0.52)" : "rgba(155,214,255,0.26)");
+        rim.addColorStop(0.72, isLight ? "rgba(255,196,226,0.34)" : "rgba(255,255,255,0.12)");
+        rim.addColorStop(1, isLight ? "rgba(255,255,255,0.86)" : "rgba(255,255,255,0.38)");
+      } else {
+        rim.addColorStop(0, isLight ? "rgba(255,255,255,0.94)" : "rgba(255,255,255,0.45)");
+        rim.addColorStop(1, isLight ? "rgba(255,255,255,0.70)" : "rgba(255,255,255,0.22)");
+      }
+      ctx.strokeStyle = rim;
+    } else {
+      ctx.strokeStyle = isLight ? "rgba(255,255,255,0.90)" : "rgba(255,255,255,0.42)";
+    }
+    ctx.lineWidth = Math.max(1.2, Number(o.borderWidth ?? 1.8));
+    traceCardPath();
+    ctx.stroke();
+
+    if (typeof __studioLayerState !== "undefined") {
+      __studioLayerState.markHud();
+    }
+  });
+
+  return {
+    x,
+    y,
+    width: w,
+    height: h,
+    innerRect: {
+      x: x + pad,
+      y: y + pad,
+      width: Math.max(4, w - pad * 2),
+      height: Math.max(4, h - pad * 2)
+    }
+  };
+}
+
+function drawV115MaskedText(ctx, text, x, y, progress, opts) {
+  if (!ctx || typeof ctx.fillText !== "function") {
+    throw new Error("[E_HUD_INVALID_CTX] sc.hud.maskedText requires a valid CanvasRenderingContext2D.");
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const str = String(text ?? "");
+  const rawP = clampNum(progress !== undefined ? Number(progress) : 1, 0, 1);
+  const easedP = typeof animEase === "function"
+    ? animEase(o.ease || "expoOut", rawP)
+    : rawP;
+
+  const canvasW = Number(o.width ?? (ctx.canvas ? ctx.canvas.width : 1080)) || 1080;
+  const canvasH = Number(o.height ?? (ctx.canvas ? ctx.canvas.height : 1920)) || 1920;
+  const fontSize = Math.max(10, Math.round(Number(o.fontSize ?? 48)));
+  const fontWeight = String(o.fontWeight ?? "700");
+  const fontFamily = String(o.fontFamily || "'Plus Jakarta Sans', 'Inter', sans-serif");
+  const color = String(o.color || "#FFFFFF");
+  const align = String(o.align || "left").toLowerCase();
+  const tabularNums = !!o.tabularNums;
+  const lineH = Math.round(fontSize * 1.25);
+
+  let drawX = Number(x) || 0;
+  let drawY = Number(y) || 0;
+  if (o.safeZone !== false && o.clampToSafeZone) {
+    const sz = resolveAspectSafeZoneSpec(o.aspectRatio, canvasW, canvasH).px;
+    drawX = clampNum(drawX, sz.left, sz.right);
+    drawY = clampNum(drawY, sz.top, Math.max(sz.top, sz.bottom - lineH));
+  }
+
+  let measuredW = str.length * fontSize * 0.58;
+  withCanvasStateIsolated(ctx, () => {
+    ctx.font = `${fontWeight} ${fontSize}px ${fontFamily}`;
+    if (typeof ctx.measureText === "function") {
+      measuredW = Number(ctx.measureText(str).width) || measuredW;
+    }
+    const padX = Math.max(12, Math.round(fontSize * 0.25));
+    const maskX = align === "center"
+      ? drawX - measuredW * 0.5 - padX
+      : align === "right"
+        ? drawX - measuredW - padX
+        : drawX - padX;
+    const maskW = measuredW + padX * 2;
+    const maskH = Math.round(lineH * 1.15);
+
+    ctx.beginPath();
+    ctx.rect(maskX, drawY - fontSize * 0.14, maskW, maskH);
+    ctx.clip();
+
+    ctx.globalAlpha *= clampNum(easedP * 1.15, 0, 1) * clampNum(Number(o.opacity ?? 1), 0, 1);
+    ctx.fillStyle = color;
+    ctx.textBaseline = "top";
+    if (o.shadow) {
+      ctx.shadowColor = String(o.shadow);
+      ctx.shadowBlur = Math.round(fontSize * 0.22);
+    }
+
+    const slideY = drawY + (1 - easedP) * fontSize * 1.05;
+    if (easedP > 0.004 && str.length > 0) {
+      if (tabularNums) {
+        const adv = typeof ctx.measureText === "function"
+          ? Math.max(fontSize * 0.58, Number(ctx.measureText("0").width) || fontSize * 0.58)
+          : fontSize * 0.58;
+        let totalW = 0;
+        const widths = [];
+        for (let i = 0; i < str.length; i++) {
+          const ch = str[i];
+          const cw = (ch >= "0" && ch <= "9")
+            ? adv
+            : (typeof ctx.measureText === "function" ? Number(ctx.measureText(ch).width) || adv * 0.6 : adv * 0.6);
+          widths.push(cw);
+          totalW += cw;
+        }
+        let cx = align === "center" ? drawX - totalW * 0.5 : align === "right" ? drawX - totalW : drawX;
+        ctx.textAlign = "center";
+        for (let i = 0; i < str.length; i++) {
+          ctx.fillText(str[i], cx + widths[i] * 0.5, slideY);
+          cx += widths[i];
+        }
+      } else {
+        ctx.textAlign = align === "center" ? "center" : align === "right" ? "right" : "left";
+        ctx.fillText(str, drawX, slideY);
+      }
+    }
+
+    if (typeof __studioLayerState !== "undefined") {
+      __studioLayerState.markHud();
+    }
+  });
+
+  return {
+    drawn: easedP > 0.004 && str.length > 0,
+    x: drawX,
+    y: drawY,
+    width: measuredW,
+    height: lineH,
+    progress: easedP,
+    text: str
+  };
+}
+
 const V11_HUD_NAMESPACE = Object.freeze({
   getSafeZone: resolveAspectSafeZoneSpec,
   title: (ctx, text, opts) => renderV11HudText(ctx, text, opts, "title"),
-  subtitle: (ctx, text, opts) => renderV11HudText(ctx, text, opts, "subtitle")
+  subtitle: (ctx, text, opts) => renderV11HudText(ctx, text, opts, "subtitle"),
+  squircle: buildSquirclePath,
+  glassCard: drawV115GlassCard,
+  maskedText: drawV115MaskedText
 });
 
 // =======================================================
-// Top-Level v11 `sc` Controller (for 2D scripts & contract tests)
+// Top-Level v11.5 `sc` Controller (for 2D scripts & contract tests)
 // =======================================================
 
 function makeV11TopLevelScController() {
@@ -23339,6 +24592,8 @@ function makeV11TopLevelScController() {
 
   return Object.freeze({
     version: STUDIO_RUNTIME_VERSION,
+    light: typeof V115_LIGHT_NAMESPACE !== "undefined" ? V115_LIGHT_NAMESPACE : null,
+    anim: typeof V115_ANIM_NAMESPACE !== "undefined" ? V115_ANIM_NAMESPACE : null,
     ik: typeof V11_IK_NAMESPACE !== "undefined" ? V11_IK_NAMESPACE : null,
     rig: typeof V11_RIG_NAMESPACE !== "undefined" ? V11_RIG_NAMESPACE : null,
     scatter: typeof V11_SCATTER_NAMESPACE !== "undefined" ? V11_SCATTER_NAMESPACE : null,
@@ -23361,6 +24616,8 @@ function makeV11TopLevelScController() {
 // =======================================================
 
 const V11_KNOWN_SC_NAMESPACES = Object.freeze({
+  light: new Set(["applyPreset", "listPresets"]),
+  anim: new Set(["spring", "ease", "waveChain", "easeOutBack", "springDamped", "squashStretch"]),
   ik: new Set(["solve2Bone", "worldToLocalQuaternion"]),
   rig: new Set(["createMannequin"]),
   scatter: new Set(["distribute"]),
@@ -23368,7 +24625,7 @@ const V11_KNOWN_SC_NAMESPACES = Object.freeze({
   fx: new Set(["createGlassFractureMaterial", "createLightShaft"]),
   cam: new Set(["applyShot"]),
   post: new Set(["configure", "getConfig", "preset", "getActive"]),
-  hud: new Set(["getSafeZone", "title", "subtitle"])
+  hud: new Set(["getSafeZone", "title", "subtitle", "squircle", "glassCard", "maskedText"])
 });
 
 let __v11PreFlightCanvas = null;
@@ -23592,8 +24849,8 @@ async function runV11PreFlight(message) {
       );
     }
 
-    // Check unknown v11 sc.<namespace>.<method> calls
-    const scCallRe = /\bsc\.(ik|rig|scatter|mesh|fx|cam|post|hud)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
+    // Check unknown v11/v11.5 sc.<namespace>.<method> calls
+    const scCallRe = /\bsc\.(light|anim|ik|rig|scatter|mesh|fx|cam|post|hud)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
     let m;
     while ((m = scCallRe.exec(cleanNoComments)) !== null) {
       const ns = m[1];
@@ -24992,6 +26249,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   targetCtx.imageSmoothingQuality = isExportMode ? "high" : "medium";
   targetCtx.clearRect(0, 0, W, H);
   if (typeof __studioLayerState !== "undefined") __studioLayerState.reset();
+  if (typeof __v115LastMotionBlurConfig !== "undefined") __v115LastMotionBlurConfig = null;
 
   const overlayMode = message && message.overlayExportMode
     ? String(message.overlayExportMode).trim().toLowerCase()
@@ -25196,13 +26454,13 @@ function scriptUses3d(sourceBody) {
 }
 
 const StudioEngine = {
-  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.0.0",
-  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.0.0",
+  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.5.0",
+  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.5.0",
 
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.5…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -25250,6 +26508,7 @@ const StudioEngine = {
   compileAndLinkGlslProgram: typeof compileAndLinkGlslProgram === "function" ? compileAndLinkGlslProgram : null,
   createResourceCacheMachine: typeof createResourceCacheMachine === "function" ? createResourceCacheMachine : null,
   getTopLevelSc: typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController : null,
+  computeShutterSubFrames: typeof computeShutterSubFrames === "function" ? computeShutterSubFrames : null,
   disposeV11PostResources: typeof disposeV11PostResources === "function" ? disposeV11PostResources : null,
   getV11ApiSurface() {
     const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
@@ -25491,9 +26750,13 @@ const StudioEngine = {
       }
     };
 
-    const mbSamples = (message.motionBlurSamples === 4 ? 4 : message.motionBlurSamples === 2 ? 2 : 1);
+    const explicitMb = (message.motionBlur && typeof message.motionBlur === "object")
+      ? message.motionBlur
+      : (Number(message.motionBlurSamples) > 1
+          ? { enabled: true, samples: Number(message.motionBlurSamples), shutterAngle: Number(message.shutterAngle || 180) }
+          : null);
 
-    if (mbSamples > 1 && frame > 0) {
+    const accumulateSubFrames = (subFrames) => {
       const byteLen = W * H * 4;
       if (!__accumBuf || __accumSize !== byteLen) {
         __accumBuf = new Float32Array(byteLen);
@@ -25501,22 +26764,61 @@ const StudioEngine = {
       } else {
         __accumBuf.fill(0);
       }
-      const shutterSpan = 0.5;
-      for (let s = 0; s < mbSamples; s++) {
+      for (let s = 0; s < subFrames.length; s++) {
         if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
-        const subFrame = Math.max(0, frame - (s / mbSamples) * shutterSpan);
-        runCanvasSample(subFrame);
+        runCanvasSample(subFrames[s]);
         const px = expCtx.getImageData(0, 0, W, H).data;
         for (let i = 0; i < byteLen; i++) __accumBuf[i] += px[i];
       }
       const out = new Uint8ClampedArray(byteLen);
-      const inv = 1 / mbSamples;
+      const inv = 1 / subFrames.length;
       for (let i = 0; i < byteLen; i++) out[i] = Math.round(__accumBuf[i] * inv);
+      return out;
+    };
+
+    const explicitPlan = explicitMb && typeof computeShutterSubFrames === "function"
+      ? computeShutterSubFrames(frame, fps, totalFrames, explicitMb)
+      : null;
+
+    if (explicitPlan && explicitPlan.enabled && explicitPlan.samples > 1) {
+      const out = accumulateSubFrames(explicitPlan.subFrames);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-      return { frame, token: message.token, width: W, height: H, buffer: out.buffer, renderMs, runtimeMode: mode };
+      return {
+        frame,
+        token: message.token,
+        width: W,
+        height: H,
+        buffer: out.buffer,
+        renderMs,
+        runtimeMode: mode,
+        motionBlurSamples: explicitPlan.samples,
+        shutterAngle: explicitPlan.shutterAngle
+      };
     }
 
     runCanvasSample(frame);
+
+    // Honor opt-in sc.post.configure({ motionBlur: { enabled: true, samples, shutterAngle } }) during export
+    const scriptMb = typeof __v115LastMotionBlurConfig !== "undefined" ? __v115LastMotionBlurConfig : null;
+    const scriptPlan = scriptMb && scriptMb.enabled && typeof computeShutterSubFrames === "function"
+      ? computeShutterSubFrames(frame, fps, totalFrames, scriptMb)
+      : null;
+    if (scriptPlan && scriptPlan.enabled && scriptPlan.samples > 1) {
+      const out = accumulateSubFrames(scriptPlan.subFrames);
+      const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      return {
+        frame,
+        token: message.token,
+        width: W,
+        height: H,
+        buffer: out.buffer,
+        renderMs,
+        runtimeMode: mode,
+        motionBlurSamples: scriptPlan.samples,
+        shutterAngle: scriptPlan.shutterAngle
+      };
+    }
+
     const pixels = expCtx.getImageData(0, 0, W, H).data;
     const buffer = (pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength)
       ? pixels.buffer

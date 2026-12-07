@@ -184,14 +184,14 @@ object AiVideoDirector {
         }.getOrDefault("").take(22_000)
         val contractVersion = runCatching {
             val raw = context.assets.open("docs/runtime-api-contract.json").bufferedReader(Charsets.UTF_8).use { it.readText() }
-            JSONObject(raw).optString("contractVersion", "11.0.0")
-        }.getOrDefault("11.0.0")
+            JSONObject(raw).optString("contractVersion", "11.5.0")
+        }.getOrDefault("11.5.0")
 
         return buildString {
             appendLine(MasterPromptV50.buildCopyablePrompt())
             if (skillDoc.isNotBlank()) {
                 appendLine()
-                appendLine("=== DOKUMENTASI LENGKAP ENGINE v11.0 (skill.md • contractVersion $contractVersion) ===")
+                appendLine("=== DOKUMENTASI LENGKAP ENGINE v11.5 (skill.md • contractVersion $contractVersion) ===")
                 appendLine(skillDoc)
             }
         }

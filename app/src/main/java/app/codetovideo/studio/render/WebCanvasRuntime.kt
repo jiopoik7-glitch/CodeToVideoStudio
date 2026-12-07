@@ -167,7 +167,7 @@ object AiDebugBundleBuilder {
         sourceCode: String,
         projectName: String,
         networkModeLabel: String,
-        runtimeVersion: String = "v11.0"
+        runtimeVersion: String = "v11.5.0"
     ): String {
         val lines = sourceCode.lines()
         val lineNum = error.lineNumber
@@ -215,7 +215,7 @@ object AiDebugBundleBuilder {
             appendLine("7. NOMOR FRAME:")
             appendLine("   Frame ${error.frame ?: 0}")
             appendLine()
-            appendLine("8. SIGNATURE API v11.0 TERVERIFIKASI YANG RELEVAN:")
+            appendLine("8. SIGNATURE API v11.5 TERVERIFIKASI YANG RELEVAN:")
             appendLine(relevantApis)
             appendLine()
             appendLine("9. PERILAKU DIHARAPKAN VS AKTUAL:")
@@ -228,7 +228,7 @@ object AiDebugBundleBuilder {
             appendLine(reproSteps)
             appendLine()
             appendLine("INSTRUKSI UNTUK AI:")
-            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v11.0 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
+            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v11.5 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
         }
         return SecureKeyVault.redactSecrets(rawBundle)
     }
@@ -238,11 +238,14 @@ object AiDebugBundleBuilder {
         val items = mutableListOf<String>()
         if ("studio3D" in combined || "sc." in combined) {
             items += "- const sc = studio3D.createScene({ lightingPreset, shadows });"
-            items += "- sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out) | sc.rig.createMannequin(options)"
+            items += "- sc.light.applyPreset(scene, renderer, 'goldenHour'|'midnightNoir'|'keynoteStudio'|'botanicalSunbeam'|'warmEditorial'|'overcastFilm', opts)"
+            items += "- sc.anim.spring(t, delay, { stiffness, damping, mass }) | sc.anim.ease(type, p) | sc.anim.waveChain(index, count, t, opts)"
+            items += "- sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out) | sc.rig.createMannequin(options) -> applyIdleBreath(t, intensity), lookAtTarget(targetVec3, weight)"
             items += "- sc.scatter.distribute(options) | sc.mesh.createDrapedSkirt(options)"
             items += "- sc.fx.createGlassFractureMaterial(options) | sc.fx.createLightShaft(options)"
-            items += "- sc.cam.applyShot(camera, shotConfig, t) | sc.post.configure({ toneMapping, exposure, dither, bloom })"
+            items += "- sc.cam.applyShot(camera, shotConfig, t) | sc.post.configure({ toneMapping, exposure, dither, bloom, dof, grain, vignette, chromaticAberration, motionBlur })"
             items += "- sc.hud.getSafeZone(aspectRatio, W, H) | sc.hud.title(ctx, text, opts) | sc.hud.subtitle(ctx, text, opts)"
+            items += "- sc.hud.squircle(ctx, cx, cy, rx, ry, n) | sc.hud.glassCard(ctx, rect, opts) | sc.hud.maskedText(ctx, text, x, y, progress, opts)"
             items += "- sc.addStagePedestal({ radius, height, y, material }); sc.setCamera([x,y,z], [tx,ty,tz], fov); sc.renderTo(ctx); sc.dispose();"
         }
         if ("online." in combined || "onlineAssets" in combined) {
@@ -738,6 +741,12 @@ class WebCanvasRuntime(private val context: Context) {
         }
     }
 
+    fun setPreviewFitMode(fill: Boolean) {
+        val view = webView ?: return
+        val js = "window.setPreviewFitMode && window.setPreviewFitMode(${if (fill) "true" else "false"})"
+        main.post { if (ready) view.evaluateJavascript(js, null) }
+    }
+
     fun preview(project: StudioProject, frame: Int = 0) {
         lastPreviewProject = project
         lastPreviewFrame = frame
@@ -1160,7 +1169,14 @@ class WebCanvasRuntime(private val context: Context) {
             put("runtimeMode", project.renderSettings.runtimeMode)
             put("token", token)
             put("livePreview", livePreview)
-            put("motionBlurSamples", if (mode == "export") project.renderSettings.motionBlurSamples else 1)
+            val exportMbSamples = if (mode == "export") project.renderSettings.motionBlurSamples else 1
+            put("motionBlurSamples", exportMbSamples)
+            put("shutterAngle", project.renderSettings.shutterAngle)
+            put("motionBlur", JSONObject().apply {
+                put("enabled", exportMbSamples > 1)
+                put("samples", exportMbSamples)
+                put("shutterAngle", project.renderSettings.shutterAngle)
+            })
             put("mediaAssets", session.mediaArr)
             put("subtitles", session.subtitlesJson)
             put("colorGradePreset", session.effectiveGrade)
@@ -1199,8 +1215,8 @@ class WebCanvasRuntime(private val context: Context) {
             val lower = rawMessage.lowercase()
             val explanation = when {
                 "zerotrustsandboxerror" in lower -> "Panggilan jaringan langsung (fetch/XHR/WebSocket) diblokir oleh Zero-Trust Sandbox (Invarian I1). Gunakan API deklaratif online.* atau studio3D.online.*."
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v11.0 seperti sc, sc.ik, sc.rig, sc.scatter, sc.mesh, sc.fx, sc.cam, sc.post, sc.hud, online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v11.0 atau runtime-api-contract.json."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v11.5 seperti sc, sc.light, sc.anim, sc.ik, sc.rig, sc.scatter, sc.mesh, sc.fx, sc.cam, sc.post, sc.hud, online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v11.5 atau runtime-api-contract.json."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "cannot set propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."

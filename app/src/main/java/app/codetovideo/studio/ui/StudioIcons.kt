@@ -24,7 +24,8 @@ enum class CraftIcon {
     SUN, MOON, SETTINGS, HELP, COPY, PASTE, UNDO, REDO, CHECK, CLOSE, TRASH,
     EDIT, SHARE, SEARCH, WARNING, SAFE_ZONE, EXPAND, COLLAPSE, PLUS, DOWNLOAD,
     UPLOAD, AUDIO_WAVE, SLIDERS, TIMELINE, EXPORT, SUBTITLES, CAMERA, LAYERS,
-    ARROW_LEFT, CHEVRON_RIGHT, SHIELD_OK, LOCK, GLOBE, KEY, EYE, EYE_OFF, DATABASE
+    ARROW_LEFT, CHEVRON_RIGHT, SHIELD_OK, LOCK, GLOBE, KEY, EYE, EYE_OFF, DATABASE,
+    GRID, FIT_FILL
 }
 
 @Composable
@@ -462,6 +463,17 @@ fun StudioIcon(
                 drawRoundRect(tint, Offset(w * 0.20f, h * 0.18f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
                 drawRoundRect(tint, Offset(w * 0.20f, h * 0.42f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
                 drawRoundRect(tint, Offset(w * 0.20f, h * 0.66f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
+            }
+            CraftIcon.GRID -> {
+                drawRoundRect(tint, Offset(w * 0.16f, h * 0.16f), Size(w * 0.68f, h * 0.68f), CornerRadius(w * 0.08f), style = stroke)
+                drawLine(tint, Offset(w * 0.39f, h * 0.16f), Offset(w * 0.39f, h * 0.84f), sw * 0.8f)
+                drawLine(tint, Offset(w * 0.61f, h * 0.16f), Offset(w * 0.61f, h * 0.84f), sw * 0.8f)
+                drawLine(tint, Offset(w * 0.16f, h * 0.39f), Offset(w * 0.84f, h * 0.39f), sw * 0.8f)
+                drawLine(tint, Offset(w * 0.16f, h * 0.61f), Offset(w * 0.84f, h * 0.61f), sw * 0.8f)
+            }
+            CraftIcon.FIT_FILL -> {
+                drawRoundRect(tint, Offset(w * 0.14f, h * 0.22f), Size(w * 0.72f, h * 0.56f), CornerRadius(w * 0.08f), style = stroke)
+                drawRoundRect(tint.copy(alpha = 0.6f), Offset(w * 0.28f, h * 0.34f), Size(w * 0.44f, h * 0.32f), CornerRadius(w * 0.04f), style = Stroke(sw * 0.75f))
             }
         }
     }

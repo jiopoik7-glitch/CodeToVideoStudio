@@ -1,9 +1,9 @@
 {
-  "contractVersion": "11.0.0",
+  "contractVersion": "11.5.0",
   "engineName": "CodeToVideo Studio",
   "runtimeCompatibility": {
     "minRuntimeVersion": "10.0.0",
-    "targetRuntimeVersion": "11.0.0",
+    "targetRuntimeVersion": "11.5.0",
     "threeRevision": "149",
     "offlineFirstParity": true,
     "mediaCodecIsolation": true
@@ -29,7 +29,7 @@
     },
     "studio3D.createScene": {
       "signature": "studio3D.createScene(opts)",
-      "returns": "Studio3DSceneApi (with v10 methods + additive v11 sc.* namespaces)",
+      "returns": "Studio3DSceneApi (with v10 methods + additive v11/v11.5 sc.* namespaces)",
       "deterministic": true,
       "offline": true
     },
@@ -79,6 +79,67 @@
     }
   },
   "v11Namespaces": {
+    "light": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "applyPreset": {
+          "signature": "sc.light.applyPreset(scene, renderer, presetName, opts)",
+          "presets": [
+            "goldenHour",
+            "midnightNoir",
+            "keynoteStudio",
+            "botanicalSunbeam",
+            "warmEditorial",
+            "overcastFilm"
+          ],
+          "parameters": {
+            "scene": "THREE.Scene (optional when invoked via sceneApi.light.applyPreset(presetName, opts))",
+            "renderer": "THREE.WebGLRenderer (optional)",
+            "presetName": "'goldenHour' | 'midnightNoir' | 'keynoteStudio' | 'botanicalSunbeam' | 'warmEditorial' | 'overcastFilm'",
+            "opts": "{ intensity, castShadow, shadowMapSize, shadowBias, shadowNormalBias, shadowRadius, fog, fogColor, fogDensity, exposure }"
+          },
+          "returns": "{ preset, group, lights: { key, fill, rim }, envMap, fog, exposure, envIntensity, shadowConfig, dispose, isDisposed }",
+          "errorCodes": ["E_LIGHT_NO_THREE", "E_LIGHT_INVALID_INPUT", "E_LIGHT_UNKNOWN_PRESET"]
+        },
+        "listPresets": {
+          "signature": "sc.light.listPresets()",
+          "returns": "ReadonlyArray<string>"
+        }
+      }
+    },
+    "anim": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "spring": {
+          "signature": "sc.anim.spring(t, delay, { stiffness, damping, mass })",
+          "parameters": {
+            "t": "finite time in seconds",
+            "delay": "optional delay in seconds (default 0)",
+            "config": "{ stiffness: 180, damping: 18, mass: 1.0 }"
+          },
+          "returns": "number (analytical damped harmonic spring response)"
+        },
+        "ease": {
+          "signature": "sc.anim.ease(type, p)",
+          "curves": ["expoOut", "quintInOut", "backOut", "anticipation", "cinematicDrift"],
+          "returns": "number"
+        },
+        "waveChain": {
+          "signature": "sc.anim.waveChain(index, count, t, opts)",
+          "parameters": {
+            "index": "segment index >= 0",
+            "count": "total segments >= 1",
+            "t": "finite time in seconds",
+            "opts": "{ amplitude, frequency, phaseLag, damping, stiffnessFalloff, windBias, seed }"
+          },
+          "returns": "{ angle, offset, ratio, velocity }"
+        }
+      }
+    },
     "ik": {
       "exposedOn": ["topLevelSc", "sceneApi"],
       "offline": true,
@@ -95,7 +156,7 @@
             "out": "optional reusable output buffer (never aliases inputs)"
           },
           "canonicalBoneAxis": "+Y",
-          "returns": "{ upperQuat, lowerQuat, midPos, endPos, clamped, reachable, poleDegenerate }",
+          "returns": "{ rootPos, midPos, clampedEndPos, upperRot, lowerRot, reach }",
           "errorCodes": ["E_IK_INVALID_INPUT"]
         },
         "worldToLocalQuaternion": {
@@ -114,13 +175,11 @@
           "signature": "sc.rig.createMannequin(options)",
           "parameters": {
             "height": "number (default 1.72, clamped [0.4, 4.0])",
-            "color": "string hex (default '#D8DCE6')",
-            "accentColor": "string hex (default '#38BDF8')",
+            "bodyColor": "string hex (default '#C9A88C')",
+            "accentColor": "string hex (default '#5A7696')",
             "material": "optional borrowed THREE.Material (never disposed by rig.dispose())",
             "castShadow": "boolean (default true)",
-            "receiveShadow": "boolean (default true)",
-            "contactShadow": "boolean (default true)",
-            "attach": "boolean (default true when created via sceneApi.rig)"
+            "receiveShadow": "boolean (default true)"
           },
           "hierarchy": [
             "root -> pelvis -> spine -> chest -> neck -> head",
@@ -129,12 +188,14 @@
             "pelvis -> leftUpperLeg -> leftLowerLeg -> leftFoot",
             "pelvis -> rightUpperLeg -> rightLowerLeg -> rightFoot"
           ],
-          "returns": "{ root, bones, limbs, measurements, contactShadow, lockFootToGround, reachHand, stepFoot, updateContactShadow, dispose }",
+          "returns": "{ root, joints, bones, dimensions, lockFootToGround, reachHand, stepFoot, updateContactShadow, applyIdleBreath, lookAtTarget, dispose, isDisposed }",
           "instanceMethods": {
             "lockFootToGround": "rig.lockFootToGround(side, groundYOrFn, frame)",
             "reachHand": "rig.reachHand(side, targetVec3, poleVec3, opts)",
             "stepFoot": "rig.stepFoot(side, targetVec3, poleVec3, opts)",
             "updateContactShadow": "rig.updateContactShadow(groundYOrFn, frame)",
+            "applyIdleBreath": "rig.applyIdleBreath(t, intensity)",
+            "lookAtTarget": "rig.lookAtTarget(targetVec3, weight)",
             "dispose": "rig.dispose()"
           },
           "ownership": "Disposes only rig-owned geometries, materials, and contact shadow textures; never disposes caller-supplied borrowed materials.",
@@ -151,16 +212,16 @@
           "signature": "sc.scatter.distribute(options)",
           "parameters": {
             "count": "integer >= 0",
-            "seed": "integer (default 1101)",
+            "seed": "integer (default 2026)",
             "bounds": "{ minX, maxX, minZ, maxZ }",
-            "minSpacing": "number >= 0 (default 0.5)",
-            "maxAttemptsPerItem": "integer [1..256] (default 32)",
+            "minDistance": "number >= 0 (default 0.3)",
+            "maxAttemptsPerItem": "integer [1..512] (default 32)",
             "y": "number | ((x, z, index) => number)",
-            "scaleRange": "[minScale, maxScale] (default [0.85, 1.15])",
-            "rotationYRange": "[minRad, maxRad] (default [0, 2*PI])",
-            "exclusions": "Array<{ type: 'box'|'circle'|'predicate', ... , padding?: number }>"
+            "scale": "{ min, max } (default { min: 0.8, max: 1.2 })",
+            "rotationY": "{ min, max } (default { min: 0, max: 2*PI })",
+            "excludeZones": "Array<{ type: 'box'|'circle'|'predicate', ... , padding?: number }>"
           },
-          "returns": "{ items: [{ x, y, z, rotationY, scale, index }], requested, placed, complete }",
+          "returns": "{ items: [{ index, x, y, z, rotationY, scale }], requested, placed, complete }",
           "errorCodes": ["E_SCATTER_INVALID_OPTIONS"]
         }
       }
@@ -173,16 +234,16 @@
         "createDrapedSkirt": {
           "signature": "sc.mesh.createDrapedSkirt(options)",
           "parameters": {
-            "waistRadius": "number (default 0.24)",
-            "hemRadius": "number (default 0.68)",
-            "height": "number (default 0.92)",
-            "radialSegments": "integer [8..128] (default 48)",
-            "heightSegments": "integer [1..32] (default 16)",
-            "pleatCount": "integer [1..32] (default 10)",
-            "pleatDepth": "number (default 0.065)",
-            "waveAmp": "number (default 0.025)",
-            "seed": "integer (default 1103)",
-            "color": "string hex (default '#D8C9B8')",
+            "radiusTop": "number (default 0.24)",
+            "radiusBottom": "number (default 0.55)",
+            "height": "number (default 0.75)",
+            "radialSegments": "integer [8..128] (default 64)",
+            "heightSegments": "integer [1..32] (default 8)",
+            "pleatCount": "integer [1..32] (default 12)",
+            "pleatAmplitude": "number (default 0.035)",
+            "waveAmplitude": "number (default 0.012)",
+            "seed": "integer (default 2026)",
+            "color": "string hex (default '#B85C68')",
             "material": "optional borrowed THREE.Material"
           },
           "returns": "THREE.Mesh (+Y up, waist at y=0, hem at y=-height, with userData.dispose)",
@@ -242,10 +303,10 @@
           "signature": "sc.cam.applyShot(camera, shotConfig, t)",
           "parameters": {
             "camera": "THREE.Camera",
-            "shotConfig": "{ type: 'orbit'|'pushIn'|'crane'|'pan'|'static', startTime, duration, ease, target, targetStart, targetEnd, fov, fovStart, fovEnd, radius, radiusStart, radiusEnd, startAngle, endAngle, height, heightStart, heightEnd, from, to, position, handheld: { amplitude, frequency, seed } }",
+            "shotConfig": "{ type: 'orbit'|'pushIn'|'crane'|'pan'|'static', startTime, duration, ease, target, fromTarget, toTarget, fov, radius, startRadius, endRadius, startAngle, endAngle, height, startHeight, endHeight, from, to, position, handheld: { amplitude, frequency, seed } }",
             "t": "absolute finite time in seconds"
           },
-          "returns": "{ u, position, target, fov, parallelUpFallback }",
+          "returns": "{ type, t, progress, position, target, up, fov }",
           "errorCodes": ["E_CAM_INVALID_CAMERA", "E_CAM_INVALID_TIME", "E_CAM_INVALID_CONFIG", "E_CAM_NONFINITE_STATE"]
         }
       }
@@ -262,9 +323,14 @@
             "toneMapping": "'none' | 'aces' (default 'none')",
             "exposure": "finite number in (0, 8] (default 1.0)",
             "dither": "boolean (default false; Bayer 4x4 RGB-only)",
-            "bloom": "boolean | { enabled, threshold, strength, radius }"
+            "bloom": "boolean | { enabled, threshold, strength, radius }",
+            "dof": "boolean | { enabled: false, focusDistance: 5.0, aperture: 0.025, maxBlur: 0.012 }",
+            "grain": "boolean | { enabled: false, intensity: 0.035, size: 1.0 }",
+            "vignette": "boolean | { enabled: false, offset: 0.95, darkness: 0.42 }",
+            "chromaticAberration": "boolean | { enabled: false, strength: 0.0018 }",
+            "motionBlur": "boolean | { enabled: false, samples: 3, shutterAngle: 180 }"
           },
-          "returns": "Frozen normalized config snapshot { enabled, toneMapping, exposure, dither, bloom }",
+          "returns": "Frozen normalized config snapshot { enabled, toneMapping, exposure, dither, bloom, dof, grain, vignette, chromaticAberration, motionBlur }",
           "errorCodes": ["E_POST_INVALID_CONFIG"]
         },
         "getConfig": {
@@ -305,6 +371,42 @@
             "opts": "{ anchor, legibility: 'shadow'|'scrim'|'none', fontSize, fontFamily, fontWeight, color, opacity, maxWidth, maxLines, avoidRects, aspectRatio, width, height }"
           },
           "returns": "{ drawn, anchor, bounds, collided, shifted, remainingOverlap, lines, safeZone }",
+          "errorCodes": ["E_HUD_INVALID_CTX"]
+        },
+        "squircle": {
+          "signature": "sc.hud.squircle(ctx, cx, cy, rx, ry, n)",
+          "parameters": {
+            "ctx": "CanvasRenderingContext2D",
+            "cx": "number",
+            "cy": "number",
+            "rx": "number",
+            "ry": "number",
+            "n": "superellipse exponent [2..12] (default 4.2)"
+          },
+          "returns": "{ cx, cy, rx, ry, n, points }",
+          "errorCodes": ["E_HUD_INVALID_CTX"]
+        },
+        "glassCard": {
+          "signature": "sc.hud.glassCard(ctx, rect, opts)",
+          "parameters": {
+            "ctx": "CanvasRenderingContext2D",
+            "rect": "{ x, y, width, height }",
+            "opts": "{ light, alpha, squircleN, radius, sheenProgress, caustic, chromatic, tint, borderWidth, shadowBlur, shadowOffsetY }"
+          },
+          "returns": "{ x, y, width, height, innerRect }",
+          "errorCodes": ["E_HUD_INVALID_CTX"]
+        },
+        "maskedText": {
+          "signature": "sc.hud.maskedText(ctx, text, x, y, progress, opts)",
+          "parameters": {
+            "ctx": "CanvasRenderingContext2D",
+            "text": "string",
+            "x": "number",
+            "y": "number",
+            "progress": "number in [0, 1]",
+            "opts": "{ ease, fontSize, fontFamily, fontWeight, color, align, tabularNums, opacity, shadow, clampToSafeZone, aspectRatio, width, height }"
+          },
+          "returns": "{ drawn, x, y, width, height, progress, text }",
           "errorCodes": ["E_HUD_INVALID_CTX"]
         }
       }

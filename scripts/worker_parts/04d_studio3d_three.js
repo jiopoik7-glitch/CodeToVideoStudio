@@ -822,6 +822,8 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       };
       if (typeof makeV11TopLevelScController === "function") {
         const top = makeV11TopLevelScController();
+        fallbackSc.light = top.light;
+        fallbackSc.anim = Object.freeze(Object.assign({}, STUDIO3D_ANIM_API, top.anim || {}));
         fallbackSc.ik = top.ik;
         fallbackSc.rig = top.rig;
         fallbackSc.scatter = top.scatter;
@@ -1855,7 +1857,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         v11PostState &&
         v11PostState.optedIn &&
         typeof renderV11PostProcess === "function" &&
-        renderV11PostProcess(renderer, scene, camera, __povScene, __povCamera, W, H, !!o.transparent, v11PostState)
+        renderV11PostProcess(renderer, scene, camera, __povScene, __povCamera, W, H, !!o.transparent, v11PostState, frame)
       );
 
       if (!usedV11Post) {
@@ -2093,8 +2095,10 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     if (typeof makeStudio3DOnlineApi === "function") {
       sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
     }
-    // v11 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
+    // v11/v11.5 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
     if (typeof registerAdditiveNamespace === "function") {
+      if (typeof makeV115LightNamespace === "function") registerAdditiveNamespace(sceneApi, "light", makeV115LightNamespace(scene, renderer));
+      if (typeof V115_ANIM_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "anim", V115_ANIM_NAMESPACE);
       if (typeof V11_IK_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "ik", V11_IK_NAMESPACE);
       if (typeof makeV11RigNamespace === "function") registerAdditiveNamespace(sceneApi, "rig", makeV11RigNamespace(scene));
       if (typeof V11_SCATTER_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "scatter", V11_SCATTER_NAMESPACE);

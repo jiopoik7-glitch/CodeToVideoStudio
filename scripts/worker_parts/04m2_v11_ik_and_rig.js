@@ -500,6 +500,12 @@ function createArticulatedMannequin(options, attachScene) {
   const leftLeg = buildLeg(-1, "left");
   const rightLeg = buildLeg(1, "right");
 
+  const restChestY = chest.position.y;
+  const restLeftShoulderY = leftArm.shoulder.position.y;
+  const restRightShoulderY = rightArm.shoulder.position.y;
+  neck.rotation.order = "YXZ";
+  head.rotation.order = "YXZ";
+
   const joints = Object.freeze({
     root,
     pelvis,
@@ -815,6 +821,79 @@ function createArticulatedMannequin(options, attachScene) {
     return contactShadowMesh;
   }
 
+  function applyIdleBreath(t, intensity) {
+    ensureNotDisposed("applyIdleBreath");
+    const tSec = Number(t !== undefined ? t : 0);
+    if (!Number.isFinite(tSec)) {
+      throw new Error(`[sc.rig.applyIdleBreath] Time t must be finite, got ${t}.`);
+    }
+    const amp = clampNum(intensity !== undefined ? Number(intensity) : 1.0, 0, 3.0);
+    const breathPhase = tSec * 1.65;
+    const chestRise = Math.sin(breathPhase) * 0.009 * scale * amp;
+    const sway = Math.sin(tSec * 1.05 + 0.6) * 0.022 * amp;
+    const torsoTilt = Math.sin(breathPhase) * 0.018 * amp;
+    const shoulderRelax = Math.sin(breathPhase - 0.35) * 0.006 * scale * amp;
+
+    chest.position.y = restChestY + chestRise;
+    spine.rotation.z = sway;
+    spine.rotation.x = torsoTilt;
+    leftArm.shoulder.position.y = restLeftShoulderY - shoulderRelax;
+    rightArm.shoulder.position.y = restRightShoulderY - shoulderRelax;
+    chest.updateMatrixWorld(true);
+
+    return {
+      phase: breathPhase,
+      chestRise,
+      sway,
+      shoulderRelax
+    };
+  }
+
+  function lookAtTarget(targetVec3, weight) {
+    ensureNotDisposed("lookAtTarget");
+    const tgt = v11EnsureFiniteVec3(targetVec3, "targetVec3");
+    const w = clampNum(weight !== undefined ? Number(weight) : 1.0, 0, 1);
+
+    root.updateMatrixWorld(true);
+    scratch.vTarget.set(tgt.x, tgt.y, tgt.z);
+    chest.worldToLocal(scratch.vTarget);
+
+    const dx = scratch.vTarget.x - neck.position.x;
+    const dy = scratch.vTarget.y - (neck.position.y + dims.neckLength * 0.5);
+    const dz = scratch.vTarget.z - neck.position.z;
+    const horiz = Math.hypot(dx, dz);
+
+    const rawYaw = (horiz < 1e-6 && Math.abs(dx) < 1e-6) ? 0 : Math.atan2(dx, dz);
+    const rawPitch = (horiz < 1e-6 && Math.abs(dy) < 1e-6) ? 0 : -Math.atan2(dy, Math.max(1e-6, horiz));
+
+    const maxYaw = (75 * Math.PI) / 180;
+    const minPitch = (-40 * Math.PI) / 180; // Upward tilt limit
+    const maxPitch = (35 * Math.PI) / 180;  // Downward tilt limit
+
+    const clampedYaw = clampNum(rawYaw, -maxYaw, maxYaw);
+    const clampedPitch = clampNum(rawPitch, minPitch, maxPitch);
+    const clamped = Math.abs(rawYaw - clampedYaw) > 1e-6 || Math.abs(rawPitch - clampedPitch) > 1e-6;
+
+    const neckYaw = clampedYaw * 0.35 * w;
+    const headYaw = clampedYaw * 0.65 * w;
+    const neckPitch = clampedPitch * 0.35 * w;
+    const headPitch = clampedPitch * 0.65 * w;
+
+    neck.rotation.set(neckPitch, neckYaw, 0);
+    head.rotation.set(headPitch, headYaw, 0);
+    neck.updateMatrixWorld(true);
+
+    return {
+      yaw: clampedYaw * w,
+      pitch: clampedPitch * w,
+      neckYaw,
+      headYaw,
+      neckPitch,
+      headPitch,
+      clamped
+    };
+  }
+
   function dispose() {
     if (disposed) return;
     disposed = true;
@@ -853,6 +932,8 @@ function createArticulatedMannequin(options, attachScene) {
     reachHand,
     stepFoot,
     updateContactShadow,
+    applyIdleBreath,
+    lookAtTarget,
     dispose,
     isDisposed: () => disposed
   });

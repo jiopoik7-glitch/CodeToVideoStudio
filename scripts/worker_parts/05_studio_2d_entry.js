@@ -1159,6 +1159,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   targetCtx.imageSmoothingQuality = isExportMode ? "high" : "medium";
   targetCtx.clearRect(0, 0, W, H);
   if (typeof __studioLayerState !== "undefined") __studioLayerState.reset();
+  if (typeof __v115LastMotionBlurConfig !== "undefined") __v115LastMotionBlurConfig = null;
 
   const overlayMode = message && message.overlayExportMode
     ? String(message.overlayExportMode).trim().toLowerCase()
@@ -1363,13 +1364,13 @@ function scriptUses3d(sourceBody) {
 }
 
 const StudioEngine = {
-  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.0.0",
-  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.0.0",
+  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.5.0",
+  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.5.0",
 
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.5…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -1417,6 +1418,7 @@ const StudioEngine = {
   compileAndLinkGlslProgram: typeof compileAndLinkGlslProgram === "function" ? compileAndLinkGlslProgram : null,
   createResourceCacheMachine: typeof createResourceCacheMachine === "function" ? createResourceCacheMachine : null,
   getTopLevelSc: typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController : null,
+  computeShutterSubFrames: typeof computeShutterSubFrames === "function" ? computeShutterSubFrames : null,
   disposeV11PostResources: typeof disposeV11PostResources === "function" ? disposeV11PostResources : null,
   getV11ApiSurface() {
     const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
@@ -1658,9 +1660,13 @@ const StudioEngine = {
       }
     };
 
-    const mbSamples = (message.motionBlurSamples === 4 ? 4 : message.motionBlurSamples === 2 ? 2 : 1);
+    const explicitMb = (message.motionBlur && typeof message.motionBlur === "object")
+      ? message.motionBlur
+      : (Number(message.motionBlurSamples) > 1
+          ? { enabled: true, samples: Number(message.motionBlurSamples), shutterAngle: Number(message.shutterAngle || 180) }
+          : null);
 
-    if (mbSamples > 1 && frame > 0) {
+    const accumulateSubFrames = (subFrames) => {
       const byteLen = W * H * 4;
       if (!__accumBuf || __accumSize !== byteLen) {
         __accumBuf = new Float32Array(byteLen);
@@ -1668,22 +1674,61 @@ const StudioEngine = {
       } else {
         __accumBuf.fill(0);
       }
-      const shutterSpan = 0.5;
-      for (let s = 0; s < mbSamples; s++) {
+      for (let s = 0; s < subFrames.length; s++) {
         if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
-        const subFrame = Math.max(0, frame - (s / mbSamples) * shutterSpan);
-        runCanvasSample(subFrame);
+        runCanvasSample(subFrames[s]);
         const px = expCtx.getImageData(0, 0, W, H).data;
         for (let i = 0; i < byteLen; i++) __accumBuf[i] += px[i];
       }
       const out = new Uint8ClampedArray(byteLen);
-      const inv = 1 / mbSamples;
+      const inv = 1 / subFrames.length;
       for (let i = 0; i < byteLen; i++) out[i] = Math.round(__accumBuf[i] * inv);
+      return out;
+    };
+
+    const explicitPlan = explicitMb && typeof computeShutterSubFrames === "function"
+      ? computeShutterSubFrames(frame, fps, totalFrames, explicitMb)
+      : null;
+
+    if (explicitPlan && explicitPlan.enabled && explicitPlan.samples > 1) {
+      const out = accumulateSubFrames(explicitPlan.subFrames);
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
-      return { frame, token: message.token, width: W, height: H, buffer: out.buffer, renderMs, runtimeMode: mode };
+      return {
+        frame,
+        token: message.token,
+        width: W,
+        height: H,
+        buffer: out.buffer,
+        renderMs,
+        runtimeMode: mode,
+        motionBlurSamples: explicitPlan.samples,
+        shutterAngle: explicitPlan.shutterAngle
+      };
     }
 
     runCanvasSample(frame);
+
+    // Honor opt-in sc.post.configure({ motionBlur: { enabled: true, samples, shutterAngle } }) during export
+    const scriptMb = typeof __v115LastMotionBlurConfig !== "undefined" ? __v115LastMotionBlurConfig : null;
+    const scriptPlan = scriptMb && scriptMb.enabled && typeof computeShutterSubFrames === "function"
+      ? computeShutterSubFrames(frame, fps, totalFrames, scriptMb)
+      : null;
+    if (scriptPlan && scriptPlan.enabled && scriptPlan.samples > 1) {
+      const out = accumulateSubFrames(scriptPlan.subFrames);
+      const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
+      return {
+        frame,
+        token: message.token,
+        width: W,
+        height: H,
+        buffer: out.buffer,
+        renderMs,
+        runtimeMode: mode,
+        motionBlurSamples: scriptPlan.samples,
+        shutterAngle: scriptPlan.shutterAngle
+      };
+    }
+
     const pixels = expCtx.getImageData(0, 0, W, H).data;
     const buffer = (pixels.byteOffset === 0 && pixels.byteLength === pixels.buffer.byteLength)
       ? pixels.buffer

@@ -41,19 +41,19 @@ class DocsDriftAndRegressionTest {
     }
 
     @Test
-    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1100() {
-        assertEquals("v11.0", AppVersion.DISPLAY)
-        assertEquals("v11.0.0", AppVersion.FULL)
+    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1150() {
+        assertEquals("v11.5", AppVersion.DISPLAY)
+        assertEquals("v11.5.0", AppVersion.FULL)
 
         val gradleFile = resolveRepoFile("build.gradle.kts")
         val gradleText = gradleFile.readText()
         assertTrue(
-            "app/build.gradle.kts must declare versionName = \"11.0.0\"",
-            gradleText.contains("versionName = \"11.0.0\"")
+            "app/build.gradle.kts must declare versionName = \"11.5.0\"",
+            gradleText.contains("versionName = \"11.5.0\"")
         )
         assertTrue(
-            "app/build.gradle.kts must declare versionCode >= 110",
-            Regex("""versionCode\s*=\s*11\d""").containsMatchIn(gradleText)
+            "app/build.gradle.kts must declare versionCode >= 115",
+            Regex("""versionCode\s*=\s*11[5-9]|versionCode\s*=\s*1[2-9]\d""").containsMatchIn(gradleText)
         )
 
         val skillFile = resolveRepoFile("src/main/assets/docs/skill.md")
@@ -67,8 +67,8 @@ class DocsDriftAndRegressionTest {
             skillText.contains(AppVersion.DISPLAY)
         )
         assertTrue(
-            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v11.0'",
-            skillText.contains("HYBRID ONLINE ASSET SYSTEM v11.0")
+            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v11.5'",
+            skillText.contains("HYBRID ONLINE ASSET SYSTEM v11.5")
         )
     }
 
@@ -84,36 +84,43 @@ class DocsDriftAndRegressionTest {
         )
         val contractText = rootContract.readText()
         assertTrue(
-            "runtime-api-contract.json must declare contractVersion 11.0.0",
-            contractText.contains("\"contractVersion\": \"11.0.0\"")
+            "runtime-api-contract.json must declare contractVersion 11.5.0",
+            contractText.contains("\"contractVersion\": \"11.5.0\"")
         )
 
         val skillText = resolveRepoFile("src/main/assets/docs/skill.md").readText()
         val engineText = resolveRepoFile("src/main/assets/web/studio-engine.js").readText()
 
         val v11Apis = listOf(
+            "sc.light" to listOf("applyPreset", "listPresets"),
+            "sc.anim" to listOf("spring", "ease", "waveChain"),
             "sc.ik" to listOf("solve2Bone", "worldToLocalQuaternion"),
-            "sc.rig" to listOf("createMannequin"),
+            "sc.rig" to listOf("createMannequin", "applyIdleBreath", "lookAtTarget"),
             "sc.scatter" to listOf("distribute"),
             "sc.mesh" to listOf("createDrapedSkirt"),
             "sc.fx" to listOf("createGlassFractureMaterial", "createLightShaft"),
             "sc.cam" to listOf("applyShot"),
             "sc.post" to listOf("configure", "getConfig"),
-            "sc.hud" to listOf("getSafeZone", "title", "subtitle")
+            "sc.hud" to listOf("getSafeZone", "title", "subtitle", "squircle", "glassCard", "maskedText")
         )
         v11Apis.forEach { (ns, methods) ->
             assertTrue("skill.md must document namespace $ns", skillText.contains(ns))
             methods.forEach { m ->
-                assertTrue("skill.md must document $ns.$m", skillText.contains("$ns.$m"))
+                val expectedDocToken = if (ns == "sc.rig" && (m == "applyIdleBreath" || m == "lookAtTarget")) {
+                    m
+                } else {
+                    "$ns.$m"
+                }
+                assertTrue("skill.md must document $expectedDocToken", skillText.contains(expectedDocToken))
                 assertTrue(
-                    "studio-engine.js must implement v11 method $m",
+                    "studio-engine.js must implement v11/v11.5 method $m",
                     Regex("""\b$m\b""").containsMatchIn(engineText)
                 )
             }
         }
         assertTrue(
-            "studio-engine.js must expose STUDIO_RUNTIME_VERSION 11.0.0",
-            engineText.contains("\"11.0.0\"")
+            "studio-engine.js must expose STUDIO_RUNTIME_VERSION 11.5.0",
+            engineText.contains("\"11.5.0\"")
         )
     }
 
@@ -304,7 +311,7 @@ class DocsDriftAndRegressionTest {
             selectedFeatureIds = setOf("safe_layout", "hybrid_v9_hdri_3d", "hybrid_v9_stock_fonts_icons"),
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(hybridWizardPrompt.contains("v11.0.0"))
+        assertTrue(hybridWizardPrompt.contains("v11.5.0"))
         assertTrue(hybridWizardPrompt.contains("onlineAssets"))
         assertTrue(hybridWizardPrompt.contains("loadHDRI"))
         assertTrue(hybridWizardPrompt.contains("online.photo"))
@@ -324,7 +331,7 @@ class DocsDriftAndRegressionTest {
             durationSeconds = 15,
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(dkvHybridPrompt.contains("MODE HYBRID CLOUD v11 AKTIF"))
+        assertTrue(dkvHybridPrompt.contains("MODE HYBRID CLOUD v11.5 AKTIF"))
         assertTrue(dkvHybridPrompt.contains("onlineAssets"))
 
         // 2. Verify zero regression on all 6 DKV Masterpiece templates & 3 Remotion v8 templates

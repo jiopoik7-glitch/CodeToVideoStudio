@@ -1031,16 +1031,16 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
   assert.equal(h1, h2, "Root and assets runtime-api-contract.json must be SHA-256 identical");
 
   const contract = JSON.parse(rootBuf.toString("utf8"));
-  assert.equal(contract.contractVersion, "11.0.0");
+  assert.equal(contract.contractVersion, "11.5.0");
 
   const { sandbox, getNetworkCalls } = createV11Sandbox({ blockNetwork: true });
   const engine = sandbox.window.StudioEngine;
-  assert.equal(engine.VERSION, "11.0.0");
-  assert.equal(engine.CONTRACT_VERSION, "11.0.0");
+  assert.equal(engine.VERSION, "11.5.0");
+  assert.equal(engine.CONTRACT_VERSION, "11.5.0");
 
-  // Verify every v11 namespace & method exists on top-level sc AND inside studio3D.createScene()
+  // Verify every v11/v11.5 namespace & method exists on top-level sc AND inside studio3D.createScene()
   const topSc = engine.getTopLevelSc();
-  const skillMd = fs.readFileSync(SKILL_PATH, "utf8");
+  const skillMd = fs.readFileSync(SKILL_PATH, "utf8").replace(/\r\n/g, "\n");
 
   for (const [ns, def] of Object.entries(contract.v11Namespaces)) {
     const subKey = ns.replace(/^sc\./, "");
@@ -1077,7 +1077,7 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
     W: 360, H: 640, frame: 0, fps: 30, totalFrames: 30, D: 1, seed: 1, props: {}
   });
 
-  // Execute all 3 JS Golden Examples from SKILL.md with network completely blocked
+  // Execute all 4 JS Golden Examples from SKILL.md with network completely blocked
   const section = skillMd.split("## 8. Canonical Golden Examples")[1] || "";
   const jsRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```js\n([\s\S]*?)```/g;
   const jsExamples = [];
@@ -1085,7 +1085,7 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
   while ((m = jsRe.exec(section)) !== null) {
     jsExamples.push({ name: m[1].trim(), code: m[2].trim() });
   }
-  assert.equal(jsExamples.length, 3, `Expected 3 JS Golden Examples in SKILL.md, found ${jsExamples.length}`);
+  assert.equal(jsExamples.length, 4, `Expected 4 JS Golden Examples in SKILL.md, found ${jsExamples.length}`);
 
   for (const ex of jsExamples) {
     const canvas = createSmartMockCanvas(540, 960);

@@ -19,7 +19,7 @@ def main() -> None:
         "'use strict';\n",
     ]
     for path in part_paths:
-        rel = os.path.relpath(path, ROOT)
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
         with open(path, "r", encoding="utf-8") as fh:
             body = fh.read()
         chunks.append(f"\n// ===== {rel} =====\n")

@@ -8,11 +8,15 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenDocument
 import androidx.activity.result.contract.ActivityResultContracts.PickVisualMedia
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -152,6 +156,34 @@ fun TikTokSafeZoneOverlay(modifier: Modifier = Modifier) {
 }
 
 /**
+ * Rule of Thirds (3x3) cinema composition overlay drawn non-destructively over preview stage.
+ */
+@Composable
+fun RuleOfThirdsGridOverlay(modifier: Modifier = Modifier) {
+    Canvas(modifier = modifier.fillMaxSize()) {
+        val w = size.width
+        val h = size.height
+        val lineCol = Color(0x55FFFFFF)
+        val crossCol = Color(0x9938BDF8)
+        for (i in 1..2) {
+            val x = w * (i / 3f)
+            val y = h * (i / 3f)
+            drawLine(lineCol, Offset(x, 0f), Offset(x, h), strokeWidth = 1.dp.toPx())
+            drawLine(lineCol, Offset(0f, y), Offset(w, y), strokeWidth = 1.dp.toPx())
+        }
+        val arm = 6.dp.toPx()
+        for (ix in 1..2) {
+            for (iy in 1..2) {
+                val cx = w * (ix / 3f)
+                val cy = h * (iy / 3f)
+                drawLine(crossCol, Offset(cx - arm, cy), Offset(cx + arm, cy), strokeWidth = 1.5.dp.toPx())
+                drawLine(crossCol, Offset(cx, cy - arm), Offset(cx, cy + arm), strokeWidth = 1.5.dp.toPx())
+            }
+        }
+    }
+}
+
+/**
  * Calm status pill shown while fonts or WebGL2 Three.js are initializing.
  */
 @Composable
@@ -219,6 +251,7 @@ fun ErrorDiagnosticBanner(
     val p = LocalStudioPalette.current
     val clipboard = LocalClipboardManager.current
     var showDetail by remember(error?.timestampMs, blankFrameWarning) { mutableStateOf(false) }
+    var inlineExpanded by remember(error?.timestampMs, blankFrameWarning) { mutableStateOf(error != null && error.codeSnippet.isNotBlank()) }
 
     val isHardError = error != null
     val statusColor = if (isHardError) p.errorRed else p.warningAmber
@@ -264,14 +297,17 @@ fun ErrorDiagnosticBanner(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable { if (error != null) showDetail = true },
+                .clickable {
+                    if (error != null && error.codeSnippet.isNotBlank()) inlineExpanded = !inlineExpanded
+                    else if (error != null) showDetail = true
+                },
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             StudioIcon(CraftIcon.WARNING, tint = statusColor, size = 16.dp)
             Column(Modifier.weight(1f)) {
                 Text(
-                    text = if (isHardError) "Diagnostik Skrip" else "Peringatan Layar Kosong",
+                    text = if (isHardError) "Diagnostik Skrip (${networkMode.name})" else "Peringatan Layar Kosong",
                     color = statusColor,
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -298,6 +334,43 @@ fun ErrorDiagnosticBanner(
             }
         }
 
+        AnimatedVisibility(
+            visible = inlineExpanded && error != null && error.codeSnippet.isNotBlank(),
+            enter = expandVertically(),
+            exit = shrinkVertically()
+        ) {
+            if (error != null && error.codeSnippet.isNotBlank()) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(p.codeBg)
+                        .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(10.dp))
+                        .padding(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                ) {
+                    error.codeSnippet.lines().forEach { line ->
+                        val isTarget = line.startsWith(">>>")
+                        Text(
+                            text = line,
+                            color = if (isTarget) statusColor else p.codeInk.copy(alpha = 0.84f),
+                            fontSize = 10.sp,
+                            fontWeight = if (isTarget) FontWeight.Bold else FontWeight.Normal,
+                            fontFamily = StudioMonoFamily,
+                            lineHeight = 14.sp,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .then(
+                                    if (isTarget) Modifier.background(statusColor.copy(alpha = 0.14f), RoundedCornerShape(4.dp))
+                                    else Modifier
+                                )
+                                .padding(horizontal = 4.dp, vertical = 1.dp)
+                        )
+                    }
+                }
+            }
+        }
+
         FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -320,7 +393,7 @@ fun ErrorDiagnosticBanner(
                 )
             }
             CraftActionChip(
-                label = "Salin ke AI",
+                label = "Salin Paket Fix ke AI",
                 icon = CraftIcon.COPY,
                 filled = false,
                 onClick = { copyForAi() },
@@ -328,7 +401,7 @@ fun ErrorDiagnosticBanner(
             )
             if (error != null) {
                 CraftActionChip(
-                    label = "Detail",
+                    label = if (inlineExpanded) "Tutup Kode" else "Detail",
                     icon = CraftIcon.CODE,
                     filled = false,
                     onClick = { showDetail = true },
@@ -406,7 +479,7 @@ fun ErrorDiagnosticBanner(
                     ) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             StudioIcon(CraftIcon.COPY, tint = p.onAccent, size = 15.dp)
-                            Text("Salin Error untuk Diperbaiki AI", color = p.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                            Text("Salin Paket Fix ke AI", color = p.onAccent, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                         }
                     }
                 }
@@ -1809,8 +1882,9 @@ fun StudioHubScreen(
     Column(
         modifier = Modifier
             .fillMaxSize()
+            .navigationBarsPadding()
             .verticalScroll(rememberScrollState())
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 110.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 132.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {

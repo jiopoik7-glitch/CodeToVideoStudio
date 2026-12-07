@@ -296,5 +296,11 @@
     }
   };
 
+  window.setPreviewFitMode = (fill) => {
+    if (canvas && canvas.style) {
+      canvas.style.objectFit = fill ? 'cover' : 'contain';
+    }
+  };
+
   startInit();
 })();
