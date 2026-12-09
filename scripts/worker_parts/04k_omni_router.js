@@ -31,11 +31,19 @@ let __omniGlslState = {
 
 let __omniHtmlCache = {
   source: null,
-  mounted: false
+  w: 0,
+  h: 0,
+  mounted: false,
+  iframe: null,
+  sessionId: "",
+  sessionNonce: "",
+  active: false,
+  listener: null
 };
 
 let __omniP5Cache = {
   source: null,
+  keysSignature: null,
   fn: null
 };
 
@@ -133,16 +141,55 @@ function isDomBasedOmniMode(mode) {
 /**
  * Mode 5: GLSL Shadertoy WebGL2 / WebGL1 Fragment Shader Runner
  */
+function resetOmniGlslContext() {
+  if (__omniGlslState.gl) {
+    try { if (__omniGlslState.program) __omniGlslState.gl.deleteProgram(__omniGlslState.program); } catch (_) {}
+    try { if (__omniGlslState.buffer) __omniGlslState.gl.deleteBuffer(__omniGlslState.buffer); } catch (_) {}
+  }
+  __omniGlslState.canvas = null;
+  __omniGlslState.gl = null;
+  __omniGlslState.program = null;
+  __omniGlslState.buffer = null;
+  __omniGlslState.source = "";
+}
+
 function executeGlslShaderOnCanvas(targetCanvas, targetCtx, message, W, H, frameFloat, fps, D, totalFrames) {
   const rawCode = sanitizeUserSourceJS(message.sourceBody || "");
   // Strip /*<studio-meta>...*/ header before GLSL compile
   const shaderBody = rawCode.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
 
+  if (__omniGlslState.gl && typeof __omniGlslState.gl.isContextLost === "function" && __omniGlslState.gl.isContextLost()) {
+    resetOmniGlslContext();
+  }
+
   if (!__omniGlslState.canvas) {
+    if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      const lease = __webglContextArbiter.acquire("omni_glsl", {
+        owner: "omni_glsl",
+        priority: 85,
+        onSuspend: () => resetOmniGlslContext()
+      });
+      if (!lease.granted) {
+        throw new Error("WebGL context budget reached; unable to acquire GLSL shader context.");
+      }
+    }
     __omniGlslState.canvas = makeCanvas(W, H);
+    if (typeof __omniGlslState.canvas.addEventListener === "function") {
+      __omniGlslState.canvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+          __webglContextArbiter.notifyContextLost("omni_glsl");
+        } else {
+          resetOmniGlslContext();
+        }
+      }, false);
+    }
     __omniGlslState.gl =
       __omniGlslState.canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true }) ||
       __omniGlslState.canvas.getContext("webgl", { preserveDrawingBuffer: true, antialias: true });
+    if (__omniGlslState.gl && typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      __webglContextArbiter.attachContext("omni_glsl", __omniGlslState.canvas, __omniGlslState.gl);
+    }
   }
   const glCanvas = __omniGlslState.canvas;
   const gl = __omniGlslState.gl;
@@ -504,21 +551,34 @@ function executeP5SketchOnCanvas(targetCanvas, targetCtx, message, W, H, frameFl
   try {
     const keys = Object.keys(p5Api);
     const vals = keys.map((k) => p5Api[k]);
-    const runner = new Function(
-      ...keys,
-      "P",
-      "t",
-      "p",
-      "frame",
-      "fps",
-      "W",
-      "H",
-      "ctx",
-      `"use strict";
-       ${code}
-       if (typeof setup === "function") setup();
-       if (typeof draw === "function") draw();`
-    );
+    const keysSig = keys.join(",");
+    let runner = (__omniP5Cache.source === code && __omniP5Cache.keysSignature === keysSig)
+      ? __omniP5Cache.fn
+      : null;
+    if (!runner) {
+      // Phase 3: Wrap user code in an isolated inner function scope so user `let`/`const` names
+      // never collide with injected p5Api parameter identifiers, and reuse via __omniP5Cache.
+      runner = new Function(
+        ...keys,
+        "P",
+        "t",
+        "p",
+        "frame",
+        "fps",
+        "W",
+        "H",
+        "ctx",
+        `"use strict";
+         return (function() {
+           ${code}
+           if (typeof setup === "function") setup();
+           if (typeof draw === "function") draw();
+         })();`
+      );
+      __omniP5Cache.source = code;
+      __omniP5Cache.keysSignature = keysSig;
+      __omniP5Cache.fn = runner;
+    }
     runner(
       ...vals,
       Object.freeze(message.props || {}),
@@ -602,6 +662,242 @@ function normalizeHtmlSandboxDocument(cleanHtml, W, H) {
   return `<div class="studio-html-body${extraClass}" style="width:${W}px;height:${H}px;overflow:hidden;margin:0;padding:0;position:relative;box-sizing:border-box;${bodyStyleExtra}">${html}</div>`;
 }
 
+const HTML_SANDBOX_INNER_CSP =
+  "default-src 'none'; " +
+  "script-src 'unsafe-inline'; " +
+  "style-src 'unsafe-inline'; " +
+  "img-src data: blob:; " +
+  "font-src data: blob:; " +
+  "connect-src 'none'; " +
+  "object-src 'none'; " +
+  "frame-src 'none'; " +
+  "base-uri 'none'; " +
+  "form-action 'none';";
+
+const HTML_SANDBOX_ALLOWED_TYPES = Object.freeze([
+  "sandboxReady",
+  "frameDone",
+  "requestVaultAsset",
+  "sandboxError"
+]);
+const HTML_SANDBOX_MAX_MSG_BYTES = 65536;
+
+function generateSandboxSessionNonce() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    let hex = "";
+    for (let i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, "0");
+    }
+    return hex;
+  }
+  const seedA = Math.floor(Date.now() % 0x7fffffff).toString(16).padStart(8, "0");
+  const seedB = Math.floor(((Date.now() * 2654435761) >>> 0)).toString(16).padStart(8, "0");
+  return `sbx_${seedA}${seedB}f00d`;
+}
+
+function isAllowedLocalVaultPath(rawPath) {
+  if (typeof rawPath !== "string") return false;
+  const clean = rawPath.trim();
+  if (!clean || clean.length > 260) return false;
+  if (clean.includes("://") || clean.startsWith("//") || clean.includes("\\") || clean.includes("\0")) return false;
+  if (clean.includes("..") || clean.includes("?") || clean.includes("#")) return false;
+  const lower = clean.toLowerCase();
+  if (lower.includes("%2e") || lower.includes("%2f") || lower.includes("%5c") || lower.includes("%00")) return false;
+  if (!(clean.startsWith("/vault/") || clean.startsWith("/media/"))) return false;
+  return /^\/(?:vault|media)\/[A-Za-z0-9._\-/]+$/.test(clean);
+}
+
+/**
+ * Validates every postMessage from the hardened `<iframe sandbox="allow-scripts">` host bridge.
+ * NEVER trusts opaque origin `"null"` alone; requires active lifecycle, exact `event.source`,
+ * capability `sessionNonce`, `projectSessionId`, `channel`, `requestId`, type allowlist, and size cap.
+ */
+function validateSandboxBridgeMessage(msg, expectedSession, eventSource, expectedContentWindow) {
+  if (!expectedSession || expectedSession.active !== true) {
+    return { ok: false, reason: "inactive_session" };
+  }
+  if (expectedContentWindow && eventSource !== expectedContentWindow) {
+    return { ok: false, reason: "source_mismatch" };
+  }
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+    return { ok: false, reason: "invalid_payload" };
+  }
+  let serializedLen = 0;
+  try {
+    serializedLen = JSON.stringify(msg).length;
+  } catch (_) {
+    return { ok: false, reason: "unserializable_payload" };
+  }
+  if (serializedLen > HTML_SANDBOX_MAX_MSG_BYTES) {
+    return { ok: false, reason: "payload_too_large" };
+  }
+  if (msg.protocolVersion !== 2) {
+    return { ok: false, reason: "protocol_version_mismatch" };
+  }
+  if (msg.channel !== "sandbox") {
+    return { ok: false, reason: "channel_mismatch" };
+  }
+  if (typeof msg.projectSessionId !== "string" || msg.projectSessionId !== expectedSession.projectSessionId) {
+    return { ok: false, reason: "session_id_mismatch" };
+  }
+  if (typeof msg.sessionNonce !== "string" || msg.sessionNonce.length < 16 || msg.sessionNonce !== expectedSession.sessionNonce) {
+    return { ok: false, reason: "nonce_mismatch" };
+  }
+  if (typeof msg.requestId !== "string" || msg.requestId.length === 0 || msg.requestId.length > 128) {
+    return { ok: false, reason: "invalid_request_id" };
+  }
+  if (HTML_SANDBOX_ALLOWED_TYPES.indexOf(msg.type) === -1) {
+    return { ok: false, reason: "disallowed_type" };
+  }
+  if (msg.type === "requestVaultAsset" && !isAllowedLocalVaultPath(msg.assetPath)) {
+    return { ok: false, reason: "disallowed_asset_path" };
+  }
+  return { ok: true, reason: "ok" };
+}
+
+function buildHardenedHtmlSandboxDoc(cleanHtml, opts) {
+  const o = opts || {};
+  const W = Math.max(2, Math.round(Number(o.W || 1080)));
+  const H = Math.max(2, Math.round(Number(o.H || 1920)));
+  const sessionId = String(o.projectSessionId || "sandbox_session");
+  const sessionNonce = String(o.sessionNonce || generateSandboxSessionNonce());
+  const initialPropsJson = JSON.stringify(o.props || {}).replace(/<\/script/gi, "<\\/script");
+  const normalizedBody = normalizeHtmlSandboxDocument(cleanHtml, W, H);
+
+  // Strict sandboxed srcdoc: zero external network, zero parent/native bridge access,
+  // local vault assets mediated exclusively through capability-nonce host postMessage bridge.
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_INNER_CSP}">
+<style>
+  html, body { margin: 0; padding: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: transparent; }
+  * { box-sizing: border-box; }
+</style>
+<script>
+(function() {
+  'use strict';
+  const SESSION_ID = ${JSON.stringify(sessionId)};
+  const SESSION_NONCE = ${JSON.stringify(sessionNonce)};
+  const INITIAL_PROPS = ${initialPropsJson};
+  const pendingVault = new Map();
+  let reqSeq = 0;
+
+  window.P = Object.freeze(INITIAL_PROPS);
+  window.W = ${W};
+  window.H = ${H};
+  window.studioVault = Object.freeze({
+    requestAsset(assetPath) {
+      return new Promise((resolve, reject) => {
+        const requestId = 'vault_' + (++reqSeq);
+        pendingVault.set(requestId, { resolve, reject });
+        window.parent.postMessage({
+          protocolVersion: 2,
+          channel: 'sandbox',
+          projectSessionId: SESSION_ID,
+          sessionNonce: SESSION_NONCE,
+          requestId,
+          type: 'requestVaultAsset',
+          assetPath: String(assetPath || '')
+        }, '*');
+      });
+    }
+  });
+
+  window.addEventListener('message', (event) => {
+    const data = event && event.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.protocolVersion !== 2 || data.channel !== 'sandbox') return;
+    if (data.projectSessionId !== SESSION_ID || data.sessionNonce !== SESSION_NONCE) return;
+    if (data.type === 'vaultAssetResponse' && data.requestId && pendingVault.has(data.requestId)) {
+      const entry = pendingVault.get(data.requestId);
+      pendingVault.delete(data.requestId);
+      if (data.ok && typeof data.dataUrl === 'string') entry.resolve(data.dataUrl);
+      else entry.reject(new Error(data.error || 'Vault asset blocked'));
+      return;
+    }
+    if (data.type === 'seekFrame') {
+      try {
+        const f = Number(data.frame || 0);
+        const fps = Math.max(1, Number(data.fps || 30));
+        if (typeof window.onStudioFrame === 'function') {
+          window.onStudioFrame(f, fps, f / fps, data.props || INITIAL_PROPS);
+        }
+        window.parent.postMessage({
+          protocolVersion: 2,
+          channel: 'sandbox',
+          projectSessionId: SESSION_ID,
+          sessionNonce: SESSION_NONCE,
+          requestId: String(data.requestId || 'frame_' + f),
+          type: 'frameDone',
+          frame: f
+        }, '*');
+      } catch (err) {
+        window.parent.postMessage({
+          protocolVersion: 2,
+          channel: 'sandbox',
+          projectSessionId: SESSION_ID,
+          sessionNonce: SESSION_NONCE,
+          requestId: String(data.requestId || 'err'),
+          type: 'sandboxError',
+          message: String((err && err.message) || err || 'Sandbox frame error').slice(0, 300)
+        }, '*');
+      }
+    }
+  });
+
+  window.addEventListener('load', () => {
+    window.parent.postMessage({
+      protocolVersion: 2,
+      channel: 'sandbox',
+      projectSessionId: SESSION_ID,
+      sessionNonce: SESSION_NONCE,
+      requestId: 'ready_0',
+      type: 'sandboxReady'
+    }, '*');
+  });
+})();
+</script>
+</head>
+<body>${normalizedBody}</body>
+</html>`;
+}
+
+function invalidateHtmlSandboxSession(nextSessionId) {
+  if (__omniHtmlCache.listener && typeof window !== "undefined") {
+    try { window.removeEventListener("message", __omniHtmlCache.listener); } catch (_) {}
+  }
+  __omniHtmlCache.active = false;
+  __omniHtmlCache.mounted = false;
+  __omniHtmlCache.source = null;
+  __omniHtmlCache.iframe = null;
+  __omniHtmlCache.listener = null;
+  __omniHtmlCache.sessionId = String(nextSessionId || "");
+  __omniHtmlCache.sessionNonce = "";
+}
+
+function resolveLocalVaultAssetAsDataUrl(assetPath) {
+  if (!isAllowedLocalVaultPath(assetPath) || typeof fetch !== "function") {
+    return Promise.reject(new Error("Local vault asset path blocked."));
+  }
+  return fetch(assetPath).then((res) => {
+    if (!res.ok) throw new Error("Local vault asset not found: " + res.status);
+    return res.blob();
+  }).then((blob) => new Promise((resolve, reject) => {
+    if (typeof FileReader === "undefined") {
+      reject(new Error("FileReader unavailable"));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Failed to encode vault asset"));
+    reader.readAsDataURL(blob);
+  }));
+}
+
 function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   if (!domStage) throw new Error("DOM stage container (#dom-stage) tidak tersedia.");
   const raw = sanitizeUserSourceJS(message.sourceBody || "");
@@ -619,68 +915,118 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   domStage.style.display = "block";
   domStage.style.overflow = "hidden";
 
-  if (__omniHtmlCache.source !== cleanHtml || __omniHtmlCache.w !== W || __omniHtmlCache.h !== H || !__omniHtmlCache.mounted) {
-    if (typeof window !== "undefined") {
-      window.onStudioFrame = null;
-      if (window.TimeVirtualizer) {
-        window.TimeVirtualizer.resetQueues();
-        window.TimeVirtualizer.installHooks();
+  const projectSessionId = String((message && message.projectSessionId) || "html_sandbox_default");
+  const needsRemount =
+    __omniHtmlCache.source !== cleanHtml ||
+    __omniHtmlCache.w !== W ||
+    __omniHtmlCache.h !== H ||
+    __omniHtmlCache.sessionId !== projectSessionId ||
+    !__omniHtmlCache.mounted ||
+    !__omniHtmlCache.iframe;
+
+  if (needsRemount) {
+    invalidateHtmlSandboxSession(projectSessionId);
+    const sessionNonce = generateSandboxSessionNonce();
+    const iframe = document.createElement("iframe");
+    // CRITICAL (Q1): STRICTLY sandbox="allow-scripts" — NEVER add allow-same-origin!
+    iframe.setAttribute("sandbox", "allow-scripts");
+    iframe.setAttribute("referrerpolicy", "no-referrer");
+    iframe.setAttribute("title", "Isolated HTML Sandbox");
+    iframe.style.width = `${W}px`;
+    iframe.style.height = `${H}px`;
+    iframe.style.border = "0";
+    iframe.style.display = "block";
+    iframe.style.background = "transparent";
+
+    const srcDoc = buildHardenedHtmlSandboxDoc(cleanHtml, {
+      W,
+      H,
+      projectSessionId,
+      sessionNonce,
+      props: message.props || {}
+    });
+    iframe.srcdoc = srcDoc;
+
+    // Clear previous stage nodes and mount isolated iframe
+    while (domStage.firstChild) domStage.removeChild(domStage.firstChild);
+    domStage.appendChild(iframe);
+
+    const expectedSession = {
+      active: true,
+      projectSessionId,
+      sessionNonce
+    };
+
+    const onSandboxMessage = (event) => {
+      const check = validateSandboxBridgeMessage(
+        event && event.data,
+        expectedSession,
+        event && event.source,
+        iframe.contentWindow
+      );
+      if (!check.ok) return;
+      const msg = event.data;
+      if (msg.type === "requestVaultAsset") {
+        resolveLocalVaultAssetAsDataUrl(msg.assetPath)
+          .then((dataUrl) => {
+            if (!expectedSession.active || !iframe.contentWindow) return;
+            iframe.contentWindow.postMessage({
+              protocolVersion: 2,
+              channel: "sandbox",
+              projectSessionId,
+              sessionNonce,
+              requestId: msg.requestId,
+              type: "vaultAssetResponse",
+              ok: true,
+              dataUrl
+            }, "*");
+          })
+          .catch((err) => {
+            if (!expectedSession.active || !iframe.contentWindow) return;
+            iframe.contentWindow.postMessage({
+              protocolVersion: 2,
+              channel: "sandbox",
+              projectSessionId,
+              sessionNonce,
+              requestId: msg.requestId,
+              type: "vaultAssetResponse",
+              ok: false,
+              error: String((err && err.message) || "Vault asset denied")
+            }, "*");
+          });
       }
-    }
-    domStage.innerHTML = normalizeHtmlSandboxDocument(cleanHtml, W, H);
+    };
 
-    // Execute any inline <script> tags inside domStage with virtual timers bound
-    const scripts = domStage.querySelectorAll("script");
-    const vTimers = typeof window !== "undefined" && window.TimeVirtualizer
-      ? window.TimeVirtualizer.createVirtualTimerAPI()
-      : null;
-
-    for (let i = 0; i < scripts.length; i++) {
-      const scText = scripts[i].textContent || "";
-      if (!scText.trim()) continue;
-      const fn = new Function(
-        "stage",
-        "P",
-        "W",
-        "H",
-        "requestAnimationFrame",
-        "cancelAnimationFrame",
-        "setTimeout",
-        "clearTimeout",
-        "setInterval",
-        "clearInterval",
-        scText
-      );
-      fn(
-        domStage,
-        Object.freeze(message.props || {}),
-        W,
-        H,
-        vTimers ? vTimers.requestAnimationFrame : requestAnimationFrame,
-        vTimers ? vTimers.cancelAnimationFrame : cancelAnimationFrame,
-        vTimers ? vTimers.setTimeout : setTimeout,
-        vTimers ? vTimers.clearTimeout : clearTimeout,
-        vTimers ? vTimers.setInterval : setInterval,
-        vTimers ? vTimers.clearInterval : clearInterval
-      );
+    if (typeof window !== "undefined") {
+      window.addEventListener("message", onSandboxMessage);
     }
 
     __omniHtmlCache.source = cleanHtml;
     __omniHtmlCache.w = W;
     __omniHtmlCache.h = H;
     __omniHtmlCache.mounted = true;
+    __omniHtmlCache.iframe = iframe;
+    __omniHtmlCache.sessionId = projectSessionId;
+    __omniHtmlCache.sessionNonce = sessionNonce;
+    __omniHtmlCache.active = true;
+    __omniHtmlCache.listener = onSandboxMessage;
   }
 
-  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t, P)
-  if (typeof window !== "undefined" && typeof window.onStudioFrame === "function") {
-    window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
-  }
-
-  if (typeof window !== "undefined" && window.TailwindOffline) {
-    window.TailwindOffline.refresh(domStage);
-  }
-  if (typeof window !== "undefined" && window.TimeVirtualizer) {
-    window.TimeVirtualizer.seekToFrame(frameFloat, fps, domStage);
+  // Forward deterministic frame seek into the isolated sandbox iframe
+  if (__omniHtmlCache.iframe && __omniHtmlCache.iframe.contentWindow) {
+    try {
+      __omniHtmlCache.iframe.contentWindow.postMessage({
+        protocolVersion: 2,
+        channel: "sandbox",
+        projectSessionId: __omniHtmlCache.sessionId,
+        sessionNonce: __omniHtmlCache.sessionNonce,
+        requestId: "seek_" + Math.round(frameFloat),
+        type: "seekFrame",
+        frame: frameFloat,
+        fps,
+        props: message.props || {}
+      }, "*");
+    } catch (_) {}
   }
 }
 

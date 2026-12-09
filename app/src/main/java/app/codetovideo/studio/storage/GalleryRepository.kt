@@ -6,7 +6,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
-import android.os.Build
 import android.provider.MediaStore
 import android.util.LruCache
 import android.util.Size
@@ -36,7 +35,6 @@ data class GalleryVideo(
 
 class GalleryRepository(private val context: Context) {
     fun videos(): List<GalleryVideo> {
-        if (Build.VERSION.SDK_INT < 29) return emptyList()
         val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Video.Media._ID,
@@ -97,13 +95,11 @@ class GalleryRepository(private val context: Context) {
         val cacheKey = uri.toString()
         thumbnailCache.get(cacheKey)?.let { if (!it.isRecycled) return it }
 
-        if (Build.VERSION.SDK_INT >= 29) {
-            runCatching {
-                context.contentResolver.loadThumbnail(uri, Size(320, 320), null)
-            }.getOrNull()?.let { bmp ->
-                thumbnailCache.put(cacheKey, bmp)
-                return bmp
-            }
+        runCatching {
+            context.contentResolver.loadThumbnail(uri, Size(320, 320), null)
+        }.getOrNull()?.let { bmp ->
+            thumbnailCache.put(cacheKey, bmp)
+            return bmp
         }
 
         val extracted = runCatching {
@@ -111,11 +107,7 @@ class GalleryRepository(private val context: Context) {
             try {
                 mmr.setDataSource(context, uri)
                 val sampleUs = if (durationMs > 1200L) 600_000L else 100_000L
-                if (Build.VERSION.SDK_INT >= 27) {
-                    mmr.getScaledFrameAtTime(sampleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
-                } else {
-                    mmr.getFrameAtTime(sampleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)
-                }
+                mmr.getScaledFrameAtTime(sampleUs, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 320, 320)
             } finally {
                 runCatching { mmr.release() }
             }

@@ -1,14 +1,21 @@
 #!/usr/bin/env python3
-"""Bundles scripts/worker_parts/*.js into app/src/main/assets/web/studio-engine.js."""
+"""Bundles scripts/worker_parts/*.js into app/src/main/assets/web/studio-engine.js.
+
+Supports read-only drift verification via `--check` (exits non-zero if missing or stale,
+never writes or modifies timestamps).
+"""
+import argparse
 import glob
+import hashlib
 import os
+import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 PARTS_DIR = os.path.join(ROOT, "scripts", "worker_parts")
 OUT_FILE = os.path.join(ROOT, "app", "src", "main", "assets", "web", "studio-engine.js")
 
 
-def main() -> None:
+def build_bundle() -> tuple[bytes, list[str]]:
     part_paths = sorted(glob.glob(os.path.join(PARTS_DIR, "*.js")))
     if not part_paths:
         raise SystemExit(f"No worker parts found in {PARTS_DIR}")
@@ -18,23 +25,102 @@ def main() -> None:
         "(function () {\n",
         "'use strict';\n",
     ]
+    rel_parts: list[str] = []
     for path in part_paths:
-        rel = os.path.relpath(path, ROOT)
+        rel = os.path.relpath(path, ROOT).replace("\\", "/")
+        rel_parts.append(rel)
         with open(path, "r", encoding="utf-8") as fh:
-            body = fh.read()
+            body = fh.read().replace("\r\n", "\n")
         chunks.append(f"\n// ===== {rel} =====\n")
         chunks.append(body)
         if not body.endswith("\n"):
             chunks.append("\n")
 
     chunks.append("\n})();\n")
+    return "".join(chunks).encode("utf-8"), rel_parts
 
+
+def sha256_hex(data: bytes) -> str:
+    return hashlib.sha256(data).hexdigest()
+
+
+def first_diff_line(expected: bytes, actual: bytes) -> int:
+    exp_lines = expected.splitlines(keepends=True)
+    act_lines = actual.splitlines(keepends=True)
+    limit = min(len(exp_lines), len(act_lines))
+    for idx in range(limit):
+        if exp_lines[idx] != act_lines[idx]:
+            return idx + 1
+    return limit + 1
+
+
+def run_check() -> int:
+    expected_bytes, rel_parts = build_bundle()
+    expected_hash = sha256_hex(expected_bytes)
+    rel_out = os.path.relpath(OUT_FILE, ROOT).replace("\\", "/")
+
+    if not os.path.isfile(OUT_FILE):
+        print(
+            f"DRIFT ERROR: Missing generated bundle '{rel_out}'. "
+            f"Expected {len(expected_bytes)} bytes (SHA-256: {expected_hash}) from {len(rel_parts)} parts. "
+            f"Run: python3 scripts/build_studio_engine.py",
+            file=sys.stderr,
+        )
+        return 1
+
+    with open(OUT_FILE, "rb") as fh:
+        actual_bytes = fh.read()
+    actual_hash = sha256_hex(actual_bytes)
+
+    if actual_bytes != expected_bytes:
+        diff_line = first_diff_line(expected_bytes, actual_bytes)
+        print(
+            f"DRIFT ERROR: '{rel_out}' is stale or modified directly!\n"
+            f"  Expected: {len(expected_bytes)} bytes | SHA-256: {expected_hash}\n"
+            f"  Actual:   {len(actual_bytes)} bytes | SHA-256: {actual_hash}\n"
+            f"  Parts:    {len(rel_parts)} files in scripts/worker_parts/\n"
+            f"  First differing line: {diff_line}\n"
+            f"  Fix: Run 'python3 scripts/build_studio_engine.py'",
+            file=sys.stderr,
+        )
+        return 1
+
+    print(
+        f"OK: {rel_out} is byte-identical to source parts "
+        f"({len(expected_bytes)} bytes, {len(rel_parts)} parts, SHA-256: {expected_hash})"
+    )
+    return 0
+
+
+def run_build() -> int:
+    bundle_bytes, rel_parts = build_bundle()
+    bundle_hash = sha256_hex(bundle_bytes)
     os.makedirs(os.path.dirname(OUT_FILE), exist_ok=True)
-    with open(OUT_FILE, "w", encoding="utf-8", newline="\n") as out:
-        out.write("".join(chunks))
+    with open(OUT_FILE, "wb") as out:
+        out.write(bundle_bytes)
 
-    size_kb = os.path.getsize(OUT_FILE) / 1024.0
-    print(f"Built {os.path.relpath(OUT_FILE, ROOT)} from {len(part_paths)} parts ({size_kb:.1f} KB)")
+    size_kb = len(bundle_bytes) / 1024.0
+    rel_out = os.path.relpath(OUT_FILE, ROOT).replace("\\", "/")
+    print(
+        f"Built {rel_out} from {len(rel_parts)} parts "
+        f"({size_kb:.1f} KB, SHA-256: {bundle_hash})"
+    )
+    return 0
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(
+        description="Bundle or verify scripts/worker_parts/*.js -> app/src/main/assets/web/studio-engine.js"
+    )
+    parser.add_argument(
+        "--check",
+        action="store_true",
+        help="Read-only verification: exit non-zero if studio-engine.js is missing or stale (never writes).",
+    )
+    args = parser.parse_args()
+    code = run_check() if args.check else run_build()
+    if code != 0:
+        raise SystemExit(code)
 
 
 if __name__ == "__main__":

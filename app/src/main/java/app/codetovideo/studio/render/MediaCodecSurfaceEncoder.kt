@@ -8,15 +8,213 @@ import android.media.MediaMuxer
 import android.opengl.EGL14
 import android.opengl.EGLExt
 import android.opengl.GLES20
-import android.os.Build
+import android.util.Log
 import android.view.Surface
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.FloatBuffer
+import kotlin.math.max
 import kotlin.math.roundToInt
 
-/** Hardware AVC encoder with optional interleaved AAC audio muxing. */
+/**
+ * Pure JVM-testable descriptor of an AVC encoder's supported capabilities.
+ */
+data class VideoCodecCapabilitySpec(
+    val name: String,
+    val isHardwareAccelerated: Boolean,
+    val minWidth: Int,
+    val maxWidth: Int,
+    val minHeight: Int,
+    val maxHeight: Int,
+    val widthAlignment: Int,
+    val heightAlignment: Int,
+    val minBitrate: Int,
+    val maxBitrate: Int,
+    val supportsSizeAndRate: (width: Int, height: Int, fps: Double) -> Boolean
+)
+
+/**
+ * Resolved hardware-safe video configuration validated against codec capabilities.
+ */
+data class ResolvedVideoConfig(
+    val codecName: String,
+    val width: Int,
+    val height: Int,
+    val fps: Int,
+    val bitRate: Int,
+    val adjustedFromRequested: Boolean
+)
+
+/**
+ * Validates requested video export dimensions, alignment, and bitrate against available
+ * AVC encoder capabilities with deterministic aligned fallback.
+ */
+object VideoCapabilityResolver {
+    fun alignDown(value: Int, alignment: Int, minVal: Int, maxVal: Int): Int {
+        val align = alignment.coerceAtLeast(2)
+        val clamped = value.coerceIn(minVal, maxVal)
+        val aligned = (clamped / align) * align
+        return aligned.coerceAtLeast(((minVal + align - 1) / align) * align).coerceAtMost(maxVal)
+    }
+
+    fun computeBitrate(width: Int, height: Int, fps: Int, quality: String, minBitrate: Int, maxBitrate: Int): Int {
+        val multiplier = when (quality) {
+            "low" -> 0.75
+            "high" -> 1.85
+            "ultra" -> 2.65
+            else -> 1.15
+        }
+        val wanted = (width.toLong() * height * fps * 0.085 * multiplier).roundToInt()
+        return wanted.coerceIn(minBitrate, maxBitrate)
+    }
+
+    fun resolve(
+        specs: List<VideoCodecCapabilitySpec>,
+        requestedWidth: Int,
+        requestedHeight: Int,
+        requestedFps: Int,
+        quality: String
+    ): ResolvedVideoConfig {
+        require(requestedWidth >= 2 && requestedHeight >= 2) {
+            "Dimensi video tidak valid: ${requestedWidth}x${requestedHeight}"
+        }
+        require(requestedFps in 1..120) { "FPS tidak valid: $requestedFps" }
+
+        // Prioritize hardware-accelerated codecs (minSdk = 29 guarantees isHardwareAccelerated)
+        val ordered = specs.sortedByDescending { it.isHardwareAccelerated }
+
+        // Pass 1: Exact requested size & rate
+        for (spec in ordered) {
+            if (requestedWidth % spec.widthAlignment.coerceAtLeast(2) == 0 &&
+                requestedHeight % spec.heightAlignment.coerceAtLeast(2) == 0 &&
+                requestedWidth in spec.minWidth..spec.maxWidth &&
+                requestedHeight in spec.minHeight..spec.maxHeight &&
+                spec.supportsSizeAndRate(requestedWidth, requestedHeight, requestedFps.toDouble())
+            ) {
+                return ResolvedVideoConfig(
+                    codecName = spec.name,
+                    width = requestedWidth,
+                    height = requestedHeight,
+                    fps = requestedFps,
+                    bitRate = computeBitrate(requestedWidth, requestedHeight, requestedFps, quality, spec.minBitrate, spec.maxBitrate),
+                    adjustedFromRequested = false
+                )
+            }
+        }
+
+        // Pass 2: Safe aligned fallback within codec bounds
+        for (spec in ordered) {
+            val alignedW = alignDown(requestedWidth, spec.widthAlignment, spec.minWidth, spec.maxWidth)
+            val alignedH = alignDown(requestedHeight, spec.heightAlignment, spec.minHeight, spec.maxHeight)
+            if (spec.supportsSizeAndRate(alignedW, alignedH, requestedFps.toDouble())) {
+                return ResolvedVideoConfig(
+                    codecName = spec.name,
+                    width = alignedW,
+                    height = alignedH,
+                    fps = requestedFps,
+                    bitRate = computeBitrate(alignedW, alignedH, requestedFps, quality, spec.minBitrate, spec.maxBitrate),
+                    adjustedFromRequested = (alignedW != requestedWidth || alignedH != requestedHeight)
+                )
+            }
+        }
+
+        throw IllegalStateException(
+            "Perangkat tidak menemukan encoder H.264 untuk ${requestedWidth}x${requestedHeight} @ ${requestedFps} FPS. Coba 480p/720p atau perangkat lain."
+        )
+    }
+}
+
+/**
+ * Pure JVM-testable monotonic PTS and BufferInfo.flags preservation guard for muxer tracks.
+ */
+class MuxerTrackSequencer(private val trackLabel: String) {
+    private var lastPtsUs: Long = -1L
+
+    fun nextMonotonicPtsUs(candidatePtsUs: Long): Long {
+        require(candidatePtsUs >= 0L) { "$trackLabel PTS must be >= 0, got $candidatePtsUs" }
+        val safePts = if (lastPtsUs < 0L) candidatePtsUs else max(lastPtsUs + 1L, candidatePtsUs)
+        lastPtsUs = safePts
+        return safePts
+    }
+
+    fun preserveSampleFlags(rawFlags: Int): Int {
+        // Strip codec-config / EOS markers from written media samples while preserving sync/keyframe flags
+        return rawFlags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG.inv() and MediaCodec.BUFFER_FLAG_END_OF_STREAM.inv()
+    }
+}
+
+/**
+ * Pure JVM-testable finish/release coordinator guaranteeing:
+ * - [finish] propagates terminal muxer/codec errors (never swallowed).
+ * - [release] is strictly idempotent and never masks a primary exception from [finish].
+ */
+class EncoderLifecycleCoordinator(
+    private val onFinishWork: () -> Unit,
+    private val onStopMuxer: () -> Unit,
+    private val onReleaseResources: () -> Unit,
+    private val onLogCleanupWarning: (String, Throwable) -> Unit = { _, _ -> }
+) {
+    var muxerStarted: Boolean = false
+    var muxerStopped: Boolean = false
+        private set
+    var released: Boolean = false
+        private set
+
+    fun finish() {
+        check(!released) { "Encoder sudah ditutup." }
+        var primaryError: Throwable? = null
+        try {
+            onFinishWork()
+            if (muxerStarted && !muxerStopped) {
+                onStopMuxer()
+                muxerStopped = true
+            }
+        } catch (err: Throwable) {
+            primaryError = err
+            throw err
+        } finally {
+            try {
+                releaseInternal(suppressMuxerStop = primaryError != null || muxerStopped)
+            } catch (cleanupErr: Throwable) {
+                if (primaryError != null) {
+                    primaryError.addSuppressed(cleanupErr)
+                }
+                onLogCleanupWarning("Cleanup failure during encoder release", cleanupErr)
+            }
+        }
+    }
+
+    fun release() {
+        releaseInternal(suppressMuxerStop = muxerStopped)
+    }
+
+    private fun releaseInternal(suppressMuxerStop: Boolean) {
+        if (released) return
+        released = true
+        if (muxerStarted && !suppressMuxerStop && !muxerStopped) {
+            try {
+                onStopMuxer()
+                muxerStopped = true
+            } catch (err: Throwable) {
+                onLogCleanupWarning("Best-effort muxer.stop() during release failed", err)
+            }
+        }
+        try {
+            onReleaseResources()
+        } catch (err: Throwable) {
+            onLogCleanupWarning("Best-effort resource release failed", err)
+        }
+    }
+}
+
+/**
+ * Hardware AVC encoder with interleaved AAC audio muxing (v11.5 hardened):
+ * - Never terminates shared EGL_DEFAULT_DISPLAY (protects WebView WebGL2 context).
+ * - Decouples strict [finish] (propagates terminal muxer/EOS errors) from idempotent [release].
+ * - Enforces strictly monotonic PTS and preserves packet flags on both video and audio tracks.
+ * - Sets BT.709 SDR color metadata with safe fallback if encoder rejects color keys.
+ */
 class MediaCodecSurfaceEncoder(
     outputFd: FileDescriptor,
     private val width: Int,
@@ -25,30 +223,54 @@ class MediaCodecSurfaceEncoder(
     private val quality: String,
     private val audioTrack: EncodedAudioTrack? = null
 ) {
-    private val codecInfo: MediaCodecInfo = chooseCodec(width, height, fps)
+    private val codecInfo: MediaCodecInfo
+    private val resolvedConfig: ResolvedVideoConfig
     private val codec: MediaCodec
     private val muxer: MediaMuxer
     private val inputSurface: Surface
     private val gl: EncoderEglRenderer
+    private val videoSequencer = MuxerTrackSequencer("video")
+    private val audioSequencer = MuxerTrackSequencer("audio")
     private var videoTrackIndex = -1
     private var audioTrackIndex = -1
     private var nextAudioPacket = 0
     private var muxerStarted = false
-    private var released = false
+
+    private val coordinator = EncoderLifecycleCoordinator(
+        onFinishWork = {
+            codec.signalEndOfInputStream()
+            drainEncoder(waitForEnd = true)
+            writeAudioUpTo(Long.MAX_VALUE)
+        },
+        onStopMuxer = {
+            muxer.stop()
+        },
+        onReleaseResources = {
+            safeCleanup("gl.release") { gl.release() }
+            safeCleanup("codec.stop") { codec.stop() }
+            safeCleanup("codec.release") { codec.release() }
+            safeCleanup("inputSurface.release") { inputSurface.release() }
+            safeCleanup("muxer.release") { muxer.release() }
+        },
+        onLogCleanupWarning = { msg, err ->
+            Log.w(TAG, msg, err)
+        }
+    )
 
     init {
-        val caps = codecInfo.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-        val multiplier = when (quality) { "low" -> 0.75; "high" -> 1.85; "ultra" -> 2.65; else -> 1.15 }
-        val wanted = (width.toLong() * height * fps * 0.085 * multiplier).roundToInt()
-        val bitRate = wanted.coerceIn(caps.bitrateRange.lower, caps.bitrateRange.upper)
-        val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
-            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
-        }
+        val (selectedInfo, resolved) = chooseCodecAndConfig(width, height, fps, quality)
+        codecInfo = selectedInfo
+        resolvedConfig = resolved
+
+        val formatWithColor = createAvcFormat(width, height, fps, resolved.bitRate, includeBt709 = true)
         codec = MediaCodec.createByCodecName(codecInfo.name)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        try {
+            codec.configure(formatWithColor, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        } catch (colorConfigErr: Throwable) {
+            Log.w(TAG, "Encoder rejected BT.709 color metadata keys; retrying standard AVC format", colorConfigErr)
+            val fallbackFormat = createAvcFormat(width, height, fps, resolved.bitRate, includeBt709 = false)
+            codec.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+        }
         inputSurface = codec.createInputSurface()
         muxer = MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
         codec.start()
@@ -56,7 +278,7 @@ class MediaCodecSurfaceEncoder(
     }
 
     fun writeFrame(frameIndex: Int, rgba: ByteArray) {
-        check(!released) { "Encoder sudah ditutup." }
+        check(!coordinator.released) { "Encoder sudah ditutup." }
         require(rgba.size == width * height * 4) { "Ukuran frame RGBA tidak sesuai." }
         val ptsNs = frameIndex.toLong() * 1_000_000_000L / fps
         gl.draw(rgba, ptsNs)
@@ -64,23 +286,27 @@ class MediaCodecSurfaceEncoder(
         writeAudioUpTo(ptsNs / 1_000L)
     }
 
+    /**
+     * Strictly finalizes video EOS, flushes remaining audio packets, stops muxer (propagating any
+     * terminal failure), and performs idempotent resource release in finally.
+     */
     fun finish() {
-        if (released) return
-        codec.signalEndOfInputStream()
-        drainEncoder(waitForEnd = true)
-        writeAudioUpTo(Long.MAX_VALUE)
-        release()
+        coordinator.finish()
     }
 
+    /**
+     * Idempotent best-effort cleanup safe to call in `finally` blocks without masking primary errors.
+     */
     fun release() {
-        if (released) return
-        released = true
-        runCatching { gl.release() }
-        runCatching { codec.stop() }
-        runCatching { codec.release() }
-        runCatching { inputSurface.release() }
-        if (muxerStarted) runCatching { muxer.stop() }
-        runCatching { muxer.release() }
+        coordinator.release()
+    }
+
+    private fun safeCleanup(label: String, block: () -> Unit) {
+        try {
+            block()
+        } catch (err: Throwable) {
+            Log.w(TAG, "Cleanup warning during $label", err)
+        }
     }
 
     private fun writeAudioUpTo(limitPtsUs: Long) {
@@ -93,8 +319,8 @@ class MediaCodecSurfaceEncoder(
             val buf = ByteBuffer.wrap(pkt.data)
             info.offset = 0
             info.size = pkt.data.size
-            info.presentationTimeUs = pkt.presentationTimeUs
-            info.flags = 0
+            info.presentationTimeUs = audioSequencer.nextMonotonicPtsUs(pkt.presentationTimeUs)
+            info.flags = audioSequencer.preserveSampleFlags(pkt.flags)
             muxer.writeSampleData(audioTrackIndex, buf, info)
             nextAudioPacket++
         }
@@ -121,6 +347,7 @@ class MediaCodecSurfaceEncoder(
                     }
                     muxer.start()
                     muxerStarted = true
+                    coordinator.muxerStarted = true
                 }
                 outputIndex >= 0 -> {
                     val output = codec.getOutputBuffer(outputIndex)
@@ -128,6 +355,8 @@ class MediaCodecSurfaceEncoder(
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
                     if (info.size > 0) {
                         check(muxerStarted && videoTrackIndex >= 0) { "Muxer belum siap menerima sample." }
+                        info.presentationTimeUs = videoSequencer.nextMonotonicPtsUs(info.presentationTimeUs.coerceAtLeast(0L))
+                        info.flags = videoSequencer.preserveSampleFlags(info.flags)
                         output.position(info.offset)
                         output.limit(info.offset + info.size)
                         muxer.writeSampleData(videoTrackIndex, output, info)
@@ -141,20 +370,62 @@ class MediaCodecSurfaceEncoder(
     }
 
     companion object {
-        fun chooseCodec(width: Int, height: Int, fps: Int): MediaCodecInfo {
+        private const val TAG = "MediaCodecSurfaceEnc"
+
+        private fun createAvcFormat(
+            width: Int,
+            height: Int,
+            fps: Int,
+            bitRate: Int,
+            includeBt709: Boolean
+        ): MediaFormat = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
+            setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
+            setInteger(MediaFormat.KEY_BIT_RATE, bitRate)
+            setInteger(MediaFormat.KEY_FRAME_RATE, fps)
+            setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 2)
+            if (includeBt709) {
+                setInteger(MediaFormat.KEY_COLOR_STANDARD, MediaFormat.COLOR_STANDARD_BT709)
+                setInteger(MediaFormat.KEY_COLOR_TRANSFER, MediaFormat.COLOR_TRANSFER_SDR_VIDEO)
+                setInteger(MediaFormat.KEY_COLOR_RANGE, MediaFormat.COLOR_RANGE_LIMITED)
+            }
+        }
+
+        fun chooseCodec(width: Int, height: Int, fps: Int): MediaCodecInfo =
+            chooseCodecAndConfig(width, height, fps, "high").first
+
+        fun chooseCodecAndConfig(
+            width: Int,
+            height: Int,
+            fps: Int,
+            quality: String
+        ): Pair<MediaCodecInfo, ResolvedVideoConfig> {
             val infos = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos
                 .filter { it.isEncoder && it.supportedTypes.any { type -> type.equals(MediaFormat.MIMETYPE_VIDEO_AVC, true) } }
-            val capable = infos.filter { info ->
+            val byName = LinkedHashMap<String, MediaCodecInfo>()
+            val specs = infos.mapNotNull { info ->
                 runCatching {
-                    val vc = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC).videoCapabilities
-                    vc.areSizeAndRateSupported(width, height, fps.toDouble())
-                }.getOrDefault(false)
+                    val vc = info.getCapabilitiesForType(MediaFormat.MIMETYPE_VIDEO_AVC)?.videoCapabilities
+                        ?: return@runCatching null
+                    byName[info.name] = info
+                    VideoCodecCapabilitySpec(
+                        name = info.name,
+                        isHardwareAccelerated = info.isHardwareAccelerated,
+                        minWidth = vc.supportedWidths.lower,
+                        maxWidth = vc.supportedWidths.upper,
+                        minHeight = vc.supportedHeights.lower,
+                        maxHeight = vc.supportedHeights.upper,
+                        widthAlignment = vc.widthAlignment.coerceAtLeast(2),
+                        heightAlignment = vc.heightAlignment.coerceAtLeast(2),
+                        minBitrate = vc.bitrateRange.lower,
+                        maxBitrate = vc.bitrateRange.upper,
+                        supportsSizeAndRate = { w, h, r -> vc.areSizeAndRateSupported(w, h, r) }
+                    )
+                }.getOrNull()
             }
-            val selected = capable.firstOrNull { Build.VERSION.SDK_INT >= 29 && it.isHardwareAccelerated }
-                ?: capable.firstOrNull()
-            return selected ?: throw IllegalStateException(
-                "Perangkat tidak menemukan encoder H.264 untuk ${width}×${height} @ ${fps} FPS. Coba 480p/720p atau perangkat lain."
-            )
+            val resolved = VideoCapabilityResolver.resolve(specs, width, height, fps, quality)
+            val chosen = byName[resolved.codecName]
+                ?: throw IllegalStateException("Encoder ${resolved.codecName} tidak ditemukan.")
+            return chosen to resolved
         }
     }
 }
@@ -261,12 +532,20 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         check(EGL14.eglSwapBuffers(display, windowSurface)) { "EGL swapBuffers gagal." }
     }
 
+    /**
+     * Releases ONLY encoder-owned GL/EGL objects (texture, program, windowSurface, context).
+     * Intentionally NEVER calls EGL14.eglTerminate(display) on EGL_DEFAULT_DISPLAY because
+     * Chromium WebView / WebGL2 shares the process's default EGL display.
+     */
     fun release() {
-        runCatching { makeCurrent(); GLES20.glDeleteTextures(1, intArrayOf(textureId), 0); GLES20.glDeleteProgram(program) }
+        runCatching {
+            makeCurrent()
+            GLES20.glDeleteTextures(1, intArrayOf(textureId), 0)
+            GLES20.glDeleteProgram(program)
+        }
         EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
         EGL14.eglDestroySurface(display, windowSurface)
         EGL14.eglDestroyContext(display, context)
-        EGL14.eglTerminate(display)
     }
 
     private fun makeCurrent() {

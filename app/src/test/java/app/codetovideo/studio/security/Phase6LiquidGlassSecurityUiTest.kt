@@ -48,9 +48,12 @@ class Phase6LiquidGlassSecurityUiTest {
         assertTrue("Must include testTag top_bar_network_mode_pill", content.contains("top_bar_network_mode_pill"))
         assertTrue("Must include testTag top_bar_security_center_btn", content.contains("top_bar_security_center_btn"))
 
-        // 2. Security Center Modal + FLAG_SECURE protection (Threat T4 / Invariant I5)
+        // 2. Security Center Modal + centralized ref-counted FLAG_SECURE protection (Threat T4 / Invariant I5)
         assertTrue("Must define SecurityCenterModal", content.contains("fun SecurityCenterModal("))
-        assertTrue("Must enforce WindowManager.LayoutParams.FLAG_SECURE while open", content.contains("WindowManager.LayoutParams.FLAG_SECURE"))
+        assertTrue("Must enforce FLAG_SECURE via SecureWindowEffect while open", content.contains("SecureWindowEffect("))
+        val guardFile = resolveProjectFile("app/src/main/java/app/codetovideo/studio/security/SecureWindowGuard.kt")
+        assertTrue("SecureWindowGuard.kt must exist", guardFile.exists())
+        assertTrue("SecureWindowGuard must enforce WindowManager.LayoutParams.FLAG_SECURE", guardFile.readText().contains("WindowManager.LayoutParams.FLAG_SECURE"))
         assertTrue("Must display all 5 Security Fortress Invariants I1-I5",
             content.contains("I1 •") &&
             content.contains("I2 •") &&

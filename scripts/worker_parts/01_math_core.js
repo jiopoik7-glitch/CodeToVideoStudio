@@ -84,6 +84,10 @@ function recordPreviewRenderTime(ms) {
 
 function shouldUseLightPreview(isExportMode) {
   if (isExportMode) return false;
+  if (typeof isFastPlaybackActive === "function") {
+    if (!isFastPlaybackActive(false)) return false;
+    return true;
+  }
   return __gpuProfile.isSoftware || __gpuProfile.slowPreviewHits >= 2;
 }
 

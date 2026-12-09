@@ -89,6 +89,10 @@ function recordPreviewRenderTime(ms) {
 
 function shouldUseLightPreview(isExportMode) {
   if (isExportMode) return false;
+  if (typeof isFastPlaybackActive === "function") {
+    if (!isFastPlaybackActive(false)) return false;
+    return true;
+  }
   return __gpuProfile.isSoftware || __gpuProfile.slowPreviewHits >= 2;
 }
 
@@ -423,6 +427,711 @@ function m3NormalFromM4(m) {
     (a12 * a01 - a02 * a11) * det, (-a12 * a00 + a02 * a10) * det, (a11 * a00 - a01 * a10) * det
   ]);
 }
+
+// ===== scripts/worker_parts/01b_gpu_governance.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.5.0 — PHASE 4 GPU GOVERNANCE
+// - PreviewQualityProfile (REFERENCE vs FAST_PLAYBACK)
+// - SceneResourceTracker (Ownership: owned | shared | cached | borrowed)
+// - LightRigPool (Reusable light pool with active cap & disposal guard)
+// - WebGLContextArbiter (Strict <= 2 active WebGL contexts governance)
+// =======================================================
+
+const STUDIO_PREVIEW_PROFILES = Object.freeze({
+  REFERENCE: "REFERENCE",
+  FAST_PLAYBACK: "FAST_PLAYBACK"
+});
+
+let __activePreviewQualityProfile = STUDIO_PREVIEW_PROFILES.REFERENCE;
+
+function normalizePreviewQualityProfile(profile) {
+  const s = String(profile || "").trim().toUpperCase();
+  if (s === STUDIO_PREVIEW_PROFILES.FAST_PLAYBACK || s === "FAST") {
+    return STUDIO_PREVIEW_PROFILES.FAST_PLAYBACK;
+  }
+  return STUDIO_PREVIEW_PROFILES.REFERENCE;
+}
+
+function setPreviewQualityProfile(profile) {
+  const next = normalizePreviewQualityProfile(profile);
+  const changed = next !== __activePreviewQualityProfile;
+  __activePreviewQualityProfile = next;
+  return { profile: __activePreviewQualityProfile, changed };
+}
+
+function getPreviewQualityProfile() {
+  return __activePreviewQualityProfile;
+}
+
+function isFastPlaybackActive(isExportMode) {
+  if (isExportMode) return false;
+  return __activePreviewQualityProfile === STUDIO_PREVIEW_PROFILES.FAST_PLAYBACK;
+}
+
+// =======================================================
+// 1. SceneResourceTracker (Centralized GPU Ownership Registry)
+// =======================================================
+
+function disposeThreeShadowResources(obj) {
+  if (!obj) return false;
+  let disposedAny = false;
+  const shadow = obj.shadow;
+  if (shadow) {
+    if (shadow.map && typeof shadow.map.dispose === "function") {
+      try { shadow.map.dispose(); disposedAny = true; } catch (_) {}
+      shadow.map = null;
+    }
+    if (shadow.mapPass && typeof shadow.mapPass.dispose === "function") {
+      try { shadow.mapPass.dispose(); disposedAny = true; } catch (_) {}
+      shadow.mapPass = null;
+    }
+  }
+  return disposedAny;
+}
+
+function safeDisposeGpuObject(res, customDisposeFn) {
+  if (!res && typeof customDisposeFn !== "function") return;
+  if (typeof customDisposeFn === "function") {
+    try { customDisposeFn(res); } catch (_) {}
+    return;
+  }
+  if (!res) return;
+  try {
+    if (res.shadow) disposeThreeShadowResources(res);
+    if (typeof res.dispose === "function") {
+      res.dispose();
+    }
+    if (typeof res === "object") {
+      res.__disposed = true;
+    }
+  } catch (_) {}
+}
+
+function createSceneResourceTracker() {
+  const VALID_OWNERSHIPS = new Set(["owned", "shared", "cached", "borrowed"]);
+  let seq = 0;
+  const entries = new Map(); // id -> entry
+  const ownerIndex = new Map(); // ownerId -> Set<id>
+  const resourceToIds = new WeakMap(); // object -> Set<id>
+  const cacheInvalidators = new Map(); // name -> fn
+  let disposedCount = 0;
+  let doubleDisposePrevented = 0;
+  let cacheInvalidationCount = 0;
+
+  function indexOwner(ownerId, id) {
+    let set = ownerIndex.get(ownerId);
+    if (!set) {
+      set = new Set();
+      ownerIndex.set(ownerId, set);
+    }
+    set.add(id);
+  }
+
+  function unindexOwner(ownerId, id) {
+    const set = ownerIndex.get(ownerId);
+    if (!set) return;
+    set.delete(id);
+    if (set.size === 0) ownerIndex.delete(ownerId);
+  }
+
+  function register(resource, opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const ownership = VALID_OWNERSHIPS.has(o.ownership) ? o.ownership : "owned";
+    const ownerId = String(o.ownerId || "default");
+    const kind = String(o.kind || "generic");
+    const disposeFn = typeof o.disposeFn === "function" ? o.disposeFn : null;
+
+    // Deduplicate same resource for shared/cached or identical (resource, ownerId)
+    if (resource && typeof resource === "object") {
+      const existingIds = resourceToIds.get(resource);
+      if (existingIds) {
+        for (const eid of existingIds) {
+          const ex = entries.get(eid);
+          if (!ex || ex.disposed) continue;
+          if (ownership === "shared" && ex.ownership === "shared") {
+            ex.refCount += 1;
+            ex.holders.add(ownerId);
+            indexOwner(ownerId, eid);
+            return eid;
+          }
+          if (ex.ownerId === ownerId && ex.ownership === ownership) {
+            return eid;
+          }
+        }
+      }
+    }
+
+    const id = `gpu_res_${++seq}`;
+    const entry = {
+      id,
+      ownerId,
+      kind,
+      ownership,
+      resource,
+      refCount: 1,
+      holders: new Set([ownerId]),
+      disposeFn,
+      disposed: false,
+      createdAtSeq: seq
+    };
+    entries.set(id, entry);
+    indexOwner(ownerId, id);
+
+    if (resource && typeof resource === "object") {
+      let idSet = resourceToIds.get(resource);
+      if (!idSet) {
+        idSet = new Set();
+        resourceToIds.set(resource, idSet);
+      }
+      idSet.add(id);
+    }
+    return id;
+  }
+
+  function retain(id, holderOwnerId) {
+    const entry = entries.get(id);
+    if (!entry || entry.disposed) return false;
+    entry.refCount += 1;
+    if (holderOwnerId) {
+      const hid = String(holderOwnerId);
+      entry.holders.add(hid);
+      indexOwner(hid, id);
+    }
+    return true;
+  }
+
+  function forceDisposeEntry(entry) {
+    if (!entry) return false;
+    if (entry.disposed) {
+      doubleDisposePrevented += 1;
+      return false;
+    }
+    entry.disposed = true;
+    entry.refCount = 0;
+    for (const hid of entry.holders) {
+      unindexOwner(hid, entry.id);
+    }
+    entry.holders.clear();
+    entries.delete(entry.id);
+    if (entry.ownership !== "borrowed") {
+      safeDisposeGpuObject(entry.resource, entry.disposeFn);
+      disposedCount += 1;
+    }
+    return true;
+  }
+
+  function release(id, callerOwnerId) {
+    const entry = entries.get(id);
+    if (!entry) {
+      doubleDisposePrevented += 1;
+      return false;
+    }
+    if (entry.disposed) {
+      doubleDisposePrevented += 1;
+      return false;
+    }
+    const hid = callerOwnerId ? String(callerOwnerId) : entry.ownerId;
+    if (entry.ownership === "borrowed") {
+      entry.holders.delete(hid);
+      unindexOwner(hid, id);
+      if (entry.holders.size === 0) {
+        entry.disposed = true;
+        entries.delete(id);
+      }
+      return true;
+    }
+    if (entry.ownership === "cached") {
+      // Cached resources stay alive until explicit invalidateCaches() or disposeAll(true)
+      entry.holders.delete(hid);
+      unindexOwner(hid, id);
+      return false;
+    }
+    if (entry.ownership === "shared") {
+      entry.holders.delete(hid);
+      unindexOwner(hid, id);
+      entry.refCount = Math.max(0, entry.refCount - 1);
+      if (entry.refCount <= 0) {
+        return forceDisposeEntry(entry);
+      }
+      return false;
+    }
+    // ownership === "owned"
+    return forceDisposeEntry(entry);
+  }
+
+  function disposeOwner(ownerId) {
+    const key = String(ownerId || "");
+    const ids = ownerIndex.get(key);
+    if (!ids || ids.size === 0) return 0;
+    let count = 0;
+    const snapshot = Array.from(ids);
+    for (let i = 0; i < snapshot.length; i++) {
+      const id = snapshot[i];
+      const entry = entries.get(id);
+      if (!entry) {
+        unindexOwner(key, id);
+        continue;
+      }
+      if (entry.ownership === "owned") {
+        if (forceDisposeEntry(entry)) count++;
+      } else if (entry.ownership === "shared") {
+        if (release(id, key)) count++;
+      } else if (entry.ownership === "borrowed") {
+        release(id, key);
+      } else if (entry.ownership === "cached") {
+        entry.holders.delete(key);
+        unindexOwner(key, id);
+      }
+    }
+    ownerIndex.delete(key);
+    return count;
+  }
+
+  function registerCacheInvalidator(name, fn) {
+    if (typeof fn === "function") {
+      cacheInvalidators.set(String(name), fn);
+    }
+  }
+
+  function invalidateCaches(reason) {
+    cacheInvalidationCount += 1;
+    let count = 0;
+    const snapshot = Array.from(entries.values());
+    for (let i = 0; i < snapshot.length; i++) {
+      const entry = snapshot[i];
+      if (entry.ownership === "cached") {
+        if (forceDisposeEntry(entry)) count++;
+      }
+    }
+    cacheInvalidators.forEach((fn) => {
+      try { fn(reason || "invalidateCaches"); } catch (_) {}
+    });
+    return count;
+  }
+
+  function disposeAll(includeCached) {
+    let count = 0;
+    const snapshot = Array.from(entries.values());
+    for (let i = 0; i < snapshot.length; i++) {
+      const entry = snapshot[i];
+      if (!includeCached && entry.ownership === "cached") continue;
+      if (forceDisposeEntry(entry)) count++;
+    }
+    if (includeCached) {
+      invalidateCaches("disposeAll");
+    }
+    return count;
+  }
+
+  function getDiagnostics() {
+    const byOwnership = { owned: 0, shared: 0, cached: 0, borrowed: 0 };
+    const byKind = {};
+    entries.forEach((e) => {
+      if (byOwnership[e.ownership] !== undefined) byOwnership[e.ownership] += 1;
+      byKind[e.kind] = (byKind[e.kind] || 0) + 1;
+    });
+    return {
+      activeCount: entries.size,
+      byOwnership,
+      byKind,
+      disposedCount,
+      doubleDisposePrevented,
+      cacheInvalidationCount,
+      activeOwners: Array.from(ownerIndex.keys())
+    };
+  }
+
+  return Object.freeze({
+    register,
+    retain,
+    release,
+    disposeOwner,
+    registerCacheInvalidator,
+    invalidateCaches,
+    disposeAll,
+    disposeThreeShadowResources,
+    getDiagnostics
+  });
+}
+
+const __sceneResourceTracker = createSceneResourceTracker();
+
+// =======================================================
+// 2. LightRigPool (Reusable Light Pool with Active Cap)
+// =======================================================
+
+function createLightRigPool(maxActiveLights) {
+  const maxActive = Math.max(1, Number(maxActiveLights) || 10);
+  const pools = new Map(); // type -> Array<light>
+  const active = new Map(); // light -> { type, ownerId, acquiredSeq }
+  let seq = 0;
+  let capHits = 0;
+  let disposedSkipped = 0;
+
+  function isLightDisposed(light) {
+    if (!light || typeof light !== "object") return true;
+    return !!light.__disposed;
+  }
+
+  function resetLightForReuse(light, type) {
+    if (!light) return;
+    if (light.parent && typeof light.parent.remove === "function") {
+      try { light.parent.remove(light); } catch (_) {}
+    }
+    light.visible = true;
+    if (light.position && typeof light.position.set === "function") light.position.set(0, 0, 0);
+    if (light.intensity !== undefined) light.intensity = 1;
+    if (light.castShadow !== undefined) light.castShadow = false;
+    if (light.userData && typeof light.userData === "object") {
+      delete light.userData.rig;
+      delete light.userData.__poolOwnerId;
+    }
+    if (type === "point" || type === "spot") {
+      if (light.distance !== undefined) light.distance = 0;
+    }
+  }
+
+  function acquire(type, ownerId, factoryFn) {
+    const kind = String(type || "point").toLowerCase();
+    const owner = String(ownerId || "default");
+    if (active.size >= maxActive) {
+      capHits += 1;
+      return null;
+    }
+    let list = pools.get(kind);
+    let light = null;
+    if (list && list.length > 0) {
+      while (list.length > 0) {
+        const candidate = list.pop();
+        if (!isLightDisposed(candidate)) {
+          light = candidate;
+          break;
+        }
+        disposedSkipped += 1;
+      }
+    }
+    if (!light) {
+      if (typeof factoryFn !== "function") return null;
+      light = factoryFn();
+      if (!light || isLightDisposed(light)) return null;
+    }
+    resetLightForReuse(light, kind);
+    light.userData = Object.assign({}, light.userData, { __poolType: kind, __poolOwnerId: owner });
+    active.set(light, { type: kind, ownerId: owner, acquiredSeq: ++seq });
+    return light;
+  }
+
+  function release(light, ownerId) {
+    if (!light) return false;
+    const rec = active.get(light);
+    if (!rec) return false;
+    if (ownerId && rec.ownerId !== String(ownerId)) {
+      // Only owner (or force release without ownerId) can return
+      return false;
+    }
+    active.delete(light);
+    if (light.parent && typeof light.parent.remove === "function") {
+      try { light.parent.remove(light); } catch (_) {}
+    }
+    if (isLightDisposed(light)) {
+      disposedSkipped += 1;
+      disposeThreeShadowResources(light);
+      return false;
+    }
+    resetLightForReuse(light, rec.type);
+    let list = pools.get(rec.type);
+    if (!list) {
+      list = [];
+      pools.set(rec.type, list);
+    }
+    if (!list.includes(light)) {
+      list.push(light);
+    }
+    return true;
+  }
+
+  function releaseOwner(ownerId) {
+    const owner = String(ownerId || "");
+    let released = 0;
+    const toRelease = [];
+    active.forEach((rec, light) => {
+      if (rec.ownerId === owner) toRelease.push(light);
+    });
+    for (let i = 0; i < toRelease.length; i++) {
+      if (release(toRelease[i], owner)) released++;
+    }
+    return released;
+  }
+
+  function invalidateAll() {
+    let disposed = 0;
+    active.forEach((_rec, light) => {
+      if (light.parent && typeof light.parent.remove === "function") {
+        try { light.parent.remove(light); } catch (_) {}
+      }
+      disposeThreeShadowResources(light);
+      try { if (typeof light.dispose === "function") light.dispose(); } catch (_) {}
+      light.__disposed = true;
+      disposed++;
+    });
+    active.clear();
+    pools.forEach((list) => {
+      for (let i = 0; i < list.length; i++) {
+        const l = list[i];
+        disposeThreeShadowResources(l);
+        try { if (typeof l.dispose === "function") l.dispose(); } catch (_) {}
+        l.__disposed = true;
+        disposed++;
+      }
+    });
+    pools.clear();
+    return disposed;
+  }
+
+  function getDiagnostics() {
+    let pooledCount = 0;
+    pools.forEach((list) => { pooledCount += list.length; });
+    return {
+      activeCount: active.size,
+      pooledCount,
+      maxActiveLights: maxActive,
+      capHits,
+      disposedSkipped
+    };
+  }
+
+  return Object.freeze({
+    acquire,
+    release,
+    releaseOwner,
+    invalidateAll,
+    getDiagnostics
+  });
+}
+
+const __lightRigPool = createLightRigPool(10);
+
+// =======================================================
+// 3. WebGLContextArbiter (Strict <= 2 Active WebGL Contexts)
+// =======================================================
+
+function createWebGLContextArbiter(maxActiveContexts) {
+  const MAX_CONTEXTS = Math.max(1, Number(maxActiveContexts) || 2);
+  const contexts = new Map(); // id -> record
+  let seq = 0;
+  let totalEvictions = 0;
+  let totalContextLosses = 0;
+  let totalRestorations = 0;
+
+  function getActiveRecords() {
+    const out = [];
+    contexts.forEach((rec) => {
+      if (rec.status === "active") out.push(rec);
+    });
+    return out;
+  }
+
+  function forceLoseGlIfSupported(rec) {
+    try {
+      if (rec.gl && typeof rec.gl.getExtension === "function") {
+        const ext = rec.gl.getExtension("WEBGL_lose_context");
+        if (ext && typeof ext.loseContext === "function") {
+          ext.loseContext();
+        }
+      }
+    } catch (_) {}
+  }
+
+  function acquire(id, opts) {
+    const key = String(id || "").trim();
+    if (!key) throw new Error("WebGLContextArbiter.acquire requires a non-empty context id.");
+    const o = opts && typeof opts === "object" ? opts : {};
+    const priority = Number.isFinite(Number(o.priority)) ? Number(o.priority) : 50;
+    const owner = String(o.owner || key);
+    const onSuspend = typeof o.onSuspend === "function" ? o.onSuspend : null;
+    const onRestore = typeof o.onRestore === "function" ? o.onRestore : null;
+
+    const existing = contexts.get(key);
+    if (existing && existing.status === "active") {
+      existing.priority = priority;
+      existing.owner = owner;
+      if (o.canvas !== undefined) existing.canvas = o.canvas;
+      if (o.gl !== undefined) existing.gl = o.gl;
+      if (onSuspend) existing.onSuspend = onSuspend;
+      if (onRestore) existing.onRestore = onRestore;
+      existing.lastUsedSeq = ++seq;
+      return { granted: true, id: key, evicted: [], activeCount: getActiveRecords().length };
+    }
+
+    const evicted = [];
+    const activeList = getActiveRecords().filter((r) => r.id !== key);
+
+    if (activeList.length >= MAX_CONTEXTS) {
+      // Sort candidates: lowest priority first, then least recently used
+      const sorted = activeList.slice().sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        return a.lastUsedSeq - b.lastUsedSeq;
+      });
+      const needed = activeList.length - MAX_CONTEXTS + 1;
+      for (let i = 0; i < sorted.length && evicted.length < needed; i++) {
+        const victim = sorted[i];
+        // Do not evict a strictly higher-priority locked context (e.g. active export renderer)
+        if (victim.locked && victim.priority > priority) continue;
+        victim.status = "suspended";
+        totalEvictions += 1;
+        try {
+          if (typeof victim.onSuspend === "function") {
+            victim.onSuspend("evicted_by_" + key);
+          }
+        } catch (_) {}
+        forceLoseGlIfSupported(victim);
+        victim.gl = null;
+        victim.canvas = null;
+        evicted.push(victim.id);
+      }
+
+      if (getActiveRecords().filter((r) => r.id !== key).length >= MAX_CONTEXTS) {
+        return { granted: false, id: key, reason: "max_contexts_locked", evicted, activeCount: getActiveRecords().length };
+      }
+    }
+
+    const rec = {
+      id: key,
+      owner,
+      priority,
+      locked: !!o.locked,
+      canvas: o.canvas || null,
+      gl: o.gl || null,
+      status: "active",
+      onSuspend,
+      onRestore,
+      lastUsedSeq: ++seq
+    };
+    contexts.set(key, rec);
+    return { granted: true, id: key, evicted, activeCount: getActiveRecords().length };
+  }
+
+  function attachContext(id, canvas, gl) {
+    const rec = contexts.get(String(id || ""));
+    if (!rec) return false;
+    rec.canvas = canvas || rec.canvas;
+    rec.gl = gl || rec.gl;
+    rec.lastUsedSeq = ++seq;
+    return true;
+  }
+
+  function setLocked(id, locked) {
+    const rec = contexts.get(String(id || ""));
+    if (!rec) return false;
+    rec.locked = !!locked;
+    return true;
+  }
+
+  function suspend(id, reason) {
+    const rec = contexts.get(String(id || ""));
+    if (!rec || rec.status !== "active") return false;
+    rec.status = "suspended";
+    try {
+      if (typeof rec.onSuspend === "function") rec.onSuspend(reason || "manual_suspend");
+    } catch (_) {}
+    forceLoseGlIfSupported(rec);
+    rec.gl = null;
+    rec.canvas = null;
+    return true;
+  }
+
+  function release(id) {
+    const rec = contexts.get(String(id || ""));
+    if (!rec) return false;
+    const wasActive = rec.status === "active";
+    rec.status = "released";
+    if (wasActive) {
+      try {
+        if (typeof rec.onSuspend === "function") rec.onSuspend("released");
+      } catch (_) {}
+      forceLoseGlIfSupported(rec);
+    }
+    rec.gl = null;
+    rec.canvas = null;
+    contexts.delete(rec.id);
+    return true;
+  }
+
+  function notifyContextLost(id) {
+    const rec = contexts.get(String(id || ""));
+    if (!rec) return false;
+    rec.status = "lost";
+    rec.gl = null;
+    totalContextLosses += 1;
+    try {
+      if (typeof rec.onSuspend === "function") rec.onSuspend("webglcontextlost");
+    } catch (_) {}
+    return true;
+  }
+
+  function notifyContextRestored(id, newGl) {
+    const rec = contexts.get(String(id || ""));
+    if (!rec) return false;
+    // Enforce cap on restoration too
+    const activeOther = getActiveRecords().filter((r) => r.id !== rec.id);
+    if (activeOther.length >= MAX_CONTEXTS) {
+      const res = acquire(rec.id, {
+        owner: rec.owner,
+        priority: rec.priority,
+        locked: rec.locked,
+        canvas: rec.canvas,
+        gl: newGl || rec.gl,
+        onSuspend: rec.onSuspend,
+        onRestore: rec.onRestore
+      });
+      if (!res.granted) return false;
+    } else {
+      rec.status = "active";
+      if (newGl) rec.gl = newGl;
+      rec.lastUsedSeq = ++seq;
+    }
+    totalRestorations += 1;
+    try {
+      if (typeof rec.onRestore === "function") rec.onRestore(rec.gl);
+    } catch (_) {}
+    return true;
+  }
+
+  function getStats() {
+    const activeIds = [];
+    const suspendedIds = [];
+    const lostIds = [];
+    contexts.forEach((r) => {
+      if (r.status === "active") activeIds.push(r.id);
+      else if (r.status === "suspended") suspendedIds.push(r.id);
+      else if (r.status === "lost") lostIds.push(r.id);
+    });
+    return {
+      maxActiveContexts: MAX_CONTEXTS,
+      activeCount: activeIds.length,
+      activeIds,
+      suspendedIds,
+      lostIds,
+      totalEvictions,
+      totalContextLosses,
+      totalRestorations
+    };
+  }
+
+  return Object.freeze({
+    MAX_CONTEXTS,
+    acquire,
+    attachContext,
+    setLocked,
+    suspend,
+    release,
+    notifyContextLost,
+    notifyContextRestored,
+    getStats
+  });
+}
+
+const __webglContextArbiter = createWebGLContextArbiter(2);
 
 // ===== scripts/worker_parts/02_g3d_pipeline.js =====
 // =======================================================
@@ -1110,13 +1819,31 @@ function ensureGl(W, H, shadowRes) {
     resetG3dContext();
   }
   if (!glCanvas) {
+    if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      const lease = __webglContextArbiter.acquire("legacy_g3d", {
+        owner: "legacy_g3d",
+        priority: 40,
+        onSuspend: () => resetG3dContext()
+      });
+      if (!lease.granted) return null;
+    }
     glCanvas = createWorkCanvas(W, H);
     if (typeof glCanvas.addEventListener === "function") {
-      glCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetG3dContext(); }, false);
+      glCanvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+          __webglContextArbiter.notifyContextLost("legacy_g3d");
+        } else {
+          resetG3dContext();
+        }
+      }, false);
     }
     const opts = { alpha: true, antialias: true, depth: true, premultipliedAlpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" };
     gl = glCanvas.getContext("webgl2", opts) || glCanvas.getContext("webgl", opts);
     if (!gl) return null;
+    if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      __webglContextArbiter.attachContext("legacy_g3d", glCanvas, gl);
+    }
     detectGpuProfile(gl);
     glBufPos = gl.createBuffer();
     glBufNorm = gl.createBuffer();
@@ -3435,6 +4162,21 @@ const __toonGradientCache = new Map();
 const __toonOutlineMatCache = new Map();
 const __blobShadowTexCache = new Map();
 const __monsteraTexCache = new Map();
+
+function invalidateToonCaches() {
+  __toonGradientCache.forEach((tex) => { try { tex && tex.dispose && tex.dispose(); } catch (_) {} });
+  __toonOutlineMatCache.forEach((mat) => { try { mat && mat.dispose && mat.dispose(); } catch (_) {} });
+  __blobShadowTexCache.forEach((tex) => { try { tex && tex.dispose && tex.dispose(); } catch (_) {} });
+  __monsteraTexCache.forEach((tex) => { try { tex && tex.dispose && tex.dispose(); } catch (_) {} });
+  __toonGradientCache.clear();
+  __toonOutlineMatCache.clear();
+  __blobShadowTexCache.clear();
+  __monsteraTexCache.clear();
+}
+
+if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+  __sceneResourceTracker.registerCacheInvalidator("studio3d_toon", invalidateToonCaches);
+}
 
 function getToonGradientTexture(stepsInput) {
   const steps = clampNum(Math.round(Number(stepsInput) || 3), 2, 5);
@@ -8100,6 +8842,12 @@ function ensureThreeLoaded() {
 }
 
 function resetThreeContext() {
+  if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+    __lightRigPool.invalidateAll();
+  }
+  if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+    __sceneResourceTracker.invalidateCaches("resetThreeContext");
+  }
   try { __threeRenderer && __threeRenderer.dispose(); } catch (_) {}
   __threeGeoCache.forEach((g) => { try { g.dispose(); } catch (_) {} });
   __threeMatCache.forEach((m) => { try { m.dispose(); } catch (_) {} });
@@ -8203,10 +8951,31 @@ function getSharedThreeRenderer(W, H, isExportMode) {
       }
     }
     if (!__threeCanvas) {
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        const lease = __webglContextArbiter.acquire("three_pbr", {
+          owner: "studio3D",
+          priority: isExportMode ? 100 : 90,
+          locked: !!isExportMode,
+          onSuspend: () => resetThreeContext()
+        });
+        if (!lease.granted) return null;
+      }
       __threeCanvas = makeCanvas(W, H);
       if (!__threeCanvas.style) __threeCanvas.style = {};
       if (typeof __threeCanvas.addEventListener === "function") {
-        __threeCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetThreeContext(); }, false);
+        __threeCanvas.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+            __webglContextArbiter.notifyContextLost("three_pbr");
+          } else {
+            resetThreeContext();
+          }
+        }, false);
+        __threeCanvas.addEventListener("webglcontextrestored", () => {
+          if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter && __threeRenderer) {
+            __webglContextArbiter.notifyContextRestored("three_pbr", __threeRenderer.getContext());
+          }
+        }, false);
       }
       __threeRenderer = new THREE.WebGLRenderer({
         canvas: __threeCanvas,
@@ -8216,11 +8985,17 @@ function getSharedThreeRenderer(W, H, isExportMode) {
         powerPreference: "high-performance"
       });
       __threeRenderer.setPixelRatio(1);
-      detectGpuProfile(__threeRenderer.getContext());
+      const glCtx = __threeRenderer.getContext();
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        __webglContextArbiter.attachContext("three_pbr", __threeCanvas, glCtx);
+      }
+      detectGpuProfile(glCtx);
       __threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
       configureRendererColorPipeline(__threeRenderer, { mode: "pbr" });
       __threeW = W;
       __threeH = H;
+    } else if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      __webglContextArbiter.setLocked("three_pbr", !!isExportMode);
     }
     __threeRenderer.shadowMap.enabled = !shouldUseLightPreview(!!isExportMode);
     if (__threeW !== W || __threeH !== H) {
@@ -8810,15 +9585,21 @@ function getPooledSkyMesh(skyTop, skyHorizon, sunColor) {
 function disposeEphemeralObjects(sceneObj) {
   if (!sceneObj) return;
   sceneObj.traverse((child) => {
+    if (child && child.shadow && typeof disposeThreeShadowResources === "function") {
+      // Do not destroy shadow maps on pooled active lights; only ephemeral lights
+      if (!child.userData || !child.userData.__poolOwnerId) {
+        disposeThreeShadowResources(child);
+      }
+    }
     if (child.userData && child.userData.__ephemeralGeo && child.geometry && typeof child.geometry.dispose === "function") {
-      child.geometry.dispose();
+      try { child.geometry.dispose(); } catch (_) {}
     }
     if (child.userData && child.userData.__ephemeralMat && child.material) {
-      if (Array.isArray(child.material)) child.material.forEach((m) => m && m.dispose && m.dispose());
-      else if (typeof child.material.dispose === "function") child.material.dispose();
+      if (Array.isArray(child.material)) child.material.forEach((m) => { try { m && m.dispose && m.dispose(); } catch (_) {} });
+      else if (typeof child.material.dispose === "function") { try { child.material.dispose(); } catch (_) {} }
     }
     if (child.userData && child.userData.__ephemeralTex && child.userData.__ephemeralTex.dispose) {
-      child.userData.__ephemeralTex.dispose();
+      try { child.userData.__ephemeralTex.dispose(); } catch (_) {}
     }
   });
   sceneObj.clear();
@@ -8891,6 +9672,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         fallbackSc.cam = top.cam;
         fallbackSc.post = top.post;
         fallbackSc.hud = top.hud;
+        fallbackSc.ground = top.ground;
+        fallbackSc.mat = top.mat;
+        fallbackSc.light = top.light;
+        fallbackSc.foliage = top.foliage;
+        fallbackSc.cloth = top.cloth;
       }
       return fallbackSc;
     }
@@ -8924,12 +9710,32 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       scene.add(getPooledSkyMesh(skyTop, skyHorizon, o.sunColor || "#F5E8CE"));
     }
 
-    // Calibrated Lighting Rig tagged userData.rig = "preset" (idempotent preset switching)
-    const hemi = new THREE.HemisphereLight(o.hemiSky || "#D9ECFF", o.hemiGround || "#3C4654", o.hemiIntensity !== undefined ? o.hemiIntensity : 0.48);
+    const sceneOwnerId = `studio3d_scene_${frame}_${Math.round(t * 1000)}`;
+    if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+      // Release any previously active scene-owned pooled lights before building fresh frame scene
+      if (__threeScene && __threeScene.userData && __threeScene.userData.__activeOwnerId) {
+        __lightRigPool.releaseOwner(__threeScene.userData.__activeOwnerId);
+      }
+      if (__threeScene) {
+        __threeScene.userData = Object.assign({}, __threeScene.userData, { __activeOwnerId: sceneOwnerId });
+      }
+    }
+
+    // Calibrated Lighting Rig tagged userData.rig = "preset" (idempotent preset switching & pooled)
+    const hemi = (typeof __lightRigPool !== "undefined" && __lightRigPool
+      ? __lightRigPool.acquire("hemisphere", sceneOwnerId, () => new THREE.HemisphereLight("#D9ECFF", "#3C4654", 0.48))
+      : null) || new THREE.HemisphereLight("#D9ECFF", "#3C4654", 0.48);
+    hemi.color.set(o.hemiSky || "#D9ECFF");
+    hemi.groundColor.set(o.hemiGround || "#3C4654");
+    hemi.intensity = o.hemiIntensity !== undefined ? o.hemiIntensity : 0.48;
     hemi.userData.rig = "preset";
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(o.sunColor || "#FFF1D6", o.sunIntensity !== undefined ? o.sunIntensity : 1.12);
+    const sun = (typeof __lightRigPool !== "undefined" && __lightRigPool
+      ? __lightRigPool.acquire("directional", sceneOwnerId, () => new THREE.DirectionalLight("#FFF1D6", 1.12))
+      : null) || new THREE.DirectionalLight("#FFF1D6", 1.12);
+    sun.color.set(o.sunColor || "#FFF1D6");
+    sun.intensity = o.sunIntensity !== undefined ? o.sunIntensity : 1.12;
     const sunPos = o.sunPos || [10, 15, 9];
     sun.position.set(sunPos[0], sunPos[1], sunPos[2]);
     const enableShadows = o.shadows !== false && !useLight;
@@ -8948,7 +9754,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     sun.userData.rig = "preset";
     scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(o.rimColor || "#9ECDF5", o.rimIntensity !== undefined ? o.rimIntensity : 0.32);
+    const rim = (typeof __lightRigPool !== "undefined" && __lightRigPool
+      ? __lightRigPool.acquire("directional", sceneOwnerId, () => new THREE.DirectionalLight("#9ECDF5", 0.32))
+      : null) || new THREE.DirectionalLight("#9ECDF5", 0.32);
+    rim.color.set(o.rimColor || "#9ECDF5");
+    rim.intensity = o.rimIntensity !== undefined ? o.rimIntensity : 0.32;
     rim.position.set(-10, 9, -12);
     rim.userData.rig = "preset";
     scene.add(rim);
@@ -10077,7 +10887,16 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       setCamera
     });
 
+    let sceneDisposed = false;
     function disposeSceneResources() {
+      if (sceneDisposed) return;
+      sceneDisposed = true;
+      if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+        __lightRigPool.releaseOwner(sceneOwnerId);
+      }
+      if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+        __sceneResourceTracker.disposeOwner(sceneOwnerId);
+      }
       if (__povScene) disposeEphemeralObjects(__povScene);
       disposeEphemeralObjects(scene);
     }
@@ -10139,7 +10958,13 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addPlant3D,
       addFloatingCard3D,
       addLight(pos, color, intensity, distance) {
-        const pt = new THREE.PointLight(color || "#FFF5E4", clampNum(intensity || 0.85, 0, 2.0), distance || 14);
+        const pt = (typeof __lightRigPool !== "undefined" && __lightRigPool
+          ? __lightRigPool.acquire("point", sceneOwnerId, () => new THREE.PointLight("#FFF5E4", 0.85, 14))
+          : null);
+        if (!pt) return null;
+        pt.color.set(color || "#FFF5E4");
+        pt.intensity = clampNum(intensity || 0.85, 0, 2.0);
+        pt.distance = distance || 14;
         pt.position.set(pos[0], pos[1], pos[2]);
         scene.add(pt);
         return pt;
@@ -10154,7 +10979,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     if (typeof makeStudio3DOnlineApi === "function") {
       sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
     }
-    // v11 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
+    // v11/v11.5 Additive Cinema-Precision & Auteur 3D Namespaces (collision-safe registration on sceneApi)
     if (typeof registerAdditiveNamespace === "function") {
       if (typeof V11_IK_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "ik", V11_IK_NAMESPACE);
       if (typeof makeV11RigNamespace === "function") registerAdditiveNamespace(sceneApi, "rig", makeV11RigNamespace(scene));
@@ -10163,6 +10988,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       if (typeof makeV11FxNamespace === "function") registerAdditiveNamespace(sceneApi, "fx", makeV11FxNamespace(scene));
       if (typeof V11_CAM_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "cam", V11_CAM_NAMESPACE);
       if (typeof V11_HUD_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "hud", V11_HUD_NAMESPACE);
+      if (typeof makeV115GroundNamespace === "function") registerAdditiveNamespace(sceneApi, "ground", makeV115GroundNamespace(scene));
+      if (typeof V115_MAT_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "mat", V115_MAT_NAMESPACE);
+      if (typeof makeV115LightNamespace === "function") registerAdditiveNamespace(sceneApi, "light", makeV115LightNamespace(scene));
+      if (typeof makeV115FoliageNamespace === "function") registerAdditiveNamespace(sceneApi, "foliage", makeV115FoliageNamespace(scene));
+      if (typeof makeV115ClothNamespace === "function") registerAdditiveNamespace(sceneApi, "cloth", makeV115ClothNamespace(scene));
     }
     return sceneApi;
   }
@@ -10383,13 +11213,31 @@ function ensureFxGl(W, H) {
       resetFxGlContext();
     }
     if (!__fxGlCanvas) {
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        const lease = __webglContextArbiter.acquire("fx_optical", {
+          owner: "fx_optical",
+          priority: 60,
+          onSuspend: () => resetFxGlContext()
+        });
+        if (!lease.granted) return null;
+      }
       __fxGlCanvas = createWorkCanvas(W, H);
       if (typeof __fxGlCanvas.addEventListener === "function") {
-        __fxGlCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetFxGlContext(); }, false);
+        __fxGlCanvas.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+            __webglContextArbiter.notifyContextLost("fx_optical");
+          } else {
+            resetFxGlContext();
+          }
+        }, false);
       }
       const glOpts = { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" };
       __fxGl = __fxGlCanvas.getContext("webgl2", glOpts) || __fxGlCanvas.getContext("webgl", glOpts);
       if (!__fxGl) return null;
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        __webglContextArbiter.attachContext("fx_optical", __fxGlCanvas, __fxGl);
+      }
       const gl = __fxGl;
       detectGpuProfile(gl);
       __fxQuadBuf = gl.createBuffer();
@@ -10658,26 +11506,21 @@ function parseRgbaTint(str) {
   return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 0.16];
 }
 
+// Phase 4.4: Zero-readback FX validation (eliminates hot-path gl.readPixels GPU pipeline stalls).
+// Validates live WebGL context, framebuffer completeness, canvas dimensions, and error state.
 function isFxGlOutputValid(gl, W, H) {
-  if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) return false;
+  if (!gl || W < 1 || H < 1) return false;
+  if (typeof gl.isContextLost === "function" && gl.isContextLost()) return false;
   if (typeof gl.getError === "function" && gl.getError() !== gl.NO_ERROR) return false;
-  try {
-    const px = new Uint8Array(4);
-    const pts = [
-      [Math.floor(W * 0.5), Math.floor(H * 0.5)],
-      [Math.floor(W * 0.25), Math.floor(H * 0.25)],
-      [Math.floor(W * 0.75), Math.floor(H * 0.25)],
-      [Math.floor(W * 0.25), Math.floor(H * 0.75)],
-      [Math.floor(W * 0.75), Math.floor(H * 0.75)]
-    ];
-    for (let i = 0; i < pts.length; i++) {
-      gl.readPixels(pts[i][0], pts[i][1], 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      if (px[3] > 8 && (px[0] > 3 || px[1] > 3 || px[2] > 3)) return true;
+  if (typeof gl.checkFramebufferStatus === "function" && gl.FRAMEBUFFER !== undefined) {
+    try {
+      const fb = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (fb !== gl.FRAMEBUFFER_COMPLETE) return false;
+    } catch (_) {
+      return false;
     }
-    return false;
-  } catch (_) {
-    return false;
   }
+  return !!(__fxGlCanvas && __fxGlCanvas.width >= 1 && __fxGlCanvas.height >= 1);
 }
 
 function applyGrade2DSafe(targetCtx, W, H, base, intensity, vignette, warmth, ui) {
@@ -14381,27 +15224,265 @@ function makeComicHudApi(W, H, S, ui, currentT) {
 
 // ===== scripts/worker_parts/04i_physics_motion.js =====
 // ---------------------------------------------------------------------------
-// 04i_physics_motion.js — Deterministic Physics & Secondary Motion Engine v4.0
-// Provides scrub-safe fixed-timestep seeded solvers for:
-//   - phys3D.createChain / phys2D.createChain (Verlet chain follow-through)
-//   - phys3D.world / phys2D.world (Lightweight rigid-body gravity & collisions)
-//   - phys3D.squashStretch (Volume-preserving Pixar/Blender jelly deformer)
+// 04i_physics_motion.js — Checkpointed Deterministic Physics Engine v11.5
+// Phase 4.5: CheckpointedPhysicsSolver (fixed DT=1/60s, checkpoints every 60
+// steps across 0–180s / 10,800 steps, LRU memory-budgeted cache + invalidation).
+// Mathematically eliminates:
+//   - ~1.5s chain snap (caused by sliding 90-step window restarting from rest)
+//   - ~40s rigid-body & ~60s chain freeze (caused by 2400/3600 step caps)
 // ---------------------------------------------------------------------------
 
-const __physCacheRegistry = new Map();
+const PHYSICS_SOLVER_VERSION = "11.5.0-cp60";
+const PHYSICS_FIXED_DT = 1 / 60;
+const PHYSICS_CHECKPOINT_INTERVAL = 60; // Every 60 fixed steps (1.0s)
+const PHYSICS_MAX_DURATION_SEC = 180;
+const PHYSICS_MAX_STEPS = PHYSICS_MAX_DURATION_SEC * 60; // 10,800 fixed steps
+const PHYSICS_CACHE_BUDGET_BYTES = 4 * 1024 * 1024; // 4 MiB LRU checkpoint budget
 const MAX_PHYS_CACHE_ENTRIES = 64;
 
-function getOrCreatePhysCache(key) {
+function hashPhysicsConfig(str) {
+  const s = String(str || "");
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+function createCheckpointedPhysicsSolver(options) {
+  const o = options && typeof options === "object" ? options : {};
+  const solverVersion = String(o.solverVersion || PHYSICS_SOLVER_VERSION);
+  const seed = Number(o.seed ?? 1337);
+  const fixedDt = Number(o.fixedDt || PHYSICS_FIXED_DT);
+  const checkpointInterval = Math.max(1, Math.round(Number(o.checkpointInterval) || PHYSICS_CHECKPOINT_INTERVAL));
+  const maxSteps = Math.max(checkpointInterval, Math.round(Number(o.maxSteps) || PHYSICS_MAX_STEPS));
+  const budgetBytes = Math.max(64 * 1024, Number(o.budgetBytes) || PHYSICS_CACHE_BUDGET_BYTES);
+  const configHash = String(o.configHash || "default");
+  const initialStateId = String(o.initialStateId || "init");
+  const constraintsHash = String(o.constraintsHash || "none");
+  const createInitialState = o.createInitialState;
+  const cloneState = o.cloneState;
+  const stepOne = o.stepOne;
+  const estimateStateBytes = typeof o.estimateStateBytes === "function"
+    ? o.estimateStateBytes
+    : () => 2048;
+
+  const signature = `${solverVersion}|${seed}|${configHash}|${fixedDt}|${initialStateId}|${constraintsHash}`;
+  const checkpoints = new Map(); // stepIndex -> { meta, state, byteEstimate, lastAccess }
+  let totalBytes = 0;
+  let accessSeq = 0;
+  let cacheHits = 0;
+  let cacheMisses = 0;
+  let evictions = 0;
+  let invalidations = 0;
+
+  function evictIfNeeded(incomingBytes) {
+    while (totalBytes + incomingBytes > budgetBytes && checkpoints.size > 1) {
+      let victimStep = null;
+      let oldestSeq = Infinity;
+      checkpoints.forEach((cp, stepIdx) => {
+        if (stepIdx === 0) return; // Always keep step 0 anchor if possible
+        if (cp.lastAccess < oldestSeq) {
+          oldestSeq = cp.lastAccess;
+          victimStep = stepIdx;
+        }
+      });
+      if (victimStep === null) break;
+      const removed = checkpoints.get(victimStep);
+      checkpoints.delete(victimStep);
+      totalBytes = Math.max(0, totalBytes - (removed ? removed.byteEstimate : 0));
+      evictions += 1;
+    }
+  }
+
+  function storeCheckpoint(stepIndex, state) {
+    const snap = cloneState(state);
+    const bytes = Math.max(128, Number(estimateStateBytes(snap)) || 2048);
+    if (checkpoints.has(stepIndex)) {
+      const prev = checkpoints.get(stepIndex);
+      totalBytes = Math.max(0, totalBytes - (prev ? prev.byteEstimate : 0));
+    }
+    evictIfNeeded(bytes);
+    const meta = Object.freeze({
+      solverVersion,
+      seed,
+      configHash,
+      fixedDt,
+      stepIndex,
+      initialStateId,
+      constraintsHash,
+      signature
+    });
+    checkpoints.set(stepIndex, {
+      meta,
+      state: snap,
+      byteEstimate: bytes,
+      lastAccess: ++accessSeq
+    });
+    totalBytes += bytes;
+  }
+
+  function findNearestCheckpoint(targetStep) {
+    let bestStep = -1;
+    checkpoints.forEach((_cp, stepIdx) => {
+      if (stepIdx <= targetStep && stepIdx > bestStep) {
+        bestStep = stepIdx;
+      }
+    });
+    if (bestStep < 0) return null;
+    const cp = checkpoints.get(bestStep);
+    cp.lastAccess = ++accessSeq;
+    return cp;
+  }
+
+  function invalidate(reason) {
+    checkpoints.clear();
+    totalBytes = 0;
+    invalidations += 1;
+    return reason || "manual";
+  }
+
+  function solveToStep(rawStep) {
+    const targetStep = Math.max(0, Math.min(maxSteps, Math.round(Number(rawStep) || 0)));
+
+    // Exact checkpoint hit
+    if (checkpoints.has(targetStep)) {
+      const exact = checkpoints.get(targetStep);
+      exact.lastAccess = ++accessSeq;
+      cacheHits += 1;
+      return {
+        step: targetStep,
+        state: cloneState(exact.state),
+        stepsSimulated: 0,
+        fromCheckpoint: targetStep,
+        meta: exact.meta
+      };
+    }
+
+    let cp = findNearestCheckpoint(targetStep);
+    let currentStep = 0;
+    let state;
+    if (cp) {
+      currentStep = cp.meta.stepIndex;
+      state = cloneState(cp.state);
+      cacheHits += 1;
+    } else {
+      cacheMisses += 1;
+      state = createInitialState();
+      storeCheckpoint(0, state);
+      currentStep = 0;
+    }
+
+    const startStep = currentStep;
+    let stepsSimulated = 0;
+    for (let step = currentStep + 1; step <= targetStep; step++) {
+      stepOne(state, step, fixedDt);
+      stepsSimulated++;
+      if (step % checkpointInterval === 0) {
+        storeCheckpoint(step, state);
+      }
+    }
+
+    return {
+      step: targetStep,
+      state,
+      stepsSimulated,
+      fromCheckpoint: startStep,
+      meta: Object.freeze({
+        solverVersion,
+        seed,
+        configHash,
+        fixedDt,
+        stepIndex: targetStep,
+        initialStateId,
+        constraintsHash,
+        signature
+      })
+    };
+  }
+
+  function solveToTime(tSec) {
+    const time = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, Number(tSec) || 0));
+    const targetStep = Math.min(maxSteps, Math.max(0, Math.round(time / fixedDt)));
+    return solveToStep(targetStep);
+  }
+
+  function getStats() {
+    return {
+      signature,
+      solverVersion,
+      seed,
+      configHash,
+      fixedDt,
+      checkpointInterval,
+      maxSteps,
+      checkpointCount: checkpoints.size,
+      storedSteps: Array.from(checkpoints.keys()).sort((a, b) => a - b),
+      totalBytes,
+      budgetBytes,
+      cacheHits,
+      cacheMisses,
+      evictions,
+      invalidations
+    };
+  }
+
+  return Object.freeze({
+    signature,
+    solveToStep,
+    solveToTime,
+    invalidate,
+    getStats
+  });
+}
+
+const __physCacheRegistry = new Map();
+
+function getOrCreatePhysSolver(key, factoryFn) {
   if (__physCacheRegistry.has(key)) {
-    return __physCacheRegistry.get(key);
+    const existing = __physCacheRegistry.get(key);
+    // LRU touch
+    __physCacheRegistry.delete(key);
+    __physCacheRegistry.set(key, existing);
+    return existing;
   }
   if (__physCacheRegistry.size >= MAX_PHYS_CACHE_ENTRIES) {
     const oldest = __physCacheRegistry.keys().next().value;
     if (oldest !== undefined) __physCacheRegistry.delete(oldest);
   }
-  const cache = { steps: new Map(), lastStep: -1 };
-  __physCacheRegistry.set(key, cache);
-  return cache;
+  const solver = factoryFn();
+  __physCacheRegistry.set(key, solver);
+  return solver;
+}
+
+function getPhysicsCheckpointStats() {
+  let totalCheckpoints = 0;
+  let totalBytes = 0;
+  __physCacheRegistry.forEach((solver) => {
+    if (solver && typeof solver.getStats === "function") {
+      const st = solver.getStats();
+      totalCheckpoints += st.checkpointCount;
+      totalBytes += st.totalBytes;
+    }
+  });
+  return {
+    solverVersion: PHYSICS_SOLVER_VERSION,
+    checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+    maxDurationSec: PHYSICS_MAX_DURATION_SEC,
+    maxSteps: PHYSICS_MAX_STEPS,
+    activeSolvers: __physCacheRegistry.size,
+    totalCheckpoints,
+    totalBytes,
+    budgetBytes: PHYSICS_CACHE_BUDGET_BYTES
+  };
+}
+
+function clearPhysicsCheckpointCache() {
+  __physCacheRegistry.forEach((solver) => {
+    if (solver && typeof solver.invalidate === "function") solver.invalidate("global_clear");
+  });
+  __physCacheRegistry.clear();
 }
 
 function makeSeededPrng(seedNum) {
@@ -14416,7 +15497,7 @@ function makeSeededPrng(seedNum) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. VERLET CHAIN SIMULATION (2D & 3D)
+// 1. VERLET CHAIN SIMULATION (2D & 3D) — Checkpointed 0–180s (Zero ~1.5s Snap!)
 // ---------------------------------------------------------------------------
 function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   const id = String(opts.id || `chain3d_${opts.seed || 101}_${opts.segments || 8}_${opts.segmentLength || 0.14}`);
@@ -14436,6 +15517,8 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   const windFreq = Number(opts.windFreq ?? 2.6);
   const windTurbulence = Number(opts.windTurbulence ?? 0.45);
   const seed = Number(opts.seed ?? 42);
+  const hasFloor = opts.floorY !== undefined && opts.floorY !== null;
+  const floorYVal = hasFloor ? Number(opts.floorY) : null;
 
   const initAnchor = opts.anchor || opts.origin || [0, 1.2, 0];
   const ax0 = Number(initAnchor.x ?? initAnchor[0] ?? 0);
@@ -14447,7 +15530,7 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   const dy0 = Number(dir.y ?? dir[1] ?? -1);
   const dz0 = Number(dir.z ?? dir[2] ?? 0);
 
-  const DT = 1 / 60;
+  const DT = PHYSICS_FIXED_DT;
   let currentNodes = [];
 
   function makeNode(x, y, z, px = x, py = y, pz = z) {
@@ -14489,7 +15572,7 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   }
 
   function evalAnchorAt(stepIdx, targetAnchor, anchorFn) {
-    if (typeof anchorFn === 'function') {
+    if (typeof anchorFn === "function") {
       const p = anchorFn(stepIdx * DT);
       if (p) {
         return {
@@ -14499,7 +15582,7 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
         };
       }
     }
-    if (targetAnchor && typeof targetAnchor === 'object') {
+    if (targetAnchor && typeof targetAnchor === "object") {
       return {
         x: Number(targetAnchor.x ?? targetAnchor[0] ?? ax0),
         y: Number(targetAnchor.y ?? targetAnchor[1] ?? ay0),
@@ -14509,94 +15592,121 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
     return { x: ax0, y: ay0, z: az0 };
   }
 
-  function solveToTime(tSec, anchorInput, windOverride) {
-    const time = Math.max(0, Number(tSec ?? defaultTimeSec) || 0);
-    const totalSteps = Math.min(3600, Math.max(0, Math.round(time / DT)));
-    const aEnd = evalAnchorAt(totalSteps, anchorInput, opts.anchorFn);
+  const baseConfigHash = hashPhysicsConfig(
+    `chain3d|${id}|${segments}|${segLen}|${stiffness}|${damping}|${iterations}|${gx},${gy},${gz}|${wxBase},${wyBase},${wzBase}|${windFreq}|${windTurbulence}|${ax0},${ay0},${az0}|${dx0},${dy0},${dz0}`
+  );
+  const constraintsHash = hashPhysicsConfig(`floor:${hasFloor ? floorYVal : "none"}|iter:${iterations}|stiff:${stiffness}`);
 
-    let nodes = buildInitialNodes(
-      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).x : aEnd.x,
-      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).y : aEnd.y,
-      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).z : aEnd.z
-    );
-
+  function getSolverForInputs(anchorInput, windOverride) {
     const wOver = windOverride || null;
     const wx0 = wOver ? Number(wOver.x ?? wOver[0] ?? wxBase) : wxBase;
     const wy0 = wOver ? Number(wOver.y ?? wOver[1] ?? wyBase) : wyBase;
     const wz0 = wOver ? Number(wOver.z ?? wOver[2] ?? wzBase) : wzBase;
 
-    // Simulate clean window of up to 90 steps leading up to totalSteps for instant scrub determinism
-    const startStep = Math.max(1, totalSteps - 90);
-    for (let step = startStep; step <= totalSteps; step++) {
-      const stTime = step * DT;
-      const anchorPos = typeof opts.anchorFn === 'function'
-        ? evalAnchorAt(step, anchorInput, opts.anchorFn)
-        : {
-            x: aEnd.x + (typeof anchorInput === 'object' && anchorInput && anchorInput.vx ? Number(anchorInput.vx) * (step - totalSteps) * DT : 0),
-            y: aEnd.y + (typeof anchorInput === 'object' && anchorInput && anchorInput.vy ? Number(anchorInput.vy) * (step - totalSteps) * DT : 0),
-            z: aEnd.z + (typeof anchorInput === 'object' && anchorInput && anchorInput.vz ? Number(anchorInput.vz) * (step - totalSteps) * DT : 0),
-          };
+    const hasFn = typeof opts.anchorFn === "function";
+    const anchorStatic = evalAnchorAt(0, anchorInput, opts.anchorFn);
+    const avx = (!hasFn && anchorInput && typeof anchorInput === "object" && anchorInput.vx) ? Number(anchorInput.vx) : 0;
+    const avy = (!hasFn && anchorInput && typeof anchorInput === "object" && anchorInput.vy) ? Number(anchorInput.vy) : 0;
+    const avz = (!hasFn && anchorInput && typeof anchorInput === "object" && anchorInput.vz) ? Number(anchorInput.vz) : 0;
 
-      nodes[0].px = nodes[0].x;
-      nodes[0].py = nodes[0].y;
-      nodes[0].pz = nodes[0].z;
-      nodes[0].x = anchorPos.x;
-      nodes[0].y = anchorPos.y;
-      nodes[0].z = anchorPos.z;
+    // For custom anchorFn closures, isolate solver per chain instance to prevent cross-closure cache aliasing
+    const key = hasFn
+      ? null
+      : `chain3d|${baseConfigHash}|${anchorStatic.x.toFixed(4)},${anchorStatic.y.toFixed(4)},${anchorStatic.z.toFixed(4)}|v:${avx.toFixed(3)},${avy.toFixed(3)},${avz.toFixed(3)}|w:${wx0.toFixed(3)},${wy0.toFixed(3)},${wz0.toFixed(3)}`;
 
-      for (let i = 1; i < nodes.length; i++) {
-        const n = nodes[i];
-        const vx = (n.x - n.px) * damping;
-        const vy = (n.y - n.py) * damping;
-        const vz = (n.z - n.pz) * damping;
-        n.px = n.x;
-        n.py = n.y;
-        n.pz = n.z;
+    const buildSolver = () => createCheckpointedPhysicsSolver({
+      seed,
+      configHash: `${baseConfigHash}_${hashPhysicsConfig(`${wx0},${wy0},${wz0}`)}`,
+      initialStateId: hashPhysicsConfig(`${anchorStatic.x},${anchorStatic.y},${anchorStatic.z}|${avx},${avy},${avz}`),
+      constraintsHash,
+      fixedDt: DT,
+      checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+      maxSteps: PHYSICS_MAX_STEPS,
+      createInitialState: () => buildInitialNodes(anchorStatic.x, anchorStatic.y, anchorStatic.z),
+      cloneState: (nodes) => cloneNodes(nodes),
+      estimateStateBytes: (nodes) => (nodes ? nodes.length * 64 + 128 : 512),
+      stepOne: (nodes, step, dt) => {
+        const stTime = step * dt;
+        const anchorPos = hasFn
+          ? evalAnchorAt(step, anchorInput, opts.anchorFn)
+          : {
+              x: anchorStatic.x + avx * stTime,
+              y: anchorStatic.y + avy * stTime,
+              z: anchorStatic.z + avz * stTime,
+            };
 
-        const phase = stTime * windFreq + i * 0.55 + seed * 0.13;
-        const gust = 1 + Math.sin(phase) * windTurbulence + Math.cos(phase * 1.7) * (windTurbulence * 0.5);
-        const wWeight = i / segments;
-        const axForce = gx + wx0 * gust * wWeight;
-        const ayForce = gy + wy0 * gust * wWeight;
-        const azForce = gz + wz0 * gust * wWeight;
-
-        n.x += vx + axForce * DT * DT;
-        n.y += vy + ayForce * DT * DT;
-        n.z += vz + azForce * DT * DT;
-      }
-
-      for (let iter = 0; iter < iterations; iter++) {
+        nodes[0].px = nodes[0].x;
+        nodes[0].py = nodes[0].y;
+        nodes[0].pz = nodes[0].z;
         nodes[0].x = anchorPos.x;
         nodes[0].y = anchorPos.y;
         nodes[0].z = anchorPos.z;
-        for (let i = 0; i < nodes.length - 1; i++) {
-          const a = nodes[i];
-          const b = nodes[i + 1];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dz = b.z - a.z;
-          const dist = Math.hypot(dx, dy, dz) || 0.0001;
-          const diff = ((dist - segLen) / dist) * stiffness;
-          if (i === 0) {
-            b.x -= dx * diff;
-            b.y -= dy * diff;
-            b.z -= dz * diff;
-          } else {
-            a.x += dx * diff * 0.5;
-            a.y += dy * diff * 0.5;
-            a.z += dz * diff * 0.5;
-            b.x -= dx * diff * 0.5;
-            b.y -= dy * diff * 0.5;
-            b.z -= dz * diff * 0.5;
-          }
-          if (opts.floorY !== undefined && b.y < Number(opts.floorY)) {
-            b.y = Number(opts.floorY);
+
+        for (let i = 1; i < nodes.length; i++) {
+          const n = nodes[i];
+          const vx = (n.x - n.px) * damping;
+          const vy = (n.y - n.py) * damping;
+          const vz = (n.z - n.pz) * damping;
+          n.px = n.x;
+          n.py = n.y;
+          n.pz = n.z;
+
+          const phase = stTime * windFreq + i * 0.55 + seed * 0.13;
+          const gust = 1 + Math.sin(phase) * windTurbulence + Math.cos(phase * 1.7) * (windTurbulence * 0.5);
+          const wWeight = i / segments;
+          const axForce = gx + wx0 * gust * wWeight;
+          const ayForce = gy + wy0 * gust * wWeight;
+          const azForce = gz + wz0 * gust * wWeight;
+
+          n.x += vx + axForce * dt * dt;
+          n.y += vy + ayForce * dt * dt;
+          n.z += vz + azForce * dt * dt;
+        }
+
+        for (let iter = 0; iter < iterations; iter++) {
+          nodes[0].x = anchorPos.x;
+          nodes[0].y = anchorPos.y;
+          nodes[0].z = anchorPos.z;
+          for (let i = 0; i < nodes.length - 1; i++) {
+            const a = nodes[i];
+            const b = nodes[i + 1];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dz = b.z - a.z;
+            const dist = Math.hypot(dx, dy, dz) || 0.0001;
+            const diff = ((dist - segLen) / dist) * stiffness;
+            if (i === 0) {
+              b.x -= dx * diff;
+              b.y -= dy * diff;
+              b.z -= dz * diff;
+            } else {
+              a.x += dx * diff * 0.5;
+              a.y += dy * diff * 0.5;
+              a.z += dz * diff * 0.5;
+              b.x -= dx * diff * 0.5;
+              b.y -= dy * diff * 0.5;
+              b.z -= dz * diff * 0.5;
+            }
+            if (hasFloor && b.y < floorYVal) {
+              b.y = floorYVal;
+            }
           }
         }
       }
-    }
+    });
 
-    currentNodes = cloneNodes(nodes);
+    if (key) return getOrCreatePhysSolver(key, buildSolver);
+    if (!fnSolverInstance) fnSolverInstance = buildSolver();
+    return fnSolverInstance;
+  }
+
+  let fnSolverInstance = null;
+
+  function solveToTime(tSec, anchorInput, windOverride) {
+    const time = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, Number(tSec ?? defaultTimeSec) || 0));
+    const solver = getSolverForInputs(anchorInput, windOverride);
+    const res = solver.solveToTime(time);
+    currentNodes = cloneNodes(res.state);
     return currentNodes;
   }
 
@@ -14612,14 +15722,17 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
     getNodes() {
       return currentNodes;
     },
+    getSolverStats() {
+      return getSolverForInputs(initAnchor, null).getStats();
+    },
     update(anchorOrTime, maybeTimeSec, windOverride) {
       let anchorArg = initAnchor;
       let timeArg = defaultTimeSec;
-      if (typeof anchorOrTime === 'number') {
+      if (typeof anchorOrTime === "number") {
         timeArg = anchorOrTime;
-      } else if (anchorOrTime && typeof anchorOrTime === 'object') {
+      } else if (anchorOrTime && typeof anchorOrTime === "object") {
         anchorArg = anchorOrTime;
-        if (typeof maybeTimeSec === 'number') timeArg = maybeTimeSec;
+        if (typeof maybeTimeSec === "number") timeArg = maybeTimeSec;
       }
       const pts = solveToTime(timeArg, anchorArg, windOverride);
       if (attachedMeshes && Array.isArray(attachedMeshes)) {
@@ -14685,6 +15798,9 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
     getNodes() {
       return inner3D.getNodes();
     },
+    getSolverStats() {
+      return inner3D.getSolverStats();
+    },
     update(anchorOrTime, maybeTimeSec, windOverride) {
       return inner3D.update(anchorOrTime, maybeTimeSec, windOverride);
     },
@@ -14693,10 +15809,10 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
       const pts = inner3D.points;
       if (!pts || pts.length < 2) return;
       ctx.save();
-      ctx.strokeStyle = style.color || opts.color || '#38bdf8';
+      ctx.strokeStyle = style.color || opts.color || "#38bdf8";
       ctx.lineWidth = Number(style.width ?? opts.width ?? 6);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length - 1; i++) {
@@ -14709,7 +15825,7 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
       ctx.stroke();
 
       if (style.drawNodes) {
-        ctx.fillStyle = style.nodeColor || style.color || '#f8fafc';
+        ctx.fillStyle = style.nodeColor || style.color || "#f8fafc";
         const r = Number(style.nodeRadius ?? 4);
         for (let i = 0; i < pts.length; i++) {
           ctx.beginPath();
@@ -14723,7 +15839,7 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. LIGHTWEIGHT RIGID-BODY WORLD (2D & 3D)
+// 2. LIGHTWEIGHT RIGID-BODY WORLD (2D & 3D) — Checkpointed 0–180s (Zero ~40s Freeze!)
 // ---------------------------------------------------------------------------
 function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
   const seed = Number(opts.seed ?? 2026);
@@ -14739,6 +15855,8 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
 
   const bodySpecs = [];
   let simulatedBodies = [];
+  let cachedSolver = null;
+  let cachedBodiesSignature = "";
 
   function addBody(spec = {}) {
     const idx = bodySpecs.length;
@@ -14748,7 +15866,7 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
     const angVel = spec.angVel || [0.8, 1.2, 0.5];
     const b = {
       id: spec.id || `body_${idx}`,
-      shape: spec.shape || 'sphere', // 'sphere' | 'box' | 'coin'
+      shape: spec.shape || "sphere",
       radius: Math.max(0.04, Number(spec.radius ?? (spec.size ? Number(spec.size) * 0.5 : 0.25))),
       size: spec.size || [0.4, 0.4, 0.4],
       mass: Math.max(0.05, Number(spec.mass ?? 1.0)),
@@ -14767,7 +15885,7 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
       avx0: Number(angVel.x ?? angVel[0] ?? 0.8),
       avy0: Number(angVel.y ?? angVel[1] ?? 1.1),
       avz0: Number(angVel.z ?? angVel[2] ?? 0.5),
-      color: spec.color || '#f59e0b',
+      color: spec.color || "#f59e0b",
       mesh: spec.mesh || null,
       x: Number(pos.x ?? pos[0] ?? 0),
       y: Number(pos.y ?? pos[1] ?? 2),
@@ -14785,6 +15903,9 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
       active: true,
     };
     bodySpecs.push(b);
+    // Invalidate solver cache when bodies mutate
+    cachedSolver = null;
+    cachedBodiesSignature = "";
     return b;
   }
 
@@ -14792,147 +15913,205 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
     opts.bodies.forEach((b) => addBody(b));
   }
 
+  function cloneWorld3DState(arr) {
+    return arr.map((s) => ({
+      id: s.id,
+      shape: s.shape,
+      radius: s.radius,
+      size: s.size,
+      mass: s.mass,
+      restitution: s.restitution,
+      friction: s.friction,
+      spawnTime: s.spawnTime,
+      color: s.color,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      vx: s.vx,
+      vy: s.vy,
+      vz: s.vz,
+      rx: s.rx,
+      ry: s.ry,
+      rz: s.rz,
+      avx: s.avx,
+      avy: s.avy,
+      avz: s.avz,
+      pos: [s.x, s.y, s.z],
+      vel: [s.vx, s.vy, s.vz],
+      rot: [s.rx, s.ry, s.rz],
+      bounces: s.bounces,
+      active: s.active,
+    }));
+  }
+
+  function getWorldSolver() {
+    const bodySig = hashPhysicsConfig(
+      bodySpecs.map((s) => `${s.id}:${s.radius}:${s.mass}:${s.restitution}:${s.friction}:${s.spawnTime}:${s.x0},${s.y0},${s.z0},${s.vx0},${s.vy0},${s.vz0},${s.rx0},${s.ry0},${s.rz0},${s.avx0},${s.avy0},${s.avz0}`).join(";")
+    );
+    if (cachedSolver && cachedBodiesSignature === bodySig) {
+      return cachedSolver;
+    }
+    const cfgHash = hashPhysicsConfig(`world3d|${seed}|${gx},${gy},${gz}|${floorY}|${boundsX[0]},${boundsX[1]}|${boundsZ[0]},${boundsZ[1]}`);
+    const key = `world3d|${cfgHash}|${bodySig}`;
+    cachedBodiesSignature = bodySig;
+    cachedSolver = getOrCreatePhysSolver(key, () => createCheckpointedPhysicsSolver({
+      seed,
+      configHash: cfgHash,
+      initialStateId: bodySig,
+      constraintsHash: hashPhysicsConfig(`floor:${floorY}|bx:${boundsX}|bz:${boundsZ}`),
+      fixedDt: PHYSICS_FIXED_DT,
+      checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+      maxSteps: PHYSICS_MAX_STEPS,
+      createInitialState: () => bodySpecs.map((s) => ({
+        id: s.id,
+        shape: s.shape,
+        radius: s.radius,
+        size: s.size,
+        mass: s.mass,
+        restitution: s.restitution,
+        friction: s.friction,
+        spawnTime: s.spawnTime,
+        color: s.color,
+        x: s.x0,
+        y: s.y0,
+        z: s.z0,
+        vx: s.vx0,
+        vy: s.vy0,
+        vz: s.vz0,
+        rx: s.rx0,
+        ry: s.ry0,
+        rz: s.rz0,
+        avx: s.avx0,
+        avy: s.avy0,
+        avz: s.avz0,
+        pos: [s.x0, s.y0, s.z0],
+        vel: [s.vx0, s.vy0, s.vz0],
+        rot: [s.rx0, s.ry0, s.rz0],
+        bounces: 0,
+        active: s.spawnTime <= 0,
+      })),
+      cloneState: cloneWorld3DState,
+      estimateStateBytes: (st) => (st ? st.length * 192 + 256 : 512),
+      stepOne: (state, step, DT) => {
+        const simT = step * DT;
+        for (let i = 0; i < state.length; i++) {
+          const b = state[i];
+          if (simT < b.spawnTime) {
+            b.active = false;
+            continue;
+          }
+          b.active = true;
+          b.vx += gx * DT;
+          b.vy += gy * DT;
+          b.vz += gz * DT;
+
+          b.x += b.vx * DT;
+          b.y += b.vy * DT;
+          b.z += b.vz * DT;
+
+          b.rx += b.avx * DT;
+          b.ry += b.avy * DT;
+          b.rz += b.avz * DT;
+
+          const minY = floorY + b.radius;
+          if (b.y < minY) {
+            b.y = minY;
+            if (b.vy < 0) {
+              b.vy = -b.vy * b.restitution;
+              b.vx *= b.friction;
+              b.vz *= b.friction;
+              b.avx *= b.friction;
+              b.avy *= b.friction;
+              b.avz *= b.friction;
+              b.bounces++;
+              if (Math.abs(b.vy) < 0.08) b.vy = 0;
+            }
+          }
+
+          if (b.x - b.radius < boundsX[0]) {
+            b.x = boundsX[0] + b.radius;
+            b.vx = Math.abs(b.vx) * b.restitution;
+          } else if (b.x + b.radius > boundsX[1]) {
+            b.x = boundsX[1] - b.radius;
+            b.vx = -Math.abs(b.vx) * b.restitution;
+          }
+
+          if (b.z - b.radius < boundsZ[0]) {
+            b.z = boundsZ[0] + b.radius;
+            b.vz = Math.abs(b.vz) * b.restitution;
+          } else if (b.z + b.radius > boundsZ[1]) {
+            b.z = boundsZ[1] - b.radius;
+            b.vz = -Math.abs(b.vz) * b.restitution;
+          }
+        }
+
+        for (let i = 0; i < state.length; i++) {
+          const a = state[i];
+          if (!a.active) continue;
+          for (let j = i + 1; j < state.length; j++) {
+            const b = state[j];
+            if (!b.active) continue;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dz = b.z - a.z;
+            const minDist = a.radius + b.radius;
+            const distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 0.000001 && distSq < minDist * minDist) {
+              const dist = Math.sqrt(distSq);
+              const nx = dx / dist;
+              const ny = dy / dist;
+              const nz = dz / dist;
+              const overlap = minDist - dist;
+              const totalMass = a.mass + b.mass;
+              const ratioA = b.mass / totalMass;
+              const ratioB = a.mass / totalMass;
+
+              a.x -= nx * overlap * ratioA;
+              a.y -= ny * overlap * ratioA;
+              a.z -= nz * overlap * ratioA;
+              b.x += nx * overlap * ratioB;
+              b.y += ny * overlap * ratioB;
+              b.z += nz * overlap * ratioB;
+
+              const rvx = b.vx - a.vx;
+              const rvy = b.vy - a.vy;
+              const rvz = b.vz - a.vz;
+              const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+              if (velAlongNormal < 0) {
+                const e = Math.min(a.restitution, b.restitution);
+                const jImpulse = (-(1 + e) * velAlongNormal) / (1 / a.mass + 1 / b.mass);
+                const ix = jImpulse * nx;
+                const iy = jImpulse * ny;
+                const iz = jImpulse * nz;
+                a.vx -= ix / a.mass;
+                a.vy -= iy / a.mass;
+                a.vz -= iz / a.mass;
+                b.vx += ix / b.mass;
+                b.vy += iy / b.mass;
+                b.vz += iz / b.mass;
+              }
+            }
+          }
+        }
+      }
+    }));
+    return cachedSolver;
+  }
+
   function stepTo(timeOrFrame, fpsHint = 30) {
     let targetSec = Number(timeOrFrame ?? defaultTimeSec) || 0;
     if (opts.useFrames && targetSec > 10) {
       targetSec = targetSec / Math.max(1, fpsHint);
     }
-    targetSec = Math.max(0, targetSec);
+    targetSec = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, targetSec));
 
-    const DT = 1 / 60;
-    const totalSteps = Math.min(2400, Math.round(targetSec / DT));
+    const solver = getWorldSolver();
+    const res = solver.solveToTime(targetSec);
+    const state = res.state;
 
-    const state = bodySpecs.map((s) => ({
-      ...s,
-      x: s.x0,
-      y: s.y0,
-      z: s.z0,
-      vx: s.vx0,
-      vy: s.vy0,
-      vz: s.vz0,
-      rx: s.rx0,
-      ry: s.ry0,
-      rz: s.rz0,
-      avx: s.avx0,
-      avy: s.avy0,
-      avz: s.avz0,
-      pos: [s.x0, s.y0, s.z0],
-      vel: [s.vx0, s.vy0, s.vz0],
-      rot: [s.rx0, s.ry0, s.rz0],
-      bounces: 0,
-      active: targetSec >= s.spawnTime,
-    }));
-
-    for (let step = 1; step <= totalSteps; step++) {
-      const simT = step * DT;
-      // Integrate forces
-      for (let i = 0; i < state.length; i++) {
-        const b = state[i];
-        if (simT < b.spawnTime) {
-          b.active = false;
-          continue;
-        }
-        b.active = true;
-        b.vx += gx * DT;
-        b.vy += gy * DT;
-        b.vz += gz * DT;
-
-        b.x += b.vx * DT;
-        b.y += b.vy * DT;
-        b.z += b.vz * DT;
-
-        b.rx += b.avx * DT;
-        b.ry += b.avy * DT;
-        b.rz += b.avz * DT;
-
-        // Floor collision
-        const minY = floorY + b.radius;
-        if (b.y < minY) {
-          b.y = minY;
-          if (b.vy < 0) {
-            b.vy = -b.vy * b.restitution;
-            b.vx *= b.friction;
-            b.vz *= b.friction;
-            b.avx *= b.friction;
-            b.avy *= b.friction;
-            b.avz *= b.friction;
-            b.bounces++;
-            if (Math.abs(b.vy) < 0.08) b.vy = 0;
-          }
-        }
-
-        // Side bounds
-        if (b.x - b.radius < boundsX[0]) {
-          b.x = boundsX[0] + b.radius;
-          b.vx = Math.abs(b.vx) * b.restitution;
-        } else if (b.x + b.radius > boundsX[1]) {
-          b.x = boundsX[1] - b.radius;
-          b.vx = -Math.abs(b.vx) * b.restitution;
-        }
-
-        if (b.z - b.radius < boundsZ[0]) {
-          b.z = boundsZ[0] + b.radius;
-          b.vz = Math.abs(b.vz) * b.restitution;
-        } else if (b.z + b.radius > boundsZ[1]) {
-          b.z = boundsZ[1] - b.radius;
-          b.vz = -Math.abs(b.vz) * b.restitution;
-        }
-      }
-
-      // Pairwise sphere/box approximation collisions
-      for (let i = 0; i < state.length; i++) {
-        const a = state[i];
-        if (!a.active) continue;
-        for (let j = i + 1; j < state.length; j++) {
-          const b = state[j];
-          if (!b.active) continue;
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dz = b.z - a.z;
-          const minDist = a.radius + b.radius;
-          const distSq = dx * dx + dy * dy + dz * dz;
-          if (distSq > 0.000001 && distSq < minDist * minDist) {
-            const dist = Math.sqrt(distSq);
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const nz = dz / dist;
-            const overlap = minDist - dist;
-            const totalMass = a.mass + b.mass;
-            const ratioA = b.mass / totalMass;
-            const ratioB = a.mass / totalMass;
-
-            a.x -= nx * overlap * ratioA;
-            a.y -= ny * overlap * ratioA;
-            a.z -= nz * overlap * ratioA;
-            b.x += nx * overlap * ratioB;
-            b.y += ny * overlap * ratioB;
-            b.z += nz * overlap * ratioB;
-
-            const rvx = b.vx - a.vx;
-            const rvy = b.vy - a.vy;
-            const rvz = b.vz - a.vz;
-            const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
-            if (velAlongNormal < 0) {
-              const e = Math.min(a.restitution, b.restitution);
-              const jImpulse = (-(1 + e) * velAlongNormal) / (1 / a.mass + 1 / b.mass);
-              const ix = jImpulse * nx;
-              const iy = jImpulse * ny;
-              const iz = jImpulse * nz;
-              a.vx -= ix / a.mass;
-              a.vy -= iy / a.mass;
-              a.vz -= iz / a.mass;
-              b.vx += ix / b.mass;
-              b.vy += iy / b.mass;
-              b.vz += iz / b.mass;
-            }
-          }
-        }
-      }
-    }
-
-    // Sync back to bodySpecs & any attached Three.js mesh
     for (let i = 0; i < state.length; i++) {
       const st = state[i];
+      st.active = targetSec >= st.spawnTime;
       st.pos = [st.x, st.y, st.z];
       st.vel = [st.vx, st.vy, st.vz];
       st.rot = [st.rx, st.ry, st.rz];
@@ -14973,6 +16152,9 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
     addBody,
     stepTo,
     update: stepTo,
+    getSolverStats() {
+      return getWorldSolver().getStats();
+    },
     getBodies() {
       return simulatedBodies.length ? simulatedBodies : bodySpecs;
     },
@@ -14986,29 +16168,23 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
   const g2 = opts.gravity || [0, 980];
   const floorY = Number(opts.floorY ?? 1550);
   const boundsX = opts.boundsX || [40, 1040];
-  const inner = createDeterministicWorld3D(
-    {
-      ...opts,
-      gravity: [Number(g2.x ?? g2[0] ?? 0), Number(g2.y ?? g2[1] ?? 980), 0],
-      floorY: -999999, // In 2D canvas, +Y is downward; handled below
-      boundsX,
-    },
-    0
-  );
-
   const specs2D = [];
-  const seedRand = makeSeededPrng(opts.seed ?? 404);
+  const seed = Number(opts.seed ?? 404);
+  const seedRand = makeSeededPrng(seed);
   const restitutionDefault = clamp(Number(opts.restitution ?? 0.62), 0, 0.96);
   const frictionDefault = clamp(Number(opts.friction ?? 0.88), 0.1, 0.999);
   const gx = Number(g2.x ?? g2[0] ?? 0);
   const gy = Number(g2.y ?? g2[1] ?? 980);
+
+  let cachedSolver = null;
+  let cachedSig = "";
 
   function addBody(spec = {}) {
     const idx = specs2D.length;
     const r = Math.max(6, Number(spec.radius ?? spec.r ?? 24));
     const b = {
       id: spec.id || `b2d_${idx}`,
-      shape: spec.shape || 'circle', // 'circle' | 'box' | 'card' | 'coin'
+      shape: spec.shape || "circle",
       radius: r,
       w: Number(spec.w ?? r * 2),
       h: Number(spec.h ?? r * 2),
@@ -15022,8 +16198,8 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
       restitution: clamp(Number(spec.restitution ?? restitutionDefault), 0, 0.96),
       friction: clamp(Number(spec.friction ?? frictionDefault), 0.1, 0.999),
       spawnTime: Math.max(0, Number(spec.spawnTime ?? 0)),
-      color: spec.color || '#f59e0b',
-      label: spec.label || '',
+      color: spec.color || "#f59e0b",
+      label: spec.label || "",
       x: 0,
       y: 0,
       vx: 0,
@@ -15035,6 +16211,8 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
     b.x = b.x0;
     b.y = b.y0;
     specs2D.push(b);
+    cachedSolver = null;
+    cachedSig = "";
     return b;
   }
 
@@ -15044,92 +16222,149 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
 
   let current2D = [];
 
-  function stepTo(tSec = defaultTimeSec) {
-    const targetSec = Math.max(0, Number(tSec ?? defaultTimeSec) || 0);
-    const DT = 1 / 60;
-    const steps = Math.min(2400, Math.round(targetSec / DT));
-
-    const st = specs2D.map((s) => ({
-      ...s,
-      x: s.x0,
-      y: s.y0,
-      vx: s.vx0,
-      vy: s.vy0,
-      angle: s.angle0,
-      angVel: s.angVel0,
-      bounces: 0,
-      active: targetSec >= s.spawnTime,
+  function cloneWorld2DState(arr) {
+    return arr.map((s) => ({
+      id: s.id,
+      shape: s.shape,
+      radius: s.radius,
+      w: s.w,
+      h: s.h,
+      mass: s.mass,
+      restitution: s.restitution,
+      friction: s.friction,
+      spawnTime: s.spawnTime,
+      color: s.color,
+      label: s.label,
+      x: s.x,
+      y: s.y,
+      vx: s.vx,
+      vy: s.vy,
+      angle: s.angle,
+      angVel: s.angVel,
+      bounces: s.bounces,
+      active: s.active,
     }));
+  }
 
-    for (let step = 1; step <= steps; step++) {
-      const simT = step * DT;
-      for (let i = 0; i < st.length; i++) {
-        const b = st[i];
-        if (simT < b.spawnTime) {
-          b.active = false;
-          continue;
-        }
-        b.active = true;
-        b.vx += gx * DT;
-        b.vy += gy * DT;
-        b.x += b.vx * DT;
-        b.y += b.vy * DT;
-        b.angle += b.angVel * DT;
+  function getWorld2DSolver() {
+    const bodySig = hashPhysicsConfig(
+      specs2D.map((s) => `${s.id}:${s.radius}:${s.mass}:${s.restitution}:${s.friction}:${s.spawnTime}:${s.x0},${s.y0},${s.vx0},${s.vy0},${s.angle0},${s.angVel0}`).join(";")
+    );
+    if (cachedSolver && cachedSig === bodySig) return cachedSolver;
+    const cfgHash = hashPhysicsConfig(`world2d|${seed}|${gx},${gy}|${floorY}|${boundsX[0]},${boundsX[1]}`);
+    const key = `world2d|${cfgHash}|${bodySig}`;
+    cachedSig = bodySig;
+    cachedSolver = getOrCreatePhysSolver(key, () => createCheckpointedPhysicsSolver({
+      seed,
+      configHash: cfgHash,
+      initialStateId: bodySig,
+      constraintsHash: hashPhysicsConfig(`floor2d:${floorY}|bx:${boundsX}`),
+      fixedDt: PHYSICS_FIXED_DT,
+      checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+      maxSteps: PHYSICS_MAX_STEPS,
+      createInitialState: () => specs2D.map((s) => ({
+        id: s.id,
+        shape: s.shape,
+        radius: s.radius,
+        w: s.w,
+        h: s.h,
+        mass: s.mass,
+        restitution: s.restitution,
+        friction: s.friction,
+        spawnTime: s.spawnTime,
+        color: s.color,
+        label: s.label,
+        x: s.x0,
+        y: s.y0,
+        vx: s.vx0,
+        vy: s.vy0,
+        angle: s.angle0,
+        angVel: s.angVel0,
+        bounces: 0,
+        active: s.spawnTime <= 0,
+      })),
+      cloneState: cloneWorld2DState,
+      estimateStateBytes: (st) => (st ? st.length * 144 + 256 : 512),
+      stepOne: (st, step, DT) => {
+        const simT = step * DT;
+        for (let i = 0; i < st.length; i++) {
+          const b = st[i];
+          if (simT < b.spawnTime) {
+            b.active = false;
+            continue;
+          }
+          b.active = true;
+          b.vx += gx * DT;
+          b.vy += gy * DT;
+          b.x += b.vx * DT;
+          b.y += b.vy * DT;
+          b.angle += b.angVel * DT;
 
-        if (b.y + b.radius > floorY) {
-          b.y = floorY - b.radius;
-          if (b.vy > 0) {
-            b.vy = -b.vy * b.restitution;
-            b.vx *= b.friction;
-            b.angVel *= b.friction;
-            b.bounces++;
-            if (Math.abs(b.vy) < 12) b.vy = 0;
+          if (b.y + b.radius > floorY) {
+            b.y = floorY - b.radius;
+            if (b.vy > 0) {
+              b.vy = -b.vy * b.restitution;
+              b.vx *= b.friction;
+              b.angVel *= b.friction;
+              b.bounces++;
+              if (Math.abs(b.vy) < 12) b.vy = 0;
+            }
+          }
+          if (b.x - b.radius < boundsX[0]) {
+            b.x = boundsX[0] + b.radius;
+            b.vx = Math.abs(b.vx) * b.restitution;
+          } else if (b.x + b.radius > boundsX[1]) {
+            b.x = boundsX[1] - b.radius;
+            b.vx = -Math.abs(b.vx) * b.restitution;
           }
         }
-        if (b.x - b.radius < boundsX[0]) {
-          b.x = boundsX[0] + b.radius;
-          b.vx = Math.abs(b.vx) * b.restitution;
-        } else if (b.x + b.radius > boundsX[1]) {
-          b.x = boundsX[1] - b.radius;
-          b.vx = -Math.abs(b.vx) * b.restitution;
-        }
-      }
 
-      for (let i = 0; i < st.length; i++) {
-        const a = st[i];
-        if (!a.active) continue;
-        for (let j = i + 1; j < st.length; j++) {
-          const b = st[j];
-          if (!b.active) continue;
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const minDist = a.radius + b.radius;
-          const dSq = dx * dx + dy * dy;
-          if (dSq > 0.0001 && dSq < minDist * minDist) {
-            const d = Math.sqrt(dSq);
-            const nx = dx / d;
-            const ny = dy / d;
-            const overlap = minDist - d;
-            a.x -= nx * overlap * 0.5;
-            a.y -= ny * overlap * 0.5;
-            b.x += nx * overlap * 0.5;
-            b.y += ny * overlap * 0.5;
-            const rvx = b.vx - a.vx;
-            const rvy = b.vy - a.vy;
-            const vn = rvx * nx + rvy * ny;
-            if (vn < 0) {
-              const e = Math.min(a.restitution, b.restitution);
-              const imp = (-(1 + e) * vn) / (1 / a.mass + 1 / b.mass);
-              a.vx -= (imp * nx) / a.mass;
-              a.vy -= (imp * ny) / a.mass;
-              b.vx += (imp * nx) / b.mass;
-              b.vy += (imp * ny) / b.mass;
+        for (let i = 0; i < st.length; i++) {
+          const a = st[i];
+          if (!a.active) continue;
+          for (let j = i + 1; j < st.length; j++) {
+            const b = st[j];
+            if (!b.active) continue;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const minDist = a.radius + b.radius;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > 0.0001 && dSq < minDist * minDist) {
+              const d = Math.sqrt(dSq);
+              const nx = dx / d;
+              const ny = dy / d;
+              const overlap = minDist - d;
+              a.x -= nx * overlap * 0.5;
+              a.y -= ny * overlap * 0.5;
+              b.x += nx * overlap * 0.5;
+              b.y += ny * overlap * 0.5;
+              const rvx = b.vx - a.vx;
+              const rvy = b.vy - a.vy;
+              const vn = rvx * nx + rvy * ny;
+              if (vn < 0) {
+                const e = Math.min(a.restitution, b.restitution);
+                const imp = (-(1 + e) * vn) / (1 / a.mass + 1 / b.mass);
+                a.vx -= (imp * nx) / a.mass;
+                a.vy -= (imp * ny) / a.mass;
+                b.vx += (imp * nx) / b.mass;
+                b.vy += (imp * ny) / b.mass;
+              }
             }
           }
         }
       }
-    }
+    }));
+    return cachedSolver;
+  }
 
+  function stepTo(tSec = defaultTimeSec) {
+    const targetSec = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, Number(tSec ?? defaultTimeSec) || 0));
+    const solver = getWorld2DSolver();
+    const res = solver.solveToTime(targetSec);
+    const st = res.state;
+    for (let i = 0; i < st.length; i++) {
+      st[i].active = targetSec >= st[i].spawnTime;
+    }
     current2D = st;
     return current2D;
   }
@@ -15142,6 +16377,9 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
     addBody,
     stepTo,
     update: stepTo,
+    getSolverStats() {
+      return getWorld2DSolver().getStats();
+    },
     getBodies() {
       return current2D.length ? current2D : specs2D;
     },
@@ -15158,12 +16396,12 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(b.angle);
-        ctx.fillStyle = b.color || '#f59e0b';
-        if (b.shape === 'box' || b.shape === 'card') {
+        ctx.fillStyle = b.color || "#f59e0b";
+        if (b.shape === "box" || b.shape === "card") {
           const w = b.w || b.radius * 2;
           const h = b.h || b.radius * 2;
           ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
+          if (typeof ctx.roundRect === "function") {
             ctx.roundRect(-w * 0.5, -h * 0.5, w, h, 8);
           } else {
             ctx.rect(-w * 0.5, -h * 0.5, w, h);
@@ -15184,19 +16422,19 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
 // ---------------------------------------------------------------------------
 // 3. VOLUME-PRESERVING SQUASH-STRETCH & JELLY DEFORMER
 // ---------------------------------------------------------------------------
-function applySquashStretch3D(meshOrTarget, amount = 0, axis = 'y') {
+function applySquashStretch3D(meshOrTarget, amount = 0, axis = "y") {
   const clampedAmt = clamp(Number(amount) || 0, -0.65, 1.4);
   const mainScale = Math.max(0.25, 1 + clampedAmt);
   // Volume preservation: mainScale * perpScale * perpScale = 1  => perpScale = 1 / sqrt(mainScale)
   const perpScale = 1 / Math.sqrt(mainScale);
 
-  const ax = String(axis || 'y').toLowerCase();
-  const sx = ax === 'x' ? mainScale : perpScale;
-  const sy = ax === 'y' ? mainScale : perpScale;
-  const sz = ax === 'z' ? mainScale : perpScale;
+  const ax = String(axis || "y").toLowerCase();
+  const sx = ax === "x" ? mainScale : perpScale;
+  const sy = ax === "y" ? mainScale : perpScale;
+  const sz = ax === "z" ? mainScale : perpScale;
 
   const target = meshOrTarget && (meshOrTarget.group || meshOrTarget.mesh || meshOrTarget.root || meshOrTarget);
-  if (target && target.scale && typeof target.scale.set === 'function') {
+  if (target && target.scale && typeof target.scale.set === "function") {
     const baseScale = Number(target.__baseUniformScale ?? 1);
     target.scale.set(sx * baseScale, sy * baseScale, sz * baseScale);
   }
@@ -15207,14 +16445,14 @@ function makePhysics3DApi(tSec = 0) {
   return {
     createChain: (opts = {}) => createDeterministicChain3D(opts, tSec),
     world: (opts = {}) => createDeterministicWorld3D(opts, tSec),
-    squashStretch: (meshOrActor, amount = 0, axis = 'y') => applySquashStretch3D(meshOrActor, amount, axis),
+    squashStretch: (meshOrActor, amount = 0, axis = "y") => applySquashStretch3D(meshOrActor, amount, axis),
     jellyPulse: (meshOrActor, tLocal, opts = {}) => {
       const freq = Number(opts.freq ?? 11);
       const decay = Number(opts.decay ?? 4.5);
       const amp = Number(opts.amp ?? 0.32);
       const dt = Math.max(0, Number(tLocal) || 0);
       const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
-      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+      return applySquashStretch3D(meshOrActor, val, opts.axis || "y");
     },
     followSpring: (fromPos, toPos, dtOrU, opts = {}) => {
       const a = Array.isArray(fromPos) ? fromPos : [0, 0, 0];
@@ -15265,7 +16503,7 @@ function makePhysics3DApi(tSec = 0) {
       const amp = Number(opts.amp ?? 0.25);
       const dt = Math.max(0, Number(tLocal !== undefined ? tLocal : tSec) || 0);
       const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
-      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+      return applySquashStretch3D(meshOrActor, val, opts.axis || "y");
     },
   };
 }
@@ -15275,7 +16513,7 @@ function makePhysics2DApi(tSec = 0) {
     createChain: (opts = {}) => createDeterministicChain2D(opts, tSec),
     chain: (opts = {}) => createDeterministicChain2D(opts, tSec),
     world: (opts = {}) => createDeterministicWorld2D(opts, tSec),
-    squashStretch: (amount = 0, axis = 'y') => {
+    squashStretch: (amount = 0, axis = "y") => {
       const s = applySquashStretch3D(null, amount, axis);
       return { scaleX: s.x, scaleY: s.y };
     },
@@ -17434,11 +18672,19 @@ let __omniGlslState = {
 
 let __omniHtmlCache = {
   source: null,
-  mounted: false
+  w: 0,
+  h: 0,
+  mounted: false,
+  iframe: null,
+  sessionId: "",
+  sessionNonce: "",
+  active: false,
+  listener: null
 };
 
 let __omniP5Cache = {
   source: null,
+  keysSignature: null,
   fn: null
 };
 
@@ -17536,16 +18782,55 @@ function isDomBasedOmniMode(mode) {
 /**
  * Mode 5: GLSL Shadertoy WebGL2 / WebGL1 Fragment Shader Runner
  */
+function resetOmniGlslContext() {
+  if (__omniGlslState.gl) {
+    try { if (__omniGlslState.program) __omniGlslState.gl.deleteProgram(__omniGlslState.program); } catch (_) {}
+    try { if (__omniGlslState.buffer) __omniGlslState.gl.deleteBuffer(__omniGlslState.buffer); } catch (_) {}
+  }
+  __omniGlslState.canvas = null;
+  __omniGlslState.gl = null;
+  __omniGlslState.program = null;
+  __omniGlslState.buffer = null;
+  __omniGlslState.source = "";
+}
+
 function executeGlslShaderOnCanvas(targetCanvas, targetCtx, message, W, H, frameFloat, fps, D, totalFrames) {
   const rawCode = sanitizeUserSourceJS(message.sourceBody || "");
   // Strip /*<studio-meta>...*/ header before GLSL compile
   const shaderBody = rawCode.replace(/\/\*\s*<studio-meta>[\s\S]*?<\/studio-meta>\s*\*\//gi, "").trim();
 
+  if (__omniGlslState.gl && typeof __omniGlslState.gl.isContextLost === "function" && __omniGlslState.gl.isContextLost()) {
+    resetOmniGlslContext();
+  }
+
   if (!__omniGlslState.canvas) {
+    if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      const lease = __webglContextArbiter.acquire("omni_glsl", {
+        owner: "omni_glsl",
+        priority: 85,
+        onSuspend: () => resetOmniGlslContext()
+      });
+      if (!lease.granted) {
+        throw new Error("WebGL context budget reached; unable to acquire GLSL shader context.");
+      }
+    }
     __omniGlslState.canvas = makeCanvas(W, H);
+    if (typeof __omniGlslState.canvas.addEventListener === "function") {
+      __omniGlslState.canvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+          __webglContextArbiter.notifyContextLost("omni_glsl");
+        } else {
+          resetOmniGlslContext();
+        }
+      }, false);
+    }
     __omniGlslState.gl =
       __omniGlslState.canvas.getContext("webgl2", { preserveDrawingBuffer: true, antialias: true }) ||
       __omniGlslState.canvas.getContext("webgl", { preserveDrawingBuffer: true, antialias: true });
+    if (__omniGlslState.gl && typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      __webglContextArbiter.attachContext("omni_glsl", __omniGlslState.canvas, __omniGlslState.gl);
+    }
   }
   const glCanvas = __omniGlslState.canvas;
   const gl = __omniGlslState.gl;
@@ -17907,21 +19192,34 @@ function executeP5SketchOnCanvas(targetCanvas, targetCtx, message, W, H, frameFl
   try {
     const keys = Object.keys(p5Api);
     const vals = keys.map((k) => p5Api[k]);
-    const runner = new Function(
-      ...keys,
-      "P",
-      "t",
-      "p",
-      "frame",
-      "fps",
-      "W",
-      "H",
-      "ctx",
-      `"use strict";
-       ${code}
-       if (typeof setup === "function") setup();
-       if (typeof draw === "function") draw();`
-    );
+    const keysSig = keys.join(",");
+    let runner = (__omniP5Cache.source === code && __omniP5Cache.keysSignature === keysSig)
+      ? __omniP5Cache.fn
+      : null;
+    if (!runner) {
+      // Phase 3: Wrap user code in an isolated inner function scope so user `let`/`const` names
+      // never collide with injected p5Api parameter identifiers, and reuse via __omniP5Cache.
+      runner = new Function(
+        ...keys,
+        "P",
+        "t",
+        "p",
+        "frame",
+        "fps",
+        "W",
+        "H",
+        "ctx",
+        `"use strict";
+         return (function() {
+           ${code}
+           if (typeof setup === "function") setup();
+           if (typeof draw === "function") draw();
+         })();`
+      );
+      __omniP5Cache.source = code;
+      __omniP5Cache.keysSignature = keysSig;
+      __omniP5Cache.fn = runner;
+    }
     runner(
       ...vals,
       Object.freeze(message.props || {}),
@@ -18005,6 +19303,242 @@ function normalizeHtmlSandboxDocument(cleanHtml, W, H) {
   return `<div class="studio-html-body${extraClass}" style="width:${W}px;height:${H}px;overflow:hidden;margin:0;padding:0;position:relative;box-sizing:border-box;${bodyStyleExtra}">${html}</div>`;
 }
 
+const HTML_SANDBOX_INNER_CSP =
+  "default-src 'none'; " +
+  "script-src 'unsafe-inline'; " +
+  "style-src 'unsafe-inline'; " +
+  "img-src data: blob:; " +
+  "font-src data: blob:; " +
+  "connect-src 'none'; " +
+  "object-src 'none'; " +
+  "frame-src 'none'; " +
+  "base-uri 'none'; " +
+  "form-action 'none';";
+
+const HTML_SANDBOX_ALLOWED_TYPES = Object.freeze([
+  "sandboxReady",
+  "frameDone",
+  "requestVaultAsset",
+  "sandboxError"
+]);
+const HTML_SANDBOX_MAX_MSG_BYTES = 65536;
+
+function generateSandboxSessionNonce() {
+  if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
+    const bytes = new Uint8Array(16);
+    crypto.getRandomValues(bytes);
+    let hex = "";
+    for (let i = 0; i < bytes.length; i++) {
+      hex += bytes[i].toString(16).padStart(2, "0");
+    }
+    return hex;
+  }
+  const seedA = Math.floor(Date.now() % 0x7fffffff).toString(16).padStart(8, "0");
+  const seedB = Math.floor(((Date.now() * 2654435761) >>> 0)).toString(16).padStart(8, "0");
+  return `sbx_${seedA}${seedB}f00d`;
+}
+
+function isAllowedLocalVaultPath(rawPath) {
+  if (typeof rawPath !== "string") return false;
+  const clean = rawPath.trim();
+  if (!clean || clean.length > 260) return false;
+  if (clean.includes("://") || clean.startsWith("//") || clean.includes("\\") || clean.includes("\0")) return false;
+  if (clean.includes("..") || clean.includes("?") || clean.includes("#")) return false;
+  const lower = clean.toLowerCase();
+  if (lower.includes("%2e") || lower.includes("%2f") || lower.includes("%5c") || lower.includes("%00")) return false;
+  if (!(clean.startsWith("/vault/") || clean.startsWith("/media/"))) return false;
+  return /^\/(?:vault|media)\/[A-Za-z0-9._\-/]+$/.test(clean);
+}
+
+/**
+ * Validates every postMessage from the hardened `<iframe sandbox="allow-scripts">` host bridge.
+ * NEVER trusts opaque origin `"null"` alone; requires active lifecycle, exact `event.source`,
+ * capability `sessionNonce`, `projectSessionId`, `channel`, `requestId`, type allowlist, and size cap.
+ */
+function validateSandboxBridgeMessage(msg, expectedSession, eventSource, expectedContentWindow) {
+  if (!expectedSession || expectedSession.active !== true) {
+    return { ok: false, reason: "inactive_session" };
+  }
+  if (expectedContentWindow && eventSource !== expectedContentWindow) {
+    return { ok: false, reason: "source_mismatch" };
+  }
+  if (!msg || typeof msg !== "object" || Array.isArray(msg)) {
+    return { ok: false, reason: "invalid_payload" };
+  }
+  let serializedLen = 0;
+  try {
+    serializedLen = JSON.stringify(msg).length;
+  } catch (_) {
+    return { ok: false, reason: "unserializable_payload" };
+  }
+  if (serializedLen > HTML_SANDBOX_MAX_MSG_BYTES) {
+    return { ok: false, reason: "payload_too_large" };
+  }
+  if (msg.protocolVersion !== 2) {
+    return { ok: false, reason: "protocol_version_mismatch" };
+  }
+  if (msg.channel !== "sandbox") {
+    return { ok: false, reason: "channel_mismatch" };
+  }
+  if (typeof msg.projectSessionId !== "string" || msg.projectSessionId !== expectedSession.projectSessionId) {
+    return { ok: false, reason: "session_id_mismatch" };
+  }
+  if (typeof msg.sessionNonce !== "string" || msg.sessionNonce.length < 16 || msg.sessionNonce !== expectedSession.sessionNonce) {
+    return { ok: false, reason: "nonce_mismatch" };
+  }
+  if (typeof msg.requestId !== "string" || msg.requestId.length === 0 || msg.requestId.length > 128) {
+    return { ok: false, reason: "invalid_request_id" };
+  }
+  if (HTML_SANDBOX_ALLOWED_TYPES.indexOf(msg.type) === -1) {
+    return { ok: false, reason: "disallowed_type" };
+  }
+  if (msg.type === "requestVaultAsset" && !isAllowedLocalVaultPath(msg.assetPath)) {
+    return { ok: false, reason: "disallowed_asset_path" };
+  }
+  return { ok: true, reason: "ok" };
+}
+
+function buildHardenedHtmlSandboxDoc(cleanHtml, opts) {
+  const o = opts || {};
+  const W = Math.max(2, Math.round(Number(o.W || 1080)));
+  const H = Math.max(2, Math.round(Number(o.H || 1920)));
+  const sessionId = String(o.projectSessionId || "sandbox_session");
+  const sessionNonce = String(o.sessionNonce || generateSandboxSessionNonce());
+  const initialPropsJson = JSON.stringify(o.props || {}).replace(/<\/script/gi, "<\\/script");
+  const normalizedBody = normalizeHtmlSandboxDocument(cleanHtml, W, H);
+
+  // Strict sandboxed srcdoc: zero external network, zero parent/native bridge access,
+  // local vault assets mediated exclusively through capability-nonce host postMessage bridge.
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="${HTML_SANDBOX_INNER_CSP}">
+<style>
+  html, body { margin: 0; padding: 0; width: ${W}px; height: ${H}px; overflow: hidden; background: transparent; }
+  * { box-sizing: border-box; }
+</style>
+<script>
+(function() {
+  'use strict';
+  const SESSION_ID = ${JSON.stringify(sessionId)};
+  const SESSION_NONCE = ${JSON.stringify(sessionNonce)};
+  const INITIAL_PROPS = ${initialPropsJson};
+  const pendingVault = new Map();
+  let reqSeq = 0;
+
+  window.P = Object.freeze(INITIAL_PROPS);
+  window.W = ${W};
+  window.H = ${H};
+  window.studioVault = Object.freeze({
+    requestAsset(assetPath) {
+      return new Promise((resolve, reject) => {
+        const requestId = 'vault_' + (++reqSeq);
+        pendingVault.set(requestId, { resolve, reject });
+        window.parent.postMessage({
+          protocolVersion: 2,
+          channel: 'sandbox',
+          projectSessionId: SESSION_ID,
+          sessionNonce: SESSION_NONCE,
+          requestId,
+          type: 'requestVaultAsset',
+          assetPath: String(assetPath || '')
+        }, '*');
+      });
+    }
+  });
+
+  window.addEventListener('message', (event) => {
+    const data = event && event.data;
+    if (!data || typeof data !== 'object') return;
+    if (data.protocolVersion !== 2 || data.channel !== 'sandbox') return;
+    if (data.projectSessionId !== SESSION_ID || data.sessionNonce !== SESSION_NONCE) return;
+    if (data.type === 'vaultAssetResponse' && data.requestId && pendingVault.has(data.requestId)) {
+      const entry = pendingVault.get(data.requestId);
+      pendingVault.delete(data.requestId);
+      if (data.ok && typeof data.dataUrl === 'string') entry.resolve(data.dataUrl);
+      else entry.reject(new Error(data.error || 'Vault asset blocked'));
+      return;
+    }
+    if (data.type === 'seekFrame') {
+      try {
+        const f = Number(data.frame || 0);
+        const fps = Math.max(1, Number(data.fps || 30));
+        if (typeof window.onStudioFrame === 'function') {
+          window.onStudioFrame(f, fps, f / fps, data.props || INITIAL_PROPS);
+        }
+        window.parent.postMessage({
+          protocolVersion: 2,
+          channel: 'sandbox',
+          projectSessionId: SESSION_ID,
+          sessionNonce: SESSION_NONCE,
+          requestId: String(data.requestId || 'frame_' + f),
+          type: 'frameDone',
+          frame: f
+        }, '*');
+      } catch (err) {
+        window.parent.postMessage({
+          protocolVersion: 2,
+          channel: 'sandbox',
+          projectSessionId: SESSION_ID,
+          sessionNonce: SESSION_NONCE,
+          requestId: String(data.requestId || 'err'),
+          type: 'sandboxError',
+          message: String((err && err.message) || err || 'Sandbox frame error').slice(0, 300)
+        }, '*');
+      }
+    }
+  });
+
+  window.addEventListener('load', () => {
+    window.parent.postMessage({
+      protocolVersion: 2,
+      channel: 'sandbox',
+      projectSessionId: SESSION_ID,
+      sessionNonce: SESSION_NONCE,
+      requestId: 'ready_0',
+      type: 'sandboxReady'
+    }, '*');
+  });
+})();
+</script>
+</head>
+<body>${normalizedBody}</body>
+</html>`;
+}
+
+function invalidateHtmlSandboxSession(nextSessionId) {
+  if (__omniHtmlCache.listener && typeof window !== "undefined") {
+    try { window.removeEventListener("message", __omniHtmlCache.listener); } catch (_) {}
+  }
+  __omniHtmlCache.active = false;
+  __omniHtmlCache.mounted = false;
+  __omniHtmlCache.source = null;
+  __omniHtmlCache.iframe = null;
+  __omniHtmlCache.listener = null;
+  __omniHtmlCache.sessionId = String(nextSessionId || "");
+  __omniHtmlCache.sessionNonce = "";
+}
+
+function resolveLocalVaultAssetAsDataUrl(assetPath) {
+  if (!isAllowedLocalVaultPath(assetPath) || typeof fetch !== "function") {
+    return Promise.reject(new Error("Local vault asset path blocked."));
+  }
+  return fetch(assetPath).then((res) => {
+    if (!res.ok) throw new Error("Local vault asset not found: " + res.status);
+    return res.blob();
+  }).then((blob) => new Promise((resolve, reject) => {
+    if (typeof FileReader === "undefined") {
+      reject(new Error("FileReader unavailable"));
+      return;
+    }
+    const reader = new FileReader();
+    reader.onloadend = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error("Failed to encode vault asset"));
+    reader.readAsDataURL(blob);
+  }));
+}
+
 function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   if (!domStage) throw new Error("DOM stage container (#dom-stage) tidak tersedia.");
   const raw = sanitizeUserSourceJS(message.sourceBody || "");
@@ -18022,68 +19556,118 @@ function executeHtmlSandboxToDom(domStage, message, W, H, frameFloat, fps) {
   domStage.style.display = "block";
   domStage.style.overflow = "hidden";
 
-  if (__omniHtmlCache.source !== cleanHtml || __omniHtmlCache.w !== W || __omniHtmlCache.h !== H || !__omniHtmlCache.mounted) {
-    if (typeof window !== "undefined") {
-      window.onStudioFrame = null;
-      if (window.TimeVirtualizer) {
-        window.TimeVirtualizer.resetQueues();
-        window.TimeVirtualizer.installHooks();
+  const projectSessionId = String((message && message.projectSessionId) || "html_sandbox_default");
+  const needsRemount =
+    __omniHtmlCache.source !== cleanHtml ||
+    __omniHtmlCache.w !== W ||
+    __omniHtmlCache.h !== H ||
+    __omniHtmlCache.sessionId !== projectSessionId ||
+    !__omniHtmlCache.mounted ||
+    !__omniHtmlCache.iframe;
+
+  if (needsRemount) {
+    invalidateHtmlSandboxSession(projectSessionId);
+    const sessionNonce = generateSandboxSessionNonce();
+    const iframe = document.createElement("iframe");
+    // CRITICAL (Q1): STRICTLY sandbox="allow-scripts" — NEVER add allow-same-origin!
+    iframe.setAttribute("sandbox", "allow-scripts");
+    iframe.setAttribute("referrerpolicy", "no-referrer");
+    iframe.setAttribute("title", "Isolated HTML Sandbox");
+    iframe.style.width = `${W}px`;
+    iframe.style.height = `${H}px`;
+    iframe.style.border = "0";
+    iframe.style.display = "block";
+    iframe.style.background = "transparent";
+
+    const srcDoc = buildHardenedHtmlSandboxDoc(cleanHtml, {
+      W,
+      H,
+      projectSessionId,
+      sessionNonce,
+      props: message.props || {}
+    });
+    iframe.srcdoc = srcDoc;
+
+    // Clear previous stage nodes and mount isolated iframe
+    while (domStage.firstChild) domStage.removeChild(domStage.firstChild);
+    domStage.appendChild(iframe);
+
+    const expectedSession = {
+      active: true,
+      projectSessionId,
+      sessionNonce
+    };
+
+    const onSandboxMessage = (event) => {
+      const check = validateSandboxBridgeMessage(
+        event && event.data,
+        expectedSession,
+        event && event.source,
+        iframe.contentWindow
+      );
+      if (!check.ok) return;
+      const msg = event.data;
+      if (msg.type === "requestVaultAsset") {
+        resolveLocalVaultAssetAsDataUrl(msg.assetPath)
+          .then((dataUrl) => {
+            if (!expectedSession.active || !iframe.contentWindow) return;
+            iframe.contentWindow.postMessage({
+              protocolVersion: 2,
+              channel: "sandbox",
+              projectSessionId,
+              sessionNonce,
+              requestId: msg.requestId,
+              type: "vaultAssetResponse",
+              ok: true,
+              dataUrl
+            }, "*");
+          })
+          .catch((err) => {
+            if (!expectedSession.active || !iframe.contentWindow) return;
+            iframe.contentWindow.postMessage({
+              protocolVersion: 2,
+              channel: "sandbox",
+              projectSessionId,
+              sessionNonce,
+              requestId: msg.requestId,
+              type: "vaultAssetResponse",
+              ok: false,
+              error: String((err && err.message) || "Vault asset denied")
+            }, "*");
+          });
       }
-    }
-    domStage.innerHTML = normalizeHtmlSandboxDocument(cleanHtml, W, H);
+    };
 
-    // Execute any inline <script> tags inside domStage with virtual timers bound
-    const scripts = domStage.querySelectorAll("script");
-    const vTimers = typeof window !== "undefined" && window.TimeVirtualizer
-      ? window.TimeVirtualizer.createVirtualTimerAPI()
-      : null;
-
-    for (let i = 0; i < scripts.length; i++) {
-      const scText = scripts[i].textContent || "";
-      if (!scText.trim()) continue;
-      const fn = new Function(
-        "stage",
-        "P",
-        "W",
-        "H",
-        "requestAnimationFrame",
-        "cancelAnimationFrame",
-        "setTimeout",
-        "clearTimeout",
-        "setInterval",
-        "clearInterval",
-        scText
-      );
-      fn(
-        domStage,
-        Object.freeze(message.props || {}),
-        W,
-        H,
-        vTimers ? vTimers.requestAnimationFrame : requestAnimationFrame,
-        vTimers ? vTimers.cancelAnimationFrame : cancelAnimationFrame,
-        vTimers ? vTimers.setTimeout : setTimeout,
-        vTimers ? vTimers.clearTimeout : clearTimeout,
-        vTimers ? vTimers.setInterval : setInterval,
-        vTimers ? vTimers.clearInterval : clearInterval
-      );
+    if (typeof window !== "undefined") {
+      window.addEventListener("message", onSandboxMessage);
     }
 
     __omniHtmlCache.source = cleanHtml;
     __omniHtmlCache.w = W;
     __omniHtmlCache.h = H;
     __omniHtmlCache.mounted = true;
+    __omniHtmlCache.iframe = iframe;
+    __omniHtmlCache.sessionId = projectSessionId;
+    __omniHtmlCache.sessionNonce = sessionNonce;
+    __omniHtmlCache.active = true;
+    __omniHtmlCache.listener = onSandboxMessage;
   }
 
-  // Expose frame-level custom hook if user HTML defined window.onStudioFrame(frame, fps, t, P)
-  if (typeof window !== "undefined" && typeof window.onStudioFrame === "function") {
-    window.onStudioFrame(frameFloat, fps, frameFloat / Math.max(1, fps), message.props || {});
-  }
-
-  if (typeof window !== "undefined" && window.TailwindOffline) {
-    window.TailwindOffline.refresh(domStage);
-  }
-  if (typeof window !== "undefined" && window.TimeVirtualizer) {
-    window.TimeVirtualizer.seekToFrame(frameFloat, fps, domStage);
+  // Forward deterministic frame seek into the isolated sandbox iframe
+  if (__omniHtmlCache.iframe && __omniHtmlCache.iframe.contentWindow) {
+    try {
+      __omniHtmlCache.iframe.contentWindow.postMessage({
+        protocolVersion: 2,
+        channel: "sandbox",
+        projectSessionId: __omniHtmlCache.sessionId,
+        sessionNonce: __omniHtmlCache.sessionNonce,
+        requestId: "seek_" + Math.round(frameFloat),
+        type: "seekFrame",
+        frame: frameFloat,
+        fps,
+        props: message.props || {}
+      }, "*");
+    } catch (_) {}
   }
 }
 
@@ -18252,6 +19836,39 @@ const __onlineAssetCache = {
   gltfScenes: new Map(),     // aliasOrId -> { url, rootGroup }
   fallbacks: []
 };
+
+function invalidateOnlineGpuCaches() {
+  __onlineAssetCache.hdriTextures.forEach((entry) => {
+    try { entry && entry.rawTex && entry.rawTex.dispose && entry.rawTex.dispose(); } catch (_) {}
+    try { entry && entry.pmremTex && entry.pmremTex.dispose && entry.pmremTex.dispose(); } catch (_) {}
+  });
+  __onlineAssetCache.hdriTextures.clear();
+
+  __onlineAssetCache.pbrMaps.forEach((entry) => {
+    try { entry && entry.diffuseTex && entry.diffuseTex.dispose && entry.diffuseTex.dispose(); } catch (_) {}
+    try { entry && entry.roughnessTex && entry.roughnessTex.dispose && entry.roughnessTex.dispose(); } catch (_) {}
+    try { entry && entry.normalTex && entry.normalTex.dispose && entry.normalTex.dispose(); } catch (_) {}
+  });
+  __onlineAssetCache.pbrMaps.clear();
+
+  __onlineAssetCache.gltfScenes.forEach((entry) => {
+    if (entry && entry.rootGroup && typeof entry.rootGroup.traverse === "function") {
+      entry.rootGroup.traverse((child) => {
+        try { child.geometry && child.geometry.dispose && child.geometry.dispose(); } catch (_) {}
+        if (child.material) {
+          if (Array.isArray(child.material)) child.material.forEach((m) => { try { m && m.dispose && m.dispose(); } catch (_) {} });
+          else { try { child.material.dispose && child.material.dispose(); } catch (_) {} }
+        }
+      });
+    }
+  });
+  __onlineAssetCache.gltfScenes.clear();
+  __onlineAssetCache.lastManifestSignature = "";
+}
+
+if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+  __sceneResourceTracker.registerCacheInvalidator("hybrid_online_gpu", invalidateOnlineGpuCaches);
+}
 
 function normalizeLocalVaultUrl(rawUrl) {
   const s = String(rawUrl || "").trim();
@@ -19299,13 +20916,13 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, rendererO
 
 // ===== scripts/worker_parts/04m1_v11_runtime_core.js =====
 // =======================================================
-// CODETOVIDEO STUDIO v11.0.0 — CORE RUNTIME PROTECTION
+// CODETOVIDEO STUDIO v11.5.0 — CORE RUNTIME PROTECTION
 // Additive Registration, Cache State Machine, Ownership,
 // Isolated PRNG Streams, and WebGL2/Canvas 2D State Isolation
 // =======================================================
 
-const STUDIO_RUNTIME_VERSION = "11.0.0";
-const STUDIO_CONTRACT_VERSION = "11.0.0";
+const STUDIO_RUNTIME_VERSION = "11.5.0";
+const STUDIO_CONTRACT_VERSION = "11.5.0";
 
 const V11_CACHE_STATE = Object.freeze({
   UNREGISTERED: "UNREGISTERED",
@@ -19979,6 +21596,7 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
   // Project poleVector (evaluated as world-space pole POSITION relative to rootPos) perpendicular to D_hat
   let px = 0, py = 0, pz = 0;
   let pLen = 0;
+  let poleDegenerate = false;
   if (pole) {
     const relX = pole.x - r.x;
     const relY = pole.y - r.y;
@@ -19991,6 +21609,7 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
   }
 
   if (pLen < 1e-9 * Math.max(1, sumL)) {
+    poleDegenerate = true;
     // Deterministic least-aligned world basis fallback
     const absZ = Math.abs(dz);
     const absX = Math.abs(dx);
@@ -20031,16 +21650,19 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
     ? targetOut.midPos.set(midX, midY, midZ)
     : v11MakeVec3(midX, midY, midZ);
 
-  const outEnd = (targetOut.clampedEndPos && typeof targetOut.clampedEndPos.set === "function" && !isAliased(targetOut.clampedEndPos))
-    ? targetOut.clampedEndPos.set(endX, endY, endZ)
-    : v11MakeVec3(endX, endY, endZ);
+  const endReuse = (targetOut.endPos && typeof targetOut.endPos.set === "function" && !isAliased(targetOut.endPos))
+    ? targetOut.endPos
+    : ((targetOut.clampedEndPos && typeof targetOut.clampedEndPos.set === "function" && !isAliased(targetOut.clampedEndPos))
+        ? targetOut.clampedEndPos
+        : null);
+  const outEnd = endReuse ? endReuse.set(endX, endY, endZ) : v11MakeVec3(endX, endY, endZ);
 
-  const outUpperRot = (targetOut.upperRot && typeof targetOut.upperRot.set === "function")
-    ? targetOut.upperRot
-    : v11MakeQuat();
-  const outLowerRot = (targetOut.lowerRot && typeof targetOut.lowerRot.set === "function")
-    ? targetOut.lowerRot
-    : v11MakeQuat();
+  const outUpperRot = (targetOut.upperQuat && typeof targetOut.upperQuat.set === "function")
+    ? targetOut.upperQuat
+    : ((targetOut.upperRot && typeof targetOut.upperRot.set === "function") ? targetOut.upperRot : v11MakeQuat());
+  const outLowerRot = (targetOut.lowerQuat && typeof targetOut.lowerQuat.set === "function")
+    ? targetOut.lowerQuat
+    : ((targetOut.lowerRot && typeof targetOut.lowerRot.set === "function") ? targetOut.lowerRot : v11MakeQuat());
 
   v11SetQuatFromPlusYToUnitDir(outUpperRot, midX - r.x, midY - r.y, midZ - r.z);
   v11SetQuatFromPlusYToUnitDir(outLowerRot, endX - midX, endY - midY, endZ - midZ);
@@ -20052,8 +21674,16 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
   reachObj.max = dMax;
   reachObj.clamped = clamped;
 
-  targetOut.rootPos = outRoot;
+  // Canonical v11.5 fields
+  targetOut.upperQuat = outUpperRot;
+  targetOut.lowerQuat = outLowerRot;
   targetOut.midPos = outMid;
+  targetOut.endPos = outEnd;
+  targetOut.clamped = clamped;
+  targetOut.reachable = !clamped;
+  targetOut.poleDegenerate = poleDegenerate;
+  // Preserved v11.0 legacy aliases
+  targetOut.rootPos = outRoot;
   targetOut.clampedEndPos = outEnd;
   targetOut.upperRot = outUpperRot;
   targetOut.lowerRot = outLowerRot;
@@ -20153,10 +21783,14 @@ function createArticulatedMannequin(options, attachScene) {
     return makeOwnedMat(defaultHex, rough, metal);
   };
 
-  const bodyMat = resolveMat(opts.material || opts.bodyMaterial, opts.bodyColor || "#C9A88C", 0.76, 0.04);
+  const bodyMat = resolveMat(opts.material || opts.bodyMaterial, opts.color || opts.bodyColor || "#D8DCE6", 0.76, 0.04);
   const jointMat = resolveMat(opts.jointMaterial, opts.jointColor || "#3D4756", 0.55, 0.22);
-  const accentMat = resolveMat(opts.accentMaterial, opts.accentColor || "#5A7696", 0.68, 0.08);
+  const accentMat = resolveMat(opts.accentMaterial, opts.accentColor || "#38BDF8", 0.68, 0.08);
   const footMat = resolveMat(opts.footMaterial, opts.footColor || "#2C3440", 0.62, 0.12);
+  const castShadowOpt = opts.castShadow !== false;
+  const receiveShadowOpt = opts.receiveShadow !== false;
+  const enableContactShadow = opts.contactShadow !== false;
+  const shouldAttach = opts.attach !== undefined ? opts.attach !== false : (opts.autoAdd !== false);
 
   // Build exact required anatomical hierarchy
   const root = new THREE.Group();
@@ -20472,23 +22106,35 @@ function createArticulatedMannequin(options, attachScene) {
     };
   }
 
-  function lockFootToGround(side, groundYOrFn, frame) {
+  function lockFootToGround(side, groundYOrFn, frameOrTarget) {
     ensureNotDisposed("lockFootToGround");
     const s = resolveSide(side, "lockFootToGround");
     const leg = s === "left" ? leftLeg : rightLeg;
     root.updateMatrixWorld(true);
     leg.foot.getWorldPosition(scratch.vFootWorld);
-    const fx = scratch.vFootWorld.x;
-    const fz = scratch.vFootWorld.z;
-    const groundY = evalGroundY(groundYOrFn, fx, fz, frame);
+    let fx = scratch.vFootWorld.x;
+    let fz = scratch.vFootWorld.z;
+    let frameVal = 0;
+    if (frameOrTarget && typeof frameOrTarget === "object") {
+      if (Number.isFinite(Number(frameOrTarget.x))) fx = Number(frameOrTarget.x);
+      if (Number.isFinite(Number(frameOrTarget.z))) fz = Number(frameOrTarget.z);
+      if (Number.isFinite(Number(frameOrTarget.frame))) frameVal = Number(frameOrTarget.frame);
+    } else if (frameOrTarget !== undefined && frameOrTarget !== null) {
+      frameVal = Number(frameOrTarget) || 0;
+    }
+    const prevSoleY = scratch.vFootWorld.y - dims.soleOffset;
+    const groundY = evalGroundY(groundYOrFn, fx, fz, frameVal);
     const res = stepFoot(s, { x: fx, y: groundY + dims.soleOffset, z: fz }, null, { keepFootLevel: true });
+    const soleY = res.anklePos.y - dims.soleOffset;
     return {
       side: s,
       groundY,
       soleOffset: dims.soleOffset,
       anklePos: res.anklePos,
       kneePos: res.kneePos,
-      soleY: res.anklePos.y - dims.soleOffset,
+      soleY,
+      footBottomY: soleY,
+      deltaY: soleY - prevSoleY,
       clamped: res.clamped,
       reach: res.reach
     };
@@ -20657,16 +22303,63 @@ function createArticulatedMannequin(options, attachScene) {
     contactShadowMesh = null;
   }
 
-  if (attachScene && typeof attachScene.add === "function" && opts.autoAdd !== false) {
+  root.traverse((obj) => {
+    if (obj && obj.isMesh) {
+      obj.castShadow = castShadowOpt;
+      obj.receiveShadow = receiveShadowOpt;
+    }
+  });
+
+  if (attachScene && typeof attachScene.add === "function" && shouldAttach) {
     attachScene.add(root);
   }
   root.updateMatrixWorld(true);
+
+  if (enableContactShadow) {
+    updateContactShadow(0, 0);
+  }
+
+  const limbs = Object.freeze({
+    leftArm: Object.freeze({
+      shoulder: leftArm.shoulder,
+      upper: leftArm.upperArm,
+      lower: leftArm.lowerArm,
+      end: leftArm.hand,
+      len1: dims.upperArmLength,
+      len2: dims.lowerArmLength
+    }),
+    rightArm: Object.freeze({
+      shoulder: rightArm.shoulder,
+      upper: rightArm.upperArm,
+      lower: rightArm.lowerArm,
+      end: rightArm.hand,
+      len1: dims.upperArmLength,
+      len2: dims.lowerArmLength
+    }),
+    leftLeg: Object.freeze({
+      upper: leftLeg.upperLeg,
+      lower: leftLeg.lowerLeg,
+      end: leftLeg.foot,
+      len1: dims.upperLegLength,
+      len2: dims.lowerLegLength
+    }),
+    rightLeg: Object.freeze({
+      upper: rightLeg.upperLeg,
+      lower: rightLeg.lowerLeg,
+      end: rightLeg.foot,
+      len1: dims.upperLegLength,
+      len2: dims.lowerLegLength
+    })
+  });
 
   return Object.freeze({
     root,
     joints,
     bones: joints,
+    limbs,
+    measurements: dims,
     dimensions: dims,
+    get contactShadow() { return contactShadowMesh; },
     lockFootToGround,
     reachHand,
     stepFoot,
@@ -20676,9 +22369,18 @@ function createArticulatedMannequin(options, attachScene) {
   });
 }
 
+function lockMannequinFootToGround(rig, side, groundYOrFn, frame) {
+  if (!rig || typeof rig.lockFootToGround !== "function") {
+    throw new Error("[sc.rig.lockFootToGround] First argument must be a mannequin rig created by sc.rig.createMannequin().");
+  }
+  return rig.lockFootToGround(side, groundYOrFn, frame);
+}
+
 function makeV11RigNamespace(attachScene) {
   return Object.freeze({
-    createMannequin: (options) => createArticulatedMannequin(options, attachScene || null)
+    createMannequin: (options) => createArticulatedMannequin(options, attachScene || null),
+    createSculptedMannequin: (options) => createSculptedMannequinRig(options, attachScene || null),
+    lockFootToGround: lockMannequinFootToGround
   });
 }
 
@@ -20758,9 +22460,32 @@ function v11IsPointExcluded(x, z, index, zones) {
   return false;
 }
 
+function v11ParseRange(rangeOpt, fallbackMin, fallbackMax, label) {
+  if (rangeOpt === undefined || rangeOpt === null) {
+    return [fallbackMin, fallbackMax];
+  }
+  let lo, hi;
+  if (Array.isArray(rangeOpt)) {
+    if (rangeOpt.length < 2) {
+      throw new Error(`[sc.scatter.distribute] ${label} tuple must have [min, max].`);
+    }
+    lo = Number(rangeOpt[0]);
+    hi = Number(rangeOpt[1]);
+  } else if (typeof rangeOpt === "object") {
+    lo = Number(rangeOpt.min !== undefined ? rangeOpt.min : fallbackMin);
+    hi = Number(rangeOpt.max !== undefined ? rangeOpt.max : fallbackMax);
+  } else {
+    throw new Error(`[sc.scatter.distribute] ${label} must be [min, max] or { min, max }.`);
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) {
+    throw new Error(`[sc.scatter.distribute] Invalid ${label}: expected finite min <= max, got [${lo}, ${hi}].`);
+  }
+  return [lo, hi];
+}
+
 function distributeScatter(options) {
   const o = options || {};
-  const seed = o.seed !== undefined ? o.seed : 2026;
+  const seed = o.seed !== undefined ? o.seed : 1101;
   const count = o.count !== undefined ? Math.floor(Number(o.count)) : 100;
   if (!Number.isFinite(count) || count < 0 || count > 50000) {
     throw new Error(`[sc.scatter.distribute] count must be an integer in [0, 50000], got ${o.count}.`);
@@ -20776,10 +22501,10 @@ function distributeScatter(options) {
     throw new Error(`[sc.scatter.distribute] bounds require minX < maxX and minZ < maxZ.`);
   }
 
-  const minDistanceRaw = o.minDistance !== undefined ? o.minDistance : o.minSpacing;
-  const minDistance = minDistanceRaw !== undefined ? Number(minDistanceRaw) : 0.3;
+  const minDistanceRaw = o.minSpacing !== undefined ? o.minSpacing : o.minDistance;
+  const minDistance = minDistanceRaw !== undefined ? Number(minDistanceRaw) : 0.5;
   if (!Number.isFinite(minDistance) || minDistance < 0) {
-    throw new Error(`[sc.scatter.distribute] minDistance must be >= 0, got ${minDistanceRaw}.`);
+    throw new Error(`[sc.scatter.distribute] minSpacing must be >= 0, got ${minDistanceRaw}.`);
   }
   const maxAttemptsPerItem = o.maxAttemptsPerItem !== undefined
     ? Math.floor(Number(o.maxAttemptsPerItem))
@@ -20788,22 +22513,25 @@ function distributeScatter(options) {
     throw new Error(`[sc.scatter.distribute] maxAttemptsPerItem must be in [1, 512], got ${o.maxAttemptsPerItem}.`);
   }
 
-  const rotRange = o.rotationY || { min: 0, max: Math.PI * 2 };
-  const rotMin = Number(rotRange.min !== undefined ? rotRange.min : 0);
-  const rotMax = Number(rotRange.max !== undefined ? rotRange.max : Math.PI * 2);
-  const scaleRange = o.scale || { min: 0.8, max: 1.2 };
-  const scaleMin = Number(scaleRange.min !== undefined ? scaleRange.min : 0.8);
-  const scaleMax = Number(scaleRange.max !== undefined ? scaleRange.max : 1.2);
-  if (!Number.isFinite(rotMin) || !Number.isFinite(rotMax) || !Number.isFinite(scaleMin) || !Number.isFinite(scaleMax)) {
-    throw new Error("[sc.scatter.distribute] rotationY and scale ranges must be finite.");
-  }
+  const [rotMin, rotMax] = v11ParseRange(
+    o.rotationYRange !== undefined ? o.rotationYRange : o.rotationY,
+    0,
+    Math.PI * 2,
+    "rotationYRange"
+  );
+  const [scaleMin, scaleMax] = v11ParseRange(
+    o.scaleRange !== undefined ? o.scaleRange : o.scale,
+    0.85,
+    1.15,
+    "scaleRange"
+  );
 
   const ySpec = o.y !== undefined ? o.y : 0;
   if (typeof ySpec !== "function" && !Number.isFinite(Number(ySpec))) {
     throw new Error("[sc.scatter.distribute] y must be a finite number or deterministic function(x, z, index).");
   }
 
-  const zones = v11ValidateExclusionZones(o.excludeZones || o.exclude);
+  const zones = v11ValidateExclusionZones(o.exclusions || o.excludeZones || o.exclude);
   const rng = createIsolatedPrngStream(seed, "scatter");
 
   const items = [];
@@ -20904,28 +22632,32 @@ function createDrapedSkirtMesh(options) {
     throw new Error("[sc.mesh.createDrapedSkirt] Three.js runtime is required.");
   }
   const o = options || {};
-  const radiusTop = Number(o.radiusTop !== undefined ? o.radiusTop : 0.24);
-  const radiusBottom = Number(o.radiusBottom !== undefined ? o.radiusBottom : 0.55);
-  const height = Number(o.height !== undefined ? o.height : 0.75);
+  const radiusTopRaw = o.waistRadius !== undefined ? o.waistRadius : o.radiusTop;
+  const radiusBottomRaw = o.hemRadius !== undefined ? o.hemRadius : o.radiusBottom;
+  const radiusTop = Number(radiusTopRaw !== undefined ? radiusTopRaw : 0.24);
+  const radiusBottom = Number(radiusBottomRaw !== undefined ? radiusBottomRaw : 0.68);
+  const height = Number(o.height !== undefined ? o.height : 0.92);
 
   if (!Number.isFinite(radiusTop) || radiusTop <= 0.01) {
-    throw new Error(`[sc.mesh.createDrapedSkirt] radiusTop must be > 0.01, got ${o.radiusTop}.`);
+    throw new Error(`[sc.mesh.createDrapedSkirt] waistRadius must be > 0.01, got ${radiusTopRaw}.`);
   }
   if (!Number.isFinite(radiusBottom) || radiusBottom <= 0.01) {
-    throw new Error(`[sc.mesh.createDrapedSkirt] radiusBottom must be > 0.01, got ${o.radiusBottom}.`);
+    throw new Error(`[sc.mesh.createDrapedSkirt] hemRadius must be > 0.01, got ${radiusBottomRaw}.`);
   }
   if (!Number.isFinite(height) || height <= 0.01) {
     throw new Error(`[sc.mesh.createDrapedSkirt] height must be > 0.01, got ${o.height}.`);
   }
 
   // Mobile-safe bounded segment limits (Section 13.7)
-  const radialSegments = clampNum(Math.round(Number(o.radialSegments !== undefined ? o.radialSegments : 64)), 8, 128);
-  const heightSegments = clampNum(Math.round(Number(o.heightSegments !== undefined ? o.heightSegments : 8)), 1, 32);
-  const pleatCount = clampNum(Math.round(Number(o.pleatCount !== undefined ? o.pleatCount : 12)), 1, 32);
+  const radialSegments = clampNum(Math.round(Number(o.radialSegments !== undefined ? o.radialSegments : 48)), 8, 128);
+  const heightSegments = clampNum(Math.round(Number(o.heightSegments !== undefined ? o.heightSegments : 16)), 1, 32);
+  const pleatCount = clampNum(Math.round(Number(o.pleatCount !== undefined ? o.pleatCount : 10)), 1, 32);
 
-  const pleatAmp = clampNum(Number(o.pleatAmplitude !== undefined ? o.pleatAmplitude : 0.035), 0, radiusBottom * 0.35);
-  const waveAmp = clampNum(Number(o.waveAmplitude !== undefined ? o.waveAmplitude : 0.012), 0, radiusBottom * 0.25);
-  const seed = o.seed !== undefined ? o.seed : 2026;
+  const pleatDepthRaw = o.pleatDepth !== undefined ? o.pleatDepth : o.pleatAmplitude;
+  const waveAmpRaw = o.waveAmp !== undefined ? o.waveAmp : o.waveAmplitude;
+  const pleatAmp = clampNum(Number(pleatDepthRaw !== undefined ? pleatDepthRaw : 0.065), 0, radiusBottom * 0.35);
+  const waveAmp = clampNum(Number(waveAmpRaw !== undefined ? waveAmpRaw : 0.025), 0, radiusBottom * 0.25);
+  const seed = o.seed !== undefined ? o.seed : 1103;
 
   const rng = createIsolatedPrngStream(seed, "draped_skirt");
   const phasePrimary = rng() * Math.PI * 2;
@@ -21002,7 +22734,7 @@ function createDrapedSkirtMesh(options) {
   const mat = callerSuppliedMat
     ? o.material
     : new THREE.MeshStandardMaterial({
-        color: clampAlbedoHex(o.color || "#B85C68"),
+        color: clampAlbedoHex(o.color || "#D8C9B8"),
         roughness: clampNum(o.roughness !== undefined ? Number(o.roughness) : 0.82, 0.08, 1.0),
         metalness: clampNum(o.metalness !== undefined ? Number(o.metalness) : 0.02, 0, 1.0),
         side: THREE.DoubleSide
@@ -21097,7 +22829,7 @@ function applyCameraShot(camera, shotConfig, t) {
     throw new Error(`[sc.cam.applyShot] Invalid camera.far=${camera.far}: must be > near (${camera.near}).`);
   }
 
-  const type = String(shotConfig.type || "static").trim();
+  const type = String(shotConfig.type || shotConfig.mode || "static").trim();
   const SUPPORTED_TYPES = ["orbit", "pushIn", "crane", "pan", "static"];
   if (SUPPORTED_TYPES.indexOf(type) === -1) {
     throw new Error(`[sc.cam.applyShot] Unsupported shot type "${type}". Supported: ${SUPPORTED_TYPES.join(", ")}.`);
@@ -21109,11 +22841,13 @@ function applyCameraShot(camera, shotConfig, t) {
     throw new Error(`[sc.cam.applyShot] startTime must be finite and duration > 0.`);
   }
   const rawU = clampNum((timeSec - startTime) / duration, 0, 1);
-  const u = v11EvalEase(shotConfig.easing || shotConfig.ease, rawU);
+  const u = v11EvalEase(shotConfig.ease || shotConfig.easing, rawU);
 
+  const rawStartTarget = shotConfig.targetStart || shotConfig.fromTarget || shotConfig.targetFrom;
+  const rawEndTarget = shotConfig.targetEnd || shotConfig.toTarget || shotConfig.targetTo;
   const baseTarget = v11ReadVec3(shotConfig.target, [0, 1, 0], "shotConfig.target");
-  const startTarget = shotConfig.fromTarget ? v11ReadVec3(shotConfig.fromTarget, [0, 1, 0], "fromTarget") : baseTarget;
-  const endTarget = shotConfig.toTarget ? v11ReadVec3(shotConfig.toTarget, [0, 1, 0], "toTarget") : startTarget;
+  const startTarget = rawStartTarget ? v11ReadVec3(rawStartTarget, [0, 1, 0], "targetStart") : baseTarget;
+  const endTarget = rawEndTarget ? v11ReadVec3(rawEndTarget, [0, 1, 0], "targetEnd") : startTarget;
 
   let tx = lerpNum(startTarget.x, endTarget.x, u);
   let ty = lerpNum(startTarget.y, endTarget.y, u);
@@ -21125,15 +22859,37 @@ function applyCameraShot(camera, shotConfig, t) {
     const pos = v11ReadVec3(shotConfig.position || shotConfig.from, [0, 1.6, 6], "position");
     px = pos.x; py = pos.y; pz = pos.z;
   } else if (type === "orbit") {
-    const center = v11ReadVec3(shotConfig.center || shotConfig.target, [tx, ty, tz], "center");
-    const rStart = Number(shotConfig.startRadius !== undefined ? shotConfig.startRadius : (shotConfig.radius !== undefined ? shotConfig.radius : 6));
-    const rEnd = Number(shotConfig.endRadius !== undefined ? shotConfig.endRadius : rStart);
-    const hStart = Number(shotConfig.startHeight !== undefined ? shotConfig.startHeight : (shotConfig.height !== undefined ? shotConfig.height : 1.6));
-    const hEnd = Number(shotConfig.endHeight !== undefined ? shotConfig.endHeight : hStart);
-    const aStart = Number(shotConfig.startAngle !== undefined ? shotConfig.startAngle : 0);
-    const aEnd = Number(shotConfig.endAngle !== undefined ? shotConfig.endAngle : Math.PI * 0.5);
+    const center = v11ReadVec3(shotConfig.center || shotConfig.target || rawStartTarget, [tx, ty, tz], "center");
+    const rStartRaw = shotConfig.radiusStart !== undefined
+      ? shotConfig.radiusStart
+      : (shotConfig.startRadius !== undefined ? shotConfig.startRadius : (shotConfig.radius !== undefined ? shotConfig.radius : 6));
+    const rEndRaw = shotConfig.radiusEnd !== undefined
+      ? shotConfig.radiusEnd
+      : (shotConfig.endRadius !== undefined ? shotConfig.endRadius : rStartRaw);
+    const hStartRaw = shotConfig.heightStart !== undefined
+      ? shotConfig.heightStart
+      : (shotConfig.startHeight !== undefined ? shotConfig.startHeight : (shotConfig.height !== undefined ? shotConfig.height : 1.6));
+    const hEndRaw = shotConfig.heightEnd !== undefined
+      ? shotConfig.heightEnd
+      : (shotConfig.endHeight !== undefined ? shotConfig.endHeight : hStartRaw);
+    const aStartRaw = shotConfig.startAngle !== undefined
+      ? shotConfig.startAngle
+      : (shotConfig.angleFrom !== undefined ? shotConfig.angleFrom : 0);
+    const aEndRaw = shotConfig.endAngle !== undefined
+      ? shotConfig.endAngle
+      : (shotConfig.angleTo !== undefined ? shotConfig.angleTo : Math.PI * 0.5);
+
+    const rStart = Number(rStartRaw);
+    const rEnd = Number(rEndRaw);
+    const hStart = Number(hStartRaw);
+    const hEnd = Number(hEndRaw);
+    const aStart = Number(aStartRaw);
+    const aEnd = Number(aEndRaw);
     if (!Number.isFinite(rStart) || !Number.isFinite(rEnd) || rStart <= 0 || rEnd <= 0) {
       throw new Error("[sc.cam.applyShot] Orbit radius must be positive finite.");
+    }
+    if (!Number.isFinite(hStart) || !Number.isFinite(hEnd) || !Number.isFinite(aStart) || !Number.isFinite(aEnd)) {
+      throw new Error("[sc.cam.applyShot] Orbit height and angle must be finite.");
     }
     const r = lerpNum(rStart, rEnd, u);
     const h = lerpNum(hStart, hEnd, u);
@@ -21141,7 +22897,7 @@ function applyCameraShot(camera, shotConfig, t) {
     px = center.x + Math.sin(ang) * r;
     py = center.y + h;
     pz = center.z + Math.cos(ang) * r;
-    if (!shotConfig.fromTarget && !shotConfig.toTarget) {
+    if (!rawStartTarget && !rawEndTarget) {
       tx = center.x; ty = center.y; tz = center.z;
     }
   } else if (type === "pushIn") {
@@ -21191,12 +22947,15 @@ function applyCameraShot(camera, shotConfig, t) {
     pz = lerpNum(fromPos.z, toPos.z, u);
   }
 
-  // Deterministic seeded handheld micro-drift (smooth continuous function of absolute time t)
-  if (shotConfig.handheld && shotConfig.handheld.enabled !== false) {
-    const hh = typeof shotConfig.handheld === "object" ? shotConfig.handheld : {};
-    const amp = clampNum(Number(hh.amplitude !== undefined ? hh.amplitude : 0.03), 0, 0.5);
+  // Deterministic seeded handheld micro-drift (canonical `handheld` object or legacy `handheldAmplitude`)
+  const hasHandheldObj = shotConfig.handheld && shotConfig.handheld.enabled !== false;
+  const hasLegacyHandheld = shotConfig.handheldAmplitude !== undefined && Number(shotConfig.handheldAmplitude) > 0;
+  if (hasHandheldObj || hasLegacyHandheld) {
+    const hh = (shotConfig.handheld && typeof shotConfig.handheld === "object") ? shotConfig.handheld : {};
+    const ampRaw = hh.amplitude !== undefined ? hh.amplitude : (hasLegacyHandheld ? shotConfig.handheldAmplitude : 0.03);
+    const amp = clampNum(Number(ampRaw), 0, 0.5);
     const freq = clampNum(Number(hh.frequency !== undefined ? hh.frequency : 1.2), 0.05, 12);
-    const hhSeed = hh.seed !== undefined ? hh.seed : (shotConfig.seed !== undefined ? shotConfig.seed : 2026);
+    const hhSeed = hh.seed !== undefined ? hh.seed : (shotConfig.seed !== undefined ? shotConfig.seed : 1101);
     const hRng = createIsolatedPrngStream(hhSeed, "cam_handheld");
     const p1 = hRng() * Math.PI * 2;
     const p2 = hRng() * Math.PI * 2;
@@ -21224,17 +22983,25 @@ function applyCameraShot(camera, shotConfig, t) {
   } else {
     ux /= upLen; uy /= upLen; uz /= upLen;
   }
+  let parallelUpFallback = false;
   const dotViewUp = Math.abs((lookX / lookLen) * ux + (lookY / lookLen) * uy + (lookZ / lookLen) * uz);
   if (dotViewUp > 0.9995) {
+    parallelUpFallback = true;
     // Deterministic orthogonal fallback up axis
     if (Math.abs(lookZ / lookLen) < 0.9) { ux = 0; uy = 0; uz = 1; }
     else { ux = 1; uy = 0; uz = 0; }
   }
 
-  // Optional FOV interpolation
+  // Optional FOV interpolation (canonical fovStart/fovEnd + legacy fovFrom/fovTo + fov scalar/tuple/object)
   let appliedFov = camera.fov;
-  if (shotConfig.fov !== undefined) {
-    let fovVal;
+  const fovStartRaw = shotConfig.fovStart !== undefined ? shotConfig.fovStart : shotConfig.fovFrom;
+  const fovEndRaw = shotConfig.fovEnd !== undefined ? shotConfig.fovEnd : shotConfig.fovTo;
+  let fovVal;
+  if (fovStartRaw !== undefined || fovEndRaw !== undefined) {
+    const fs = Number(fovStartRaw !== undefined ? fovStartRaw : (camera.fov || 45));
+    const fe = Number(fovEndRaw !== undefined ? fovEndRaw : fs);
+    fovVal = lerpNum(fs, fe, u);
+  } else if (shotConfig.fov !== undefined) {
     if (typeof shotConfig.fov === "number") {
       fovVal = shotConfig.fov;
     } else if (Array.isArray(shotConfig.fov) && shotConfig.fov.length >= 2) {
@@ -21242,6 +23009,8 @@ function applyCameraShot(camera, shotConfig, t) {
     } else if (shotConfig.fov && typeof shotConfig.fov === "object") {
       fovVal = lerpNum(Number(shotConfig.fov.start), Number(shotConfig.fov.end), u);
     }
+  }
+  if (fovVal !== undefined) {
     if (!Number.isFinite(fovVal) || fovVal < 5 || fovVal > 160) {
       throw new Error(`[sc.cam.applyShot] Invalid FOV ${fovVal}: expected finite number in [5, 160].`);
     }
@@ -21269,18 +23038,22 @@ function applyCameraShot(camera, shotConfig, t) {
   v11ValidateMatrix16(camera.projectionMatrix, "projectionMatrix");
 
   return {
+    u,
+    progress: u,
     type,
     t: timeSec,
-    progress: u,
     position: { x: px, y: py, z: pz },
     target: { x: tx, y: ty, z: tz },
     up: { x: ux, y: uy, z: uz },
-    fov: appliedFov
+    fov: appliedFov,
+    parallelUpFallback
   };
 }
 
 const V11_CAM_NAMESPACE = Object.freeze({
-  applyShot: applyCameraShot
+  applyShot: applyCameraShot,
+  createSplineTrack: (options) => createCameraSplineTrack(options),
+  applySpline: (camera, track, frame, config) => applyCameraSpline(camera, track, frame, config)
 });
 
 // ===== scripts/worker_parts/04m4_v11_glsl_and_fx.js =====
@@ -23346,7 +25119,12 @@ function makeV11TopLevelScController() {
     fx: typeof V11_FX_NAMESPACE !== "undefined" ? V11_FX_NAMESPACE : null,
     cam: typeof V11_CAM_NAMESPACE !== "undefined" ? V11_CAM_NAMESPACE : null,
     post: postNamespace,
-    hud: V11_HUD_NAMESPACE
+    hud: V11_HUD_NAMESPACE,
+    ground: typeof V115_GROUND_NAMESPACE !== "undefined" ? V115_GROUND_NAMESPACE : null,
+    mat: typeof V115_MAT_NAMESPACE !== "undefined" ? V115_MAT_NAMESPACE : null,
+    light: typeof V115_LIGHT_NAMESPACE !== "undefined" ? V115_LIGHT_NAMESPACE : null,
+    foliage: typeof V115_FOLIAGE_NAMESPACE !== "undefined" ? V115_FOLIAGE_NAMESPACE : null,
+    cloth: typeof V115_CLOTH_NAMESPACE !== "undefined" ? V115_CLOTH_NAMESPACE : null
   });
 }
 
@@ -23362,13 +25140,18 @@ function makeV11TopLevelScController() {
 
 const V11_KNOWN_SC_NAMESPACES = Object.freeze({
   ik: new Set(["solve2Bone", "worldToLocalQuaternion"]),
-  rig: new Set(["createMannequin"]),
+  rig: new Set(["createMannequin", "createSculptedMannequin", "lockFootToGround"]),
   scatter: new Set(["distribute"]),
   mesh: new Set(["createDrapedSkirt"]),
   fx: new Set(["createGlassFractureMaterial", "createLightShaft"]),
-  cam: new Set(["applyShot"]),
+  cam: new Set(["applyShot", "createSplineTrack", "applySpline"]),
   post: new Set(["configure", "getConfig", "preset", "getActive"]),
-  hud: new Set(["getSafeZone", "title", "subtitle"])
+  hud: new Set(["getSafeZone", "title", "subtitle"]),
+  ground: new Set(["createHeightfield", "createStairSurface", "heightAt", "normalAt", "snapObject", "resolveCameraClearance"]),
+  mat: new Set(["createProceduralPBR", "getCacheStats", "invalidateCache"]),
+  light: new Set(["createAtmosphereRig"]),
+  foliage: new Set(["createGroundedMeadow"]),
+  cloth: new Set(["createDeterministicRibbon"])
 });
 
 let __v11PreFlightCanvas = null;
@@ -23432,56 +25215,203 @@ function collectPreFlightSampleFrames(totalFrames, fps, metaObj, rawSource) {
   return Array.from(frameSet).sort((a, b) => a - b).slice(0, 6);
 }
 
-function analyzePreFlightFramePixels(ctx, W, H) {
+let __studioAnalysisCanvas32 = null;
+let __studioAnalysisCtx32 = null;
+
+function ensureAnalysisSurface32() {
+  if (!__studioAnalysisCanvas32) {
+    __studioAnalysisCanvas32 = makeCanvas(32, 32);
+    __studioAnalysisCtx32 = __studioAnalysisCanvas32.getContext("2d", { alpha: true, willReadFrequently: true });
+  }
+  if (__studioAnalysisCanvas32.width !== 32 || __studioAnalysisCanvas32.height !== 32) {
+    __studioAnalysisCanvas32.width = 32;
+    __studioAnalysisCanvas32.height = 32;
+  }
+  return { canvas: __studioAnalysisCanvas32, ctx: __studioAnalysisCtx32 };
+}
+
+/**
+ * Phase 4.4: Single-pass controlled 32x32 downsampled readback analyzer.
+ * Eliminates 100-256x getImageData(1,1) loops and computes alpha coverage,
+ * spatial quadrant distribution, luma contrast/variance, and edge activity
+ * for the Noir-Safe Black Frame Policy.
+ */
+function analyzeCanvasDownsampled32x32(ctx, W, H) {
   if (!ctx || typeof ctx.getImageData !== "function" || W < 2 || H < 2) {
-    return { validBuffer: false };
+    return { validBuffer: false, readbackCalls: 0 };
   }
   try {
-    const stepsX = Math.min(16, W);
-    const stepsY = Math.min(16, H);
-    let total = 0;
+    let imgData = null;
+    const srcCanvas = ctx.canvas || null;
+    const isNativeDrawableCanvas = !!(
+      srcCanvas &&
+      (
+        (typeof HTMLCanvasElement !== "undefined" && srcCanvas instanceof HTMLCanvasElement) ||
+        (typeof OffscreenCanvas !== "undefined" && srcCanvas instanceof OffscreenCanvas) ||
+        srcCanvas.__supportsPixelDownsample === true
+      )
+    );
+
+    if (isNativeDrawableCanvas) {
+      const surf = ensureAnalysisSurface32();
+      if (surf.ctx && typeof surf.ctx.drawImage === "function") {
+        surf.ctx.save();
+        surf.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        surf.ctx.clearRect(0, 0, 32, 32);
+        surf.ctx.drawImage(srcCanvas, 0, 0, W, H, 0, 0, 32, 32);
+        surf.ctx.restore();
+        imgData = surf.ctx.getImageData(0, 0, 32, 32);
+      }
+    }
+
+    if (!imgData) {
+      const sw = Math.min(32, Math.max(1, W | 0));
+      const sh = Math.min(32, Math.max(1, H | 0));
+      imgData = ctx.getImageData(0, 0, sw, sh);
+    }
+
+    const d = imgData && imgData.data;
+    const sw = Math.max(1, Number(imgData && imgData.width) || 32);
+    const sh = Math.max(1, Number(imgData && imgData.height) || 32);
+    if (!d || d.length < 4) return { validBuffer: false, readbackCalls: 1 };
+
+    const total = Math.min(sw * sh, Math.floor(d.length / 4));
     let nonTransparent = 0;
     let nonBlack = 0;
     let nearWhite = 0;
     let sumLuma = 0;
+    let sumLumaSq = 0;
+    let minLuma = 255;
+    let maxLuma = 0;
+    let edgeCount = 0;
+    const quadrantLit = [0, 0, 0, 0];
+    const halfW = sw * 0.5;
+    const halfH = sh * 0.5;
 
-    for (let gy = 0; gy < stepsY; gy++) {
-      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / stepsY) * H));
-      for (let gx = 0; gx < stepsX; gx++) {
-        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / stepsX) * W));
-        const d = ctx.getImageData(px, py, 1, 1).data;
-        if (!d || d.length < 4) return { validBuffer: false };
-        total++;
-        const r = d[0], g = d[1], b = d[2], a = d[3];
+    for (let y = 0; y < sh; y++) {
+      const rowOff = y * sw;
+      for (let x = 0; x < sw; x++) {
+        const idx = rowOff + x;
+        if (idx >= total) break;
+        const p = idx * 4;
+        const r = d[p], g = d[p + 1], b = d[p + 2], a = d[p + 3];
         if (a >= 8) {
           nonTransparent++;
           const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
           sumLuma += luma;
-          if (r > 4 || g > 4 || b > 4) nonBlack++;
+          sumLumaSq += luma * luma;
+          if (luma < minLuma) minLuma = luma;
+          if (luma > maxLuma) maxLuma = luma;
+          if (r > 3 || g > 3 || b > 3) {
+            nonBlack++;
+            const q = (y >= halfH ? 2 : 0) + (x >= halfW ? 1 : 0);
+            quadrantLit[q]++;
+          }
           if (r >= 250 && g >= 250 && b >= 250 && a >= 250) nearWhite++;
+          if (x > 0) {
+            const lp = (idx - 1) * 4;
+            const prevLuma = 0.2126 * d[lp] + 0.7152 * d[lp + 1] + 0.0722 * d[lp + 2];
+            if (Math.abs(luma - prevLuma) >= 2.0) edgeCount++;
+          }
         }
       }
     }
 
     const avgLuma = total > 0 ? sumLuma / total : 0;
+    const meanOpaqueLuma = nonTransparent > 0 ? sumLuma / nonTransparent : 0;
+    const variance = nonTransparent > 0
+      ? Math.max(0, (sumLumaSq / nonTransparent) - (meanOpaqueLuma * meanOpaqueLuma))
+      : 0;
+    const lumaStdDev = Math.sqrt(variance);
+    const dynamicRange = nonTransparent > 0 ? Math.max(0, maxLuma - minLuma) : 0;
+    const activeQuadrants = quadrantLit.filter((c) => c > 0).length;
+    const spatialActivity = total > 0 ? edgeCount / total : 0;
     const nearWhiteRatio = total > 0 ? nearWhite / total : 0;
     const nonTransparentRatio = total > 0 ? nonTransparent / total : 0;
     const nonBlackRatio = total > 0 ? nonBlack / total : 0;
 
     return {
       validBuffer: true,
+      readbackCalls: 1,
+      analysisWidth: sw,
+      analysisHeight: sh,
       totalSamples: total,
       nonTransparent,
       nonBlack,
       nearWhite,
       avgLuma,
+      minLuma: nonTransparent > 0 ? minLuma : 0,
+      maxLuma: nonTransparent > 0 ? maxLuma : 0,
+      dynamicRange,
+      lumaStdDev,
+      activeQuadrants,
+      spatialActivity,
       nearWhiteRatio,
       nonTransparentRatio,
       nonBlackRatio
     };
   } catch (_) {
-    return { validBuffer: false };
+    return { validBuffer: false, readbackCalls: 1 };
   }
+}
+
+/**
+ * Noir-Safe Black Frame Policy:
+ * Combines alpha coverage, spatial distribution, contrast/variance, scene mood,
+ * and runtime diagnostics so noir/night/chiaroscuro/low-key cinema frames are
+ * valid without false-positive black-frame rejection.
+ */
+function evaluateBlackFramePolicy(px, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const isDarkIntent = !!o.isDarkIntent;
+  const hasRuntimeError = !!o.hasRuntimeError;
+  const anyBrightFrame = !!o.anyBrightFrame;
+  const frameIndex = Number(o.frame || 0);
+
+  if (!px || !px.validBuffer || hasRuntimeError) {
+    return { classification: "INVALID_BUFFER", isBlank: true, severity: "error", code: "BLOCKED_INVALID_FRAMEBUFFER" };
+  }
+  if (px.nonTransparentRatio === 0) {
+    return { classification: "TRANSPARENT_EMPTY", isBlank: true, severity: "warning", code: "WARN_SUSPECTED_BLANK" };
+  }
+
+  // Genuine visual signal: even very low-key noir/chiaroscuro frames have contrast, edges, or lit regions
+  const hasVisualSignal =
+    px.nonBlackRatio >= 0.002 ||
+    px.lumaStdDev >= 1.0 ||
+    px.dynamicRange >= 5.0 ||
+    px.spatialActivity >= 0.002 ||
+    px.activeQuadrants >= 1;
+
+  if (hasVisualSignal) {
+    const isLowKey = px.avgLuma < 24 && (px.lumaStdDev >= 0.5 || px.dynamicRange >= 4 || px.nonBlackRatio > 0);
+    return {
+      classification: isLowKey ? "VALID_LOW_KEY_NOIR" : "VALID",
+      isBlank: false,
+      severity: "ok",
+      code: null
+    };
+  }
+
+  // Uniform solid black (0 lit pixels, 0 contrast, 0 spatial activity)
+  if ((frameIndex === 0 && anyBrightFrame) || isDarkIntent) {
+    return {
+      classification: "INTENTIONAL_DARK_FRAME",
+      isBlank: false,
+      severity: "warning",
+      code: "WARN_INTENTIONAL_DARK_SCENE"
+    };
+  }
+  return {
+    classification: "SOLID_BLACK_SUSPECTED",
+    isBlank: true,
+    severity: "warning",
+    code: "WARN_SUSPECTED_BLANK"
+  };
+}
+
+function analyzePreFlightFramePixels(ctx, W, H) {
+  return analyzeCanvasDownsampled32x32(ctx, W, H);
 }
 
 async function runV11PreFlight(message) {
@@ -23592,8 +25522,8 @@ async function runV11PreFlight(message) {
       );
     }
 
-    // Check unknown v11 sc.<namespace>.<method> calls
-    const scCallRe = /\bsc\.(ik|rig|scatter|mesh|fx|cam|post|hud)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
+    // Check unknown v11/v11.5 sc.<namespace>.<method> calls
+    const scCallRe = /\bsc\.(ik|rig|scatter|mesh|fx|cam|post|hud|ground|mat|light|foliage|cloth)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
     let m;
     while ((m = scCallRe.exec(cleanNoComments)) !== null) {
       const ns = m[1];
@@ -23730,6 +25660,11 @@ async function runV11PreFlight(message) {
         frameDiagnostics.push({
           frame: f,
           avgLuma: Number(px.avgLuma.toFixed(2)),
+          lumaStdDev: Number((px.lumaStdDev || 0).toFixed(2)),
+          dynamicRange: Number((px.dynamicRange || 0).toFixed(2)),
+          activeQuadrants: px.activeQuadrants || 0,
+          spatialActivity: Number((px.spatialActivity || 0).toFixed(4)),
+          readbackCalls: px.readbackCalls || 1,
           nonTransparentRatio: Number(px.nonTransparentRatio.toFixed(4)),
           nonBlackRatio: Number(px.nonBlackRatio.toFixed(4)),
           nearWhiteRatio: Number(px.nearWhiteRatio.toFixed(4))
@@ -23739,40 +25674,41 @@ async function runV11PreFlight(message) {
       setV11DryRunActive(false);
     }
 
-    // Differentiated Anti-Blanking & Anti-Overexposure evaluation across ALL sampled frames
+    // Differentiated Anti-Blanking (Noir-Safe Black Frame Policy) & Anti-Overexposure evaluation
     if (errors.length === 0 && frameDiagnostics.length > 0 && overlayMode === "normal") {
       const anyBrightFrame = frameDiagnostics.some((fd) => fd.nonBlackRatio > 0.01);
 
       for (let i = 0; i < frameDiagnostics.length; i++) {
         const fd = frameDiagnostics[i];
-        if (fd.nonTransparentRatio === 0) {
+        const verdict = evaluateBlackFramePolicy(
+          Object.assign({ validBuffer: true }, fd),
+          { isDarkIntent, anyBrightFrame, frame: fd.frame }
+        );
+        fd.blackFramePolicy = verdict.classification;
+
+        if (verdict.code === "WARN_SUSPECTED_BLANK") {
           stageStatus.graphicsAndPixelDiagnostics = "WARN";
+          const isTrans = verdict.classification === "TRANSPARENT_EMPTY";
           pushWarning(
             "graphicsAndPixelDiagnostics",
             "WARN_SUSPECTED_BLANK",
-            `Frame ${fd.frame} is fully transparent (0% painted pixels).`,
-            `Frame ${fd.frame} transparan kosong (0% piksel tergambar).`,
-            { frame: fd.frame }
+            isTrans
+              ? `Frame ${fd.frame} is fully transparent (0% painted pixels).`
+              : `Frame ${fd.frame} rendered solid black (0% lit pixels, 0 contrast). Check lighting, camera target, or ctx draw calls.`,
+            isTrans
+              ? `Frame ${fd.frame} transparan kosong (0% piksel tergambar).`
+              : `Frame ${fd.frame} merender hitam polos (0% piksel terang, 0 kontras). Periksa pencahayaan, target kamera, atau gambar ke ctx.`,
+            { frame: fd.frame, classification: verdict.classification }
           );
-        } else if (fd.nonBlackRatio === 0) {
+        } else if (verdict.code === "WARN_INTENTIONAL_DARK_SCENE") {
           stageStatus.graphicsAndPixelDiagnostics = "WARN";
-          if ((fd.frame === 0 && anyBrightFrame) || isDarkIntent) {
-            pushWarning(
-              "graphicsAndPixelDiagnostics",
-              "WARN_INTENTIONAL_DARK_SCENE",
-              `Frame ${fd.frame} is completely dark (possible fade-in or intentional dark/noir opening).`,
-              `Frame ${fd.frame} gelap penuh (kemungkinan fade-in atau adegan gelap/noir yang disengaja).`,
-              { frame: fd.frame }
-            );
-          } else {
-            pushWarning(
-              "graphicsAndPixelDiagnostics",
-              "WARN_SUSPECTED_BLANK",
-              `Frame ${fd.frame} rendered solid black (0% lit pixels). Check lighting, camera target, or ctx draw calls.`,
-              `Frame ${fd.frame} merender hitam polos (0% piksel terang). Periksa pencahayaan, target kamera, atau gambar ke ctx.`,
-              { frame: fd.frame }
-            );
-          }
+          pushWarning(
+            "graphicsAndPixelDiagnostics",
+            "WARN_INTENTIONAL_DARK_SCENE",
+            `Frame ${fd.frame} is uniformly dark (possible fade-in or intentional dark/noir opening).`,
+            `Frame ${fd.frame} gelap penuh (kemungkinan fade-in atau adegan gelap/noir yang disengaja).`,
+            { frame: fd.frame, classification: verdict.classification }
+          );
         }
 
         // Differentiated Anti-Overexposure (>98% near-white coverage -> warning ONLY, never mutates pixels/lighting)
@@ -23829,6 +25765,3933 @@ async function runV11PreFlight(message) {
     durationMs
   };
 }
+
+// ===== scripts/worker_parts/04m6_v115_auteur_3d.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.5.0 — PHASE 7.1 MODULE A
+// DIRECTOR-GRADE AUTEUR 3D ENGINE
+// - Unified Grounding: sc.ground (createHeightfield, createStairSurface,
+//   heightAt, normalAt, snapObject, resolveCameraClearance)
+// - Sculpted Expressive Mannequin v2: sc.rig.createSculptedMannequin
+// - Procedural PBR Materials: sc.mat.createProceduralPBR (256px FAST / 512px REF)
+// - Cinematic Atmosphere & Lighting: sc.light.createAtmosphereRig
+// - Grounded Instanced Foliage: sc.foliage.createGroundedMeadow (50% FAST / 100% REF)
+// - Deterministic Cloth & Ribbon: sc.cloth.createDeterministicRibbon
+// - Cinematic Camera Spline: sc.cam.createSplineTrack / sc.cam.applySpline
+// =======================================================
+
+const V115_PBR_MATERIAL_CACHE = new Map(); // canonicalKey -> { material, textures, resolution, epoch, trackerId, kind }
+let __v115PbrCacheInvalidatorRegistered = false;
+let __v115NextOwnerSeq = 1;
+
+function v115NextOwnerId(prefix) {
+  return `${prefix || "v115"}_${__v115NextOwnerSeq++}`;
+}
+
+function v115Throw(code, message) {
+  const err = new Error(`[${code}] ${message}`);
+  err.code = code;
+  throw err;
+}
+
+function v115EnsureTrackerRegistration(resource, opts) {
+  if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker && resource) {
+    return __sceneResourceTracker.register(resource, opts);
+  }
+  return null;
+}
+
+function v115Hash2D(ix, iz, seed) {
+  let h = Math.imul(ix | 0, 374761393) ^ Math.imul(iz | 0, 668265263) ^ Math.imul(seed | 0, 2246822519);
+  h = Math.imul(h ^ (h >>> 13), 1274126177);
+  return ((h ^ (h >>> 16)) >>> 0) / 4294967295;
+}
+
+function v115Smoothstep(edge0, edge1, x) {
+  const t = clampNum((x - edge0) / Math.max(1e-6, edge1 - edge0), 0, 1);
+  return t * t * (3 - 2 * t);
+}
+
+function v115ValueNoise2D(x, z, seed) {
+  const ix = Math.floor(x);
+  const iz = Math.floor(z);
+  const fx = x - ix;
+  const fz = z - iz;
+  const ux = fx * fx * (3 - 2 * fx);
+  const uz = fz * fz * (3 - 2 * fz);
+  const a = v115Hash2D(ix, iz, seed);
+  const b = v115Hash2D(ix + 1, iz, seed);
+  const c = v115Hash2D(ix, iz + 1, seed);
+  const d = v115Hash2D(ix + 1, iz + 1, seed);
+  return lerpNum(lerpNum(a, b, ux), lerpNum(c, d, ux), uz);
+}
+
+function v115Fbm2D(x, z, seed, octaves, persistence, lacunarity) {
+  let sum = 0;
+  let amp = 1.0;
+  let freq = 1.0;
+  let norm = 0;
+  const oct = clampNum(Math.round(Number(octaves) || 4), 1, 8);
+  const pers = clampNum(Number(persistence ?? 0.5), 0.1, 0.9);
+  const lac = clampNum(Number(lacunarity ?? 2.02), 1.2, 4.0);
+  for (let i = 0; i < oct; i++) {
+    sum += (v115ValueNoise2D(x * freq, z * freq, (seed | 0) + i * 1013) * 2 - 1) * amp;
+    norm += amp;
+    amp *= pers;
+    freq *= lac;
+  }
+  return norm > 0 ? sum / norm : 0;
+}
+
+function v115ReadVec3Obj(v, fallback, label) {
+  if (v === undefined || v === null) {
+    return { x: fallback[0], y: fallback[1], z: fallback[2] };
+  }
+  if (Array.isArray(v) && v.length >= 3) {
+    const x = Number(v[0]), y = Number(v[1]), z = Number(v[2]);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      v115Throw("E_V115_INVALID_VEC3", `${label || "vector"} contains non-finite numbers.`);
+    }
+    return { x, y, z };
+  }
+  if (typeof v === "object") {
+    const x = Number(v.x ?? 0), y = Number(v.y ?? 0), z = Number(v.z ?? 0);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) {
+      v115Throw("E_V115_INVALID_VEC3", `${label || "vector"} contains non-finite numbers.`);
+    }
+    return { x, y, z };
+  }
+  v115Throw("E_V115_INVALID_VEC3", `${label || "vector"} must be [x,y,z] or {x,y,z}.`);
+}
+
+function v115IsFastPlayback(opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  if (o.isExportMode === true) return false;
+  if (typeof o.qualityProfile === "string") {
+    return String(o.qualityProfile).trim().toUpperCase() === "FAST_PLAYBACK";
+  }
+  if (typeof isFastPlaybackActive === "function") {
+    return isFastPlaybackActive(!!o.isExportMode);
+  }
+  return false;
+}
+
+// =======================================================
+// 1. UNIFIED GROUNDING SYSTEM (sc.ground.*)
+// =======================================================
+
+function createHeightfieldSurface(options, attachScene) {
+  const o = options && typeof options === "object" ? options : {};
+  const width = Number(o.width ?? 28);
+  const depth = Number(o.depth ?? 28);
+  const amplitude = Number(o.amplitude ?? 1.4);
+  const frequency = Number(o.frequency ?? 0.12);
+  const octaves = clampNum(Math.round(Number(o.octaves ?? 4)), 1, 8);
+  const persistence = clampNum(Number(o.persistence ?? 0.48), 0.1, 0.9);
+  const lacunarity = clampNum(Number(o.lacunarity ?? 2.05), 1.2, 4.0);
+  const baseY = Number(o.baseY ?? 0);
+  const seed = (Number(o.seed ?? 11501) | 0);
+  const ridgeStrength = clampNum(Number(o.ridgeStrength ?? 0.18), 0, 1);
+  const flatCenterRadius = Math.max(0, Number(o.flatCenterRadius ?? 0));
+  const flatCenterBlend = Math.max(0.25, Number(o.flatCenterBlend ?? 2.5));
+  const slopeX = Number(o.slopeX ?? 0);
+  const slopeZ = Number(o.slopeZ ?? 0);
+  const customOffsetFn = typeof o.heightModifier === "function" ? o.heightModifier : null;
+
+  if (!Number.isFinite(width) || width <= 0 || !Number.isFinite(depth) || depth <= 0) {
+    v115Throw("E_GROUND_INVALID_CONFIG", "createHeightfield width and depth must be positive finite numbers.");
+  }
+  if (!Number.isFinite(amplitude) || !Number.isFinite(frequency) || frequency < 0) {
+    v115Throw("E_GROUND_INVALID_CONFIG", "createHeightfield amplitude and frequency must be valid finite numbers.");
+  }
+
+  const halfW = width * 0.5;
+  const halfD = depth * 0.5;
+
+  function heightAt(x, z) {
+    const nx = Number(x);
+    const nz = Number(z);
+    if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+      v115Throw("E_GROUND_INVALID_COORDS", "heightAt requires finite x and z coordinates.");
+    }
+    const cx = clampNum(nx, -halfW, halfW);
+    const cz = clampNum(nz, -halfD, halfD);
+    const n1 = v115Fbm2D(cx * frequency, cz * frequency, seed, octaves, persistence, lacunarity);
+    const ridge = (1 - Math.abs(v115Fbm2D(cx * frequency * 0.7 + 13.7, cz * frequency * 0.7 - 9.2, seed + 77, 2, 0.5, 2.0))) * 2 - 1;
+    let relief = (n1 * (1 - ridgeStrength) + ridge * ridgeStrength) * amplitude;
+    if (flatCenterRadius > 0) {
+      const dist = Math.hypot(cx, cz);
+      const mask = v115Smoothstep(flatCenterRadius, flatCenterRadius + flatCenterBlend, dist);
+      relief *= mask;
+    }
+    let y = baseY + relief + cx * slopeX + cz * slopeZ;
+    if (customOffsetFn) {
+      const delta = Number(customOffsetFn(cx, cz, y));
+      if (Number.isFinite(delta)) y += delta;
+    }
+    return y;
+  }
+
+  function normalAt(x, z) {
+    const nx = Number(x);
+    const nz = Number(z);
+    if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+      v115Throw("E_GROUND_INVALID_COORDS", "normalAt requires finite x and z coordinates.");
+    }
+    const eps = 0.08;
+    const hL = heightAt(nx - eps, nz);
+    const hR = heightAt(nx + eps, nz);
+    const hD = heightAt(nx, nz - eps);
+    const hU = heightAt(nx, nz + eps);
+    const dx = (hR - hL) / (2 * eps);
+    const dz = (hU - hD) / (2 * eps);
+    const len = Math.hypot(-dx, 1, -dz) || 1;
+    return { x: -dx / len, y: 1 / len, z: -dz / len };
+  }
+
+  let mesh = null;
+  const ownerId = v115NextOwnerId("ground_hf");
+  let disposed = false;
+
+  const shouldBuildMesh = o.buildMesh !== false && typeof THREE !== "undefined";
+  if (shouldBuildMesh) {
+    const fast = v115IsFastPlayback(o);
+    const segX = clampNum(Math.round(Number(o.segmentsX ?? (fast ? 28 : 48))), 4, 128);
+    const segZ = clampNum(Math.round(Number(o.segmentsZ ?? (fast ? 28 : 48))), 4, 128);
+    const geo = new THREE.PlaneGeometry(width, depth, segX, segZ);
+    geo.rotateX(-Math.PI / 2);
+    const pos = geo.attributes.position;
+    for (let i = 0; i < pos.count; i++) {
+      const vx = pos.getX(i);
+      const vz = pos.getZ(i);
+      pos.setY(i, heightAt(vx, vz));
+    }
+    pos.needsUpdate = true;
+    geo.computeVertexNormals();
+
+    let mat = o.material || null;
+    let ownsMat = false;
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: o.color || "#5B6F46",
+        roughness: clampNum(Number(o.roughness ?? 0.92), 0.1, 1.0),
+        metalness: clampNum(Number(o.metalness ?? 0.02), 0.0, 1.0)
+      });
+      ownsMat = true;
+    }
+
+    mesh = new THREE.Mesh(geo, mat);
+    mesh.name = String(o.name || "v115_heightfield");
+    mesh.receiveShadow = o.receiveShadow !== false;
+    mesh.castShadow = !!o.castShadow;
+
+    v115EnsureTrackerRegistration(geo, { ownership: "owned", ownerId, kind: "geometry" });
+    if (ownsMat) {
+      v115EnsureTrackerRegistration(mat, { ownership: "owned", ownerId, kind: "material" });
+    }
+    const targetScene = o.scene || attachScene || null;
+    if (targetScene && typeof targetScene.add === "function" && o.attach !== false) {
+      targetScene.add(mesh);
+    }
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (mesh && mesh.parent && typeof mesh.parent.remove === "function") {
+      try { mesh.parent.remove(mesh); } catch (_) {}
+    }
+    if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+      __sceneResourceTracker.disposeOwner(ownerId);
+    } else if (mesh) {
+      try { if (mesh.geometry) mesh.geometry.dispose(); } catch (_) {}
+    }
+  }
+
+  return Object.freeze({
+    kind: "heightfield",
+    width,
+    depth,
+    amplitude,
+    frequency,
+    baseY,
+    seed,
+    bounds: Object.freeze({ minX: -halfW, maxX: halfW, minZ: -halfD, maxZ: halfD }),
+    mesh,
+    heightAt,
+    normalAt,
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function createStairSurface(options, attachScene) {
+  const o = options && typeof options === "object" ? options : {};
+  const stepCount = clampNum(Math.round(Number(o.stepCount ?? 10)), 1, 120);
+  const rise = Number(o.rise ?? 0.18);
+  const run = Number(o.run ?? 0.34);
+  const width = Number(o.width ?? 3.2);
+  const landingDepth = Math.max(0, Number(o.landingDepth ?? 1.6));
+  const topLandingDepth = Math.max(0, Number(o.topLandingDepth ?? 2.2));
+  const baseY = Number(o.baseY ?? 0);
+  const startPos = v115ReadVec3Obj(o.origin || [0, baseY, Number(o.startZ ?? 0)], [0, baseY, 0], "origin");
+  const directionRaw = String(o.direction || "-z").trim().toLowerCase();
+
+  if (!Number.isFinite(rise) || rise <= 0.01 || !Number.isFinite(run) || run <= 0.05 || !Number.isFinite(width) || width <= 0.2) {
+    v115Throw("E_GROUND_INVALID_CONFIG", "createStairSurface requires positive finite rise, run, and width.");
+  }
+
+  let dirX = 0, dirZ = -1;
+  if (directionRaw === "+z" || directionRaw === "z") { dirX = 0; dirZ = 1; }
+  else if (directionRaw === "-z") { dirX = 0; dirZ = -1; }
+  else if (directionRaw === "+x" || directionRaw === "x") { dirX = 1; dirZ = 0; }
+  else if (directionRaw === "-x") { dirX = -1; dirZ = 0; }
+  else {
+    v115Throw("E_GROUND_INVALID_CONFIG", `Unsupported stair direction '${directionRaw}'. Use '+z', '-z', '+x', or '-x'.`);
+  }
+
+  // Orthogonal lateral axis
+  const latX = -dirZ;
+  const latZ = dirX;
+  const totalRun = stepCount * run;
+  const totalRise = stepCount * rise;
+  const originY = Number.isFinite(Number(o.baseY)) ? Number(o.baseY) : startPos.y;
+
+  function projectLocal(x, z) {
+    const dx = x - startPos.x;
+    const dz = z - startPos.z;
+    const along = dx * dirX + dz * dirZ;
+    const across = dx * latX + dz * latZ;
+    return { along, across };
+  }
+
+  function stepIndexAt(x, z) {
+    const nx = Number(x);
+    const nz = Number(z);
+    if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+      v115Throw("E_GROUND_INVALID_COORDS", "stepIndexAt requires finite x and z coordinates.");
+    }
+    const { along } = projectLocal(nx, nz);
+    if (along < 0) return -1; // bottom landing
+    if (along >= totalRun) return stepCount; // top landing
+    return Math.min(stepCount - 1, Math.max(0, Math.floor(along / run)));
+  }
+
+  function heightAt(x, z) {
+    const nx = Number(x);
+    const nz = Number(z);
+    if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+      v115Throw("E_GROUND_INVALID_COORDS", "heightAt requires finite x and z coordinates.");
+    }
+    const { along } = projectLocal(nx, nz);
+    if (along < 0) return originY;
+    if (along >= totalRun) return originY + totalRise;
+    const idx = Math.floor(along / run);
+    return originY + (idx + 1) * rise;
+  }
+
+  function normalAt(x, z) {
+    const nx = Number(x);
+    const nz = Number(z);
+    if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+      v115Throw("E_GROUND_INVALID_COORDS", "normalAt requires finite x and z coordinates.");
+    }
+    const { along } = projectLocal(nx, nz);
+    if (along >= 0 && along < totalRun) {
+      const rem = along - Math.floor(along / run) * run;
+      // Within 2cm of a riser face, report blended riser-facing normal so clearance pushes cleanly away from vertical riser
+      if (rem < 0.02) {
+        const inv = 1 / Math.SQRT2;
+        return { x: -dirX * inv, y: inv, z: -dirZ * inv };
+      }
+    }
+    return { x: 0, y: 1, z: 0 };
+  }
+
+  function getStepCenter(stepIndex) {
+    const idx = clampNum(Math.round(Number(stepIndex) || 0), -1, stepCount);
+    let along;
+    let y;
+    if (idx < 0) {
+      along = -Math.max(0.5, landingDepth * 0.5);
+      y = originY;
+    } else if (idx >= stepCount) {
+      along = totalRun + Math.max(0.5, topLandingDepth * 0.5);
+      y = originY + totalRise;
+    } else {
+      along = (idx + 0.5) * run;
+      y = originY + (idx + 1) * rise;
+    }
+    return {
+      x: startPos.x + dirX * along,
+      y,
+      z: startPos.z + dirZ * along,
+      stepIndex: idx
+    };
+  }
+
+  let group = null;
+  const ownerId = v115NextOwnerId("ground_stair");
+  let disposed = false;
+
+  if (o.buildMesh !== false && typeof THREE !== "undefined") {
+    group = new THREE.Group();
+    group.name = String(o.name || "v115_stair_surface");
+    let mat = o.material || null;
+    let ownsMat = false;
+    if (!mat) {
+      mat = new THREE.MeshStandardMaterial({
+        color: o.color || "#B7B1A6",
+        roughness: clampNum(Number(o.roughness ?? 0.82), 0.1, 1.0),
+        metalness: clampNum(Number(o.metalness ?? 0.05), 0.0, 1.0)
+      });
+      ownsMat = true;
+      v115EnsureTrackerRegistration(mat, { ownership: "owned", ownerId, kind: "material" });
+    }
+
+    const placeSlab = (alongStart, alongLen, topY, thickness, slabWidth) => {
+      const h = Math.max(0.08, thickness);
+      const sx = dirX !== 0 ? alongLen : slabWidth;
+      const sz = dirZ !== 0 ? alongLen : slabWidth;
+      const geo = new THREE.BoxGeometry(sx, h, sz);
+      v115EnsureTrackerRegistration(geo, { ownership: "owned", ownerId, kind: "geometry" });
+      const m = new THREE.Mesh(geo, mat);
+      const midAlong = alongStart + alongLen * 0.5;
+      m.position.set(
+        startPos.x + dirX * midAlong,
+        topY - h * 0.5,
+        startPos.z + dirZ * midAlong
+      );
+      m.castShadow = o.castShadow !== false;
+      m.receiveShadow = o.receiveShadow !== false;
+      group.add(m);
+      return m;
+    };
+
+    if (landingDepth > 0) {
+      placeSlab(-landingDepth, landingDepth, originY, 0.24, width);
+    }
+    for (let i = 0; i < stepCount; i++) {
+      const topY = originY + (i + 1) * rise;
+      const thickness = (i + 1) * rise + 0.16;
+      placeSlab(i * run, run + 0.004, topY, thickness, width);
+    }
+    if (topLandingDepth > 0) {
+      placeSlab(totalRun, topLandingDepth, originY + totalRise, totalRise + 0.24, width);
+    }
+
+    const targetScene = o.scene || attachScene || null;
+    if (targetScene && typeof targetScene.add === "function" && o.attach !== false) {
+      targetScene.add(group);
+    }
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (group && group.parent && typeof group.parent.remove === "function") {
+      try { group.parent.remove(group); } catch (_) {}
+    }
+    if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+      __sceneResourceTracker.disposeOwner(ownerId);
+    }
+  }
+
+  return Object.freeze({
+    kind: "stairs",
+    stepCount,
+    rise,
+    run,
+    width,
+    landingDepth,
+    topLandingDepth,
+    baseY: originY,
+    totalRise,
+    totalRun,
+    direction: directionRaw,
+    origin: Object.freeze({ x: startPos.x, y: originY, z: startPos.z }),
+    mesh: group,
+    group,
+    heightAt,
+    normalAt,
+    stepIndexAt,
+    getStepCenter,
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function groundHeightAt(surface, x, z) {
+  const nx = Number(x);
+  const nz = Number(z);
+  if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+    v115Throw("E_GROUND_INVALID_COORDS", "sc.ground.heightAt requires finite x and z coordinates.");
+  }
+  if (typeof surface === "number" && Number.isFinite(surface)) return surface;
+  if (typeof surface === "function") {
+    const y = Number(surface(nx, nz));
+    if (!Number.isFinite(y)) v115Throw("E_GROUND_INVALID_RESULT", "Custom ground surface function returned non-finite height.");
+    return y;
+  }
+  if (surface && typeof surface.heightAt === "function") {
+    return surface.heightAt(nx, nz);
+  }
+  v115Throw("E_GROUND_INVALID_SURFACE", "sc.ground.heightAt requires a surface created by sc.ground, a function(x,z), or a finite number.");
+}
+
+function groundNormalAt(surface, x, z) {
+  const nx = Number(x);
+  const nz = Number(z);
+  if (!Number.isFinite(nx) || !Number.isFinite(nz)) {
+    v115Throw("E_GROUND_INVALID_COORDS", "sc.ground.normalAt requires finite x and z coordinates.");
+  }
+  if (surface && typeof surface.normalAt === "function") {
+    const n = surface.normalAt(nx, nz);
+    const len = Math.hypot(n.x, n.y, n.z) || 1;
+    return { x: n.x / len, y: n.y / len, z: n.z / len };
+  }
+  if (typeof surface === "function") {
+    const eps = 0.08;
+    const hL = groundHeightAt(surface, nx - eps, nz);
+    const hR = groundHeightAt(surface, nx + eps, nz);
+    const hD = groundHeightAt(surface, nx, nz - eps);
+    const hU = groundHeightAt(surface, nx, nz + eps);
+    const dx = (hR - hL) / (2 * eps);
+    const dz = (hU - hD) / (2 * eps);
+    const len = Math.hypot(-dx, 1, -dz) || 1;
+    return { x: -dx / len, y: 1 / len, z: -dz / len };
+  }
+  if (typeof surface === "number" && Number.isFinite(surface)) {
+    return { x: 0, y: 1, z: 0 };
+  }
+  v115Throw("E_GROUND_INVALID_SURFACE", "sc.ground.normalAt requires a valid ground surface.");
+}
+
+function snapObjectToGround(obj, surface, x, z, opts) {
+  if (!obj || typeof obj !== "object" || !obj.position) {
+    v115Throw("E_GROUND_INVALID_OBJECT", "sc.ground.snapObject requires a valid Three.js Object3D with position.");
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const targetX = Number(x !== undefined ? x : obj.position.x);
+  const targetZ = Number(z !== undefined ? z : obj.position.z);
+  const surfaceY = groundHeightAt(surface, targetX, targetZ);
+  const normal = groundNormalAt(surface, targetX, targetZ);
+  const contactOffset = Number(o.contactOffset ?? 0);
+  const alignNormalWeight = clampNum(Number(o.alignNormal ?? 0), 0, 1);
+
+  let aligned = false;
+  if (alignNormalWeight > 0 && typeof THREE !== "undefined" && obj.quaternion) {
+    const upVec = new THREE.Vector3(0, 1, 0);
+    const surfNorm = new THREE.Vector3(normal.x, normal.y, normal.z).normalize();
+    const targetQ = new THREE.Quaternion().setFromUnitVectors(upVec, surfNorm);
+    const yawQ = new THREE.Quaternion().setFromAxisAngle(upVec, Number(o.yaw ?? obj.rotation?.y ?? 0));
+    const blendedQ = new THREE.Quaternion().slerpQuaternions(new THREE.Quaternion(), targetQ, alignNormalWeight);
+    obj.quaternion.copy(blendedQ).multiply(yawQ);
+    aligned = true;
+  }
+
+  obj.position.set(targetX, surfaceY, targetZ);
+  if (typeof obj.updateMatrixWorld === "function") obj.updateMatrixWorld(true);
+
+  let bottomOffset = 0;
+  let residualGap = 0;
+  if (typeof THREE !== "undefined" && typeof THREE.Box3 === "function") {
+    const box = new THREE.Box3().setFromObject(obj);
+    if (!box.isEmpty() && Number.isFinite(box.min.y)) {
+      bottomOffset = box.min.y - obj.position.y;
+      obj.position.y = surfaceY - bottomOffset + contactOffset;
+      if (typeof obj.updateMatrixWorld === "function") obj.updateMatrixWorld(true);
+      const afterBox = new THREE.Box3().setFromObject(obj);
+      residualGap = Number.isFinite(afterBox.min.y) ? (afterBox.min.y - (surfaceY + contactOffset)) : 0;
+    } else {
+      obj.position.y = surfaceY + contactOffset;
+    }
+  } else {
+    obj.position.y = surfaceY + contactOffset;
+  }
+
+  return {
+    x: obj.position.x,
+    y: obj.position.y,
+    z: obj.position.z,
+    surfaceY,
+    bottomOffset,
+    normal,
+    aligned,
+    residualGap
+  };
+}
+
+function resolveCameraGroundClearance(camPos, surface, minHeight, opts) {
+  const pos = v115ReadVec3Obj(camPos, [0, 1.5, 4], "camPos");
+  const minClearance = Math.max(0.05, Number(minHeight ?? 0.6));
+  const o = opts && typeof opts === "object" ? opts : {};
+  const footprintRadius = clampNum(Number(o.footprintRadius ?? 0.35), 0, 2.5);
+  const normalMargin = clampNum(Number(o.normalMargin ?? 0.14), 0, 1.0);
+  const samples = clampNum(Math.round(Number(o.samples ?? 8)), 4, 16);
+
+  const centerH = groundHeightAt(surface, pos.x, pos.z);
+  const centerNormal = groundNormalAt(surface, pos.x, pos.z);
+  let maxSurfaceH = centerH;
+
+  if (footprintRadius > 0) {
+    for (let i = 0; i < samples; i++) {
+      const ang = (i / samples) * Math.PI * 2;
+      const sx = pos.x + Math.cos(ang) * footprintRadius;
+      const sz = pos.z + Math.sin(ang) * footprintRadius;
+      const sh = groundHeightAt(surface, sx, sz);
+      if (sh > maxSurfaceH) maxSurfaceH = sh;
+    }
+    // Inner ring catches sharp stair riser transitions close to camera lens
+    const innerR = footprintRadius * 0.45;
+    for (let i = 0; i < 4; i++) {
+      const ang = (i / 4) * Math.PI * 2 + Math.PI * 0.25;
+      const sh = groundHeightAt(surface, pos.x + Math.cos(ang) * innerR, pos.z + Math.sin(ang) * innerR);
+      if (sh > maxSurfaceH) maxSurfaceH = sh;
+    }
+  }
+
+  // Extra clearance on steep slopes or stair risers
+  const slopeExtra = (1 - clampNum(centerNormal.y, 0, 1)) * normalMargin;
+  const requiredY = maxSurfaceH + minClearance + slopeExtra;
+  let outX = pos.x;
+  let outY = pos.y;
+  let outZ = pos.z;
+  let adjusted = false;
+
+  if (outY < requiredY) {
+    outY = requiredY;
+    // Slight normal nudge away from vertical riser faces
+    if (centerNormal.y < 0.92) {
+      outX += centerNormal.x * normalMargin * 0.35;
+      outZ += centerNormal.z * normalMargin * 0.35;
+    }
+    adjusted = true;
+  }
+
+  if (o.mutate === true && camPos && typeof camPos === "object" && !Array.isArray(camPos)) {
+    camPos.x = outX;
+    camPos.y = outY;
+    camPos.z = outZ;
+  }
+
+  return {
+    position: { x: outX, y: outY, z: outZ },
+    adjusted,
+    clearance: outY - maxSurfaceH,
+    surfaceHeight: centerH,
+    maxFootprintHeight: maxSurfaceH,
+    normal: centerNormal
+  };
+}
+
+function makeV115GroundNamespace(attachScene) {
+  return Object.freeze({
+    createHeightfield: (options) => createHeightfieldSurface(options, attachScene || null),
+    createStairSurface: (options) => createStairSurface(options, attachScene || null),
+    heightAt: groundHeightAt,
+    normalAt: groundNormalAt,
+    snapObject: snapObjectToGround,
+    resolveCameraClearance: resolveCameraGroundClearance
+  });
+}
+
+const V115_GROUND_NAMESPACE = makeV115GroundNamespace(null);
+
+// =======================================================
+// 2. PROCEDURAL PBR MATERIALS (sc.mat.createProceduralPBR)
+// =======================================================
+
+const V115_PBR_KINDS = Object.freeze(["wood", "brass", "rock", "fabric", "plaster", "botanical_leaf"]);
+
+function v115ParseHexRgb(hex, fallback) {
+  const s = String(hex || "").trim();
+  const m = s.match(/^#([0-9a-f]{6})$/i);
+  if (!m) return fallback;
+  const n = parseInt(m[1], 16);
+  return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+}
+
+function v115SynthesizePbrMaps(kind, resolution, seed, opts) {
+  const size = resolution;
+  const albedoData = new Uint8Array(size * size * 4);
+  const roughData = new Uint8Array(size * size * 4);
+  const bumpData = new Uint8Array(size * size * 4);
+
+  const defaults = {
+    wood: { base: [164, 114, 72], accent: [108, 66, 38], roughBase: 0.62, roughVar: 0.22 },
+    brass: { base: [212, 174, 96], accent: [152, 114, 48], roughBase: 0.28, roughVar: 0.14 },
+    rock: { base: [122, 118, 112], accent: [74, 71, 68], roughBase: 0.86, roughVar: 0.14 },
+    fabric: { base: [216, 206, 190], accent: [176, 162, 146], roughBase: 0.88, roughVar: 0.10 },
+    plaster: { base: [232, 226, 214], accent: [204, 196, 184], roughBase: 0.82, roughVar: 0.12 },
+    botanical_leaf: { base: [64, 116, 62], accent: [34, 74, 38], roughBase: 0.56, roughVar: 0.22 }
+  };
+  const cfg = defaults[kind] || defaults.plaster;
+  const baseRgb = opts.color ? v115ParseHexRgb(opts.color, cfg.base) : cfg.base;
+  const accentRgb = opts.accentColor ? v115ParseHexRgb(opts.accentColor, cfg.accent) : cfg.accent;
+
+  // Precompute two fast periodic/smooth FBM fields on a 64x64 lattice (16x-64x faster on mobile WebView)
+  // while evaluating crisp high-frequency rings, weave, brushed streaks, and leaf veins at full resolution!
+  const gridN = 64;
+  const fbmA = new Float32Array(gridN * gridN);
+  const fbmB = new Float32Array(gridN * gridN);
+  const freqA = kind === "wood" ? 4.5 : (kind === "rock" ? 7.0 : (kind === "botanical_leaf" ? 10.0 : 6.0));
+  const freqB = kind === "rock" ? 11.0 : (kind === "brass" ? 18.0 : 14.0);
+  const octA = kind === "rock" || kind === "plaster" ? 4 : 3;
+  for (let gy = 0; gy < gridN; gy++) {
+    const gv = gy / gridN;
+    for (let gx = 0; gx < gridN; gx++) {
+      const gu = gx / gridN;
+      const gi = gy * gridN + gx;
+      fbmA[gi] = v115Fbm2D(gu * freqA, gv * (kind === "wood" ? 1.8 : freqA), seed + 11, octA, 0.52, 2.0);
+      fbmB[gi] = v115Fbm2D(gu * freqB + 3.1, gv * freqB - 1.7, seed + 47, 2, 0.5, 2.0);
+    }
+  }
+  const sampleGrid = (arr, u, v) => {
+    const fx = u * (gridN - 1);
+    const fy = v * (gridN - 1);
+    const x0 = fx | 0;
+    const y0 = fy | 0;
+    const x1 = x0 + 1 < gridN ? x0 + 1 : x0;
+    const y1 = y0 + 1 < gridN ? y0 + 1 : y0;
+    const tx = fx - x0;
+    const ty = fy - y0;
+    const row0 = y0 * gridN;
+    const row1 = y1 * gridN;
+    const a = arr[row0 + x0] + (arr[row0 + x1] - arr[row0 + x0]) * tx;
+    const b = arr[row1 + x0] + (arr[row1 + x1] - arr[row1 + x0]) * tx;
+    return a + (b - a) * ty;
+  };
+
+  const baseR = baseRgb[0], baseG = baseRgb[1], baseB = baseRgb[2];
+  const accR = accentRgb[0], accG = accentRgb[1], accB = accentRgb[2];
+  const dR = baseR - accR, dG = baseG - accG, dB = baseB - accB;
+  const invSize = 1 / size;
+
+  for (let y = 0; y < size; y++) {
+    const v = y * invSize;
+    for (let x = 0; x < size; x++) {
+      const u = x * invSize;
+      const nA = sampleGrid(fbmA, u, v);
+      const nB = sampleGrid(fbmB, u, v);
+      let grain = 0.5;
+      let bump = 0.5;
+      let rough = cfg.roughBase;
+
+      if (kind === "wood") {
+        const warp = nA * 0.25;
+        const rings = Math.sin((u * 14 + warp * 8) * Math.PI * 2) * 0.5 + 0.5;
+        const pore = nB * 0.5 + 0.5;
+        grain = rings * 0.72 + pore * 0.28;
+        bump = 0.35 + rings * 0.45 + pore * 0.2;
+        rough = cfg.roughBase + (1 - grain) * cfg.roughVar;
+      } else if (kind === "brass") {
+        const brushed = (Math.sin(v * size * 0.45 + nB * 2.5) * 0.5 + 0.5) * 0.55 + (nB * 0.5 + 0.5) * 0.45;
+        const patina = nA * 0.5 + 0.5;
+        grain = brushed * 0.65 + patina * 0.35;
+        bump = 0.45 + brushed * 0.25;
+        rough = cfg.roughBase + patina * cfg.roughVar;
+      } else if (kind === "rock") {
+        const macro = nA * 0.5 + 0.5;
+        const crack = Math.min(1, Math.abs(nB) * 2.2);
+        const strata = Math.sin((v * 8 + macro * 1.4) * Math.PI * 2) * 0.5 + 0.5;
+        grain = macro * 0.55 + strata * 0.25 + crack * 0.2;
+        bump = macro * 0.65 + crack * 0.35;
+        rough = cfg.roughBase + (1 - grain) * cfg.roughVar;
+      } else if (kind === "fabric") {
+        const warpThread = Math.sin(u * size * 0.75) * 0.5 + 0.5;
+        const weftThread = Math.sin(v * size * 0.75) * 0.5 + 0.5;
+        const weave = ((x + y) & 1) === 0 ? warpThread : weftThread;
+        const slub = nA * 0.5 + 0.5;
+        grain = weave * 0.62 + slub * 0.38;
+        bump = 0.3 + weave * 0.55 + slub * 0.15;
+        rough = cfg.roughBase + (1 - weave) * cfg.roughVar;
+      } else if (kind === "botanical_leaf") {
+        const centerDist = Math.abs(u - 0.5) * 2;
+        const midrib = 1 - v115Smoothstep(0.0, 0.06, centerDist);
+        const veinAngle = (v * 10 - centerDist * 3.5);
+        const sVein = Math.max(0, Math.sin(veinAngle * Math.PI * 2));
+        const s2 = sVein * sVein;
+        const lateralVeins = (s2 * s2 * s2) * (1 - centerDist * 0.5);
+        const cell = nA * 0.5 + 0.5;
+        const veinMask = Math.min(1, midrib * 0.85 + lateralVeins * 0.55);
+        grain = cell * 0.55 + veinMask * 0.45;
+        bump = 0.35 + veinMask * 0.6 + cell * 0.1;
+        rough = cfg.roughBase - veinMask * 0.14 + cell * cfg.roughVar;
+      } else {
+        const trowel = nA * 0.5 + 0.5;
+        const fine = nB * 0.5 + 0.5;
+        grain = trowel * 0.72 + fine * 0.28;
+        bump = 0.35 + trowel * 0.45 + fine * 0.2;
+        rough = cfg.roughBase + (1 - grain) * cfg.roughVar;
+      }
+
+      if (grain < 0) grain = 0; else if (grain > 1) grain = 1;
+      if (bump < 0) bump = 0; else if (bump > 1) bump = 1;
+      if (rough < 0.08) rough = 0.08; else if (rough > 0.99) rough = 0.99;
+
+      const idx = (y * size + x) * 4;
+      albedoData[idx] = (accR + dR * grain + 0.5) | 0;
+      albedoData[idx + 1] = (accG + dG * grain + 0.5) | 0;
+      albedoData[idx + 2] = (accB + dB * grain + 0.5) | 0;
+      albedoData[idx + 3] = 255;
+
+      const rByte = (rough * 255 + 0.5) | 0;
+      roughData[idx] = rByte;
+      roughData[idx + 1] = rByte;
+      roughData[idx + 2] = rByte;
+      roughData[idx + 3] = 255;
+
+      const bByte = (bump * 255 + 0.5) | 0;
+      bumpData[idx] = bByte;
+      bumpData[idx + 1] = bByte;
+      bumpData[idx + 2] = bByte;
+      bumpData[idx + 3] = 255;
+    }
+  }
+
+  return { albedoData, roughData, bumpData, width: size, height: size };
+}
+
+function v115CreateThreeTextureFromRgba(rgba, size, isColor, repeatX, repeatY) {
+  if (typeof THREE === "undefined") {
+    return {
+      isTexture: true,
+      __v115Procedural: true,
+      width: size,
+      height: size,
+      data: rgba,
+      needsUpdate: false,
+      __disposed: false,
+      dispose() { this.__disposed = true; }
+    };
+  }
+  const tex = new THREE.DataTexture(rgba, size, size, THREE.RGBAFormat);
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.wrapT = THREE.RepeatWrapping;
+  tex.repeat.set(repeatX, repeatY);
+  if (isColor && typeof THREE.SRGBColorSpace !== "undefined") {
+    tex.colorSpace = THREE.SRGBColorSpace;
+  }
+  tex.generateMipmaps = true;
+  tex.minFilter = THREE.LinearMipmapLinearFilter;
+  tex.magFilter = THREE.LinearFilter;
+  tex.needsUpdate = true;
+  tex.__v115Procedural = true;
+  return tex;
+}
+
+function invalidateProceduralPbrCache() {
+  let count = 0;
+  V115_PBR_MATERIAL_CACHE.forEach((entry) => {
+    try {
+      if (entry.textures) {
+        for (let i = 0; i < entry.textures.length; i++) {
+          const t = entry.textures[i];
+          if (t && typeof t.dispose === "function" && !t.__disposed) {
+            t.dispose();
+            t.__disposed = true;
+          }
+        }
+      }
+      if (entry.material && typeof entry.material.dispose === "function" && !entry.material.__disposed) {
+        entry.material.dispose();
+        entry.material.__disposed = true;
+      }
+      count++;
+    } catch (_) {}
+  });
+  V115_PBR_MATERIAL_CACHE.clear();
+  return count;
+}
+
+function ensurePbrInvalidatorRegistered() {
+  if (__v115PbrCacheInvalidatorRegistered) return;
+  __v115PbrCacheInvalidatorRegistered = true;
+  if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker && typeof __sceneResourceTracker.registerCacheInvalidator === "function") {
+    __sceneResourceTracker.registerCacheInvalidator("v115_procedural_pbr", () => {
+      invalidateProceduralPbrCache();
+    });
+  }
+}
+
+function createProceduralPBRMaterial(kind, options) {
+  const k = String(kind || "").trim().toLowerCase();
+  if (!V115_PBR_KINDS.includes(k)) {
+    v115Throw(
+      "E_MAT_UNKNOWN_KIND",
+      `Unsupported procedural PBR kind '${kind}'. Supported kinds: ${V115_PBR_KINDS.join(", ")}.`
+    );
+  }
+  if (typeof THREE === "undefined") {
+    v115Throw("E_MAT_NO_THREE", "Three.js runtime is required for sc.mat.createProceduralPBR.");
+  }
+
+  ensurePbrInvalidatorRegistered();
+
+  const o = options && typeof options === "object" ? options : {};
+  const fast = v115IsFastPlayback(o);
+  const defaultRes = fast ? 256 : 512;
+  const reqRes = o.resolution !== undefined ? Number(o.resolution) : defaultRes;
+  if (!Number.isFinite(reqRes) || reqRes < 32 || reqRes > 1024) {
+    v115Throw("E_MAT_INVALID_RESOLUTION", `Procedural PBR resolution must be in [32, 1024], got ${o.resolution}.`);
+  }
+  // Snap to nearest power of two for mobile WebGL2 mipmap safety
+  const resolution = Math.pow(2, clampNum(Math.round(Math.log2(reqRes)), 5, 10));
+  const seed = (Number(o.seed ?? 1157) | 0);
+  const repeatX = clampNum(Number(o.repeatX ?? o.repeat ?? 1), 0.25, 16);
+  const repeatY = clampNum(Number(o.repeatY ?? o.repeat ?? 1), 0.25, 16);
+  const metalnessDefault = k === "brass" ? 0.88 : (k === "rock" ? 0.04 : 0.02);
+  const roughnessDefault = k === "brass" ? 0.30 : (k === "wood" ? 0.66 : (k === "botanical_leaf" ? 0.55 : 0.84));
+  const bumpScaleDefault = k === "rock" ? 0.06 : (k === "wood" ? 0.025 : (k === "botanical_leaf" ? 0.02 : 0.018));
+
+  const metalness = clampNum(Number(o.metalness ?? metalnessDefault), 0, 1);
+  const roughness = clampNum(Number(o.roughness ?? roughnessDefault), 0.05, 1);
+  const bumpScale = clampNum(Number(o.bumpScale ?? bumpScaleDefault), 0, 0.25);
+  const doubleSide = o.side === "double" || k === "botanical_leaf" || k === "fabric";
+  const epoch = typeof getV11RendererContextEpoch === "function" ? getV11RendererContextEpoch() : 1;
+
+  const cacheKey = typeof buildCanonicalCacheKey === "function"
+    ? buildCanonicalCacheKey("v115_pbr", k, {
+        seed,
+        resolution,
+        color: o.color || null,
+        accentColor: o.accentColor || null,
+        repeatX,
+        repeatY,
+        metalness,
+        roughness,
+        bumpScale,
+        doubleSide
+      }, epoch)
+    : `v115_pbr|${k}|e${epoch}|s${seed}|r${resolution}|${o.color || ""}|${repeatX}x${repeatY}`;
+
+  const existing = V115_PBR_MATERIAL_CACHE.get(cacheKey);
+  if (
+    existing &&
+    existing.epoch === epoch &&
+    existing.material &&
+    !existing.material.__disposed &&
+    existing.textures.every((tx) => tx && !tx.__disposed)
+  ) {
+    existing.cacheHits += 1;
+    return existing.material;
+  }
+
+  const maps = v115SynthesizePbrMaps(k, resolution, seed, o);
+  const albedoTex = v115CreateThreeTextureFromRgba(maps.albedoData, resolution, true, repeatX, repeatY);
+  const roughTex = v115CreateThreeTextureFromRgba(maps.roughData, resolution, false, repeatX, repeatY);
+  const bumpTex = v115CreateThreeTextureFromRgba(maps.bumpData, resolution, false, repeatX, repeatY);
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: albedoTex,
+    roughnessMap: roughTex,
+    bumpMap: bumpTex,
+    bumpScale,
+    roughness,
+    metalness,
+    side: doubleSide ? THREE.DoubleSide : THREE.FrontSide
+  });
+  mat.name = `v115_pbr_${k}_${resolution}`;
+  mat.userData = Object.assign({}, mat.userData, {
+    v115PbrKind: k,
+    resolution,
+    seed,
+    cacheKey,
+    epoch,
+    qualityProfile: fast ? "FAST_PLAYBACK" : "REFERENCE",
+    cacheHit: false
+  });
+
+  const textures = [albedoTex, roughTex, bumpTex];
+  const ownerId = `pbr_cache_${k}`;
+  v115EnsureTrackerRegistration(albedoTex, { ownership: "cached", ownerId, kind: "texture" });
+  v115EnsureTrackerRegistration(roughTex, { ownership: "cached", ownerId, kind: "texture" });
+  v115EnsureTrackerRegistration(bumpTex, { ownership: "cached", ownerId, kind: "texture" });
+  const trackerId = v115EnsureTrackerRegistration(mat, { ownership: "cached", ownerId, kind: "material" });
+
+  V115_PBR_MATERIAL_CACHE.set(cacheKey, {
+    material: mat,
+    textures,
+    resolution,
+    epoch,
+    trackerId,
+    kind: k,
+    cacheHits: 0
+  });
+
+  return mat;
+}
+
+function getProceduralPbrCacheStats() {
+  let activeEntries = 0;
+  let totalHits = 0;
+  const resolutions = {};
+  V115_PBR_MATERIAL_CACHE.forEach((entry) => {
+    if (entry.material && !entry.material.__disposed) {
+      activeEntries++;
+      totalHits += entry.cacheHits;
+      resolutions[entry.resolution] = (resolutions[entry.resolution] || 0) + 1;
+    }
+  });
+  return {
+    activeEntries,
+    totalHits,
+    resolutions,
+    epoch: typeof getV11RendererContextEpoch === "function" ? getV11RendererContextEpoch() : 1
+  };
+}
+
+const V115_MAT_NAMESPACE = Object.freeze({
+  createProceduralPBR: createProceduralPBRMaterial,
+  getCacheStats: getProceduralPbrCacheStats,
+  invalidateCache: invalidateProceduralPbrCache,
+  kinds: V115_PBR_KINDS
+});
+
+// =======================================================
+// 3. SCULPTED EXPRESSIVE MANNEQUIN RIG v2
+//    (sc.rig.createSculptedMannequin)
+// =======================================================
+
+const V115_MANNEQUIN_PRESETS = Object.freeze({
+  warm_wood: Object.freeze({
+    bodyKind: "wood",
+    bodyColor: "#B88456",
+    bodyAccent: "#7D4E2B",
+    jointKind: "brass",
+    jointColor: "#D8AE5E",
+    jointAccent: "#99722E",
+    clothColor: "#EAE0CE"
+  }),
+  matte_plaster: Object.freeze({
+    bodyKind: "plaster",
+    bodyColor: "#ECE6DA",
+    bodyAccent: "#CEC5B5",
+    jointKind: "rock",
+    jointColor: "#C5BCAC",
+    jointAccent: "#998F7E",
+    clothColor: "#DCD4C4"
+  }),
+  sculpted_ceramic: Object.freeze({
+    bodyKind: "plaster",
+    bodyColor: "#F4F1EA",
+    bodyAccent: "#DCD8CE",
+    jointKind: "brass",
+    jointColor: "#D4AF6A",
+    jointAccent: "#9B7B3C",
+    clothColor: "#E5E2DC",
+    bodyRoughness: 0.28
+  }),
+  botanical_accent: Object.freeze({
+    bodyKind: "plaster",
+    bodyColor: "#CFC9B8",
+    bodyAccent: "#A6A08C",
+    jointKind: "botanical_leaf",
+    jointColor: "#4E7A52",
+    jointAccent: "#2C4D30",
+    clothColor: "#638462"
+  })
+});
+
+function v115BuildLatheLimb(pointsPairs, segments) {
+  const pts = pointsPairs.map(([r, y]) => new THREE.Vector2(Math.max(0.002, r), y));
+  return new THREE.LatheGeometry(pts, segments);
+}
+
+function createSculptedMannequinRig(options, attachScene) {
+  if (typeof THREE === "undefined") {
+    v115Throw("E_RIG_NO_THREE", "Three.js runtime is required for sc.rig.createSculptedMannequin.");
+  }
+
+  const o = options && typeof options === "object" ? options : {};
+  const height = Number(o.height ?? 1.72);
+  if (!Number.isFinite(height) || height < 0.4 || height > 4.0) {
+    v115Throw("E_RIG_INVALID_HEIGHT", `createSculptedMannequin height must be finite in [0.4, 4.0], got ${o.height}.`);
+  }
+
+  // Confirmed user decision: default preset is warm_wood (warm wood with brass joints)
+  const presetKey = String(o.materialPreset || o.preset || "warm_wood").trim().toLowerCase();
+  if (!V115_MANNEQUIN_PRESETS[presetKey]) {
+    v115Throw(
+      "E_RIG_UNKNOWN_PRESET",
+      `Unknown mannequin materialPreset '${presetKey}'. Valid presets: ${Object.keys(V115_MANNEQUIN_PRESETS).join(", ")}.`
+    );
+  }
+  const preset = V115_MANNEQUIN_PRESETS[presetKey];
+  const scale = height / 1.72;
+  const seed = (Number(o.seed ?? 11520) | 0);
+  const fast = v115IsFastPlayback(o);
+  const radialSegs = fast ? 12 : 20;
+  const ownerId = v115NextOwnerId("sculpted_mannequin");
+
+  const bodyMat = o.bodyMaterial || createProceduralPBRMaterial(preset.bodyKind, {
+    color: o.bodyColor || preset.bodyColor,
+    accentColor: preset.bodyAccent,
+    roughness: preset.bodyRoughness,
+    seed: seed + 1,
+    isExportMode: o.isExportMode,
+    qualityProfile: o.qualityProfile
+  });
+  const jointMat = o.jointMaterial || createProceduralPBRMaterial(preset.jointKind, {
+    color: o.jointColor || preset.jointColor,
+    accentColor: preset.jointAccent,
+    seed: seed + 2,
+    isExportMode: o.isExportMode,
+    qualityProfile: o.qualityProfile
+  });
+
+  const ownedGeos = [];
+  const trackGeo = (g) => {
+    ownedGeos.push(g);
+    v115EnsureTrackerRegistration(g, { ownership: "owned", ownerId, kind: "geometry" });
+    return g;
+  };
+
+  const dims = Object.freeze({
+    height,
+    scale,
+    hipHeight: 0.90 * scale,
+    pelvisWidth: 0.24 * scale,
+    shoulderWidth: 0.37 * scale,
+    torsoHeight: 0.46 * scale,
+    neckHeight: 0.08 * scale,
+    headHeight: 0.21 * scale,
+    upperArmLength: 0.28 * scale,
+    lowerArmLength: 0.26 * scale,
+    upperLegLength: 0.42 * scale,
+    lowerLegLength: 0.41 * scale,
+    footHeight: 0.07 * scale
+  });
+
+  const root = new THREE.Group();
+  root.name = String(o.name || "v115_sculpted_mannequin");
+
+  // Pelvis pivot at hipHeight
+  const pelvis = new THREE.Group();
+  pelvis.name = "pelvis";
+  pelvis.position.set(0, dims.hipHeight, 0);
+  root.add(pelvis);
+
+  const pelvisGeo = trackGeo(v115BuildLatheLimb([
+    [0.01, -0.09 * scale],
+    [0.105 * scale, -0.05 * scale],
+    [0.132 * scale, 0.02 * scale],
+    [0.118 * scale, 0.08 * scale],
+    [0.088 * scale, 0.11 * scale],
+    [0.01, 0.12 * scale]
+  ], radialSegs));
+  pelvisGeo.scale(1.08, 1.0, 0.78);
+  const pelvisMesh = new THREE.Mesh(pelvisGeo, bodyMat);
+  pelvis.add(pelvisMesh);
+
+  // Waist articulation collar (brass/accent ring)
+  const waistCollarGeo = trackGeo(new THREE.TorusGeometry(0.082 * scale, 0.015 * scale, 8, radialSegs));
+  waistCollarGeo.rotateX(Math.PI / 2);
+  const waistCollar = new THREE.Mesh(waistCollarGeo, jointMat);
+  waistCollar.position.y = 0.105 * scale;
+  pelvis.add(waistCollar);
+
+  // Spine & sculpted ribcage torso
+  const spine = new THREE.Group();
+  spine.name = "spine";
+  spine.position.set(0, 0.11 * scale, 0);
+  pelvis.add(spine);
+
+  const torsoGeo = trackGeo(v115BuildLatheLimb([
+    [0.01, 0.0],
+    [0.092 * scale, 0.02 * scale],
+    [0.105 * scale, 0.11 * scale],
+    [0.145 * scale, 0.25 * scale],
+    [0.156 * scale, 0.34 * scale],
+    [0.120 * scale, 0.39 * scale],
+    [0.058 * scale, 0.415 * scale],
+    [0.01, 0.42 * scale]
+  ], radialSegs));
+  torsoGeo.scale(1.16, 1.0, 0.74);
+  const torsoMesh = new THREE.Mesh(torsoGeo, bodyMat);
+  torsoMesh.name = "ribcage";
+  spine.add(torsoMesh);
+
+  // Clavicle bar
+  const clavicleGroup = new THREE.Group();
+  clavicleGroup.name = "clavicle";
+  clavicleGroup.position.set(0, 0.385 * scale, 0);
+  spine.add(clavicleGroup);
+
+  const clavGeo = trackGeo(new THREE.CapsuleGeometry(0.024 * scale, dims.shoulderWidth * 0.72, 6, radialSegs));
+  clavGeo.rotateZ(Math.PI / 2);
+  const clavMesh = new THREE.Mesh(clavGeo, jointMat);
+  clavicleGroup.add(clavMesh);
+
+  // Neck + Sculpted Head (cranium + jawline + brow + nose bridge + ears)
+  const neck = new THREE.Group();
+  neck.name = "neck";
+  neck.position.set(0, 0.41 * scale, 0);
+  spine.add(neck);
+
+  const neckGeo = trackGeo(v115BuildLatheLimb([
+    [0.052 * scale, 0.0],
+    [0.044 * scale, 0.035 * scale],
+    [0.042 * scale, 0.075 * scale],
+    [0.046 * scale, 0.095 * scale]
+  ], radialSegs));
+  neck.add(new THREE.Mesh(neckGeo, bodyMat));
+
+  const neckCollarGeo = trackGeo(new THREE.SphereGeometry(0.048 * scale, radialSegs, 10));
+  const neckJointMesh = new THREE.Mesh(neckCollarGeo, jointMat);
+  neckJointMesh.position.y = 0.088 * scale;
+  neck.add(neckJointMesh);
+
+  const head = new THREE.Group();
+  head.name = "head";
+  head.position.set(0, 0.095 * scale, 0);
+  neck.add(head);
+
+  const craniumGeo = trackGeo(v115BuildLatheLimb([
+    [0.008, 0.0],
+    [0.046 * scale, 0.025 * scale],
+    [0.072 * scale, 0.075 * scale],
+    [0.086 * scale, 0.135 * scale],
+    [0.082 * scale, 0.185 * scale],
+    [0.056 * scale, 0.215 * scale],
+    [0.006, 0.228 * scale]
+  ], radialSegs));
+  craniumGeo.scale(0.88, 1.0, 1.04);
+  const headMesh = new THREE.Mesh(craniumGeo, bodyMat);
+  head.add(headMesh);
+
+  // Subtle sculpted nose bridge & brow ridge for directional silhouette readability
+  const noseGeo = trackGeo(new THREE.ConeGeometry(0.014 * scale, 0.046 * scale, 6));
+  noseGeo.rotateX(Math.PI * 0.42);
+  const noseMesh = new THREE.Mesh(noseGeo, bodyMat);
+  noseMesh.position.set(0, 0.092 * scale, 0.088 * scale);
+  head.add(noseMesh);
+
+  const earGeo = trackGeo(new THREE.SphereGeometry(0.018 * scale, 8, 8));
+  earGeo.scale(0.45, 1.25, 0.85);
+  const leftEar = new THREE.Mesh(earGeo, jointMat);
+  leftEar.position.set(-0.076 * scale, 0.098 * scale, 0.0);
+  const rightEar = new THREE.Mesh(earGeo, jointMat);
+  rightEar.position.set(0.076 * scale, 0.098 * scale, 0.0);
+  head.add(leftEar, rightEar);
+
+  // Build sculpted arms
+  function buildSculptedArm(sideSign, sideName) {
+    const shoulder = new THREE.Group();
+    shoulder.name = `${sideName}Shoulder`;
+    shoulder.position.set(sideSign * dims.shoulderWidth * 0.5, 0.37 * scale, 0);
+    spine.add(shoulder);
+
+    const shoulderBallGeo = trackGeo(new THREE.SphereGeometry(0.044 * scale, radialSegs, 12));
+    shoulder.add(new THREE.Mesh(shoulderBallGeo, jointMat));
+
+    const upperArm = new THREE.Group();
+    upperArm.name = `${sideName}UpperArm`;
+    shoulder.add(upperArm);
+
+    const upperArmGeo = trackGeo(v115BuildLatheLimb([
+      [0.032 * scale, -dims.upperArmLength],
+      [0.036 * scale, -dims.upperArmLength * 0.6],
+      [0.045 * scale, -dims.upperArmLength * 0.18],
+      [0.038 * scale, 0]
+    ], radialSegs));
+    upperArm.add(new THREE.Mesh(upperArmGeo, bodyMat));
+
+    const elbow = new THREE.Group();
+    elbow.name = `${sideName}Elbow`;
+    elbow.position.set(0, -dims.upperArmLength, 0);
+    upperArm.add(elbow);
+
+    const elbowBallGeo = trackGeo(new THREE.SphereGeometry(0.033 * scale, radialSegs, 10));
+    elbow.add(new THREE.Mesh(elbowBallGeo, jointMat));
+
+    const lowerArm = new THREE.Group();
+    lowerArm.name = `${sideName}LowerArm`;
+    elbow.add(lowerArm);
+
+    const forearmGeo = trackGeo(v115BuildLatheLimb([
+      [0.022 * scale, -dims.lowerArmLength],
+      [0.028 * scale, -dims.lowerArmLength * 0.52],
+      [0.035 * scale, -dims.lowerArmLength * 0.15],
+      [0.030 * scale, 0]
+    ], radialSegs));
+    lowerArm.add(new THREE.Mesh(forearmGeo, bodyMat));
+
+    const hand = new THREE.Group();
+    hand.name = `${sideName}Hand`;
+    hand.position.set(0, -dims.lowerArmLength, 0);
+    lowerArm.add(hand);
+
+    const wristBallGeo = trackGeo(new THREE.SphereGeometry(0.023 * scale, 10, 8));
+    hand.add(new THREE.Mesh(wristBallGeo, jointMat));
+
+    const palmGeo = trackGeo(new THREE.CapsuleGeometry(0.024 * scale, 0.068 * scale, 6, 10));
+    palmGeo.scale(0.62, 1.0, 1.05);
+    const palmMesh = new THREE.Mesh(palmGeo, bodyMat);
+    palmMesh.position.set(0, -0.052 * scale, 0.008 * scale);
+    hand.add(palmMesh);
+
+    return { shoulder, upperArm, elbow, lowerArm, hand };
+  }
+
+  // Build sculpted legs
+  function buildSculptedLeg(sideSign, sideName) {
+    const hip = new THREE.Group();
+    hip.name = `${sideName}Hip`;
+    hip.position.set(sideSign * dims.pelvisWidth * 0.48, -0.02 * scale, 0);
+    pelvis.add(hip);
+
+    const hipBallGeo = trackGeo(new THREE.SphereGeometry(0.052 * scale, radialSegs, 12));
+    hip.add(new THREE.Mesh(hipBallGeo, jointMat));
+
+    const upperLeg = new THREE.Group();
+    upperLeg.name = `${sideName}UpperLeg`;
+    hip.add(upperLeg);
+
+    const thighGeo = trackGeo(v115BuildLatheLimb([
+      [0.044 * scale, -dims.upperLegLength],
+      [0.054 * scale, -dims.upperLegLength * 0.55],
+      [0.066 * scale, -dims.upperLegLength * 0.16],
+      [0.055 * scale, 0]
+    ], radialSegs));
+    upperLeg.add(new THREE.Mesh(thighGeo, bodyMat));
+
+    const knee = new THREE.Group();
+    knee.name = `${sideName}Knee`;
+    knee.position.set(0, -dims.upperLegLength, 0);
+    upperLeg.add(knee);
+
+    const kneeBallGeo = trackGeo(new THREE.SphereGeometry(0.044 * scale, radialSegs, 10));
+    knee.add(new THREE.Mesh(kneeBallGeo, jointMat));
+
+    const lowerLeg = new THREE.Group();
+    lowerLeg.name = `${sideName}LowerLeg`;
+    knee.add(lowerLeg);
+
+    const calfGeo = trackGeo(v115BuildLatheLimb([
+      [0.030 * scale, -dims.lowerLegLength],
+      [0.038 * scale, -dims.lowerLegLength * 0.58],
+      [0.050 * scale, -dims.lowerLegLength * 0.22],
+      [0.042 * scale, 0]
+    ], radialSegs));
+    lowerLeg.add(new THREE.Mesh(calfGeo, bodyMat));
+
+    const foot = new THREE.Group();
+    foot.name = `${sideName}Foot`;
+    foot.position.set(0, -dims.lowerLegLength, 0);
+    lowerLeg.add(foot);
+
+    const ankleBallGeo = trackGeo(new THREE.SphereGeometry(0.031 * scale, 10, 8));
+    foot.add(new THREE.Mesh(ankleBallGeo, jointMat));
+
+    const footSoleGeo = trackGeo(new THREE.CapsuleGeometry(0.034 * scale, 0.135 * scale, 6, 10));
+    footSoleGeo.rotateX(Math.PI / 2);
+    footSoleGeo.scale(1.05, 0.72, 1.0);
+    const footMesh = new THREE.Mesh(footSoleGeo, bodyMat);
+    footMesh.position.set(0, -dims.footHeight * 0.55, 0.052 * scale);
+    foot.add(footMesh);
+
+    return { hip, upperLeg, knee, lowerLeg, foot };
+  }
+
+  const leftArm = buildSculptedArm(-1, "left");
+  const rightArm = buildSculptedArm(1, "right");
+  const leftLeg = buildSculptedLeg(-1, "left");
+  const rightLeg = buildSculptedLeg(1, "right");
+
+  // Natural standing arm drape
+  leftArm.upperArm.rotation.z = -0.10;
+  rightArm.upperArm.rotation.z = 0.10;
+  leftArm.lowerArm.rotation.x = -0.14;
+  rightArm.lowerArm.rotation.x = -0.14;
+
+  // Contact shadow disc
+  const shadowGeo = trackGeo(new THREE.CircleGeometry(0.36 * scale, 24));
+  shadowGeo.rotateX(-Math.PI / 2);
+  const shadowMat = new THREE.MeshBasicMaterial({
+    color: "#0A0C10",
+    transparent: true,
+    opacity: 0.34,
+    depthWrite: false
+  });
+  v115EnsureTrackerRegistration(shadowMat, { ownership: "owned", ownerId, kind: "material" });
+  const contactShadowMesh = new THREE.Mesh(shadowGeo, shadowMat);
+  contactShadowMesh.position.set(0, 0.008, 0);
+  root.add(contactShadowMesh);
+
+  root.traverse((obj) => {
+    if (obj && obj.isMesh && obj !== contactShadowMesh) {
+      obj.castShadow = o.castShadow !== false;
+      obj.receiveShadow = o.receiveShadow !== false;
+    }
+  });
+
+  if (o.position) {
+    const p = v115ReadVec3Obj(o.position, [0, 0, 0], "position");
+    root.position.set(p.x, p.y, p.z);
+  }
+  if (Number.isFinite(Number(o.rotationY))) {
+    root.rotation.y = Number(o.rotationY);
+  }
+
+  const targetScene = o.scene || attachScene || null;
+  if (targetScene && typeof targetScene.add === "function" && o.attach !== false) {
+    targetScene.add(root);
+  }
+  root.updateMatrixWorld(true);
+
+  const restSpinePosY = spine.position.y;
+  const restClavPosY = clavicleGroup.position.y;
+  const restPelvisPosY = pelvis.position.y;
+
+  let disposed = false;
+
+  function setGaze(targetVec3, weight) {
+    const target = v115ReadVec3Obj(targetVec3, [0, dims.hipHeight + 0.55 * scale, 2], "targetVec3");
+    const w = clampNum(Number(weight ?? 1.0), 0, 1);
+    root.updateMatrixWorld(true);
+
+    const headWorld = new THREE.Vector3();
+    head.getWorldPosition(headWorld);
+    const invRootQ = new THREE.Quaternion();
+    root.getWorldQuaternion(invRootQ).invert();
+
+    const dir = new THREE.Vector3(target.x - headWorld.x, target.y - headWorld.y, target.z - headWorld.z);
+    if (dir.lengthSq() < 1e-6) {
+      neck.rotation.set(0, 0, 0);
+      head.rotation.set(0, 0, 0);
+      return { yaw: 0, pitch: 0, weight: w };
+    }
+    dir.applyQuaternion(invRootQ).normalize();
+
+    // Forward is +Z; clamp to natural anatomical neck+head range
+    const rawYaw = Math.atan2(dir.x, dir.z);
+    const rawPitch = Math.atan2(-dir.y, Math.hypot(dir.x, dir.z));
+    const maxYaw = 1.02;   // ~58 deg
+    const maxPitch = 0.56; // ~32 deg
+    const yaw = clampNum(rawYaw, -maxYaw, maxYaw) * w;
+    const pitch = clampNum(rawPitch, -maxPitch, maxPitch) * w;
+
+    neck.rotation.set(pitch * 0.35, yaw * 0.35, 0);
+    head.rotation.set(pitch * 0.65, yaw * 0.65, 0);
+    root.updateMatrixWorld(true);
+
+    return { yaw, pitch, weight: w };
+  }
+
+  function applyBreathing(tSec, amp) {
+    const t = Number(tSec || 0);
+    const a = clampNum(Number(amp ?? 1.0), 0, 3.0);
+    const cycle = Math.sin(t * 1.45) * 0.5 + 0.5;
+    const secondary = Math.sin(t * 2.9 - 0.6) * 0.12;
+    const breath = (cycle + secondary) * a;
+
+    torsoMesh.scale.set(
+      1 + breath * 0.022,
+      1 + breath * 0.012,
+      1 + breath * 0.032
+    );
+    spine.position.y = restSpinePosY + breath * 0.008 * scale;
+    clavicleGroup.position.y = restClavPosY + breath * 0.010 * scale;
+    leftArm.shoulder.position.y = 0.37 * scale + breath * 0.009 * scale;
+    rightArm.shoulder.position.y = 0.37 * scale + breath * 0.009 * scale;
+    return { phase: cycle, chestScaleZ: torsoMesh.scale.z, shoulderLift: breath * 0.009 * scale };
+  }
+
+  const flipPlusYToMinusY = new THREE.Quaternion(1, 0, 0, 0);
+
+  function solveLimbChain(upperObj, lowerObj, len1, len2, worldTarget, poleWorld) {
+    root.updateMatrixWorld(true);
+    const rootPos = new THREE.Vector3();
+    upperObj.getWorldPosition(rootPos);
+    const tgtVec = new THREE.Vector3(worldTarget.x, worldTarget.y, worldTarget.z);
+    const poleVec = new THREE.Vector3(poleWorld.x, poleWorld.y, poleWorld.z);
+
+    if (typeof solve2BoneIK === "function" && typeof worldToLocalQuaternion === "function") {
+      const ik = solve2BoneIK(rootPos, tgtVec, len1, len2, poleVec);
+      const upperWorldQ = (ik.upperQuat || ik.upperRot).clone().multiply(flipPlusYToMinusY);
+      const upperParentQ = new THREE.Quaternion();
+      if (upperObj.parent) upperObj.parent.getWorldQuaternion(upperParentQ);
+      upperObj.quaternion.copy(worldToLocalQuaternion(upperParentQ, upperWorldQ));
+      upperObj.updateMatrixWorld(true);
+
+      const lowerWorldQ = (ik.lowerQuat || ik.lowerRot).clone().multiply(flipPlusYToMinusY);
+      const lowerParentQ = new THREE.Quaternion();
+      if (lowerObj.parent) lowerObj.parent.getWorldQuaternion(lowerParentQ);
+      lowerObj.quaternion.copy(worldToLocalQuaternion(lowerParentQ, lowerWorldQ));
+      lowerObj.updateMatrixWorld(true);
+      return ik;
+    }
+    return null;
+  }
+
+  function lockFootToGround(side, groundSurfaceOrY, frame, opts) {
+    const sideKey = String(side || "left").toLowerCase();
+    const isLeft = sideKey === "left" || sideKey === "l";
+    const leg = isLeft ? leftLeg : rightLeg;
+    const oLock = opts && typeof opts === "object" ? opts : {};
+
+    root.updateMatrixWorld(true);
+    const footWorld = new THREE.Vector3();
+    leg.foot.getWorldPosition(footWorld);
+    const fx = Number.isFinite(Number(oLock.x)) ? Number(oLock.x) : footWorld.x;
+    const fz = Number.isFinite(Number(oLock.z)) ? Number(oLock.z) : footWorld.z;
+
+    let groundY = 0;
+    let normal = { x: 0, y: 1, z: 0 };
+    if (typeof groundSurfaceOrY === "number" && Number.isFinite(groundSurfaceOrY)) {
+      groundY = groundSurfaceOrY;
+    } else if (groundSurfaceOrY) {
+      groundY = groundHeightAt(groundSurfaceOrY, fx, fz);
+      normal = groundNormalAt(groundSurfaceOrY, fx, fz);
+    }
+
+    const lift = Math.max(0, Number(oLock.lift ?? 0));
+    const ankleTargetY = groundY + dims.footHeight + lift;
+    const hipWorld = new THREE.Vector3();
+    leg.hip.getWorldPosition(hipWorld);
+
+    // Smooth pelvic drop if leg would overextend on descending stair/slope
+    const maxReach = (dims.upperLegLength + dims.lowerLegLength) * 0.985;
+    const distToTarget = Math.hypot(fx - hipWorld.x, ankleTargetY - hipWorld.y, fz - hipWorld.z);
+    if (distToTarget > maxReach && oLock.allowPelvisDrop !== false) {
+      const deficit = distToTarget - maxReach;
+      pelvis.position.y = Math.max(dims.hipHeight * 0.55, pelvis.position.y - deficit * 0.85);
+      root.updateMatrixWorld(true);
+    }
+
+    // Forward-pointing knee pole in world space
+    const fwd = new THREE.Vector3(0, 0, 1).applyQuaternion(root.quaternion).normalize();
+    const poleWorld = {
+      x: (hipWorld.x + fx) * 0.5 + fwd.x * 0.45 * scale,
+      y: (hipWorld.y + ankleTargetY) * 0.5,
+      z: (hipWorld.z + fz) * 0.5 + fwd.z * 0.45 * scale
+    };
+
+    const ik = solveLimbChain(
+      leg.upperLeg,
+      leg.lowerLeg,
+      dims.upperLegLength,
+      dims.lowerLegLength,
+      { x: fx, y: ankleTargetY, z: fz },
+      poleWorld
+    );
+
+    // Align foot sole gently to surface normal
+    const pitchFromNormal = clampNum(Math.atan2(normal.z, normal.y) * 0.65, -0.42, 0.42);
+    const rollFromNormal = clampNum(-Math.atan2(normal.x, normal.y) * 0.65, -0.35, 0.35);
+    leg.foot.rotation.set(pitchFromNormal, 0, rollFromNormal);
+    root.updateMatrixWorld(true);
+
+    const solvedFoot = new THREE.Vector3();
+    leg.foot.getWorldPosition(solvedFoot);
+    const soleY = solvedFoot.y - dims.footHeight;
+    const error = Math.abs(soleY - (groundY + lift));
+
+    return {
+      side: isLeft ? "left" : "right",
+      groundY,
+      soleY,
+      lift,
+      normal,
+      error,
+      frame: Number(frame || 0),
+      ik
+    };
+  }
+
+  function reachHand(side, targetVec3, opts) {
+    const isLeft = String(side || "right").toLowerCase().startsWith("l");
+    const arm = isLeft ? leftArm : rightArm;
+    const tgt = v115ReadVec3Obj(targetVec3, [isLeft ? -0.35 : 0.35, dims.hipHeight + 0.35, 0.35], "target");
+    const oReach = opts && typeof opts === "object" ? opts : {};
+    const shWorld = new THREE.Vector3();
+    arm.shoulder.getWorldPosition(shWorld);
+    const back = new THREE.Vector3(isLeft ? -0.3 : 0.3, -0.25, -0.45).applyQuaternion(root.quaternion);
+    const pole = oReach.pole
+      ? v115ReadVec3Obj(oReach.pole, [shWorld.x, shWorld.y - 0.3, shWorld.z - 0.4], "pole")
+      : { x: shWorld.x + back.x, y: shWorld.y + back.y, z: shWorld.z + back.z };
+
+    return solveLimbChain(
+      arm.upperArm,
+      arm.lowerArm,
+      dims.upperArmLength,
+      dims.lowerArmLength,
+      tgt,
+      pole
+    );
+  }
+
+  function stepFoot(side, targetVec3, opts) {
+    const oStep = opts && typeof opts === "object" ? opts : {};
+    const tgt = v115ReadVec3Obj(targetVec3, [0, 0, 0], "stepTarget");
+    return lockFootToGround(side, tgt.y, oStep.frame || 0, Object.assign({}, oStep, { x: tgt.x, z: tgt.z }));
+  }
+
+  function updateContactShadow(groundY, footElevation) {
+    const gy = Number(groundY || 0);
+    const elev = Math.max(0, Number(footElevation || 0));
+    contactShadowMesh.position.y = gy - root.position.y + 0.008;
+    const s = clampNum(1 + elev * 0.45, 0.8, 2.0);
+    contactShadowMesh.scale.set(s, 1, s);
+    shadowMat.opacity = clampNum(0.36 / (1 + elev * 1.4), 0.05, 0.42);
+  }
+
+  function resetPelvis() {
+    pelvis.position.y = restPelvisPosY;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (root.parent && typeof root.parent.remove === "function") {
+      try { root.parent.remove(root); } catch (_) {}
+    }
+    if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+      __sceneResourceTracker.disposeOwner(ownerId);
+    } else {
+      for (let i = 0; i < ownedGeos.length; i++) {
+        try { ownedGeos[i].dispose(); } catch (_) {}
+      }
+      try { shadowMat.dispose(); } catch (_) {}
+    }
+  }
+
+  const joints = Object.freeze({
+    root, pelvis, spine, clavicle: clavicleGroup, neck, head,
+    leftShoulder: leftArm.shoulder, leftUpperArm: leftArm.upperArm, leftElbow: leftArm.elbow, leftLowerArm: leftArm.lowerArm, leftHand: leftArm.hand,
+    rightShoulder: rightArm.shoulder, rightUpperArm: rightArm.upperArm, rightElbow: rightArm.elbow, rightLowerArm: rightArm.lowerArm, rightHand: rightArm.hand,
+    leftHip: leftLeg.hip, leftUpperLeg: leftLeg.upperLeg, leftKnee: leftLeg.knee, leftLowerLeg: leftLeg.lowerLeg, leftFoot: leftLeg.foot,
+    rightHip: rightLeg.hip, rightUpperLeg: rightLeg.upperLeg, rightKnee: rightLeg.knee, rightLowerLeg: rightLeg.lowerLeg, rightFoot: rightLeg.foot
+  });
+
+  return Object.freeze({
+    kind: "sculpted_mannequin_v2",
+    materialPreset: presetKey,
+    root,
+    joints,
+    bones: joints,
+    dimensions: dims,
+    measurements: dims,
+    materials: Object.freeze({ body: bodyMat, joint: jointMat }),
+    contactShadow: contactShadowMesh,
+    setGaze,
+    applyBreathing,
+    lockFootToGround,
+    reachHand,
+    stepFoot,
+    resetPelvis,
+    updateContactShadow,
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+// =======================================================
+// 4. CINEMATIC ATMOSPHERE & LIGHTING (sc.light.createAtmosphereRig)
+// =======================================================
+
+const V115_ATMOSPHERE_PRESETS = Object.freeze({
+  golden_hour_meadow: Object.freeze({
+    skyTop: "#2E4A72",
+    skyHorizon: "#F3B574",
+    skyBottom: "#7A5D3F",
+    fogColor: "#E8B780",
+    fogDensity: 0.016,
+    hemiSky: "#FFE3B8",
+    hemiGround: "#4A5834",
+    hemiIntensity: 0.85,
+    keyColor: "#FFC67A",
+    keyIntensity: 2.35,
+    keyPos: [11, 7.5, 9],
+    rimColor: "#9AC2FF",
+    rimIntensity: 0.72,
+    rimPos: [-9, 5.5, -8],
+    toneMapping: "aces",
+    exposure: 1.08,
+    lightShaft: { enabled: true, color: "#FFD796", opacity: 0.24, position: [6, 5.5, 3], radiusTop: 0.6, radiusBottom: 3.4, height: 11 },
+    dof: { enabled: true, focusDistance: 6.5, aperture: 2.4, maxBlur: 0.014 },
+    darkSceneIntent: false
+  }),
+  chiaroscuro_stage: Object.freeze({
+    skyTop: "#090B10",
+    skyHorizon: "#1B1E28",
+    skyBottom: "#06070A",
+    fogColor: "#14161D",
+    fogDensity: 0.022,
+    hemiSky: "#434E68",
+    hemiGround: "#151210",
+    hemiIntensity: 0.28,
+    keyColor: "#FFE2B6",
+    keyIntensity: 2.85,
+    keyPos: [5.5, 8.8, 3.8],
+    rimColor: "#789CE0",
+    rimIntensity: 0.95,
+    rimPos: [-6.5, 4.2, -5.5],
+    toneMapping: "aces",
+    exposure: 1.02,
+    lightShaft: { enabled: true, color: "#FFE6BE", opacity: 0.28, position: [2.2, 6.0, 1.2], radiusTop: 0.35, radiusBottom: 2.4, height: 10 },
+    dof: { enabled: true, focusDistance: 5.2, aperture: 2.0, maxBlur: 0.016 },
+    darkSceneIntent: true
+  }),
+  overcast_melancholy: Object.freeze({
+    skyTop: "#5C6B78",
+    skyHorizon: "#B4BEC6",
+    skyBottom: "#464D52",
+    fogColor: "#9BA7B2",
+    fogDensity: 0.024,
+    hemiSky: "#CBD6DF",
+    hemiGround: "#485156",
+    hemiIntensity: 1.05,
+    keyColor: "#DEE7EE",
+    keyIntensity: 1.25,
+    keyPos: [-4, 11, 6],
+    rimColor: "#A5B8C8",
+    rimIntensity: 0.55,
+    rimPos: [8, 6, -7],
+    toneMapping: "aces",
+    exposure: 0.96,
+    lightShaft: { enabled: false },
+    dof: { enabled: true, focusDistance: 7.0, aperture: 3.2, maxBlur: 0.010 },
+    darkSceneIntent: false
+  }),
+  botanical_greenhouse: Object.freeze({
+    skyTop: "#527B6E",
+    skyHorizon: "#DCE6D6",
+    skyBottom: "#384B3C",
+    fogColor: "#C8D6C3",
+    fogDensity: 0.015,
+    hemiSky: "#EEF6E8",
+    hemiGround: "#3B5238",
+    hemiIntensity: 1.0,
+    keyColor: "#FFF2D4",
+    keyIntensity: 2.05,
+    keyPos: [7.5, 10.5, 6.5],
+    rimColor: "#A8D6B4",
+    rimIntensity: 0.68,
+    rimPos: [-7, 5, -6],
+    toneMapping: "aces",
+    exposure: 1.05,
+    lightShaft: { enabled: true, color: "#F6F0D2", opacity: 0.20, position: [3.2, 6.8, 2.0], radiusTop: 0.55, radiusBottom: 2.8, height: 10.5 },
+    dof: { enabled: true, focusDistance: 4.5, aperture: 2.2, maxBlur: 0.015 },
+    darkSceneIntent: false
+  }),
+  midnight_noir: Object.freeze({
+    skyTop: "#05070E",
+    skyHorizon: "#131C31",
+    skyBottom: "#040509",
+    fogColor: "#0D1322",
+    fogDensity: 0.028,
+    hemiSky: "#2D3F68",
+    hemiGround: "#0C0E14",
+    hemiIntensity: 0.30,
+    keyColor: "#8DB8FF",
+    keyIntensity: 1.85,
+    keyPos: [-6, 8.5, 5.5],
+    rimColor: "#F5A86E",
+    rimIntensity: 0.88,
+    rimPos: [6.5, 3.8, -5.5],
+    toneMapping: "aces",
+    exposure: 0.98,
+    lightShaft: { enabled: true, color: "#8EB8FF", opacity: 0.22, position: [-2.4, 6.0, 1.5], radiusTop: 0.4, radiusBottom: 2.5, height: 10 },
+    dof: { enabled: true, focusDistance: 5.8, aperture: 2.0, maxBlur: 0.016 },
+    darkSceneIntent: true
+  })
+});
+
+function createAtmosphereRig(presetName, options, attachScene) {
+  if (typeof THREE === "undefined") {
+    v115Throw("E_LIGHT_NO_THREE", "Three.js runtime is required for sc.light.createAtmosphereRig.");
+  }
+
+  const key = String(presetName || "golden_hour_meadow").trim().toLowerCase();
+  const preset = V115_ATMOSPHERE_PRESETS[key];
+  if (!preset) {
+    v115Throw(
+      "E_LIGHT_UNKNOWN_PRESET",
+      `Unknown atmosphere preset '${presetName}'. Valid presets: ${Object.keys(V115_ATMOSPHERE_PRESETS).join(", ")}.`
+    );
+  }
+
+  const o = options && typeof options === "object" ? options : {};
+  const fast = v115IsFastPlayback(o);
+  const isSoftwareGpu = !!(typeof __gpuProfile !== "undefined" && __gpuProfile && __gpuProfile.isSoftware);
+  const ownerId = v115NextOwnerId(`atmo_${key}`);
+  const targetScene = o.scene || attachScene || null;
+
+  const root = new THREE.Group();
+  root.name = `v115_atmosphere_${key}`;
+
+  // 1. Mobile-safe gradient sky dome (vertex-colored sphere — zero volumetric raymarching)
+  let skyDome = null;
+  if (o.skyDome !== false) {
+    const skyRadius = clampNum(Number(o.skyRadius ?? 65), 15, 250);
+    const skyGeo = new THREE.SphereGeometry(skyRadius, 18, 12);
+    const posAttr = skyGeo.attributes.position;
+    const colors = new Float32Array(posAttr.count * 3);
+    const topCol = new THREE.Color(o.skyTop || preset.skyTop);
+    const horCol = new THREE.Color(o.skyHorizon || preset.skyHorizon);
+    const botCol = new THREE.Color(o.skyBottom || preset.skyBottom);
+    const tmpCol = new THREE.Color();
+
+    for (let i = 0; i < posAttr.count; i++) {
+      const ny = clampNum(posAttr.getY(i) / skyRadius, -1, 1);
+      if (ny >= 0) {
+        tmpCol.copy(horCol).lerp(topCol, Math.pow(ny, 0.65));
+      } else {
+        tmpCol.copy(horCol).lerp(botCol, Math.pow(-ny, 0.7));
+      }
+      colors[i * 3] = tmpCol.r;
+      colors[i * 3 + 1] = tmpCol.g;
+      colors[i * 3 + 2] = tmpCol.b;
+    }
+    skyGeo.setAttribute("color", new THREE.BufferAttribute(colors, 3));
+    const skyMat = new THREE.MeshBasicMaterial({
+      vertexColors: true,
+      side: THREE.BackSide,
+      depthWrite: false,
+      fog: false
+    });
+    v115EnsureTrackerRegistration(skyGeo, { ownership: "owned", ownerId, kind: "geometry" });
+    v115EnsureTrackerRegistration(skyMat, { ownership: "owned", ownerId, kind: "material" });
+    skyDome = new THREE.Mesh(skyGeo, skyMat);
+    skyDome.name = "atmosphere_sky_dome";
+    root.add(skyDome);
+  }
+
+  // 2. Pooled Hemisphere + Key Directional + Rim Directional lights
+  const pooledLights = [];
+  const acquirePooled = (type, factoryFn) => {
+    let l = null;
+    if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+      l = __lightRigPool.acquire(type, ownerId, factoryFn);
+    }
+    if (!l) {
+      l = factoryFn();
+      v115EnsureTrackerRegistration(l, { ownership: "owned", ownerId, kind: "light" });
+    } else {
+      pooledLights.push(l);
+    }
+    return l;
+  };
+
+  const hemiLight = acquirePooled("hemisphere", () => new THREE.HemisphereLight(preset.hemiSky, preset.hemiGround, preset.hemiIntensity));
+  if (hemiLight.color) hemiLight.color.set(o.hemiSky || preset.hemiSky);
+  if (hemiLight.groundColor) hemiLight.groundColor.set(o.hemiGround || preset.hemiGround);
+  hemiLight.intensity = Number(o.hemiIntensity ?? preset.hemiIntensity);
+  root.add(hemiLight);
+
+  const keyLight = acquirePooled("directional", () => new THREE.DirectionalLight(preset.keyColor, preset.keyIntensity));
+  if (keyLight.color) keyLight.color.set(o.keyColor || preset.keyColor);
+  keyLight.intensity = Number(o.keyIntensity ?? preset.keyIntensity);
+  const kp = v115ReadVec3Obj(o.keyPosition || preset.keyPos, preset.keyPos, "keyPosition");
+  keyLight.position.set(kp.x, kp.y, kp.z);
+
+  const shadowsEnabled = o.shadows !== false && !isSoftwareGpu;
+  const shadowSize = fast ? 512 : 1024;
+  keyLight.castShadow = shadowsEnabled;
+  if (shadowsEnabled && keyLight.shadow) {
+    keyLight.shadow.mapSize.set(shadowSize, shadowSize);
+    if (keyLight.shadow.camera) {
+      const span = Number(o.shadowSpan ?? 12);
+      keyLight.shadow.camera.left = -span;
+      keyLight.shadow.camera.right = span;
+      keyLight.shadow.camera.top = span;
+      keyLight.shadow.camera.bottom = -span;
+      keyLight.shadow.camera.near = 0.5;
+      keyLight.shadow.camera.far = 45;
+    }
+    keyLight.shadow.bias = -0.0005;
+  }
+  root.add(keyLight);
+
+  const rimLight = acquirePooled("directional", () => new THREE.DirectionalLight(preset.rimColor, preset.rimIntensity));
+  if (rimLight.color) rimLight.color.set(o.rimColor || preset.rimColor);
+  rimLight.intensity = Number(o.rimIntensity ?? preset.rimIntensity);
+  const rp = v115ReadVec3Obj(o.rimPosition || preset.rimPos, preset.rimPos, "rimPosition");
+  rimLight.position.set(rp.x, rp.y, rp.z);
+  rimLight.castShadow = false;
+  root.add(rimLight);
+
+  // 3. Optional controlled translucent light shaft (no raymarching)
+  let lightShaft = null;
+  const wantShaft = o.lightShafts !== false && preset.lightShaft && preset.lightShaft.enabled;
+  if (wantShaft && typeof createLightShaft === "function") {
+    try {
+      const shCfg = Object.assign({}, preset.lightShaft, o.lightShaftOptions || {}, { attach: false });
+      lightShaft = createLightShaft(shCfg, null);
+      if (lightShaft && lightShaft.mesh) {
+        root.add(lightShaft.mesh);
+      }
+    } catch (_) {
+      lightShaft = null;
+    }
+  }
+
+  // 4. Fog & ACES tone mapping + GPU-tier-safe DoF metadata
+  const fogDensity = o.fog === false ? 0 : Number(o.fogDensity ?? preset.fogDensity);
+  const fogColor = o.fogColor || preset.fogColor;
+  const fog = fogDensity > 0 ? new THREE.FogExp2(fogColor, fogDensity) : null;
+  if (targetScene) {
+    if (typeof targetScene.add === "function" && o.attach !== false) {
+      targetScene.add(root);
+    }
+    if (fog && o.applyFog !== false) {
+      targetScene.fog = fog;
+    }
+  }
+
+  const dofAllowed = !isSoftwareGpu && !fast && o.dof !== false;
+  const dofState = {
+    enabled: !!(dofAllowed && preset.dof && preset.dof.enabled),
+    focusDistance: Number(o.focusDistance ?? (preset.dof ? preset.dof.focusDistance : 6.0)),
+    aperture: Number(o.aperture ?? (preset.dof ? preset.dof.aperture : 2.8)),
+    maxBlur: Number(o.maxBlur ?? (preset.dof ? preset.dof.maxBlur : 0.012))
+  };
+
+  const toneMappingConfig = Object.freeze({
+    toneMapping: preset.toneMapping,
+    exposure: Number(o.exposure ?? preset.exposure),
+    shadowsEnabled,
+    shadowMapSize: shadowsEnabled ? shadowSize : 0,
+    darkSceneIntent: !!preset.darkSceneIntent
+  });
+
+  function applyToRenderer(renderer) {
+    if (!renderer) return false;
+    if (typeof configureRendererColorPipeline === "function") {
+      configureRendererColorPipeline(renderer, {
+        mode: "pbr",
+        exposure: toneMappingConfig.exposure
+      });
+    }
+    if (renderer.shadowMap) {
+      renderer.shadowMap.enabled = shadowsEnabled;
+    }
+    return true;
+  }
+
+  function setFocus(focusDistance, aperture) {
+    if (Number.isFinite(Number(focusDistance))) dofState.focusDistance = Math.max(0.2, Number(focusDistance));
+    if (Number.isFinite(Number(aperture))) dofState.aperture = clampNum(Number(aperture), 1.2, 16);
+    return Object.assign({}, dofState);
+  }
+
+  let disposed = false;
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (lightShaft && typeof lightShaft.dispose === "function") {
+      try { lightShaft.dispose(); } catch (_) {}
+    }
+    if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+      __lightRigPool.releaseOwner(ownerId);
+    }
+    if (root.parent && typeof root.parent.remove === "function") {
+      try { root.parent.remove(root); } catch (_) {}
+    }
+    if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+      __sceneResourceTracker.disposeOwner(ownerId);
+    }
+  }
+
+  return Object.freeze({
+    preset: key,
+    root,
+    skyDome,
+    lights: Object.freeze({ hemisphere: hemiLight, key: keyLight, rim: rimLight }),
+    lightShaft,
+    fog,
+    toneMappingConfig,
+    darkSceneIntent: !!preset.darkSceneIntent,
+    get dof() { return Object.freeze(Object.assign({}, dofState)); },
+    applyToRenderer,
+    setFocus,
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function makeV115LightNamespace(attachScene) {
+  return Object.freeze({
+    createAtmosphereRig: (preset, options) => createAtmosphereRig(preset, options, attachScene || null),
+    presets: Object.freeze(Object.keys(V115_ATMOSPHERE_PRESETS))
+  });
+}
+
+const V115_LIGHT_NAMESPACE = makeV115LightNamespace(null);
+
+// =======================================================
+// 5. GROUNDED INSTANCED FOLIAGE (sc.foliage.createGroundedMeadow)
+// =======================================================
+
+const V115_FOLIAGE_KINDS = Object.freeze(["grass", "flowers", "rocks", "botanical_clusters"]);
+
+function v115IsExcludedPoint(x, z, exclusions, footZones, excludeFn) {
+  if (typeof excludeFn === "function" && excludeFn(x, z)) return true;
+  if (Array.isArray(footZones)) {
+    for (let i = 0; i < footZones.length; i++) {
+      const fz = footZones[i];
+      if (!fz) continue;
+      const r = Number(fz.radius ?? 0.45);
+      if (Math.hypot(x - Number(fz.x || 0), z - Number(fz.z || 0)) <= r) return true;
+    }
+  }
+  if (Array.isArray(exclusions)) {
+    for (let i = 0; i < exclusions.length; i++) {
+      const ex = exclusions[i];
+      if (!ex || typeof ex !== "object") continue;
+      const type = String(ex.type || "circle").toLowerCase();
+      if (type === "circle") {
+        const r = Number(ex.radius ?? 1.0);
+        if (Math.hypot(x - Number(ex.x || 0), z - Number(ex.z || 0)) <= r) return true;
+      } else if (type === "box" || type === "rect") {
+        if (x >= Number(ex.minX) && x <= Number(ex.maxX) && z >= Number(ex.minZ) && z <= Number(ex.maxZ)) {
+          return true;
+        }
+      } else if (type === "path" && Array.isArray(ex.points) && ex.points.length >= 2) {
+        const halfW = Number(ex.width ?? 1.2) * 0.5;
+        for (let k = 0; k < ex.points.length - 1; k++) {
+          const p0 = ex.points[k];
+          const p1 = ex.points[k + 1];
+          const ax = Number(p0.x ?? p0[0] ?? 0);
+          const az = Number(p0.z ?? p0[1] ?? 0);
+          const bx = Number(p1.x ?? p1[0] ?? 0);
+          const bz = Number(p1.z ?? p1[1] ?? 0);
+          const vx = bx - ax, vz = bz - az;
+          const lenSq = vx * vx + vz * vz;
+          const u = lenSq > 1e-6 ? clampNum(((x - ax) * vx + (z - az) * vz) / lenSq, 0, 1) : 0;
+          const px = ax + vx * u;
+          const pz = az + vz * u;
+          if (Math.hypot(x - px, z - pz) <= halfW) return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function v115BuildFoliageGeometry(kind) {
+  if (kind === "rocks") {
+    const geo = new THREE.DodecahedronGeometry(0.18, 0);
+    geo.scale(1.2, 0.72, 1.0);
+    geo.translate(0, 0.08, 0);
+    return geo;
+  }
+  if (kind === "flowers") {
+    // Tapered stem + blossom crown in a single merged BufferGeometry
+    const geo = new THREE.ConeGeometry(0.08, 0.42, 6);
+    geo.translate(0, 0.21, 0);
+    return geo;
+  }
+  if (kind === "botanical_clusters") {
+    const geo = new THREE.ConeGeometry(0.14, 0.58, 7);
+    geo.translate(0, 0.29, 0);
+    return geo;
+  }
+  // grass blade tuft (tapered low-poly blade cluster anchored at y=0)
+  const geo = new THREE.ConeGeometry(0.042, 0.48, 4);
+  geo.translate(0, 0.24, 0);
+  return geo;
+}
+
+function createGroundedMeadow(surface, options, attachScene) {
+  if (typeof THREE === "undefined") {
+    v115Throw("E_FOLIAGE_NO_THREE", "Three.js runtime is required for sc.foliage.createGroundedMeadow.");
+  }
+  if (surface === undefined || surface === null) {
+    v115Throw("E_FOLIAGE_NO_SURFACE", "sc.foliage.createGroundedMeadow requires a ground surface.");
+  }
+
+  const o = options && typeof options === "object" ? options : {};
+  const kind = String(o.kind || "grass").trim().toLowerCase();
+  if (!V115_FOLIAGE_KINDS.includes(kind)) {
+    v115Throw("E_FOLIAGE_UNKNOWN_KIND", `Unsupported foliage kind '${kind}'. Valid: ${V115_FOLIAGE_KINDS.join(", ")}.`);
+  }
+
+  const requestedCount = clampNum(Math.round(Number(o.count ?? 400)), 1, 8000);
+  const fast = v115IsFastPlayback(o);
+  // Confirmed user decision: 50% foliage density in FAST_PLAYBACK, 100% in REFERENCE & export
+  const targetCount = fast ? Math.max(1, Math.round(requestedCount * 0.5)) : requestedCount;
+
+  const width = Number(o.width ?? (surface && surface.width ? surface.width * 0.9 : 18));
+  const depth = Number(o.depth ?? (surface && surface.depth ? surface.depth * 0.9 : 18));
+  const centerX = Number(o.centerX ?? 0);
+  const centerZ = Number(o.centerZ ?? 0);
+  const seed = (Number(o.seed ?? 11540) | 0);
+  const minScale = clampNum(Number(o.minScale ?? 0.65), 0.1, 4.0);
+  const maxScale = clampNum(Number(o.maxScale ?? 1.35), minScale, 6.0);
+  const alignNormal = clampNum(Number(o.alignNormal ?? (kind === "rocks" ? 0.85 : 0.45)), 0, 1);
+  const sinkOffset = Number(o.sinkOffset ?? (kind === "rocks" ? -0.04 : -0.01));
+  const exclusions = o.exclusions || [];
+  const footZones = o.footZones || [];
+  const excludeFn = typeof o.excludeFn === "function" ? o.excludeFn : null;
+  const ownerId = v115NextOwnerId(`foliage_${kind}`);
+
+  const rng = typeof createIsolatedPrngStream === "function"
+    ? createIsolatedPrngStream(seed, `foliage_${kind}`)
+    : (() => { let i = 0; return () => v115Hash2D(++i, seed, 71); });
+
+  const instances = [];
+  const maxAttempts = targetCount * 8;
+  let attempts = 0;
+  while (instances.length < targetCount && attempts < maxAttempts) {
+    attempts++;
+    const x = centerX + (rng() - 0.5) * width;
+    const z = centerZ + (rng() - 0.5) * depth;
+    if (v115IsExcludedPoint(x, z, exclusions, footZones, excludeFn)) continue;
+
+    const surfaceY = groundHeightAt(surface, x, z);
+    const normal = groundNormalAt(surface, x, z);
+    const scale = lerpNum(minScale, maxScale, rng());
+    const yaw = rng() * Math.PI * 2;
+    const phase = rng() * Math.PI * 2;
+    const tint = 0.84 + rng() * 0.32;
+    instances.push({
+      x,
+      y: surfaceY + sinkOffset,
+      surfaceY,
+      z,
+      nx: normal.x,
+      ny: normal.y,
+      nz: normal.z,
+      scale,
+      yaw,
+      phase,
+      tint
+    });
+  }
+
+  const count = instances.length;
+  const geo = v115BuildFoliageGeometry(kind);
+  v115EnsureTrackerRegistration(geo, { ownership: "owned", ownerId, kind: "geometry" });
+
+  const defaultColors = {
+    grass: "#597A3E",
+    flowers: "#E7B44A",
+    rocks: "#87837C",
+    botanical_clusters: "#3F6D45"
+  };
+  let mat = o.material || null;
+  if (!mat) {
+    if (kind === "rocks") {
+      mat = createProceduralPBRMaterial("rock", {
+        color: o.color || defaultColors.rocks,
+        seed: seed + 5,
+        isExportMode: o.isExportMode,
+        qualityProfile: o.qualityProfile
+      });
+    } else if (kind === "botanical_clusters" || kind === "grass") {
+      mat = createProceduralPBRMaterial("botanical_leaf", {
+        color: o.color || defaultColors[kind],
+        seed: seed + 9,
+        isExportMode: o.isExportMode,
+        qualityProfile: o.qualityProfile
+      });
+    } else {
+      mat = new THREE.MeshStandardMaterial({
+        color: o.color || defaultColors.flowers,
+        roughness: 0.62,
+        metalness: 0.02
+      });
+      v115EnsureTrackerRegistration(mat, { ownership: "owned", ownerId, kind: "material" });
+    }
+  }
+
+  const mesh = new THREE.InstancedMesh(geo, mat, Math.max(1, count));
+  mesh.count = count;
+  mesh.name = String(o.name || `v115_meadow_${kind}`);
+  mesh.castShadow = o.castShadow !== false && kind !== "grass";
+  mesh.receiveShadow = o.receiveShadow !== false;
+  v115EnsureTrackerRegistration(mesh, { ownership: "owned", ownerId, kind: "instanced_mesh" });
+
+  // Pre-allocated scratch math objects (ZERO per-frame allocation in updateWind!)
+  const scratchPos = new THREE.Vector3();
+  const scratchScale = new THREE.Vector3();
+  const scratchUp = new THREE.Vector3(0, 1, 0);
+  const scratchNormal = new THREE.Vector3();
+  const scratchAlignQ = new THREE.Quaternion();
+  const scratchIdentityQ = new THREE.Quaternion();
+  const scratchYawQ = new THREE.Quaternion();
+  const scratchWindQ = new THREE.Quaternion();
+  const scratchFinalQ = new THREE.Quaternion();
+  const scratchEuler = new THREE.Euler(0, 0, 0, "XYZ");
+  const scratchMat4 = new THREE.Matrix4();
+  const scratchCol = new THREE.Color();
+  const baseCol = new THREE.Color(o.color || defaultColors[kind]);
+
+  // Apply static color variation once
+  for (let i = 0; i < count; i++) {
+    const inst = instances[i];
+    scratchCol.copy(baseCol).multiplyScalar(inst.tint);
+    if (typeof mesh.setColorAt === "function") {
+      mesh.setColorAt(i, scratchCol);
+    }
+  }
+  if (mesh.instanceColor) mesh.instanceColor.needsUpdate = true;
+
+  let disposed = false;
+
+  function updateWind(tSec, windOpts) {
+    if (disposed) return { updated: 0 };
+    const t = Number(tSec || 0);
+    const wo = windOpts && typeof windOpts === "object" ? windOpts : {};
+    const strength = kind === "rocks" ? 0 : clampNum(Number(wo.strength ?? o.windStrength ?? 0.24), 0, 1.5);
+    const speed = clampNum(Number(wo.speed ?? o.windSpeed ?? 1.8), 0, 10);
+    const gustFreq = clampNum(Number(wo.gustFrequency ?? 0.35), 0.05, 4.0);
+    const dirAngle = Number(wo.direction ?? 0.45);
+    const dirX = Math.cos(dirAngle);
+    const dirZ = Math.sin(dirAngle);
+
+    for (let i = 0; i < count; i++) {
+      const inst = instances[i];
+      scratchPos.set(inst.x, inst.y, inst.z);
+      scratchScale.set(inst.scale, inst.scale, inst.scale);
+
+      scratchNormal.set(inst.nx, inst.ny, inst.nz).normalize();
+      scratchAlignQ.setFromUnitVectors(scratchUp, scratchNormal);
+      if (alignNormal < 1) {
+        scratchAlignQ.slerpQuaternions(scratchIdentityQ, scratchAlignQ, alignNormal);
+      }
+
+      scratchYawQ.setFromAxisAngle(scratchUp, inst.yaw);
+
+      if (strength > 0) {
+        const waveCoord = (inst.x * dirX + inst.z * dirZ) * gustFreq - t * speed;
+        const gust = Math.sin(waveCoord + inst.phase * 0.35) * 0.68 + Math.sin(waveCoord * 2.13 + inst.phase) * 0.32;
+        const bend = gust * strength;
+        scratchEuler.set(bend * dirZ, 0, -bend * dirX);
+        scratchWindQ.setFromEuler(scratchEuler);
+        scratchFinalQ.copy(scratchAlignQ).multiply(scratchWindQ).multiply(scratchYawQ);
+      } else {
+        scratchFinalQ.copy(scratchAlignQ).multiply(scratchYawQ);
+      }
+
+      scratchMat4.compose(scratchPos, scratchFinalQ, scratchScale);
+      mesh.setMatrixAt(i, scratchMat4);
+    }
+
+    if (mesh.instanceMatrix) mesh.instanceMatrix.needsUpdate = true;
+    return { updated: count, t, strength };
+  }
+
+  // Initial pose at t=0
+  updateWind(0);
+
+  const targetScene = o.scene || attachScene || null;
+  if (targetScene && typeof targetScene.add === "function" && o.attach !== false) {
+    targetScene.add(mesh);
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    if (mesh.parent && typeof mesh.parent.remove === "function") {
+      try { mesh.parent.remove(mesh); } catch (_) {}
+    }
+    if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+      __sceneResourceTracker.disposeOwner(ownerId);
+    } else {
+      try { geo.dispose(); } catch (_) {}
+    }
+  }
+
+  return Object.freeze({
+    kind,
+    mesh,
+    count,
+    requestedCount,
+    qualityProfile: fast ? "FAST_PLAYBACK" : "REFERENCE",
+    instances,
+    updateWind,
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function makeV115FoliageNamespace(attachScene) {
+  return Object.freeze({
+    createGroundedMeadow: (surface, options) => createGroundedMeadow(surface, options, attachScene || null),
+    kinds: V115_FOLIAGE_KINDS
+  });
+}
+
+const V115_FOLIAGE_NAMESPACE = makeV115FoliageNamespace(null);
+
+// =======================================================
+// 6. DETERMINISTIC CLOTH & RIBBON (sc.cloth.createDeterministicRibbon)
+//    Built on CheckpointedPhysicsSolver (04i_physics_motion.js)
+// =======================================================
+
+function createDeterministicRibbon(anchorFn, options, attachScene) {
+  if (typeof anchorFn !== "function") {
+    v115Throw("E_CLOTH_INVALID_ANCHOR", "sc.cloth.createDeterministicRibbon requires an anchorFn(tSec) => {x,y,z}|[x,y,z].");
+  }
+
+  const o = options && typeof options === "object" ? options : {};
+  const fast = v115IsFastPlayback(o);
+  const requestedSegments = clampNum(Math.round(Number(o.segments ?? 16)), 3, 40);
+  const segments = fast ? Math.max(4, Math.round(requestedSegments * 0.65)) : requestedSegments;
+  const nodeCount = segments + 1;
+  const length = clampNum(Number(o.length ?? 1.6), 0.15, 12.0);
+  const ribbonWidth = clampNum(Number(o.width ?? 0.18), 0.01, 2.0);
+  const segLen = length / segments;
+  const gravity = Number(o.gravity ?? -6.2);
+  const damping = clampNum(Number(o.damping ?? 0.965), 0.75, 0.999);
+  const windStrength = Number(o.windStrength ?? 1.8);
+  const windFreq = Number(o.windFrequency ?? 1.6);
+  const windDir = v115ReadVec3Obj(o.windDirection || [1, 0.12, 0.35], [1, 0.12, 0.35], "windDirection");
+  const constraintIters = clampNum(Math.round(Number(o.iterations ?? (fast ? 4 : 7))), 1, 14);
+  const seed = (Number(o.seed ?? 11560) | 0);
+  const surface = o.surface || null;
+  const surfaceClearance = Math.max(0.01, Number(o.surfaceClearance ?? 0.03));
+
+  const readAnchorAt = (tSec) => {
+    const raw = anchorFn(tSec);
+    return v115ReadVec3Obj(raw, [0, 1.5, 0], "anchorFn(t)");
+  };
+
+  const cfgHash = typeof hashPhysicsConfig === "function"
+    ? hashPhysicsConfig(JSON.stringify({
+        segments, length, gravity, damping, windStrength, windFreq, windDir, constraintIters, seed,
+        hasSurface: !!surface
+      }))
+    : `ribbon_${segments}_${seed}`;
+
+  const solver = createCheckpointedPhysicsSolver({
+    solverVersion: "11.5.0-cloth-cp60",
+    seed,
+    fixedDt: PHYSICS_FIXED_DT,
+    checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+    maxSteps: PHYSICS_MAX_STEPS,
+    configHash: cfgHash,
+    initialStateId: "ribbon_rest",
+    constraintsHash: `iter${constraintIters}`,
+    createInitialState() {
+      const a0 = readAnchorAt(0);
+      const px = new Float64Array(nodeCount);
+      const py = new Float64Array(nodeCount);
+      const pz = new Float64Array(nodeCount);
+      const ox = new Float64Array(nodeCount);
+      const oy = new Float64Array(nodeCount);
+      const oz = new Float64Array(nodeCount);
+      for (let i = 0; i < nodeCount; i++) {
+        px[i] = a0.x;
+        py[i] = a0.y - i * segLen;
+        pz[i] = a0.z;
+        ox[i] = px[i];
+        oy[i] = py[i];
+        oz[i] = pz[i];
+      }
+      return { px, py, pz, ox, oy, oz };
+    },
+    cloneState(st) {
+      return {
+        px: new Float64Array(st.px),
+        py: new Float64Array(st.py),
+        pz: new Float64Array(st.pz),
+        ox: new Float64Array(st.ox),
+        oy: new Float64Array(st.oy),
+        oz: new Float64Array(st.oz)
+      };
+    },
+    estimateStateBytes() {
+      return nodeCount * 6 * 8 + 256;
+    },
+    stepOne(st, stepIdx, dt) {
+      const tSec = stepIdx * dt;
+      const dtSq = dt * dt;
+      const anc = readAnchorAt(tSec);
+
+      // Pin node 0 to anchor
+      st.px[0] = anc.x;
+      st.py[0] = anc.y;
+      st.pz[0] = anc.z;
+      st.ox[0] = anc.x;
+      st.oy[0] = anc.y;
+      st.oz[0] = anc.z;
+
+      for (let i = 1; i < nodeCount; i++) {
+        const vx = (st.px[i] - st.ox[i]) * damping;
+        const vy = (st.py[i] - st.oy[i]) * damping;
+        const vz = (st.pz[i] - st.oz[i]) * damping;
+        st.ox[i] = st.px[i];
+        st.oy[i] = st.py[i];
+        st.oz[i] = st.pz[i];
+
+        const frac = i / segments;
+        const gust = 0.65 + 0.35 * Math.sin(tSec * windFreq * 2.1 - frac * 3.8 + (seed % 17));
+        const flutter = Math.cos(tSec * windFreq * 3.7 + frac * 5.2 + (seed % 11)) * 0.25;
+        const ax = (windDir.x * gust + windDir.z * flutter) * windStrength;
+        const ay = gravity + windDir.y * gust * windStrength;
+        const az = (windDir.z * gust - windDir.x * flutter) * windStrength;
+
+        st.px[i] += vx + ax * dtSq;
+        st.py[i] += vy + ay * dtSq;
+        st.pz[i] += vz + az * dtSq;
+      }
+
+      // Distance constraint relaxation + optional ground clearance
+      for (let iter = 0; iter < constraintIters; iter++) {
+        st.px[0] = anc.x;
+        st.py[0] = anc.y;
+        st.pz[0] = anc.z;
+        for (let i = 0; i < segments; i++) {
+          const dx = st.px[i + 1] - st.px[i];
+          const dy = st.py[i + 1] - st.py[i];
+          const dz = st.pz[i + 1] - st.pz[i];
+          const dist = Math.hypot(dx, dy, dz) || 1e-6;
+          const diff = (dist - segLen) / dist;
+          if (i === 0) {
+            st.px[1] -= dx * diff;
+            st.py[1] -= dy * diff;
+            st.pz[1] -= dz * diff;
+          } else {
+            const half = diff * 0.5;
+            st.px[i] += dx * half;
+            st.py[i] += dy * half;
+            st.pz[i] += dz * half;
+            st.px[i + 1] -= dx * half;
+            st.py[i + 1] -= dy * half;
+            st.pz[i + 1] -= dz * half;
+          }
+        }
+        if (surface) {
+          for (let i = 1; i < nodeCount; i++) {
+            const gy = groundHeightAt(surface, st.px[i], st.pz[i]) + surfaceClearance;
+            if (st.py[i] < gy) st.py[i] = gy;
+          }
+        }
+      }
+    }
+  });
+
+  // Build optional Three.js ribbon mesh
+  let mesh = null;
+  let geo = null;
+  const ownerId = v115NextOwnerId("cloth_ribbon");
+  let disposed = false;
+
+  if (o.buildMesh !== false && typeof THREE !== "undefined") {
+    geo = new THREE.BufferGeometry();
+    const positions = new Float32Array(nodeCount * 2 * 3);
+    const uvs = new Float32Array(nodeCount * 2 * 2);
+    const indices = [];
+    for (let i = 0; i < nodeCount; i++) {
+      const v = i / segments;
+      uvs[i * 4] = 0;
+      uvs[i * 4 + 1] = v;
+      uvs[i * 4 + 2] = 1;
+      uvs[i * 4 + 3] = v;
+      if (i < segments) {
+        const a = i * 2;
+        const b = a + 1;
+        const c = a + 2;
+        const d = a + 3;
+        indices.push(a, c, b, b, c, d);
+      }
+    }
+    geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(indices);
+    v115EnsureTrackerRegistration(geo, { ownership: "owned", ownerId, kind: "geometry" });
+
+    let mat = o.material || null;
+    if (!mat) {
+      mat = createProceduralPBRMaterial("fabric", {
+        color: o.color || "#D66B4F",
+        seed: seed + 3,
+        side: "double",
+        isExportMode: o.isExportMode,
+        qualityProfile: o.qualityProfile
+      });
+    }
+    mesh = new THREE.Mesh(geo, mat);
+    mesh.name = String(o.name || "v115_deterministic_ribbon");
+    mesh.castShadow = o.castShadow !== false;
+    mesh.receiveShadow = o.receiveShadow !== false;
+
+    const targetScene = o.scene || attachScene || null;
+    if (targetScene && typeof targetScene.add === "function" && o.attach !== false) {
+      targetScene.add(mesh);
+    }
+  }
+
+  function evaluateAtTime(tSec) {
+    const solved = solver.solveToTime(tSec);
+    const st = solved.state;
+    const nodes = new Array(nodeCount);
+    for (let i = 0; i < nodeCount; i++) {
+      nodes[i] = { x: st.px[i], y: st.py[i], z: st.pz[i] };
+    }
+    return {
+      step: solved.step,
+      t: solved.step * PHYSICS_FIXED_DT,
+      fromCheckpoint: solved.fromCheckpoint,
+      stepsSimulated: solved.stepsSimulated,
+      nodes
+    };
+  }
+
+  function updateMesh(tSec) {
+    const res = evaluateAtTime(tSec);
+    if (geo && !disposed) {
+      const posAttr = geo.attributes.position;
+      const arr = posAttr.array;
+      const halfW = ribbonWidth * 0.5;
+      for (let i = 0; i < nodeCount; i++) {
+        const cur = res.nodes[i];
+        const prev = res.nodes[Math.max(0, i - 1)];
+        const next = res.nodes[Math.min(nodeCount - 1, i + 1)];
+        // Ribbon tangent & lateral width vector
+        const tx = next.x - prev.x;
+        const ty = next.y - prev.y;
+        const tz = next.z - prev.z;
+        // Cross tangent with reference (0, 0, 1) or (1, 0, 0)
+        let sx = -tz;
+        let sy = 0;
+        let sz = tx;
+        let slen = Math.hypot(sx, sy, sz);
+        if (slen < 1e-4) {
+          sx = 1; sy = 0; sz = 0; slen = 1;
+        }
+        const taper = 1 - (i / segments) * clampNum(Number(o.taper ?? 0.25), 0, 0.85);
+        const wScale = (halfW * taper) / slen;
+        const ox = sx * wScale;
+        const oy = sy * wScale;
+        const oz = sz * wScale;
+
+        const baseIdx = i * 6;
+        arr[baseIdx] = cur.x - ox;
+        arr[baseIdx + 1] = cur.y - oy;
+        arr[baseIdx + 2] = cur.z - oz;
+        arr[baseIdx + 3] = cur.x + ox;
+        arr[baseIdx + 4] = cur.y + oy;
+        arr[baseIdx + 5] = cur.z + oz;
+      }
+      posAttr.needsUpdate = true;
+      geo.computeVertexNormals();
+    }
+    return res;
+  }
+
+  if (mesh) updateMesh(0);
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    solver.invalidate("dispose");
+    if (mesh && mesh.parent && typeof mesh.parent.remove === "function") {
+      try { mesh.parent.remove(mesh); } catch (_) {}
+    }
+    if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+      __sceneResourceTracker.disposeOwner(ownerId);
+    } else if (geo) {
+      try { geo.dispose(); } catch (_) {}
+    }
+  }
+
+  return Object.freeze({
+    kind: "deterministic_ribbon",
+    segments,
+    requestedSegments,
+    nodeCount,
+    qualityProfile: fast ? "FAST_PLAYBACK" : "REFERENCE",
+    mesh,
+    evaluateAtTime,
+    evaluateAtFrame: (frame, fps) => evaluateAtTime(Number(frame || 0) / Math.max(1, Number(fps || 30))),
+    updateMesh,
+    getStats: () => solver.getStats(),
+    invalidateCache: (reason) => solver.invalidate(reason),
+    dispose,
+    isDisposed: () => disposed
+  });
+}
+
+function makeV115ClothNamespace(attachScene) {
+  return Object.freeze({
+    createDeterministicRibbon: (anchorFn, options) => createDeterministicRibbon(anchorFn, options, attachScene || null)
+  });
+}
+
+const V115_CLOTH_NAMESPACE = makeV115ClothNamespace(null);
+
+// =======================================================
+// 7. CINEMATIC CAMERA SPLINE TRACKS
+//    (sc.cam.createSplineTrack / sc.cam.applySpline)
+// =======================================================
+
+const V115_CAM_SPLINE_MODES = Object.freeze(["tracking", "dolly", "orbit", "whipPan", "dollyZoom", "rackFocus"]);
+
+function v115EvalSplineEasing(name, u) {
+  const x = clampNum(Number(u), 0, 1);
+  const k = String(name || "cinematic").toLowerCase();
+  if (k === "linear") return x;
+  if (k === "smoothstep") return x * x * (3 - 2 * x);
+  if (k === "easeout" || k === "easeoutcubic") return 1 - Math.pow(1 - x, 3);
+  if (k === "easein" || k === "easeincubic") return x * x * x;
+  if (k === "whip") {
+    // Crisp S-curve whip pan
+    return x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2;
+  }
+  // cinematic ease-in-out quintic/cubic blend
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+}
+
+function v115CatmullRomAxis(p0, p1, p2, p3, t, tension) {
+  const s = (1 - tension) * 0.5;
+  const m1 = s * (p2 - p0);
+  const m2 = s * (p3 - p1);
+  const t2 = t * t;
+  const t3 = t2 * t;
+  return (
+    (2 * t3 - 3 * t2 + 1) * p1 +
+    (t3 - 2 * t2 + t) * m1 +
+    (-2 * t3 + 3 * t2) * p2 +
+    (t3 - t2) * m2
+  );
+}
+
+function v115SampleVec3Track(points, u, interpolation, tension) {
+  const n = points.length;
+  if (n === 1) return { x: points[0].x, y: points[0].y, z: points[0].z, segmentIndex: 0, localU: 0 };
+  const clampedU = clampNum(u, 0, 1);
+  const segCount = n - 1;
+  const scaled = clampedU * segCount;
+  const segIdx = Math.min(segCount - 1, Math.floor(scaled));
+  const localU = clampedU >= 1 ? 1 : (scaled - segIdx);
+
+  const p0 = points[Math.max(0, segIdx - 1)];
+  const p1 = points[segIdx];
+  const p2 = points[Math.min(n - 1, segIdx + 1)];
+  const p3 = points[Math.min(n - 1, segIdx + 2)];
+
+  if (interpolation === "linear") {
+    return {
+      x: lerpNum(p1.x, p2.x, localU),
+      y: lerpNum(p1.y, p2.y, localU),
+      z: lerpNum(p1.z, p2.z, localU),
+      segmentIndex: segIdx,
+      localU
+    };
+  }
+  const ten = interpolation === "hermite" ? clampNum(tension ?? 0.35, -1, 1) : clampNum(tension ?? 0.0, -1, 1);
+  return {
+    x: v115CatmullRomAxis(p0.x, p1.x, p2.x, p3.x, localU, ten),
+    y: v115CatmullRomAxis(p0.y, p1.y, p2.y, p3.y, localU, ten),
+    z: v115CatmullRomAxis(p0.z, p1.z, p2.z, p3.z, localU, ten),
+    segmentIndex: segIdx,
+    localU
+  };
+}
+
+function createCameraSplineTrack(options) {
+  const o = options && typeof options === "object" ? options : {};
+  const rawPos = Array.isArray(o.positions) ? o.positions : (Array.isArray(o.keyframes) ? o.keyframes.map((k) => k.position || k.pos) : null);
+  if (!rawPos || rawPos.length < 2) {
+    v115Throw("E_CAM_SPLINE_KEYFRAMES", "sc.cam.createSplineTrack requires at least 2 position keyframes.");
+  }
+  const positions = rawPos.map((p, idx) => v115ReadVec3Obj(p, [0, 1.6, 5], `positions[${idx}]`));
+
+  const rawTargets = Array.isArray(o.targets)
+    ? o.targets
+    : (Array.isArray(o.lookAt) ? o.lookAt : (Array.isArray(o.keyframes) && o.keyframes[0] && (o.keyframes[0].target || o.keyframes[0].lookAt)
+        ? o.keyframes.map((k) => k.target || k.lookAt)
+        : [[0, 1.0, 0]]));
+  const targets = rawTargets.map((t, idx) => v115ReadVec3Obj(t, [0, 1.0, 0], `targets[${idx}]`));
+
+  const mode = String(o.mode || "tracking").trim();
+  if (!V115_CAM_SPLINE_MODES.includes(mode)) {
+    v115Throw("E_CAM_SPLINE_MODE", `Unsupported spline mode '${mode}'. Valid: ${V115_CAM_SPLINE_MODES.join(", ")}.`);
+  }
+
+  const interpolation = String(o.interpolation || "catmullRom").trim();
+  const easing = String(o.easing || (mode === "whipPan" ? "whip" : "cinematic")).trim();
+  const tension = clampNum(Number(o.tension ?? 0.0), -1, 1);
+  const fovStart = clampNum(Number(o.fovStart ?? o.fov ?? 42), 10, 135);
+  const fovEnd = clampNum(Number(o.fovEnd ?? o.fov ?? fovStart), 10, 135);
+  const focusStart = Math.max(0.2, Number(o.focusStart ?? 5.5));
+  const focusEnd = Math.max(0.2, Number(o.focusEnd ?? focusStart));
+  const durationFrames = Math.max(2, Math.round(Number(o.durationFrames ?? 150)));
+  const startFrame = Math.max(0, Math.round(Number(o.startFrame ?? 0)));
+  const fps = clampNum(Number(o.fps ?? 30), 1, 120);
+  const seed = (Number(o.seed ?? 11590) | 0);
+  const breathing = o.breathing !== false ? {
+    amplitude: clampNum(Number(o.breathing?.amplitude ?? o.handheldAmplitude ?? 0.018), 0, 0.25),
+    frequency: clampNum(Number(o.breathing?.frequency ?? 0.85), 0.1, 6.0)
+  } : { amplitude: 0, frequency: 0 };
+
+  return Object.freeze({
+    kind: "camera_spline_track",
+    mode,
+    interpolation,
+    easing,
+    tension,
+    positions: Object.freeze(positions.map((p) => Object.freeze(p))),
+    targets: Object.freeze(targets.map((t) => Object.freeze(t))),
+    fovStart,
+    fovEnd,
+    focusStart,
+    focusEnd,
+    startFrame,
+    durationFrames,
+    fps,
+    seed,
+    breathing: Object.freeze(breathing)
+  });
+}
+
+function applyCameraSpline(camera, track, frame, config) {
+  if (!camera || !camera.position || typeof camera.lookAt !== "function") {
+    v115Throw("E_CAM_INVALID_CAMERA", "sc.cam.applySpline requires a valid Three.js camera.");
+  }
+  if (!track || track.kind !== "camera_spline_track") {
+    v115Throw("E_CAM_INVALID_TRACK", "sc.cam.applySpline requires a track created by sc.cam.createSplineTrack().");
+  }
+
+  const cfg = config && typeof config === "object" ? config : {};
+  const f = Number(frame ?? 0);
+  if (!Number.isFinite(f)) {
+    v115Throw("E_CAM_INVALID_FRAME", "sc.cam.applySpline requires a finite frame number.");
+  }
+  const fps = Math.max(1, Number(cfg.fps ?? track.fps ?? 30));
+  const startF = Number(cfg.startFrame ?? track.startFrame ?? 0);
+  const durF = Math.max(1, Number(cfg.durationFrames ?? track.durationFrames ?? 150));
+  const rawU = clampNum((f - startF) / Math.max(1, durF - 1), 0, 1);
+  const u = v115EvalSplineEasing(cfg.easing || track.easing, rawU);
+  const tSec = f / fps;
+
+  const posSample = v115SampleVec3Track(track.positions, u, track.interpolation, track.tension);
+  const tgtSample = v115SampleVec3Track(track.targets, u, track.interpolation, track.tension);
+
+  let px = posSample.x, py = posSample.y, pz = posSample.z;
+  let tx = tgtSample.x, ty = tgtSample.y, tz = tgtSample.z;
+
+  // Mode-specific deterministic kinematics (purely frame-evaluated, ZERO += accumulation)
+  if (track.mode === "orbit") {
+    const orbitAngle = u * Number(cfg.orbitSweep ?? Math.PI * 1.25);
+    const rx = px - tx;
+    const rz = pz - tz;
+    const cosA = Math.cos(orbitAngle);
+    const sinA = Math.sin(orbitAngle);
+    px = tx + rx * cosA - rz * sinA;
+    pz = tz + rx * sinA + rz * cosA;
+  }
+
+  // Deterministic seeded handheld breathing & micro-inertia
+  const amp = cfg.breathingAmplitude !== undefined ? Number(cfg.breathingAmplitude) : track.breathing.amplitude;
+  const freq = cfg.breathingFrequency !== undefined ? Number(cfg.breathingFrequency) : track.breathing.frequency;
+  if (amp > 0 && freq > 0) {
+    const ph1 = ((track.seed * 13) % 360) * (Math.PI / 180);
+    const ph2 = ((track.seed * 29) % 360) * (Math.PI / 180);
+    const ph3 = ((track.seed * 47) % 360) * (Math.PI / 180);
+    px += (Math.sin(tSec * freq * 1.3 + ph1) * 0.65 + Math.cos(tSec * freq * 2.7 + ph2) * 0.35) * amp;
+    py += (Math.cos(tSec * freq * 1.1 + ph2) * 0.72 + Math.sin(tSec * freq * 2.3 + ph3) * 0.28) * amp * 0.85;
+    pz += Math.sin(tSec * freq * 0.9 + ph3) * amp * 0.4;
+  }
+
+  // Optional ground clearance protection via sc.ground.resolveCameraClearance
+  let clearanceInfo = null;
+  if (cfg.surface) {
+    clearanceInfo = resolveCameraGroundClearance(
+      { x: px, y: py, z: pz },
+      cfg.surface,
+      Number(cfg.minHeight ?? 0.6),
+      { footprintRadius: cfg.footprintRadius ?? 0.35, normalMargin: cfg.normalMargin ?? 0.14 }
+    );
+    px = clearanceInfo.position.x;
+    py = clearanceInfo.position.y;
+    pz = clearanceInfo.position.z;
+  }
+
+  // Compute FOV (including Dolly Zoom framing compensation when mode === "dollyZoom")
+  let fov = lerpNum(track.fovStart, track.fovEnd, u);
+  if (track.mode === "dollyZoom") {
+    const startDist = Math.max(0.4, Math.hypot(
+      track.positions[0].x - track.targets[0].x,
+      track.positions[0].y - track.targets[0].y,
+      track.positions[0].z - track.targets[0].z
+    ));
+    const curDist = Math.max(0.4, Math.hypot(px - tx, py - ty, pz - tz));
+    const refHalfH = startDist * Math.tan((track.fovStart * Math.PI / 180) * 0.5);
+    fov = clampNum(2 * Math.atan(refHalfH / curDist) * (180 / Math.PI), 15, 115);
+  }
+
+  const focusDistance = track.mode === "rackFocus"
+    ? lerpNum(track.focusStart, track.focusEnd, u)
+    : Math.hypot(px - tx, py - ty, pz - tz);
+
+  // Guard against degenerate look direction
+  if (Math.hypot(tx - px, ty - py, tz - pz) < 1e-5) {
+    pz += 0.5;
+  }
+
+  camera.position.set(px, py, pz);
+  if (camera.fov !== undefined) {
+    camera.fov = fov;
+    if (typeof camera.updateProjectionMatrix === "function") {
+      camera.updateProjectionMatrix();
+    }
+  }
+  camera.lookAt(tx, ty, tz);
+  if (typeof camera.updateMatrixWorld === "function") {
+    camera.updateMatrixWorld(true);
+  }
+
+  if (typeof v11ValidateMatrix16 === "function") {
+    v11ValidateMatrix16(camera.matrixWorld, "matrixWorld");
+    v11ValidateMatrix16(camera.projectionMatrix, "projectionMatrix");
+  }
+
+  return {
+    frame: f,
+    u,
+    rawU,
+    mode: track.mode,
+    segmentIndex: posSample.segmentIndex,
+    position: { x: px, y: py, z: pz },
+    target: { x: tx, y: ty, z: tz },
+    fov,
+    focusDistance,
+    clearance: clearanceInfo
+  };
+}
+
+// ===== scripts/worker_parts/04m7_v115_editorial_2d.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v11.5.0 — PHASE 7.2 MODULE B
+// PRO EDITORIAL & KINETIC 2D ENGINE
+// - Kinetic Typography: ktype.renderBlock (char/word/line, optical kerning,
+//   clip-mask reveal, spring easing, cached metrics, real Audio SoA sync)
+// - Swiss Archival Grid: layout.createGrid, layout.drawBlueprintGuides,
+//   layout.drawSpecimenCaption
+// - Vector Trim Path & Topology-Aware Morph: vec2d.drawTrimPath,
+//   vec2d.morphPaths, vec2d.drawOrganicInkStroke
+// - Optical Compositing & Liquid Glass: fx.motionBlurPass, fx.prismEdge,
+//   fx.liquidGlassCard (with clean Canvas 2D state isolation)
+// =======================================================
+
+const V115_GOLDEN_RATIO = 1.61803398875;
+
+const V115_OPTICAL_KERN_PAIRS = Object.freeze({
+  AV: -0.065, VA: -0.065, AW: -0.055, WA: -0.055, AT: -0.055, TA: -0.055,
+  AY: -0.060, YA: -0.060, LT: -0.055, LY: -0.055, To: -0.045, Tr: -0.040,
+  Te: -0.040, Ta: -0.045, Ty: -0.045, Va: -0.045, Ve: -0.045, Vo: -0.045,
+  We: -0.035, Wa: -0.035, Wo: -0.035, Yo: -0.045, Ya: -0.045, Ye: -0.045,
+  FA: -0.050, PA: -0.055, KO: -0.025, RO: -0.020, fi: -0.025, fl: -0.025
+});
+
+const V115_OFFLINE_FONT_STACK = Object.freeze({
+  sans: '"Plus Jakarta Sans", "Inter", sans-serif',
+  editorial: '"Playfair Display", "Instrument Serif", Georgia, serif',
+  serif: '"Instrument Serif", "Playfair Display", Georgia, serif',
+  mono: '"JetBrains Mono", monospace',
+  inter: '"Inter", "Plus Jakarta Sans", sans-serif'
+});
+
+const __v115TextMeasureCache = new Map();
+const V115_MAX_TEXT_CACHE = 4096;
+
+function v115MeasureTextCached(ctx, font, text) {
+  const key = `${font}|${text}`;
+  const cached = __v115TextMeasureCache.get(key);
+  if (cached !== undefined) return cached;
+  if (__v115TextMeasureCache.size >= V115_MAX_TEXT_CACHE) {
+    __v115TextMeasureCache.clear();
+  }
+  let w = text.length * 10;
+  try {
+    if (ctx && typeof ctx.measureText === "function") {
+      ctx.font = font;
+      const m = ctx.measureText(text);
+      if (m && Number.isFinite(m.width)) w = m.width;
+    }
+  } catch (_) {}
+  __v115TextMeasureCache.set(key, w);
+  return w;
+}
+
+function v115ResolveFontFamily(fontOpt) {
+  if (!fontOpt) return V115_OFFLINE_FONT_STACK.sans;
+  const k = String(fontOpt).trim().toLowerCase();
+  if (V115_OFFLINE_FONT_STACK[k]) return V115_OFFLINE_FONT_STACK[k];
+  return String(fontOpt);
+}
+
+function v115SpringEase(u, overshoot) {
+  const x = clampNum(Number(u), 0, 1);
+  if (x <= 0) return 0;
+  if (x >= 1) return 1;
+  const ov = clampNum(Number(overshoot ?? 0.14), 0, 0.5);
+  const decay = Math.exp(-6.2 * x);
+  return 1 - decay * Math.cos(x * Math.PI * (2.2 + ov * 4));
+}
+
+function v115ReadAudioSyncMod(audioSync, tSec) {
+  if (!audioSync || audioSync === false) {
+    return { scaleBoost: 0, liftY: 0, glowBoost: 0, active: false, value: 0, source: "none", mode: "none" };
+  }
+  const cfg = typeof audioSync === "object" ? audioSync : { source: "vo", mode: "energy", intensity: 0.25 };
+  const source = String(cfg.source || "vo").toLowerCase();
+  const mode = String(cfg.mode || "energy").toLowerCase();
+  const intensity = clampNum(Number(cfg.intensity ?? 0.25), 0, 1.5);
+  const react = typeof globalThis !== "undefined" ? globalThis.__currentAudioReact : null;
+  let val = 0;
+
+  if (react && typeof react === "object") {
+    if (mode === "mouthopen") {
+      if (typeof react.mouthOpen === "function") val = Number(react.mouthOpen(source === "bgm" ? "bgm" : "vo")) || 0;
+      else if (typeof react.energy === "function") val = Number(react.energy(source)) || 0;
+    } else if (mode === "beatpulse") {
+      if (typeof react.beatPulse === "function") val = Number(react.beatPulse(source === "vo" ? "vo" : "bgm")) || 0;
+      else if (typeof react.energy === "function") val = Number(react.energy(source)) || 0;
+    } else {
+      if (typeof react.energy === "function") val = Number(react.energy(source)) || 0;
+      else if (typeof react.rms === "function") val = Number(react.rms(source)) || 0;
+    }
+  }
+
+  val = clampNum(Number.isFinite(val) ? val : 0, 0, 1.5);
+  return {
+    active: true,
+    source,
+    mode,
+    value: val,
+    scaleBoost: val * intensity * 0.14,
+    liftY: -val * intensity * 8,
+    glowBoost: val * intensity
+  };
+}
+
+function v115SafeCanvasRun(ctx, fn) {
+  if (typeof withIsolatedCanvas2D === "function") {
+    return withIsolatedCanvas2D(ctx, fn);
+  }
+  ctx.save();
+  try {
+    return fn();
+  } finally {
+    ctx.restore();
+  }
+}
+
+// =======================================================
+// 1. KINETIC TYPOGRAPHY (ktype.renderBlock)
+// =======================================================
+
+function ktypeRenderBlock(ctx, opts) {
+  if (!ctx || typeof ctx.fillText !== "function") {
+    v115Throw("E_KTYPE_INVALID_CTX", "ktype.renderBlock requires a valid Canvas 2D context.");
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const text = String(o.text ?? "");
+  if (!text.trim()) {
+    return { drawn: false, tokenCount: 0, mode: String(o.mode || "word"), bounds: { x: 0, y: 0, width: 0, height: 0 }, audioSync: null };
+  }
+
+  const mode = String(o.mode || "word").trim().toLowerCase();
+  if (mode !== "char" && mode !== "word" && mode !== "line") {
+    v115Throw("E_KTYPE_INVALID_MODE", `Unsupported ktype mode '${o.mode}'. Expected 'char', 'word', or 'line'.`);
+  }
+
+  const x = Number(o.x ?? 80);
+  const y = Number(o.y ?? 200);
+  const maxWidth = Math.max(40, Number(o.maxWidth ?? (ctx.canvas ? ctx.canvas.width * 0.82 : 800)));
+  const fontSize = clampNum(Number(o.fontSize ?? o.size ?? 64), 10, 320);
+  const fontWeight = String(o.fontWeight ?? o.weight ?? "700");
+  const fontStyle = String(o.fontStyle ?? "normal");
+  const fontFamily = v115ResolveFontFamily(o.fontFamily || o.font || "editorial");
+  const lineHeight = Number(o.lineHeight ?? fontSize * 1.14);
+  const letterSpacing = Number(o.letterSpacing ?? o.tracking ?? 0);
+  const opticalKerning = o.opticalKerning !== false;
+  const align = String(o.align || "left").toLowerCase();
+  const color = String(o.color || "#F5F2EB");
+  const accentColor = o.accentColor ? String(o.accentColor) : null;
+  const accentWords = new Set((Array.isArray(o.accentWords) ? o.accentWords : []).map((w) => String(w).toLowerCase()));
+  const clipReveal = o.clipReveal !== false;
+  const tSec = Number(o.t ?? 0);
+  const enterStart = Number(o.startTime ?? o.enterStart ?? 0);
+  const enterDuration = Math.max(0.05, Number(o.enterDuration ?? 0.55));
+  const exitStart = o.exitTime !== undefined ? Number(o.exitTime) : (o.exitStart !== undefined ? Number(o.exitStart) : Infinity);
+  const exitDuration = Math.max(0.05, Number(o.exitDuration ?? 0.35));
+  const stagger = Math.max(0, Number(o.stagger ?? (mode === "char" ? 0.025 : (mode === "word" ? 0.065 : 0.12))));
+  const slideOffsetY = Number(o.slideY ?? fontSize * 0.65);
+  const baseAlpha = clampNum(Number(o.alpha ?? 1), 0, 1);
+  const overshoot = clampNum(Number(o.overshoot ?? 0.12), 0, 0.45);
+  const audioMod = v115ReadAudioSyncMod(o.audioSync, tSec);
+
+  const fontSpec = `${fontStyle} ${fontWeight} ${fontSize}px ${fontFamily}`;
+
+  // Word-wrap into lines deterministically using cached metrics
+  const rawParagraphs = text.split(/\r?\n/);
+  const lines = [];
+  for (let p = 0; p < rawParagraphs.length; p++) {
+    const words = rawParagraphs[p].split(/\s+/).filter(Boolean);
+    if (words.length === 0) {
+      lines.push("");
+      continue;
+    }
+    let current = words[0];
+    for (let i = 1; i < words.length; i++) {
+      const cand = current + " " + words[i];
+      const candW = v115MeasureTextCached(ctx, fontSpec, cand) + Math.max(0, cand.length - 1) * letterSpacing;
+      if (candW <= maxWidth) {
+        current = cand;
+      } else {
+        lines.push(current);
+        current = words[i];
+      }
+    }
+    lines.push(current);
+  }
+
+  let tokenIndex = 0;
+  let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
+
+  function measureCharAdvance(str, idx) {
+    const ch = str[idx];
+    let adv = v115MeasureTextCached(ctx, fontSpec, ch) + letterSpacing;
+    if (opticalKerning && idx + 1 < str.length) {
+      const pair = ch + str[idx + 1];
+      if (V115_OPTICAL_KERN_PAIRS[pair]) {
+        adv += V115_OPTICAL_KERN_PAIRS[pair] * fontSize;
+      }
+    }
+    return adv;
+  }
+
+  function measureLineWidth(str) {
+    if (!str) return 0;
+    let total = 0;
+    for (let i = 0; i < str.length; i++) {
+      total += measureCharAdvance(str, i);
+    }
+    return total;
+  }
+
+  function computeTokenAnim(idx) {
+    const localIn = clampNum((tSec - (enterStart + idx * stagger)) / enterDuration, 0, 1);
+    const inEase = v115SpringEase(localIn, overshoot);
+    let outEase = 1;
+    if (Number.isFinite(exitStart) && tSec >= exitStart) {
+      const localOut = clampNum((tSec - (exitStart + idx * stagger * 0.5)) / exitDuration, 0, 1);
+      outEase = 1 - (localOut * localOut * (3 - 2 * localOut));
+    }
+    const alpha = clampNum(baseAlpha * clampNum(localIn * 1.6, 0, 1) * outEase, 0, 1);
+    const dy = (1 - inEase) * slideOffsetY + (1 - outEase) * (-slideOffsetY * 0.45) + audioMod.liftY;
+    const scale = (0.94 + 0.06 * inEase) * (1 + audioMod.scaleBoost);
+    return { alpha, dy, scale, progress: inEase * outEase };
+  }
+
+  v115SafeCanvasRun(ctx, () => {
+    ctx.font = fontSpec;
+    ctx.textBaseline = "top";
+    ctx.textAlign = "left";
+    ctx.globalCompositeOperation = "source-over";
+
+    // Optional editorial eyebrow / kicker hierarchy above main block
+    let blockStartY = y;
+    if (o.eyebrow) {
+      const ebSize = Math.max(11, Math.round(fontSize * 0.24));
+      const ebFont = `600 ${ebSize}px ${V115_OFFLINE_FONT_STACK.mono}`;
+      const ebAnim = computeTokenAnim(0);
+      ctx.save();
+      ctx.font = ebFont;
+      ctx.fillStyle = String(o.eyebrowColor || accentColor || color);
+      ctx.globalAlpha = ebAnim.alpha * 0.78;
+      const ebText = String(o.eyebrow).toUpperCase();
+      const ebW = v115MeasureTextCached(ctx, ebFont, ebText);
+      const ebX = align === "center" ? x - ebW * 0.5 : (align === "right" ? x - ebW : x);
+      ctx.fillText(ebText, ebX, blockStartY - ebSize * 1.55 + ebAnim.dy * 0.35);
+      ctx.restore();
+      minY = Math.min(minY, blockStartY - ebSize * 1.55);
+      minX = Math.min(minX, ebX);
+      maxX = Math.max(maxX, ebX + ebW);
+    }
+
+    for (let li = 0; li < lines.length; li++) {
+      const lineStr = lines[li];
+      const lineW = measureLineWidth(lineStr);
+      const lineX = align === "center" ? x - lineW * 0.5 : (align === "right" ? x - lineW : x);
+      const lineY = blockStartY + li * lineHeight;
+
+      minX = Math.min(minX, lineX);
+      minY = Math.min(minY, lineY);
+      maxX = Math.max(maxX, lineX + lineW);
+      maxY = Math.max(maxY, lineY + lineHeight);
+
+      ctx.save();
+      if (clipReveal) {
+        ctx.beginPath();
+        ctx.rect(lineX - fontSize * 0.2, lineY - fontSize * 0.15, lineW + fontSize * 0.4, lineHeight + fontSize * 0.25);
+        ctx.clip();
+      }
+
+      if (mode === "line") {
+        const anim = computeTokenAnim(tokenIndex++);
+        if (anim.alpha > 0.004) {
+          ctx.globalAlpha = anim.alpha;
+          ctx.fillStyle = color;
+          ctx.translate(lineX, lineY + anim.dy);
+          if (Math.abs(anim.scale - 1) > 0.001) ctx.scale(anim.scale, anim.scale);
+          let cx = 0;
+          for (let ci = 0; ci < lineStr.length; ci++) {
+            ctx.fillText(lineStr[ci], cx, 0);
+            cx += measureCharAdvance(lineStr, ci);
+          }
+        }
+      } else if (mode === "word") {
+        const parts = lineStr.split(/(\s+)/);
+        let cx = lineX;
+        for (let pi = 0; pi < parts.length; pi++) {
+          const part = parts[pi];
+          if (!part) continue;
+          const partW = measureLineWidth(part);
+          if (/^\s+$/.test(part)) {
+            cx += partW;
+            continue;
+          }
+          const anim = computeTokenAnim(tokenIndex++);
+          if (anim.alpha > 0.004) {
+            const cleanWord = part.replace(/[^a-zA-Z0-9_-]/g, "").toLowerCase();
+            const useAccent = accentColor && accentWords.has(cleanWord);
+            ctx.save();
+            ctx.globalAlpha = anim.alpha;
+            ctx.fillStyle = useAccent ? accentColor : color;
+            ctx.translate(cx + partW * 0.5, lineY + lineHeight * 0.5 + anim.dy);
+            if (Math.abs(anim.scale - 1) > 0.001) ctx.scale(anim.scale, anim.scale);
+            let localX = -partW * 0.5;
+            for (let ci = 0; ci < part.length; ci++) {
+              ctx.fillText(part[ci], localX, -lineHeight * 0.5);
+              localX += measureCharAdvance(part, ci);
+            }
+            ctx.restore();
+          }
+          cx += partW;
+        }
+      } else {
+        // mode === "char"
+        let cx = lineX;
+        for (let ci = 0; ci < lineStr.length; ci++) {
+          const ch = lineStr[ci];
+          const adv = measureCharAdvance(lineStr, ci);
+          if (ch !== " ") {
+            const anim = computeTokenAnim(tokenIndex++);
+            if (anim.alpha > 0.004) {
+              ctx.save();
+              ctx.globalAlpha = anim.alpha;
+              ctx.fillStyle = color;
+              ctx.translate(cx + adv * 0.5, lineY + lineHeight * 0.5 + anim.dy);
+              if (Math.abs(anim.scale - 1) > 0.001) ctx.scale(anim.scale, anim.scale);
+              ctx.fillText(ch, -adv * 0.5, -lineHeight * 0.5);
+              ctx.restore();
+            }
+          }
+          cx += adv;
+        }
+      }
+      ctx.restore();
+    }
+
+    if (o.markHud !== false && typeof __studioLayerState !== "undefined") {
+      __studioLayerState.markHud();
+    }
+  });
+
+  const bounds = {
+    x: Number.isFinite(minX) ? Math.round(minX) : Math.round(x),
+    y: Number.isFinite(minY) ? Math.round(minY) : Math.round(y),
+    width: Number.isFinite(maxX - minX) ? Math.max(0, Math.round(maxX - minX)) : 0,
+    height: Number.isFinite(maxY - minY) ? Math.max(0, Math.round(maxY - minY)) : 0
+  };
+
+  return {
+    drawn: true,
+    mode,
+    tokenCount: tokenIndex,
+    lines,
+    bounds,
+    audioSync: audioMod
+  };
+}
+
+const V115_KTYPE_NAMESPACE = Object.freeze({
+  renderBlock: ktypeRenderBlock,
+  fonts: V115_OFFLINE_FONT_STACK
+});
+
+// =======================================================
+// 2. SWISS ARCHIVAL GRID (layout.*)
+// =======================================================
+
+function layoutCreateGrid(W, H, opts) {
+  const width = Number(W);
+  const height = Number(H);
+  if (!Number.isFinite(width) || width < 16 || !Number.isFinite(height) || height < 16) {
+    v115Throw("E_LAYOUT_INVALID_DIMENSIONS", `layout.createGrid requires finite W and H >= 16, got ${W}x${H}.`);
+  }
+
+  const o = opts && typeof opts === "object" ? opts : {};
+  const isPortrait = height >= width;
+  const aspect = width / height;
+  const columns = clampNum(Math.round(Number(o.columns ?? (isPortrait ? 6 : 12))), 1, 24);
+  const rows = clampNum(Math.round(Number(o.rows ?? (isPortrait ? 12 : 8))), 1, 24);
+
+  // Composition-relative safe zones (9:16 social vs 16:9 cinema vs 1:1 editorial)
+  const safeTopFrac = isPortrait ? 0.11 : 0.08;
+  const safeBottomFrac = isPortrait ? 0.15 : 0.09;
+  const safeSideFrac = isPortrait ? 0.07 : 0.065;
+
+  const marginX = Number(o.marginX ?? Math.round(width * safeSideFrac));
+  const marginTop = Number(o.marginTop ?? Math.round(height * safeTopFrac));
+  const marginBottom = Number(o.marginBottom ?? Math.round(height * safeBottomFrac));
+  const gutter = Math.max(0, Number(o.gutter ?? Math.round(Math.min(width, height) * 0.018)));
+  const baseline = Math.max(4, Number(o.baseline ?? Math.round(Math.min(width, height) / 135)));
+
+  const contentX = marginX;
+  const contentY = marginTop;
+  const contentW = Math.max(16, width - marginX * 2);
+  const contentH = Math.max(16, height - marginTop - marginBottom);
+  const colWidth = (contentW - gutter * (columns - 1)) / columns;
+  const rowHeight = (contentH - gutter * (rows - 1)) / rows;
+
+  const colEdges = [];
+  for (let c = 0; c < columns; c++) {
+    const cx = contentX + c * (colWidth + gutter);
+    colEdges.push(Object.freeze({ index: c, x: cx, right: cx + colWidth, width: colWidth }));
+  }
+
+  const safeZone = Object.freeze({
+    left: contentX,
+    top: contentY,
+    right: width - marginX,
+    bottom: height - marginBottom,
+    width: contentW,
+    height: contentH
+  });
+
+  const thirds = Object.freeze({
+    x1: width / 3,
+    x2: (width * 2) / 3,
+    y1: height / 3,
+    y2: (height * 2) / 3
+  });
+
+  const phiInv = 1 / V115_GOLDEN_RATIO;
+  const golden = Object.freeze({
+    ratio: V115_GOLDEN_RATIO,
+    xMinor: width * (1 - phiInv),
+    xMajor: width * phiInv,
+    yMinor: height * (1 - phiInv),
+    yMajor: height * phiInv
+  });
+
+  function col(startCol, spanCols) {
+    const sc = clampNum(Math.round(Number(startCol) || 0), 0, columns - 1);
+    const sp = clampNum(Math.round(Number(spanCols) || 1), 1, columns - sc);
+    const x = contentX + sc * (colWidth + gutter);
+    const w = sp * colWidth + (sp - 1) * gutter;
+    return { x, width: w, right: x + w };
+  }
+
+  function row(startRow, spanRows) {
+    const sr = clampNum(Math.round(Number(startRow) || 0), 0, rows - 1);
+    const sp = clampNum(Math.round(Number(spanRows) || 1), 1, rows - sr);
+    const y = contentY + sr * (rowHeight + gutter);
+    const h = sp * rowHeight + (sp - 1) * gutter;
+    return { y, height: h, bottom: y + h };
+  }
+
+  function cell(startCol, startRow, spanCols, spanRows) {
+    const c = col(startCol, spanCols || 1);
+    const r = row(startRow, spanRows || 1);
+    return { x: c.x, y: r.y, width: c.width, height: r.height, right: c.right, bottom: r.bottom };
+  }
+
+  return Object.freeze({
+    kind: "swiss_archival_grid",
+    W: width,
+    H: height,
+    aspect,
+    isPortrait,
+    columns,
+    rows,
+    gutter,
+    baseline,
+    colWidth,
+    rowHeight,
+    colEdges: Object.freeze(colEdges),
+    safeZone,
+    thirds,
+    golden,
+    col,
+    row,
+    cell
+  });
+}
+
+function layoutDrawBlueprintGuides(ctx, grid, opts) {
+  if (!ctx || typeof ctx.beginPath !== "function") {
+    v115Throw("E_LAYOUT_INVALID_CTX", "layout.drawBlueprintGuides requires a valid Canvas 2D context.");
+  }
+  if (!grid || grid.kind !== "swiss_archival_grid") {
+    v115Throw("E_LAYOUT_INVALID_GRID", "layout.drawBlueprintGuides requires a grid from layout.createGrid().");
+  }
+
+  const o = opts && typeof opts === "object" ? opts : {};
+  const color = String(o.color || "rgba(235, 228, 212, 0.22)");
+  const accentColor = String(o.accentColor || "rgba(218, 165, 92, 0.38)");
+  const lineWidth = clampNum(Number(o.lineWidth ?? 1), 0.5, 4);
+  const showColumns = o.showColumns !== false;
+  const showGolden = o.showGolden !== false;
+  const showThirds = !!o.showThirds;
+  const showCropMarks = o.showCropMarks !== false;
+  const showBaseline = !!o.showBaseline;
+
+  v115SafeCanvasRun(ctx, () => {
+    ctx.strokeStyle = color;
+    ctx.lineWidth = lineWidth;
+
+    // Outer safe-zone frame
+    ctx.strokeRect(grid.safeZone.left, grid.safeZone.top, grid.safeZone.width, grid.safeZone.height);
+
+    // Editorial columns
+    if (showColumns) {
+      ctx.beginPath();
+      for (let i = 0; i < grid.colEdges.length; i++) {
+        const ce = grid.colEdges[i];
+        ctx.moveTo(ce.x, grid.safeZone.top);
+        ctx.lineTo(ce.x, grid.safeZone.bottom);
+        ctx.moveTo(ce.right, grid.safeZone.top);
+        ctx.lineTo(ce.right, grid.safeZone.bottom);
+      }
+      ctx.stroke();
+    }
+
+    // Baseline rhythm
+    if (showBaseline) {
+      ctx.save();
+      ctx.globalAlpha = 0.45;
+      ctx.beginPath();
+      const step = Math.max(12, grid.baseline * 4);
+      for (let y = grid.safeZone.top; y <= grid.safeZone.bottom; y += step) {
+        ctx.moveTo(grid.safeZone.left, y);
+        ctx.lineTo(grid.safeZone.right, y);
+      }
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Golden ratio lines
+    if (showGolden) {
+      ctx.save();
+      ctx.strokeStyle = accentColor;
+      if (typeof ctx.setLineDash === "function") ctx.setLineDash([6, 6]);
+      ctx.beginPath();
+      ctx.moveTo(grid.golden.xMajor, 0);
+      ctx.lineTo(grid.golden.xMajor, grid.H);
+      ctx.moveTo(0, grid.golden.yMajor);
+      ctx.lineTo(grid.W, grid.golden.yMajor);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Rule of thirds
+    if (showThirds) {
+      ctx.save();
+      ctx.strokeStyle = accentColor;
+      ctx.beginPath();
+      ctx.moveTo(grid.thirds.x1, 0); ctx.lineTo(grid.thirds.x1, grid.H);
+      ctx.moveTo(grid.thirds.x2, 0); ctx.lineTo(grid.thirds.x2, grid.H);
+      ctx.moveTo(0, grid.thirds.y1); ctx.lineTo(grid.W, grid.thirds.y1);
+      ctx.moveTo(0, grid.thirds.y2); ctx.lineTo(grid.W, grid.thirds.y2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Archival registration crosshairs at safe-zone corners
+    if (showCropMarks) {
+      const m = Math.max(10, Math.round(Math.min(grid.W, grid.H) * 0.018));
+      const corners = [
+        [grid.safeZone.left, grid.safeZone.top],
+        [grid.safeZone.right, grid.safeZone.top],
+        [grid.safeZone.left, grid.safeZone.bottom],
+        [grid.safeZone.right, grid.safeZone.bottom]
+      ];
+      ctx.strokeStyle = accentColor;
+      ctx.lineWidth = Math.max(1, lineWidth * 1.25);
+      ctx.beginPath();
+      for (let i = 0; i < corners.length; i++) {
+        const [cx, cy] = corners[i];
+        ctx.moveTo(cx - m, cy); ctx.lineTo(cx + m, cy);
+        ctx.moveTo(cx, cy - m); ctx.lineTo(cx, cy + m);
+      }
+      ctx.stroke();
+    }
+  });
+
+  return { drawn: true, safeZone: grid.safeZone };
+}
+
+function layoutDrawSpecimenCaption(ctx, grid, opts) {
+  if (!ctx || typeof ctx.fillText !== "function") {
+    v115Throw("E_LAYOUT_INVALID_CTX", "layout.drawSpecimenCaption requires a valid Canvas 2D context.");
+  }
+  if (!grid || grid.kind !== "swiss_archival_grid") {
+    v115Throw("E_LAYOUT_INVALID_GRID", "layout.drawSpecimenCaption requires a grid from layout.createGrid().");
+  }
+
+  const o = opts && typeof opts === "object" ? opts : {};
+  const plateId = String(o.plateId || o.catalog || "PLATE IV · NO. 014");
+  const title = String(o.title || "Monstera Deliciosa");
+  const latin = String(o.latin || o.subtitle || "Araceae — Botanical Archival Study");
+  const meta = String(o.meta || "SCALE 1:1 · ARCHIVE EDITION");
+  const position = String(o.position || "bottom-left").toLowerCase();
+  const color = String(o.color || "#F2EDE2");
+  const accentColor = String(o.accentColor || "#D5A863");
+  const scaleUnit = Math.min(grid.W, grid.H) / 1080;
+
+  const boxW = Math.min(grid.safeZone.width * 0.86, Number(o.width ?? grid.col(0, Math.min(4, grid.columns)).width));
+  const titleSize = Math.max(18, Math.round(Number(o.titleSize ?? 34 * scaleUnit)));
+  const subSize = Math.max(12, Math.round(Number(o.subtitleSize ?? 18 * scaleUnit)));
+  const metaSize = Math.max(10, Math.round(Number(o.metaSize ?? 13 * scaleUnit)));
+  const pad = Math.max(10, Math.round(16 * scaleUnit));
+  const boxH = pad * 2 + metaSize * 1.6 + titleSize * 1.25 + subSize * 1.45 + metaSize * 1.4;
+
+  let bx = grid.safeZone.left;
+  let by = grid.safeZone.bottom - boxH;
+  if (position.includes("right")) bx = grid.safeZone.right - boxW;
+  if (position.includes("top")) by = grid.safeZone.top;
+  if (Number.isFinite(Number(o.x))) bx = Number(o.x);
+  if (Number.isFinite(Number(o.y))) by = Number(o.y);
+
+  v115SafeCanvasRun(ctx, () => {
+    ctx.globalAlpha = clampNum(Number(o.alpha ?? 1), 0, 1);
+    if (o.backdrop !== false) {
+      ctx.fillStyle = String(o.backdropColor || "rgba(12, 16, 14, 0.56)");
+      ctx.fillRect(bx, by, boxW, boxH);
+    }
+    // Hairline archival top rule
+    ctx.strokeStyle = accentColor;
+    ctx.lineWidth = Math.max(1, 1.5 * scaleUnit);
+    ctx.beginPath();
+    ctx.moveTo(bx, by);
+    ctx.lineTo(bx + boxW, by);
+    ctx.stroke();
+
+    let curY = by + pad;
+    ctx.textAlign = "left";
+    ctx.textBaseline = "top";
+
+    ctx.font = `600 ${metaSize}px ${V115_OFFLINE_FONT_STACK.mono}`;
+    ctx.fillStyle = accentColor;
+    ctx.fillText(plateId.toUpperCase(), bx + pad, curY);
+    curY += metaSize * 1.6;
+
+    ctx.font = `700 ${titleSize}px ${V115_OFFLINE_FONT_STACK.editorial}`;
+    ctx.fillStyle = color;
+    ctx.fillText(title, bx + pad, curY);
+    curY += titleSize * 1.25;
+
+    ctx.font = `italic 400 ${subSize}px ${V115_OFFLINE_FONT_STACK.serif}`;
+    ctx.fillStyle = color;
+    ctx.globalAlpha = clampNum(Number(o.alpha ?? 1) * 0.85, 0, 1);
+    ctx.fillText(latin, bx + pad, curY);
+    curY += subSize * 1.45;
+
+    ctx.font = `500 ${metaSize}px ${V115_OFFLINE_FONT_STACK.mono}`;
+    ctx.globalAlpha = clampNum(Number(o.alpha ?? 1) * 0.65, 0, 1);
+    ctx.fillText(meta, bx + pad, curY);
+
+    if (typeof __studioLayerState !== "undefined") {
+      __studioLayerState.markHud();
+    }
+  });
+
+  return {
+    drawn: true,
+    bounds: { x: Math.round(bx), y: Math.round(by), width: Math.round(boxW), height: Math.round(boxH) }
+  };
+}
+
+const V115_LAYOUT_NAMESPACE = Object.freeze({
+  createGrid: layoutCreateGrid,
+  drawBlueprintGuides: layoutDrawBlueprintGuides,
+  drawSpecimenCaption: layoutDrawSpecimenCaption,
+  GOLDEN_RATIO: V115_GOLDEN_RATIO
+});
+
+// =======================================================
+// 3. VECTOR TRIM PATH, MORPH & ORGANIC INK (vec2d.*)
+// =======================================================
+
+function v115NormalizePathPoints(points, label) {
+  if (!Array.isArray(points) || points.length < 2) {
+    v115Throw("E_VEC2D_INVALID_PATH", `${label || "points"} must be an array of at least 2 points.`);
+  }
+  const out = new Array(points.length);
+  for (let i = 0; i < points.length; i++) {
+    const p = points[i];
+    let x, y;
+    if (Array.isArray(p) && p.length >= 2) {
+      x = Number(p[0]); y = Number(p[1]);
+    } else if (p && typeof p === "object") {
+      x = Number(p.x); y = Number(p.y);
+    } else {
+      v115Throw("E_VEC2D_INVALID_POINT", `${label || "points"}[${i}] must be [x,y] or {x,y}.`);
+    }
+    if (!Number.isFinite(x) || !Number.isFinite(y)) {
+      v115Throw("E_VEC2D_INVALID_POINT", `${label || "points"}[${i}] contains non-finite coordinates.`);
+    }
+    out[i] = { x, y };
+  }
+  return out;
+}
+
+function v115MeasurePolyline(pts, closed) {
+  const segLens = [];
+  const cum = [0];
+  let total = 0;
+  const limit = closed ? pts.length : pts.length - 1;
+  for (let i = 0; i < limit; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % pts.length];
+    const d = Math.hypot(b.x - a.x, b.y - a.y);
+    segLens.push(d);
+    total += d;
+    cum.push(total);
+  }
+  return { segLens, cum, total };
+}
+
+function v115SamplePolylineAtDist(pts, metrics, dist, closed) {
+  if (metrics.total <= 1e-6) return { x: pts[0].x, y: pts[0].y };
+  const target = clampNum(dist, 0, metrics.total);
+  const segCount = metrics.segLens.length;
+  for (let i = 0; i < segCount; i++) {
+    const d0 = metrics.cum[i];
+    const d1 = metrics.cum[i + 1];
+    if (target <= d1 || i === segCount - 1) {
+      const span = Math.max(1e-6, d1 - d0);
+      const u = clampNum((target - d0) / span, 0, 1);
+      const a = pts[i];
+      const b = pts[(i + 1) % pts.length];
+      return { x: lerpNum(a.x, b.x, u), y: lerpNum(a.y, b.y, u) };
+    }
+  }
+  const last = closed ? pts[0] : pts[pts.length - 1];
+  return { x: last.x, y: last.y };
+}
+
+function v115ResamplePathByArcLength(pts, sampleCount, closed) {
+  const count = Math.max(2, sampleCount | 0);
+  const metrics = v115MeasurePolyline(pts, closed);
+  const resampled = new Array(count);
+  const denom = closed ? count : (count - 1);
+  for (let i = 0; i < count; i++) {
+    const dist = (i / Math.max(1, denom)) * metrics.total;
+    resampled[i] = v115SamplePolylineAtDist(pts, metrics, dist, closed);
+  }
+  return resampled;
+}
+
+function vec2dDrawTrimPath(ctx, points, startU, endU, opts) {
+  if (!ctx || typeof ctx.beginPath !== "function") {
+    v115Throw("E_VEC2D_INVALID_CTX", "vec2d.drawTrimPath requires a valid Canvas 2D context.");
+  }
+  const pts = v115NormalizePathPoints(points, "points");
+  const o = opts && typeof opts === "object" ? opts : {};
+  const closed = !!o.closed;
+  const sU = clampNum(Number(startU ?? 0), 0, 1);
+  const eU = clampNum(Number(endU ?? 1), 0, 1);
+  const lo = Math.min(sU, eU);
+  const hi = Math.max(sU, eU);
+
+  const metrics = v115MeasurePolyline(pts, closed);
+  if (hi - lo <= 1e-5 || metrics.total <= 1e-5) {
+    return { drawn: false, lengthDrawn: 0, totalLength: metrics.total, pointCount: 0 };
+  }
+
+  const startDist = lo * metrics.total;
+  const endDist = hi * metrics.total;
+  const subPts = [v115SamplePolylineAtDist(pts, metrics, startDist, closed)];
+  const segCount = metrics.segLens.length;
+  for (let i = 1; i <= segCount; i++) {
+    const d = metrics.cum[i];
+    if (d > startDist + 1e-5 && d < endDist - 1e-5) {
+      const p = pts[i % pts.length];
+      subPts.push({ x: p.x, y: p.y });
+    }
+  }
+  subPts.push(v115SamplePolylineAtDist(pts, metrics, endDist, closed));
+
+  v115SafeCanvasRun(ctx, () => {
+    ctx.strokeStyle = String(o.color || o.strokeStyle || "#F2EDE2");
+    ctx.lineWidth = clampNum(Number(o.lineWidth ?? 3), 0.25, 120);
+    ctx.lineCap = String(o.lineCap || "round");
+    ctx.lineJoin = String(o.lineJoin || "round");
+    ctx.globalAlpha = clampNum(Number(o.alpha ?? 1), 0, 1);
+    if (Array.isArray(o.dash) && typeof ctx.setLineDash === "function") {
+      ctx.setLineDash(o.dash);
+    }
+    ctx.beginPath();
+    ctx.moveTo(subPts[0].x, subPts[0].y);
+    for (let i = 1; i < subPts.length; i++) {
+      ctx.lineTo(subPts[i].x, subPts[i].y);
+    }
+    ctx.stroke();
+
+    if (o.headDot) {
+      const tip = subPts[subPts.length - 1];
+      ctx.fillStyle = String(o.headColor || o.color || "#F2EDE2");
+      ctx.beginPath();
+      ctx.arc(tip.x, tip.y, Number(o.headRadius ?? ctx.lineWidth * 1.35), 0, Math.PI * 2);
+      ctx.fill();
+    }
+  });
+
+  return {
+    drawn: true,
+    lengthDrawn: endDist - startDist,
+    totalLength: metrics.total,
+    pointCount: subPts.length,
+    head: subPts[subPts.length - 1]
+  };
+}
+
+function vec2dMorphPaths(pathA, pathB, t, opts) {
+  const ptsA = v115NormalizePathPoints(pathA, "pathA");
+  const ptsB = v115NormalizePathPoints(pathB, "pathB");
+  const u = clampNum(Number(t ?? 0.5), 0, 1);
+  const o = opts && typeof opts === "object" ? opts : {};
+  const closed = !!o.closed;
+  const sampleCount = clampNum(
+    Math.round(Number(o.samples ?? Math.max(ptsA.length, ptsB.length, 32))),
+    4,
+    512
+  );
+
+  const resA = v115ResamplePathByArcLength(ptsA, sampleCount, closed);
+  let resB = v115ResamplePathByArcLength(ptsB, sampleCount, closed);
+
+  // Topology-aware alignment for closed paths: find minimal total squared vertex displacement
+  // across cyclic shifts (and optional reversed winding) to prevent bow-tie twisting.
+  let bestShift = 0;
+  let reversed = false;
+  if (closed) {
+    let bestCost = Infinity;
+    const revB = resB.slice().reverse();
+    const candidates = [resB, revB];
+    for (let dir = 0; dir < 2; dir++) {
+      const cand = candidates[dir];
+      for (let shift = 0; shift < sampleCount; shift++) {
+        let cost = 0;
+        for (let i = 0; i < sampleCount; i++) {
+          const a = resA[i];
+          const b = cand[(i + shift) % sampleCount];
+          const dx = a.x - b.x;
+          const dy = a.y - b.y;
+          cost += dx * dx + dy * dy;
+          if (cost >= bestCost) break;
+        }
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestShift = shift;
+          reversed = dir === 1;
+        }
+      }
+    }
+    const baseB = reversed ? revB : resB;
+    const aligned = new Array(sampleCount);
+    for (let i = 0; i < sampleCount; i++) {
+      aligned[i] = baseB[(i + bestShift) % sampleCount];
+    }
+    resB = aligned;
+  }
+
+  const morphed = new Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    morphed[i] = {
+      x: lerpNum(resA[i].x, resB[i].x, u),
+      y: lerpNum(resA[i].y, resB[i].y, u)
+    };
+  }
+
+  return {
+    points: morphed,
+    t: u,
+    sampleCount,
+    closed,
+    alignedShift: bestShift,
+    reversed
+  };
+}
+
+function vec2dDrawOrganicInkStroke(ctx, points, opts) {
+  if (!ctx || typeof ctx.beginPath !== "function") {
+    v115Throw("E_VEC2D_INVALID_CTX", "vec2d.drawOrganicInkStroke requires a valid Canvas 2D context.");
+  }
+  const pts = v115NormalizePathPoints(points, "points");
+  const o = opts && typeof opts === "object" ? opts : {};
+  const seed = (Number(o.seed ?? 11580) | 0);
+  const baseWidth = clampNum(Number(o.width ?? o.lineWidth ?? 5), 0.5, 80);
+  const taper = clampNum(Number(o.taper ?? 0.65), 0, 0.95);
+  const jitter = clampNum(Number(o.jitter ?? 0.9), 0, 12);
+  const progress = clampNum(Number(o.progress ?? 1), 0, 1);
+  const color = String(o.color || "#1E1C1A");
+  const alpha = clampNum(Number(o.alpha ?? 0.94), 0, 1);
+
+  if (progress <= 1e-4) {
+    return { drawn: false, segmentsDrawn: 0 };
+  }
+
+  const denseCount = clampNum(Math.round(Number(o.samples ?? Math.max(24, pts.length * 4))), 8, 320);
+  const sampled = v115ResamplePathByArcLength(pts, denseCount, false);
+  const activeCount = Math.max(2, Math.round(sampled.length * progress));
+
+  v115SafeCanvasRun(ctx, () => {
+    ctx.strokeStyle = color;
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.globalAlpha = alpha;
+
+    for (let i = 0; i < activeCount - 1; i++) {
+      const u = i / Math.max(1, sampled.length - 1);
+      const pressureEnv = Math.sin(u * Math.PI);
+      const organicNoise = v115ValueNoise2D(u * 11.5, 0.5, seed) * 0.45 + 0.78;
+      const w = Math.max(0.4, baseWidth * (1 - taper * (1 - pressureEnv)) * organicNoise);
+
+      const jx0 = (v115ValueNoise2D(i * 0.7, 1.3, seed + 17) - 0.5) * jitter;
+      const jy0 = (v115ValueNoise2D(i * 0.7, 3.7, seed + 31) - 0.5) * jitter;
+      const jx1 = (v115ValueNoise2D((i + 1) * 0.7, 1.3, seed + 17) - 0.5) * jitter;
+      const jy1 = (v115ValueNoise2D((i + 1) * 0.7, 3.7, seed + 31) - 0.5) * jitter;
+
+      ctx.lineWidth = w;
+      ctx.beginPath();
+      ctx.moveTo(sampled[i].x + jx0, sampled[i].y + jy0);
+      ctx.lineTo(sampled[i + 1].x + jx1, sampled[i + 1].y + jy1);
+      ctx.stroke();
+    }
+  });
+
+  return { drawn: true, segmentsDrawn: activeCount - 1, progress };
+}
+
+const V115_VEC2D_NAMESPACE = Object.freeze({
+  drawTrimPath: vec2dDrawTrimPath,
+  morphPaths: vec2dMorphPaths,
+  drawOrganicInkStroke: vec2dDrawOrganicInkStroke
+});
+
+// =======================================================
+// 4. OPTICAL COMPOSITING & LIQUID GLASS (fx.*)
+// =======================================================
+
+function fxMotionBlurPass(ctx, drawFn, opts) {
+  if (!ctx || typeof ctx.save !== "function") {
+    v115Throw("E_FX_INVALID_CTX", "fx.motionBlurPass requires a valid Canvas 2D context.");
+  }
+  if (typeof drawFn !== "function") {
+    v115Throw("E_FX_INVALID_DRAWFN", "fx.motionBlurPass requires a drawFn(subT, sampleIndex, weight) callback.");
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const fast = v115IsFastPlayback(o);
+  const reqSamples = clampNum(Math.round(Number(o.samples ?? (fast ? 3 : 6))), 1, 16);
+  const samples = fast ? Math.min(reqSamples, 3) : reqSamples;
+  const shutterAngle = clampNum(Number(o.shutterAngle ?? 180), 0, 360);
+  const fps = clampNum(Number(o.fps ?? 30), 1, 120);
+  const baseT = Number(o.t ?? 0);
+  const baseAlpha = clampNum(Number(o.alpha ?? 1), 0, 1);
+  const spanSec = (shutterAngle / 360) * (1 / fps);
+
+  const savedTransform = typeof ctx.getTransform === "function" ? ctx.getTransform() : null;
+  const savedAlpha = ctx.globalAlpha;
+  const savedComp = ctx.globalCompositeOperation;
+
+  try {
+    for (let i = 0; i < samples; i++) {
+      const frac = samples === 1 ? 0 : (i / (samples - 1) - 0.5);
+      const subT = baseT + frac * spanSec;
+      const weight = 1 / samples;
+      ctx.save();
+      try {
+        if (savedTransform && typeof ctx.setTransform === "function") {
+          ctx.setTransform(savedTransform);
+        }
+        ctx.globalCompositeOperation = String(o.composite || "source-over");
+        ctx.globalAlpha = clampNum(baseAlpha * (i === 0 ? 1 / Math.max(1, samples * 0.65) : 1 / (i + 1)), 0.04, 1);
+        drawFn(subT, i, weight);
+      } finally {
+        ctx.restore();
+      }
+    }
+  } finally {
+    if (savedTransform && typeof ctx.setTransform === "function") {
+      try { ctx.setTransform(savedTransform); } catch (_) {}
+    }
+    ctx.globalAlpha = savedAlpha;
+    ctx.globalCompositeOperation = savedComp;
+  }
+
+  return { drawn: true, samples, shutterAngle, spanSec, qualityProfile: fast ? "FAST_PLAYBACK" : "REFERENCE" };
+}
+
+function fxPrismEdge(ctx, drawFn, opts) {
+  if (!ctx || typeof ctx.save !== "function") {
+    v115Throw("E_FX_INVALID_CTX", "fx.prismEdge requires a valid Canvas 2D context.");
+  }
+  if (typeof drawFn !== "function") {
+    v115Throw("E_FX_INVALID_DRAWFN", "fx.prismEdge requires a drawFn(channelColor, offsetX, offsetY) callback.");
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const offset = clampNum(Number(o.offset ?? 2.2), 0, 18);
+  const angle = Number(o.angle ?? 0);
+  const ox = Math.cos(angle) * offset;
+  const oy = Math.sin(angle) * offset;
+  const edgeAlpha = clampNum(Number(o.edgeAlpha ?? 0.28), 0.02, 0.75);
+  const coreColor = String(o.coreColor || "#F5F2EB");
+
+  v115SafeCanvasRun(ctx, () => {
+    // Subtle cyan/warm chromatic fringe channels
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = edgeAlpha;
+    ctx.translate(-ox, -oy);
+    drawFn("rgba(90, 210, 255, 1)", -ox, -oy);
+    ctx.restore();
+
+    ctx.save();
+    ctx.globalCompositeOperation = "screen";
+    ctx.globalAlpha = edgeAlpha;
+    ctx.translate(ox, oy);
+    drawFn("rgba(255, 118, 92, 1)", ox, oy);
+    ctx.restore();
+
+    // Crisp unshifted core preserves typography legibility
+    ctx.save();
+    ctx.globalCompositeOperation = "source-over";
+    ctx.globalAlpha = clampNum(Number(o.alpha ?? 1), 0, 1);
+    drawFn(coreColor, 0, 0);
+    ctx.restore();
+  });
+
+  return { drawn: true, offset, edgeAlpha };
+}
+
+function fxLiquidGlassCard(ctx, x, y, w, h, opts) {
+  if (!ctx || typeof ctx.beginPath !== "function") {
+    v115Throw("E_FX_INVALID_CTX", "fx.liquidGlassCard requires a valid Canvas 2D context.");
+  }
+  const nx = Number(x), ny = Number(y), nw = Number(w), nh = Number(h);
+  if (!Number.isFinite(nx) || !Number.isFinite(ny) || !Number.isFinite(nw) || nw <= 0 || !Number.isFinite(nh) || nh <= 0) {
+    v115Throw("E_FX_INVALID_BOUNDS", "fx.liquidGlassCard requires finite x, y and positive w, h.");
+  }
+  const o = opts && typeof opts === "object" ? opts : {};
+  const radius = clampNum(Number(o.radius ?? Math.min(nw, nh) * 0.12), 0, Math.min(nw, nh) * 0.5);
+  const tint = String(o.tint || "rgba(250, 248, 242, 0.14)");
+  const darkTint = String(o.darkTint || "rgba(12, 18, 24, 0.36)");
+  const borderColor = String(o.borderColor || "rgba(255, 255, 255, 0.42)");
+  const specularStrength = clampNum(Number(o.specular ?? 0.32), 0, 0.85);
+  const sheenAngle = Number(o.sheenAngle ?? 0.35);
+  const alpha = clampNum(Number(o.alpha ?? 1), 0, 1);
+  const frostTint = o.frost !== false;
+
+  const traceRounded = () => {
+    ctx.beginPath();
+    if (typeof ctx.roundRect === "function") {
+      ctx.roundRect(nx, ny, nw, nh, radius);
+    } else {
+      ctx.moveTo(nx + radius, ny);
+      ctx.lineTo(nx + nw - radius, ny);
+      ctx.quadraticCurveTo(nx + nw, ny, nx + nw, ny + radius);
+      ctx.lineTo(nx + nw, ny + nh - radius);
+      ctx.quadraticCurveTo(nx + nw, ny + nh, nx + nw - radius, ny + nh);
+      ctx.lineTo(nx + radius, ny + nh);
+      ctx.quadraticCurveTo(nx, ny + nh, nx, ny + nh - radius);
+      ctx.lineTo(nx, ny + radius);
+      ctx.quadraticCurveTo(nx, ny, nx + radius, ny);
+      ctx.closePath();
+    }
+  };
+
+  v115SafeCanvasRun(ctx, () => {
+    ctx.globalAlpha = alpha;
+    ctx.globalCompositeOperation = "source-over";
+
+    // Soft grounded shadow behind card
+    if (o.shadow !== false) {
+      ctx.save();
+      ctx.shadowColor = String(o.shadowColor || "rgba(4, 8, 14, 0.34)");
+      ctx.shadowBlur = clampNum(Number(o.shadowBlur ?? 26), 0, 64);
+      ctx.shadowOffsetY = Number(o.shadowOffsetY ?? 10);
+      traceRounded();
+      ctx.fillStyle = darkTint;
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Clip to card interior for mobile-safe frosted sheen & refraction highlights
+    ctx.save();
+    traceRounded();
+    ctx.clip();
+
+    // Base frosted translucent glass layer
+    if (frostTint && typeof ctx.createLinearGradient === "function") {
+      const grad = ctx.createLinearGradient(nx, ny, nx + nw * Math.cos(sheenAngle), ny + nh);
+      grad.addColorStop(0, tint);
+      grad.addColorStop(0.45, darkTint);
+      grad.addColorStop(1, tint);
+      ctx.fillStyle = grad;
+    } else {
+      ctx.fillStyle = darkTint;
+    }
+    ctx.fillRect(nx, ny, nw, nh);
+
+    // Subtle specular liquid-glass diagonal sheen band
+    if (specularStrength > 0 && typeof ctx.createLinearGradient === "function") {
+      const spec = ctx.createLinearGradient(nx, ny, nx + nw * 0.65, ny + nh * 0.55);
+      spec.addColorStop(0, `rgba(255, 255, 255, ${(specularStrength * 0.85).toFixed(3)})`);
+      spec.addColorStop(0.28, `rgba(255, 255, 255, ${(specularStrength * 0.22).toFixed(3)})`);
+      spec.addColorStop(0.65, "rgba(255, 255, 255, 0.0)");
+      spec.addColorStop(1, `rgba(220, 238, 255, ${(specularStrength * 0.16).toFixed(3)})`);
+      ctx.fillStyle = spec;
+      ctx.fillRect(nx, ny, nw, nh);
+    }
+
+    // Inner top-edge refraction highlight
+    ctx.strokeStyle = `rgba(255, 255, 255, ${(specularStrength * 0.95).toFixed(3)})`;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(nx + radius, ny + 1);
+    ctx.lineTo(nx + nw - radius, ny + 1);
+    ctx.stroke();
+
+    ctx.restore();
+
+    // Crisp specular border rim
+    traceRounded();
+    ctx.strokeStyle = borderColor;
+    ctx.lineWidth = clampNum(Number(o.borderWidth ?? 1.25), 0.5, 4);
+    ctx.stroke();
+
+    // Properly integrate with layer state so HUD ordering never triggers E201
+    if (o.markHud !== false && typeof __studioLayerState !== "undefined") {
+      __studioLayerState.markHud();
+    }
+  });
+
+  return {
+    drawn: true,
+    bounds: { x: nx, y: ny, width: nw, height: nh, radius }
+  };
+}
+
+const V115_OPTICAL_FX_EXTENSIONS = Object.freeze({
+  motionBlurPass: fxMotionBlurPass,
+  prismEdge: fxPrismEdge,
+  liquidGlassCard: fxLiquidGlassCard
+});
 
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
 // =======================================================
@@ -24729,30 +30592,328 @@ function ensureExportCanvas(width, height) {
   return { c: canvas, c2d: ctx };
 }
 
-function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
-  const table = message && message.audioReact && typeof message.audioReact === "object" ? message.audioReact : null;
-  const voArr = table && Array.isArray(table.vo) ? table.vo : null;
-  const bgmArr = table && Array.isArray(table.bgm) ? table.bgm : null;
-  const energyArr = table && Array.isArray(table.energy) ? table.energy : null;
-  const seed = (message && message.seed) ? (message.seed | 0) : 42;
+const __AUDIO_SOA_VO_CHANNELS = ["rms", "peak", "active", "mouthOpen", "syllablePulse"];
+const __AUDIO_SOA_BGM_CHANNELS = ["rms", "bass", "mid", "treble", "beat", "beatIntensity", "onset"];
 
-  function evalVoAt(fArg) {
-    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
-    if (voArr && voArr.length > 0) {
-      const idx = Math.min(voArr.length - 1, f);
-      const item = voArr[idx];
-      if (item && typeof item === "object") {
-        return {
-          rms: clampNum(Number(item.rms ?? 0), 0, 1),
-          peak: clampNum(Number(item.peak ?? item.rms ?? 0), 0, 1),
-          active: !!item.active,
-          mouthOpen: clampNum(Number(item.mouthOpen ?? item.rms ?? 0), 0, 1),
-          syllablePulse: clampNum(Number(item.syllablePulse ?? item.mouthOpen ?? 0), 0, 1)
-        };
+function __isValidFiniteChannel(arr, expectedLen, isBinary) {
+  if (!arr || (typeof arr.length !== "number")) return { ok: false, reason: "channel is not array-like" };
+  if (expectedLen !== null && arr.length !== expectedLen) {
+    return { ok: false, reason: `channel length ${arr.length} != expected ${expectedLen}` };
+  }
+  for (let i = 0; i < arr.length; i++) {
+    const v = Number(arr[i]);
+    if (!Number.isFinite(v)) {
+      return { ok: false, reason: `non-finite value at index ${i}` };
+    }
+    if (isBinary) {
+      if (v !== 0 && v !== 1) return { ok: false, reason: `non-binary flag ${v} at index ${i}` };
+    } else if (v < -0.001 || v > 1.001) {
+      return { ok: false, reason: `out-of-range sample ${v} at index ${i}` };
+    }
+  }
+  return { ok: true };
+}
+
+function validateAudioEnvelopeTable(table) {
+  const errors = [];
+  if (!table || typeof table !== "object") {
+    return { valid: false, format: "none", frameCount: 0, errors: ["audioReact table is null or non-object"] };
+  }
+  const hasSoaFormat = table.format === "soa" || table.version === 2 ||
+    (table.vo && typeof table.vo === "object" && !Array.isArray(table.vo)) ||
+    (table.bgm && typeof table.bgm === "object" && !Array.isArray(table.bgm));
+
+  if (hasSoaFormat) {
+    if (table.format !== undefined && table.format !== "soa") {
+      errors.push(`Unsupported format '${table.format}' (expected 'soa')`);
+    }
+    if (table.version !== undefined && Number(table.version) !== 2) {
+      errors.push(`Unsupported SoA version '${table.version}' (expected 2)`);
+    }
+    if (table.offsetSec !== undefined && !Number.isFinite(Number(table.offsetSec))) {
+      errors.push("offsetSec must be finite");
+    }
+    let expectedLen = Number.isInteger(table.totalFrames) && table.totalFrames >= 0 ? table.totalFrames : null;
+    if (table.vo !== undefined) {
+      if (!table.vo || typeof table.vo !== "object" || Array.isArray(table.vo)) {
+        errors.push("SoA vo must be a channel object");
+      } else {
+        for (const key of __AUDIO_SOA_VO_CHANNELS) {
+          const ch = table.vo[key];
+          if (!ch || typeof ch.length !== "number") {
+            errors.push(`SoA vo.${key} is missing or not array-like`);
+          } else {
+            if (expectedLen === null) expectedLen = ch.length;
+            const check = __isValidFiniteChannel(ch, expectedLen, key === "active");
+            if (!check.ok) errors.push(`SoA vo.${key}: ${check.reason}`);
+          }
+        }
       }
     }
-    // Deterministic organic speech envelope fallback when no external VO is imported
-    const tSec = f / Math.max(1, fps);
+    if (table.bgm !== undefined) {
+      if (!table.bgm || typeof table.bgm !== "object" || Array.isArray(table.bgm)) {
+        errors.push("SoA bgm must be a channel object");
+      } else {
+        for (const key of __AUDIO_SOA_BGM_CHANNELS) {
+          const ch = table.bgm[key];
+          if (!ch || typeof ch.length !== "number") {
+            errors.push(`SoA bgm.${key} is missing or not array-like`);
+          } else {
+            if (expectedLen === null) expectedLen = ch.length;
+            const check = __isValidFiniteChannel(ch, expectedLen, key === "beat");
+            if (!check.ok) errors.push(`SoA bgm.${key}: ${check.reason}`);
+          }
+        }
+      }
+    }
+    if (table.energy !== undefined) {
+      const check = __isValidFiniteChannel(table.energy, expectedLen, false);
+      if (!check.ok) errors.push(`SoA energy: ${check.reason}`);
+      else if (expectedLen === null) expectedLen = table.energy.length;
+    }
+    return {
+      valid: errors.length === 0,
+      format: "soa",
+      version: Number(table.version ?? 2),
+      frameCount: expectedLen ?? 0,
+      errors
+    };
+  }
+
+  // Backward-compatible AoS format validation
+  const voArr = Array.isArray(table.vo) ? table.vo : null;
+  const bgmArr = Array.isArray(table.bgm) ? table.bgm : null;
+  const energyArr = Array.isArray(table.energy) ? table.energy : null;
+  if (!voArr && !bgmArr && !energyArr) {
+    return { valid: false, format: "unknown", frameCount: 0, errors: ["Unrecognized audioReact schema"] };
+  }
+  const len = voArr ? voArr.length : (bgmArr ? bgmArr.length : energyArr.length);
+  if (voArr && bgmArr && voArr.length !== bgmArr.length) {
+    errors.push(`AoS length mismatch: vo=${voArr.length}, bgm=${bgmArr.length}`);
+  }
+  if (energyArr && energyArr.length !== len) {
+    errors.push(`AoS length mismatch: energy=${energyArr.length}, expected=${len}`);
+  }
+  if (voArr) {
+    for (let i = 0; i < voArr.length; i++) {
+      const it = voArr[i];
+      if (!it || typeof it !== "object" || !Number.isFinite(Number(it.rms ?? 0))) {
+        errors.push(`AoS vo[${i}] contains invalid or non-finite rms`);
+        break;
+      }
+    }
+  }
+  if (bgmArr) {
+    for (let i = 0; i < bgmArr.length; i++) {
+      const it = bgmArr[i];
+      if (!it || typeof it !== "object" || !Number.isFinite(Number(it.rms ?? 0))) {
+        errors.push(`AoS bgm[${i}] contains invalid or non-finite rms`);
+        break;
+      }
+    }
+  }
+  if (energyArr) {
+    const check = __isValidFiniteChannel(energyArr, energyArr.length, false);
+    if (!check.ok) errors.push(`AoS energy: ${check.reason}`);
+  }
+  return { valid: errors.length === 0, format: "aos", version: 1, frameCount: len, errors };
+}
+
+function __toFloat32Channel(arr, len) {
+  const out = new Float32Array(len);
+  if (!arr) return out;
+  const n = Math.min(len, arr.length);
+  for (let i = 0; i < n; i++) {
+    out[i] = clampNum(Number(arr[i]), 0, 1);
+  }
+  return out;
+}
+
+function __sampleChannelLinear(arr, fFloat) {
+  const n = arr.length;
+  if (n === 0) return 0;
+  if (fFloat <= 0) return arr[0];
+  if (fFloat >= n - 1) return arr[n - 1];
+  const i0 = Math.floor(fFloat);
+  const i1 = Math.min(n - 1, i0 + 1);
+  const frac = fFloat - i0;
+  return arr[i0] + (arr[i1] - arr[i0]) * frac;
+}
+
+function __sampleFlagNearest(arr, fFloat) {
+  const n = arr.length;
+  if (n === 0) return false;
+  const idx = Math.max(0, Math.min(n - 1, Math.round(fFloat)));
+  return arr[idx] >= 0.5;
+}
+
+function makeAudioReactRuntime(message, currentFrame, fps, totalFrames, opts) {
+  const rawTable = message && message.audioReact !== undefined ? message.audioReact : null;
+  const seed = (message && message.seed) ? (message.seed | 0) : 42;
+  const safeFps = Math.max(1, Number(fps) || 30);
+  const safeTotalFrames = Math.max(1, Number(totalFrames) || 1);
+
+  const ZERO_VO = Object.freeze({ rms: 0, peak: 0, active: false, mouthOpen: 0, syllablePulse: 0 });
+  const ZERO_BGM = Object.freeze({ rms: 0, bass: 0, mid: 0, treble: 0, beat: false, beatIntensity: 0, onset: 0 });
+
+  // Case 1: Explicit audio envelope table supplied (SoA v2 or legacy AoS) — NEVER substitute synthetic sine waves!
+  if (rawTable !== null) {
+    const validation = validateAudioEnvelopeTable(rawTable);
+    if (!validation.valid) {
+      if (opts && opts.strict) {
+        throw new Error(`Invalid audio envelope table: ${validation.errors.join("; ")}`);
+      }
+      const errList = Object.freeze(validation.errors.slice());
+      return Object.freeze({
+        fps: safeFps,
+        totalFrames: safeTotalFrames,
+        format: validation.format,
+        valid: false,
+        validationErrors: errList,
+        vo: () => ZERO_VO,
+        bgm: () => ZERO_BGM,
+        energy: () => 0,
+        beatPump: () => 0
+      });
+    }
+
+    const frameCount = validation.frameCount;
+    const offsetFrames = Number.isFinite(Number(rawTable.offsetSec))
+      ? Number(rawTable.offsetSec) * safeFps
+      : 0;
+
+    let voRms, voPeak, voActive, voMouth, voSyllable;
+    let bgmRms, bgmBass, bgmMid, bgmTreble, bgmBeat, bgmBeatInt, bgmOnset;
+    let energyBuf;
+
+    if (validation.format === "soa") {
+      voRms = __toFloat32Channel(rawTable.vo && rawTable.vo.rms, frameCount);
+      voPeak = __toFloat32Channel(rawTable.vo && rawTable.vo.peak, frameCount);
+      voActive = __toFloat32Channel(rawTable.vo && rawTable.vo.active, frameCount);
+      voMouth = __toFloat32Channel(rawTable.vo && rawTable.vo.mouthOpen, frameCount);
+      voSyllable = __toFloat32Channel(rawTable.vo && rawTable.vo.syllablePulse, frameCount);
+
+      bgmRms = __toFloat32Channel(rawTable.bgm && rawTable.bgm.rms, frameCount);
+      bgmBass = __toFloat32Channel(rawTable.bgm && rawTable.bgm.bass, frameCount);
+      bgmMid = __toFloat32Channel(rawTable.bgm && rawTable.bgm.mid, frameCount);
+      bgmTreble = __toFloat32Channel(rawTable.bgm && rawTable.bgm.treble, frameCount);
+      bgmBeat = __toFloat32Channel(rawTable.bgm && rawTable.bgm.beat, frameCount);
+      bgmBeatInt = __toFloat32Channel(rawTable.bgm && rawTable.bgm.beatIntensity, frameCount);
+      bgmOnset = __toFloat32Channel(rawTable.bgm && rawTable.bgm.onset, frameCount);
+
+      if (rawTable.energy) {
+        energyBuf = __toFloat32Channel(rawTable.energy, frameCount);
+      } else {
+        energyBuf = new Float32Array(frameCount);
+        for (let i = 0; i < frameCount; i++) {
+          energyBuf[i] = clampNum(voRms[i] * 0.55 + bgmRms[i] * 0.45, 0, 1);
+        }
+      }
+    } else {
+      // Legacy AoS adapter -> compiled once into Float32Array SoA buffers
+      const voArr = Array.isArray(rawTable.vo) ? rawTable.vo : [];
+      const bgmArr = Array.isArray(rawTable.bgm) ? rawTable.bgm : [];
+      const energyArr = Array.isArray(rawTable.energy) ? rawTable.energy : null;
+      voRms = new Float32Array(frameCount);
+      voPeak = new Float32Array(frameCount);
+      voActive = new Float32Array(frameCount);
+      voMouth = new Float32Array(frameCount);
+      voSyllable = new Float32Array(frameCount);
+      bgmRms = new Float32Array(frameCount);
+      bgmBass = new Float32Array(frameCount);
+      bgmMid = new Float32Array(frameCount);
+      bgmTreble = new Float32Array(frameCount);
+      bgmBeat = new Float32Array(frameCount);
+      bgmBeatInt = new Float32Array(frameCount);
+      bgmOnset = new Float32Array(frameCount);
+      energyBuf = new Float32Array(frameCount);
+
+      for (let i = 0; i < frameCount; i++) {
+        const v = voArr[i] || {};
+        voRms[i] = clampNum(Number(v.rms ?? 0), 0, 1);
+        voPeak[i] = clampNum(Number(v.peak ?? v.rms ?? 0), 0, 1);
+        voActive[i] = v.active ? 1 : 0;
+        voMouth[i] = clampNum(Number(v.mouthOpen ?? v.rms ?? 0), 0, 1);
+        voSyllable[i] = clampNum(Number(v.syllablePulse ?? v.mouthOpen ?? 0), 0, 1);
+
+        const b = bgmArr[i] || {};
+        bgmRms[i] = clampNum(Number(b.rms ?? 0), 0, 1);
+        bgmBass[i] = clampNum(Number(b.bass ?? 0), 0, 1);
+        bgmMid[i] = clampNum(Number(b.mid ?? 0), 0, 1);
+        bgmTreble[i] = clampNum(Number(b.treble ?? 0), 0, 1);
+        bgmBeat[i] = b.beat ? 1 : 0;
+        bgmBeatInt[i] = clampNum(Number(b.beatIntensity ?? b.bass ?? 0), 0, 1);
+        bgmOnset[i] = clampNum(Number(b.onset ?? 0), 0, 1);
+
+        energyBuf[i] = energyArr && i < energyArr.length
+          ? clampNum(Number(energyArr[i] ?? 0), 0, 1)
+          : clampNum(voRms[i] * 0.55 + bgmRms[i] * 0.45, 0, 1);
+      }
+    }
+
+    function resolveSampleFrame(fArg) {
+      const raw = fArg !== undefined ? Number(fArg) : Number(currentFrame);
+      if (!Number.isFinite(raw)) return 0;
+      const shifted = raw - offsetFrames;
+      if (frameCount <= 0) return -1;
+      return clampNum(shifted, 0, Math.max(0, frameCount - 1));
+    }
+
+    function evalVoAt(fArg) {
+      if (frameCount === 0) return ZERO_VO;
+      const f = resolveSampleFrame(fArg);
+      return {
+        rms: clampNum(__sampleChannelLinear(voRms, f), 0, 1),
+        peak: clampNum(__sampleChannelLinear(voPeak, f), 0, 1),
+        active: __sampleFlagNearest(voActive, f),
+        mouthOpen: clampNum(__sampleChannelLinear(voMouth, f), 0, 1),
+        syllablePulse: clampNum(__sampleChannelLinear(voSyllable, f), 0, 1)
+      };
+    }
+
+    function evalBgmAt(fArg) {
+      if (frameCount === 0) return ZERO_BGM;
+      const f = resolveSampleFrame(fArg);
+      return {
+        rms: clampNum(__sampleChannelLinear(bgmRms, f), 0, 1),
+        bass: clampNum(__sampleChannelLinear(bgmBass, f), 0, 1),
+        mid: clampNum(__sampleChannelLinear(bgmMid, f), 0, 1),
+        treble: clampNum(__sampleChannelLinear(bgmTreble, f), 0, 1),
+        beat: __sampleFlagNearest(bgmBeat, f),
+        beatIntensity: clampNum(__sampleChannelLinear(bgmBeatInt, f), 0, 1),
+        onset: clampNum(__sampleChannelLinear(bgmOnset, f), 0, 1)
+      };
+    }
+
+    function evalEnergyAt(fArg) {
+      if (frameCount === 0) return 0;
+      const f = resolveSampleFrame(fArg);
+      return clampNum(__sampleChannelLinear(energyBuf, f), 0, 1);
+    }
+
+    function evalBeatPump(fArg) {
+      if (frameCount === 0) return 0;
+      const b = evalBgmAt(fArg);
+      return clampNum(b.beatIntensity * 0.7 + b.bass * 0.3, 0, 1);
+    }
+
+    return Object.freeze({
+      fps: safeFps,
+      totalFrames: frameCount,
+      format: validation.format,
+      valid: true,
+      validationErrors: Object.freeze([]),
+      vo: evalVoAt,
+      bgm: evalBgmAt,
+      energy: evalEnergyAt,
+      beatPump: evalBeatPump
+    });
+  }
+
+  // Case 2: No audioReact payload supplied at all -> deterministic preview-only fallback
+  function evalVoFallback(fArg) {
+    const f = clampNum(fArg !== undefined ? Number(fArg) : currentFrame, 0, Math.max(0, safeTotalFrames - 1));
+    const tSec = f / safeFps;
     const phraseGate = Math.sin(tSec * 1.45 + (seed % 7) * 0.3) > -0.22 ? 1 : 0;
     const sylA = Math.max(0, Math.sin(tSec * 11.8));
     const sylB = Math.max(0, Math.cos(tSec * 6.4 + 0.7));
@@ -24767,25 +30928,9 @@ function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
     };
   }
 
-  function evalBgmAt(fArg) {
-    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
-    if (bgmArr && bgmArr.length > 0) {
-      const idx = Math.min(bgmArr.length - 1, f);
-      const item = bgmArr[idx];
-      if (item && typeof item === "object") {
-        return {
-          rms: clampNum(Number(item.rms ?? 0), 0, 1),
-          bass: clampNum(Number(item.bass ?? 0), 0, 1),
-          mid: clampNum(Number(item.mid ?? 0), 0, 1),
-          treble: clampNum(Number(item.treble ?? 0), 0, 1),
-          beat: !!item.beat,
-          beatIntensity: clampNum(Number(item.beatIntensity ?? item.bass ?? 0), 0, 1),
-          onset: clampNum(Number(item.onset ?? 0), 0, 1)
-        };
-      }
-    }
-    // Deterministic 120 BPM (2 beats/sec) musical pulse fallback
-    const tSec = f / Math.max(1, fps);
+  function evalBgmFallback(fArg) {
+    const f = clampNum(fArg !== undefined ? Number(fArg) : currentFrame, 0, Math.max(0, safeTotalFrames - 1));
+    const tSec = f / safeFps;
     const beatPhase = (tSec * 2.0) % 1;
     const beatPulse = Math.exp(-beatPhase * 5.2);
     const bass = clampNum(0.22 + beatPulse * 0.74, 0, 1);
@@ -24797,29 +30942,31 @@ function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
       bass,
       mid,
       treble,
-      beat: beatPhase < (1.8 / Math.max(24, fps)),
+      beat: beatPhase < (1.8 / Math.max(24, safeFps)),
       beatIntensity: clampNum(beatPulse, 0, 1),
       onset: clampNum(beatPulse * 0.9, 0, 1)
     };
   }
 
-  function evalEnergyAt(fArg) {
-    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
-    if (energyArr && energyArr.length > 0) {
-      const idx = Math.min(energyArr.length - 1, f);
-      return clampNum(Number(energyArr[idx] ?? 0), 0, 1);
-    }
-    const v = evalVoAt(f);
-    const b = evalBgmAt(f);
+  function evalEnergyFallback(fArg) {
+    const v = evalVoFallback(fArg);
+    const b = evalBgmFallback(fArg);
     return clampNum(v.rms * 0.55 + b.rms * 0.45, 0, 1);
   }
 
   return Object.freeze({
-    fps,
-    totalFrames,
-    vo: evalVoAt,
-    bgm: evalBgmAt,
-    energy: evalEnergyAt
+    fps: safeFps,
+    totalFrames: safeTotalFrames,
+    format: "fallback",
+    valid: true,
+    validationErrors: Object.freeze([]),
+    vo: evalVoFallback,
+    bgm: evalBgmFallback,
+    energy: evalEnergyFallback,
+    beatPump: (fArg) => {
+      const b = evalBgmFallback(fArg);
+      return clampNum(b.beatIntensity * 0.7 + b.bass * 0.3, 0, 1);
+    }
   });
 }
 
@@ -24887,43 +31034,47 @@ function makeCam2DApi(W, H, S, t) {
   });
 }
 
-// Fast 12x12 grid sampler for Smart Blank-Frame Guard (anti-black-screen diagnostic)
-function inspectCanvasBlankness(targetCtx, W, H, overlayMode) {
+// Phase 4.4: Single-pass 32x32 downsampled blank-frame & noir-safe diagnostic
+function inspectCanvasBlankness(targetCtx, W, H, overlayMode, opts) {
   if (overlayMode === "pure_black") {
-    return { blankFrame: false, blankReason: null };
+    return { blankFrame: false, blankReason: null, readbackCalls: 0, classification: "PURE_BLACK_ALLOWED" };
   }
   if (!targetCtx || typeof targetCtx.getImageData !== "function" || W < 4 || H < 4) {
-    return { blankFrame: false, blankReason: null };
+    return { blankFrame: false, blankReason: null, readbackCalls: 0, classification: "SKIPPED" };
   }
   try {
-    const steps = 10;
-    let nonEmpty = 0;
-    let opaqueBlack = 0;
-    let total = 0;
-    for (let gy = 0; gy < steps; gy++) {
-      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / steps) * H));
-      for (let gx = 0; gx < steps; gx++) {
-        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / steps) * W));
-        const d = targetCtx.getImageData(px, py, 1, 1).data;
-        total++;
-        if (d[3] >= 8) {
-          if (d[0] > 4 || d[1] > 4 || d[2] > 4) {
-            nonEmpty++;
-          } else {
-            opaqueBlack++;
-          }
-        }
-      }
+    const px = typeof analyzeCanvasDownsampled32x32 === "function"
+      ? analyzeCanvasDownsampled32x32(targetCtx, W, H)
+      : { validBuffer: false, readbackCalls: 0 };
+    if (!px.validBuffer) {
+      return { blankFrame: false, blankReason: null, readbackCalls: px.readbackCalls || 0, classification: "UNREADABLE" };
     }
-    if (nonEmpty === 0 && total > 0) {
-      const reason = opaqueBlack > 0
-        ? "Frame merender hitam polos (0 piksel berwarna). Pastikan latar & objek digambar ke ctx, atau cek apakah fungsi render() dipanggil."
-        : "Frame kosong/transparan (0 piksel tergambar). Pastikan kode menggambar ke ctx pada frame saat ini.";
-      return { blankFrame: true, blankReason: reason };
+    const verdict = typeof evaluateBlackFramePolicy === "function"
+      ? evaluateBlackFramePolicy(px, opts || {})
+      : { isBlank: px.nonBlackRatio === 0, classification: px.nonTransparentRatio === 0 ? "TRANSPARENT_EMPTY" : "SOLID_BLACK_SUSPECTED" };
+    if (verdict.isBlank) {
+      const reason = verdict.classification === "TRANSPARENT_EMPTY"
+        ? "Frame kosong/transparan (0 piksel tergambar). Pastikan kode menggambar ke ctx pada frame saat ini."
+        : "Frame merender hitam polos (0 piksel berwarna, 0 kontras). Pastikan latar & objek digambar ke ctx, atau cek apakah fungsi render() dipanggil.";
+      return {
+        blankFrame: true,
+        blankReason: reason,
+        readbackCalls: px.readbackCalls,
+        classification: verdict.classification,
+        lumaStdDev: px.lumaStdDev,
+        avgLuma: px.avgLuma
+      };
     }
-    return { blankFrame: false, blankReason: null };
+    return {
+      blankFrame: false,
+      blankReason: null,
+      readbackCalls: px.readbackCalls,
+      classification: verdict.classification,
+      lumaStdDev: px.lumaStdDev,
+      avgLuma: px.avgLuma
+    };
   } catch (_) {
-    return { blankFrame: false, blankReason: null };
+    return { blankFrame: false, blankReason: null, readbackCalls: 0, classification: "ERROR" };
   }
 }
 
@@ -24965,7 +31116,7 @@ function compileUserBody(rawSourceBody) {
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online", "sc",
-    "props", "duration", "totalFrames", "meta",
+    "props", "duration", "totalFrames", "meta", "ktype", "layout", "vec2d",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -25045,6 +31196,11 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     gradePresets: optical.presets,
     swarm: swarmApi,
     cinema: cinema25DApi,
+    motionBlurPass: typeof fxMotionBlurPass === "function"
+      ? (c, drawFn, opts) => fxMotionBlurPass(c, drawFn, Object.assign({ t, fps, isExportMode }, opts || {}))
+      : null,
+    prismEdge: typeof fxPrismEdge === "function" ? fxPrismEdge : null,
+    liquidGlassCard: typeof fxLiquidGlassCard === "function" ? fxLiquidGlassCard : null,
     captions(c, cues, tSec, opts) {
       if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
       return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts);
@@ -25118,6 +31274,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
 
   const topLevelSc = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : null;
 
+  const ktypeApi = typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null;
+  const layoutApi = typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null;
+  const vec2dApi = typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null;
+
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
   let detIdx = ((message.seed | 0) ^ (Math.round(clampedFrame * 100) * 2654435761)) | 0;
@@ -25132,7 +31292,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
       audio, sfx, music, phys2D, phys3D, dkv, online, topLevelSc,
-      P, D, totalFrames, Object.freeze(message.meta || {})
+      P, D, totalFrames, Object.freeze(message.meta || {}), ktypeApi, layoutApi, vec2dApi
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -25196,13 +31356,13 @@ function scriptUses3d(sourceBody) {
 }
 
 const StudioEngine = {
-  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.0.0",
-  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.0.0",
+  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.5.0",
+  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.5.0",
 
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.5…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -25233,7 +31393,12 @@ const StudioEngine = {
       threeLoaded: __threeReady,
       softwareGpu: __gpuProfile.isSoftware,
       lightPreview: shouldUseLightPreview(false),
-      gpuRenderer: __gpuProfile.renderer
+      previewProfile: typeof getPreviewQualityProfile === "function" ? getPreviewQualityProfile() : "REFERENCE",
+      gpuRenderer: __gpuProfile.renderer,
+      webglContexts: typeof __webglContextArbiter !== "undefined" ? __webglContextArbiter.getStats() : null,
+      gpuResources: typeof __sceneResourceTracker !== "undefined" ? __sceneResourceTracker.getDiagnostics() : null,
+      lightPool: typeof __lightRigPool !== "undefined" ? __lightRigPool.getDiagnostics() : null,
+      physicsCache: typeof getPhysicsCheckpointStats === "function" ? getPhysicsCheckpointStats() : null
     };
   },
 
@@ -25243,6 +31408,23 @@ const StudioEngine = {
 
   extractLineColumn,
   inspectCanvasBlankness,
+  analyzeCanvasDownsampled32x32: typeof analyzeCanvasDownsampled32x32 === "function" ? analyzeCanvasDownsampled32x32 : null,
+  evaluateBlackFramePolicy: typeof evaluateBlackFramePolicy === "function" ? evaluateBlackFramePolicy : null,
+  setPreviewQualityProfile: typeof setPreviewQualityProfile === "function" ? setPreviewQualityProfile : null,
+  getPreviewQualityProfile: typeof getPreviewQualityProfile === "function" ? getPreviewQualityProfile : null,
+  createSceneResourceTracker: typeof createSceneResourceTracker === "function" ? createSceneResourceTracker : null,
+  sceneResourceTracker: typeof __sceneResourceTracker !== "undefined" ? __sceneResourceTracker : null,
+  createLightRigPool: typeof createLightRigPool === "function" ? createLightRigPool : null,
+  lightRigPool: typeof __lightRigPool !== "undefined" ? __lightRigPool : null,
+  createWebGLContextArbiter: typeof createWebGLContextArbiter === "function" ? createWebGLContextArbiter : null,
+  webglContextArbiter: typeof __webglContextArbiter !== "undefined" ? __webglContextArbiter : null,
+  createCheckpointedPhysicsSolver: typeof createCheckpointedPhysicsSolver === "function" ? createCheckpointedPhysicsSolver : null,
+  createPhysics3DApi: typeof makePhysics3DApi === "function" ? makePhysics3DApi : null,
+  createPhysics2DApi: typeof makePhysics2DApi === "function" ? makePhysics2DApi : null,
+  getPhysicsCheckpointStats: typeof getPhysicsCheckpointStats === "function" ? getPhysicsCheckpointStats : null,
+  clearPhysicsCheckpointCache: typeof clearPhysicsCheckpointCache === "function" ? clearPhysicsCheckpointCache : null,
+  createAudioReactRuntime: makeAudioReactRuntime,
+  validateAudioEnvelope: validateAudioEnvelopeTable,
   runPreFlight: typeof runV11PreFlight === "function" ? runV11PreFlight : null,
   validateGlsl: typeof validateGlslSource === "function" ? validateGlslSource : null,
   buildGlslFragmentWithLineMap: typeof buildGlslFragmentWithLineMap === "function" ? buildGlslFragmentWithLineMap : null,
@@ -25251,17 +31433,33 @@ const StudioEngine = {
   createResourceCacheMachine: typeof createResourceCacheMachine === "function" ? createResourceCacheMachine : null,
   getTopLevelSc: typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController : null,
   disposeV11PostResources: typeof disposeV11PostResources === "function" ? disposeV11PostResources : null,
+  invalidateSandboxSession: typeof invalidateHtmlSandboxSession === "function" ? invalidateHtmlSandboxSession : null,
+  buildHardenedHtmlSandboxDoc: typeof buildHardenedHtmlSandboxDoc === "function" ? buildHardenedHtmlSandboxDoc : null,
+  validateSandboxBridgeMessage: typeof validateSandboxBridgeMessage === "function" ? validateSandboxBridgeMessage : null,
+  isAllowedLocalVaultPath: typeof isAllowedLocalVaultPath === "function" ? isAllowedLocalVaultPath : null,
+  htmlSandboxInnerCsp: typeof HTML_SANDBOX_INNER_CSP === "string" ? HTML_SANDBOX_INNER_CSP : "",
+  ktype: typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null,
+  layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
+  vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
+  opticalFx: typeof V115_OPTICAL_FX_EXTENSIONS !== "undefined" ? V115_OPTICAL_FX_EXTENSIONS : null,
   getV11ApiSurface() {
     const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
     return {
       version: StudioEngine.VERSION,
       contractVersion: StudioEngine.CONTRACT_VERSION,
-      sc: top
+      sc: top,
+      ktype: typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null,
+      layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
+      vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
+      fx: typeof V115_OPTICAL_FX_EXTENSIONS !== "undefined" ? V115_OPTICAL_FX_EXTENSIONS : null
     };
   },
 
   async renderPreviewToCanvas(displayCanvas, message) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (message && message.previewProfile && typeof setPreviewQualityProfile === "function") {
+      setPreviewQualityProfile(message.previewProfile);
+    }
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
     await preloadMediaAssets(message.mediaAssets);
@@ -25319,7 +31517,10 @@ const StudioEngine = {
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
-      const hasDomVisuals = domStage.children.length > 0 && (domStage.textContent.trim().length > 0 || domStage.querySelector("div,svg,canvas,img,p,h1,h2,h3,span,section") !== null);
+      const hasDomVisuals = domStage.children.length > 0 && (
+        domStage.textContent.trim().length > 0 ||
+        domStage.querySelector("iframe,div,svg,canvas,img,p,h1,h2,h3,span,section") !== null
+      );
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       recordPreviewRenderTime(renderMs);
       return {

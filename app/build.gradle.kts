@@ -9,10 +9,10 @@ android {
 
     defaultConfig {
         applicationId = "app.codetovideo.studio"
-        minSdk = 26
+        minSdk = 29
         targetSdk = 36
-        versionCode = 110
-        versionName = "11.0.0"
+        versionCode = 115
+        versionName = "11.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -62,6 +62,8 @@ dependencies {
     implementation(libs.webkit)
     implementation(libs.lifecycle.runtime.ktx)
     implementation(libs.lifecycle.runtime.compose)
+    implementation(libs.lifecycle.viewmodel.ktx)
+    implementation(libs.lifecycle.viewmodel.compose)
     implementation(libs.compose.ui)
     implementation(libs.compose.foundation)
     implementation(libs.compose.runtime)

@@ -8,7 +8,6 @@ import android.graphics.Bitmap
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.PowerManager
@@ -21,6 +20,15 @@ import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+
+/**
+ * Typed exception raised when audio synthesis or AAC encoding fails while `includeAudio = true`.
+ * Prevents silent mute fallbacks so UI can present an explicit diagnostic and one-tap Video-Only retry.
+ */
+class AudioRenderException(
+    message: String,
+    cause: Throwable? = null
+) : IllegalStateException(message, cause)
 
 class RenderController(private val context: Context, private val runtime: WebCanvasRuntime) {
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
@@ -144,7 +152,6 @@ class RenderController(private val context: Context, private val runtime: WebCan
         executor.execute {
             var uri: Uri? = null
             try {
-                check(Build.VERSION.SDK_INT >= 29) { "Snapshot ke Galeri memerlukan Android 10+." }
                 check(runtime.exportSupported) { "Export frame belum tersedia pada perangkat ini." }
                 val hdProject = if (project.renderSettings.longEdge < 1080) {
                     project.copy(renderSettings = project.renderSettings.copy(longEdge = 1080))
@@ -200,7 +207,6 @@ class RenderController(private val context: Context, private val runtime: WebCan
         var encoder: MediaCodecSurfaceEncoder? = null
         var fileDescriptor: android.os.ParcelFileDescriptor? = null
         try {
-            check(Build.VERSION.SDK_INT >= 29) { "Ekspor langsung ke Galeri memerlukan Android 10+." }
             check(runtime.exportSupported) { "Export frame belum tersedia pada Android System WebView ini." }
             val settings = project.renderSettings
             val (width, height) = settings.dimensions()
@@ -216,7 +222,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 settings.voiceoverUri.isNotBlank()
             )
             val encodedAudio = if (wantsAudio) {
-                runCatching {
+                try {
                     ProceduralAudioEngine.synthesizeAndEncode(
                         context = context,
                         durationSeconds = settings.durationSeconds,
@@ -231,22 +237,32 @@ class RenderController(private val context: Context, private val runtime: WebCan
                         bgmUri = settings.bgmUri,
                         bgmGain = settings.bgmVolume,
                         bgmLoop = settings.bgmLoop,
-                        autoDucking = settings.autoDucking
+                        autoDucking = settings.autoDucking,
+                        isCancelled = { cancelled.get() }
                     )
-                }.getOrNull()
+                } catch (cancel: AudioRenderCancelledException) {
+                    throw IllegalStateException("Render dibatalkan saat merender audio.", cancel)
+                } catch (audioError: Throwable) {
+                    val detail = audioError.message?.takeIf { it.isNotBlank() } ?: audioError.javaClass.simpleName
+                    throw AudioRenderException(
+                        "Gagal merender trek audio ($detail). Gunakan opsi Retry Video-Only untuk ekspor tanpa audio.",
+                        audioError
+                    )
+                }
             } else null
 
             val total = settings.totalFrames()
             runtime.invalidatePayloadCache()
 
-            // v11.0 6-Stage Isolated Pre-Flight Gate (Stage A–F):
-            // Runs syntax, structural, shader, deterministic dry-run (Frame 0, Mid, End + Critical),
-            // and differentiated anti-blanking / anti-overexposure diagnostics BEFORE allocating
-            // MediaStore or MediaCodec resources. Blocks export ONLY on hard errors; warnings allow export.
-            val pfReport = runCatching {
+            // v11.5 Fail-Closed 6-Stage Pre-Flight Gate (Stage A–F):
+            // Never bypasses on timeout, crash, or runtime failure. Blocks export on hard errors; warnings allow export.
+            val pfReport = try {
                 runtime.runPreFlight(project).get(25, TimeUnit.SECONDS)
-            }.getOrNull()
-            if (pfReport != null && !pfReport.allowExport) {
+            } catch (pfError: Throwable) {
+                val detail = pfError.message?.takeIf { it.isNotBlank() } ?: pfError.javaClass.simpleName
+                throw IllegalStateException("Pre-Flight BLOCKED: pemeriksaan runtime gagal atau timeout ($detail).", pfError)
+            }
+            if (!pfReport.allowExport) {
                 val firstErr = pfReport.errors.firstOrNull()
                     ?: "Ditemukan kesalahan kritis saat pemeriksaan Pre-Flight."
                 throw IllegalStateException("${pfReport.summaryLabelId}: $firstErr")
@@ -309,51 +325,45 @@ class RenderController(private val context: Context, private val runtime: WebCan
         }
     }
 
-    /**
-     * Fast sparse grid check (256 sample points across the frame): returns true if >98% of sampled pixels
-     * are either completely transparent or pure black (R <= 4, G <= 4, B <= 4).
-     */
-    private fun isRgbaFrameMostlyBlack(rgba: ByteArray): Boolean {
-        val pixelCount = rgba.size / 4
-        if (pixelCount <= 0) return true
-        val samples = 256
-        val step = (pixelCount / samples).coerceAtLeast(1)
-        var nonBlack = 0
-        var tested = 0
-        var idx = 0
-        while (idx < pixelCount && tested < samples) {
-            val base = idx * 4
-            val r = rgba[base].toInt() and 0xFF
-            val g = rgba[base + 1].toInt() and 0xFF
-            val b = rgba[base + 2].toInt() and 0xFF
-            val a = rgba[base + 3].toInt() and 0xFF
-            if (a >= 10 && (r > 5 || g > 5 || b > 5)) {
-                nonBlack++
-            }
-            tested++
-            idx += step
-        }
-        return tested > 0 && (nonBlack.toFloat() / tested.toFloat()) < 0.02f
-    }
-
     fun shutdown() {
         cancel()
         executor.shutdownNow()
     }
 
+    /**
+     * Direct nearest-grid downsample from RGBA ByteArray into a compact preview Bitmap (`<= 480px`)
+     * without allocating a full-resolution 1080p/4K intermediate Bitmap per live frame.
+     */
     private fun makePreviewBitmap(rgba: ByteArray, width: Int, height: Int): Bitmap? = runCatching {
-        val full = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-        full.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+        if (width <= 0 || height <= 0 || rgba.size < width * height * 4) return@runCatching null
         val maxEdge = 480
         val longest = maxOf(width, height)
+        val pw: Int
+        val ph: Int
         if (longest > maxEdge) {
             val scale = maxEdge.toFloat() / longest.toFloat()
-            val pw = (width * scale).toInt().coerceAtLeast(2)
-            val ph = (height * scale).toInt().coerceAtLeast(2)
-            Bitmap.createScaledBitmap(full, pw, ph, true).also { full.recycle() }
+            pw = (width * scale).toInt().coerceAtLeast(2)
+            ph = (height * scale).toInt().coerceAtLeast(2)
         } else {
-            full
+            pw = width
+            ph = height
         }
+        val pixels = IntArray(pw * ph)
+        for (py in 0 until ph) {
+            val sy = ((py.toLong() * height) / ph).toInt().coerceIn(0, height - 1)
+            val rowBase = sy * width
+            val dstRow = py * pw
+            for (px in 0 until pw) {
+                val sx = ((px.toLong() * width) / pw).toInt().coerceIn(0, width - 1)
+                val base = (rowBase + sx) * 4
+                val r = rgba[base].toInt() and 0xFF
+                val g = rgba[base + 1].toInt() and 0xFF
+                val b = rgba[base + 2].toInt() and 0xFF
+                val a = rgba[base + 3].toInt() and 0xFF
+                pixels[dstRow + px] = (a shl 24) or (r shl 16) or (g shl 8) or b
+            }
+        }
+        Bitmap.createBitmap(pixels, pw, ph, Bitmap.Config.ARGB_8888)
     }.getOrNull()
 
     private fun validateVideo(uri: Uri) {

@@ -809,8 +809,8 @@ object ProjectMetadataParser {
 
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
-        val version = json.optInt("schemaVersion", 100)
-        require(version in 1..100) { "Schema metadata tidak didukung (versi $version)." }
+        val version = json.optInt("schemaVersion", 115)
+        require(version in 1..115) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -983,8 +983,8 @@ object ProjectMetadataParser {
             return null
         }
 
-        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 100
-        require(version in 1..100) { "Schema metadata tidak didukung (versi $version)." }
+        val version = numField(jsonText, "schemaVersion")?.toInt() ?: 115
+        require(version in 1..115) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -1216,15 +1216,15 @@ object ProjectMetadataParser {
             runCatching { JSONObject(sanitizeTrailingCommas(extracted.second)) }.getOrElse { JSONObject() }
         } else {
             JSONObject().apply {
-                put("schemaVersion", 100)
-                put("title", "Studio Motion v10.0")
+                put("schemaVersion", 115)
+                put("title", "Studio Motion v11.5")
                 put("defaultDurationSeconds", 8)
-                put("seed", 100)
+                put("seed", 115)
                 put("props", JSONArray())
             }
         }
         if (json.optInt("schemaVersion", 1) < 21) {
-            json.put("schemaVersion", 100)
+            json.put("schemaVersion", 115)
         }
         if (propsDefaultsOverride != null && propsDefaultsOverride.isNotEmpty()) {
             val propsNode = json.opt("props")

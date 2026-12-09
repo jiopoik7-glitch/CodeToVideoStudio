@@ -109,6 +109,20 @@ class SecureKeyVault(private val secretStore: SecretStore) {
         return secretStore.getSecret(provider.slotId)?.takeIf { it.isNotBlank() }
     }
 
+    /**
+     * Provides a temporary [CharArray] copy of the secret for header/request construction and
+     * deterministically overwrites every character with `\u0000` in `finally` immediately after use.
+     */
+    fun <T> withSecretChars(provider: ApiKeyProvider, block: (CharArray) -> T): T? {
+        val secret = getKey(provider) ?: return null
+        val chars = secret.toCharArray()
+        return try {
+            block(chars)
+        } finally {
+            java.util.Arrays.fill(chars, '\u0000')
+        }
+    }
+
     fun hasKey(provider: ApiKeyProvider): Boolean {
         return secretStore.hasSecret(provider.slotId)
     }

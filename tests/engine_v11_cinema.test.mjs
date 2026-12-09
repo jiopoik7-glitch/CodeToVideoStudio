@@ -1031,12 +1031,20 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
   assert.equal(h1, h2, "Root and assets runtime-api-contract.json must be SHA-256 identical");
 
   const contract = JSON.parse(rootBuf.toString("utf8"));
-  assert.equal(contract.contractVersion, "11.0.0");
+  assert.equal(contract.contractVersion, "11.5.0");
+
+  const rootSkillBuf = fs.readFileSync(path.join(ROOT, "SKILL.md"));
+  const assetsSkillBuf = fs.readFileSync(SKILL_PATH);
+  assert.equal(
+    crypto.createHash("sha256").update(rootSkillBuf).digest("hex"),
+    crypto.createHash("sha256").update(assetsSkillBuf).digest("hex"),
+    "Root SKILL.md and assets/docs/skill.md must be SHA-256 identical"
+  );
 
   const { sandbox, getNetworkCalls } = createV11Sandbox({ blockNetwork: true });
   const engine = sandbox.window.StudioEngine;
-  assert.equal(engine.VERSION, "11.0.0");
-  assert.equal(engine.CONTRACT_VERSION, "11.0.0");
+  assert.equal(engine.VERSION, "11.5.0");
+  assert.equal(engine.CONTRACT_VERSION, "11.5.0");
 
   // Verify every v11 namespace & method exists on top-level sc AND inside studio3D.createScene()
   const topSc = engine.getTopLevelSc();
@@ -1085,7 +1093,7 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
   while ((m = jsRe.exec(section)) !== null) {
     jsExamples.push({ name: m[1].trim(), code: m[2].trim() });
   }
-  assert.equal(jsExamples.length, 3, `Expected 3 JS Golden Examples in SKILL.md, found ${jsExamples.length}`);
+  assert.equal(jsExamples.length, 4, `Expected 4 JS Golden Examples in SKILL.md (plus 1 Remotion TSX = 5 total), found ${jsExamples.length}`);
 
   for (const ex of jsExamples) {
     const canvas = createSmartMockCanvas(540, 960);

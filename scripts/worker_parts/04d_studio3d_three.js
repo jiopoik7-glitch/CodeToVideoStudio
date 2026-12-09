@@ -39,6 +39,12 @@ function ensureThreeLoaded() {
 }
 
 function resetThreeContext() {
+  if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+    __lightRigPool.invalidateAll();
+  }
+  if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+    __sceneResourceTracker.invalidateCaches("resetThreeContext");
+  }
   try { __threeRenderer && __threeRenderer.dispose(); } catch (_) {}
   __threeGeoCache.forEach((g) => { try { g.dispose(); } catch (_) {} });
   __threeMatCache.forEach((m) => { try { m.dispose(); } catch (_) {} });
@@ -142,10 +148,31 @@ function getSharedThreeRenderer(W, H, isExportMode) {
       }
     }
     if (!__threeCanvas) {
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        const lease = __webglContextArbiter.acquire("three_pbr", {
+          owner: "studio3D",
+          priority: isExportMode ? 100 : 90,
+          locked: !!isExportMode,
+          onSuspend: () => resetThreeContext()
+        });
+        if (!lease.granted) return null;
+      }
       __threeCanvas = makeCanvas(W, H);
       if (!__threeCanvas.style) __threeCanvas.style = {};
       if (typeof __threeCanvas.addEventListener === "function") {
-        __threeCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetThreeContext(); }, false);
+        __threeCanvas.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+            __webglContextArbiter.notifyContextLost("three_pbr");
+          } else {
+            resetThreeContext();
+          }
+        }, false);
+        __threeCanvas.addEventListener("webglcontextrestored", () => {
+          if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter && __threeRenderer) {
+            __webglContextArbiter.notifyContextRestored("three_pbr", __threeRenderer.getContext());
+          }
+        }, false);
       }
       __threeRenderer = new THREE.WebGLRenderer({
         canvas: __threeCanvas,
@@ -155,11 +182,17 @@ function getSharedThreeRenderer(W, H, isExportMode) {
         powerPreference: "high-performance"
       });
       __threeRenderer.setPixelRatio(1);
-      detectGpuProfile(__threeRenderer.getContext());
+      const glCtx = __threeRenderer.getContext();
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        __webglContextArbiter.attachContext("three_pbr", __threeCanvas, glCtx);
+      }
+      detectGpuProfile(glCtx);
       __threeRenderer.shadowMap.type = THREE.PCFSoftShadowMap;
       configureRendererColorPipeline(__threeRenderer, { mode: "pbr" });
       __threeW = W;
       __threeH = H;
+    } else if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      __webglContextArbiter.setLocked("three_pbr", !!isExportMode);
     }
     __threeRenderer.shadowMap.enabled = !shouldUseLightPreview(!!isExportMode);
     if (__threeW !== W || __threeH !== H) {
@@ -749,15 +782,21 @@ function getPooledSkyMesh(skyTop, skyHorizon, sunColor) {
 function disposeEphemeralObjects(sceneObj) {
   if (!sceneObj) return;
   sceneObj.traverse((child) => {
+    if (child && child.shadow && typeof disposeThreeShadowResources === "function") {
+      // Do not destroy shadow maps on pooled active lights; only ephemeral lights
+      if (!child.userData || !child.userData.__poolOwnerId) {
+        disposeThreeShadowResources(child);
+      }
+    }
     if (child.userData && child.userData.__ephemeralGeo && child.geometry && typeof child.geometry.dispose === "function") {
-      child.geometry.dispose();
+      try { child.geometry.dispose(); } catch (_) {}
     }
     if (child.userData && child.userData.__ephemeralMat && child.material) {
-      if (Array.isArray(child.material)) child.material.forEach((m) => m && m.dispose && m.dispose());
-      else if (typeof child.material.dispose === "function") child.material.dispose();
+      if (Array.isArray(child.material)) child.material.forEach((m) => { try { m && m.dispose && m.dispose(); } catch (_) {} });
+      else if (typeof child.material.dispose === "function") { try { child.material.dispose(); } catch (_) {} }
     }
     if (child.userData && child.userData.__ephemeralTex && child.userData.__ephemeralTex.dispose) {
-      child.userData.__ephemeralTex.dispose();
+      try { child.userData.__ephemeralTex.dispose(); } catch (_) {}
     }
   });
   sceneObj.clear();
@@ -830,6 +869,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
         fallbackSc.cam = top.cam;
         fallbackSc.post = top.post;
         fallbackSc.hud = top.hud;
+        fallbackSc.ground = top.ground;
+        fallbackSc.mat = top.mat;
+        fallbackSc.light = top.light;
+        fallbackSc.foliage = top.foliage;
+        fallbackSc.cloth = top.cloth;
       }
       return fallbackSc;
     }
@@ -863,12 +907,32 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       scene.add(getPooledSkyMesh(skyTop, skyHorizon, o.sunColor || "#F5E8CE"));
     }
 
-    // Calibrated Lighting Rig tagged userData.rig = "preset" (idempotent preset switching)
-    const hemi = new THREE.HemisphereLight(o.hemiSky || "#D9ECFF", o.hemiGround || "#3C4654", o.hemiIntensity !== undefined ? o.hemiIntensity : 0.48);
+    const sceneOwnerId = `studio3d_scene_${frame}_${Math.round(t * 1000)}`;
+    if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+      // Release any previously active scene-owned pooled lights before building fresh frame scene
+      if (__threeScene && __threeScene.userData && __threeScene.userData.__activeOwnerId) {
+        __lightRigPool.releaseOwner(__threeScene.userData.__activeOwnerId);
+      }
+      if (__threeScene) {
+        __threeScene.userData = Object.assign({}, __threeScene.userData, { __activeOwnerId: sceneOwnerId });
+      }
+    }
+
+    // Calibrated Lighting Rig tagged userData.rig = "preset" (idempotent preset switching & pooled)
+    const hemi = (typeof __lightRigPool !== "undefined" && __lightRigPool
+      ? __lightRigPool.acquire("hemisphere", sceneOwnerId, () => new THREE.HemisphereLight("#D9ECFF", "#3C4654", 0.48))
+      : null) || new THREE.HemisphereLight("#D9ECFF", "#3C4654", 0.48);
+    hemi.color.set(o.hemiSky || "#D9ECFF");
+    hemi.groundColor.set(o.hemiGround || "#3C4654");
+    hemi.intensity = o.hemiIntensity !== undefined ? o.hemiIntensity : 0.48;
     hemi.userData.rig = "preset";
     scene.add(hemi);
 
-    const sun = new THREE.DirectionalLight(o.sunColor || "#FFF1D6", o.sunIntensity !== undefined ? o.sunIntensity : 1.12);
+    const sun = (typeof __lightRigPool !== "undefined" && __lightRigPool
+      ? __lightRigPool.acquire("directional", sceneOwnerId, () => new THREE.DirectionalLight("#FFF1D6", 1.12))
+      : null) || new THREE.DirectionalLight("#FFF1D6", 1.12);
+    sun.color.set(o.sunColor || "#FFF1D6");
+    sun.intensity = o.sunIntensity !== undefined ? o.sunIntensity : 1.12;
     const sunPos = o.sunPos || [10, 15, 9];
     sun.position.set(sunPos[0], sunPos[1], sunPos[2]);
     const enableShadows = o.shadows !== false && !useLight;
@@ -887,7 +951,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     sun.userData.rig = "preset";
     scene.add(sun);
 
-    const rim = new THREE.DirectionalLight(o.rimColor || "#9ECDF5", o.rimIntensity !== undefined ? o.rimIntensity : 0.32);
+    const rim = (typeof __lightRigPool !== "undefined" && __lightRigPool
+      ? __lightRigPool.acquire("directional", sceneOwnerId, () => new THREE.DirectionalLight("#9ECDF5", 0.32))
+      : null) || new THREE.DirectionalLight("#9ECDF5", 0.32);
+    rim.color.set(o.rimColor || "#9ECDF5");
+    rim.intensity = o.rimIntensity !== undefined ? o.rimIntensity : 0.32;
     rim.position.set(-10, 9, -12);
     rim.userData.rig = "preset";
     scene.add(rim);
@@ -2016,7 +2084,16 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       setCamera
     });
 
+    let sceneDisposed = false;
     function disposeSceneResources() {
+      if (sceneDisposed) return;
+      sceneDisposed = true;
+      if (typeof __lightRigPool !== "undefined" && __lightRigPool) {
+        __lightRigPool.releaseOwner(sceneOwnerId);
+      }
+      if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+        __sceneResourceTracker.disposeOwner(sceneOwnerId);
+      }
       if (__povScene) disposeEphemeralObjects(__povScene);
       disposeEphemeralObjects(scene);
     }
@@ -2078,7 +2155,13 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       addPlant3D,
       addFloatingCard3D,
       addLight(pos, color, intensity, distance) {
-        const pt = new THREE.PointLight(color || "#FFF5E4", clampNum(intensity || 0.85, 0, 2.0), distance || 14);
+        const pt = (typeof __lightRigPool !== "undefined" && __lightRigPool
+          ? __lightRigPool.acquire("point", sceneOwnerId, () => new THREE.PointLight("#FFF5E4", 0.85, 14))
+          : null);
+        if (!pt) return null;
+        pt.color.set(color || "#FFF5E4");
+        pt.intensity = clampNum(intensity || 0.85, 0, 2.0);
+        pt.distance = distance || 14;
         pt.position.set(pos[0], pos[1], pos[2]);
         scene.add(pt);
         return pt;
@@ -2093,7 +2176,7 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
     if (typeof makeStudio3DOnlineApi === "function") {
       sceneApi.online = makeStudio3DOnlineApi(sceneApi, scene, () => renderer, enableShadows, t);
     }
-    // v11 Additive Cinema-Precision Namespaces (collision-safe registration on sceneApi)
+    // v11/v11.5 Additive Cinema-Precision & Auteur 3D Namespaces (collision-safe registration on sceneApi)
     if (typeof registerAdditiveNamespace === "function") {
       if (typeof V11_IK_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "ik", V11_IK_NAMESPACE);
       if (typeof makeV11RigNamespace === "function") registerAdditiveNamespace(sceneApi, "rig", makeV11RigNamespace(scene));
@@ -2102,6 +2185,11 @@ function makeStudio3DApi(W, H, t, p, frame, fps, rand, isExportMode) {
       if (typeof makeV11FxNamespace === "function") registerAdditiveNamespace(sceneApi, "fx", makeV11FxNamespace(scene));
       if (typeof V11_CAM_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "cam", V11_CAM_NAMESPACE);
       if (typeof V11_HUD_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "hud", V11_HUD_NAMESPACE);
+      if (typeof makeV115GroundNamespace === "function") registerAdditiveNamespace(sceneApi, "ground", makeV115GroundNamespace(scene));
+      if (typeof V115_MAT_NAMESPACE !== "undefined") registerAdditiveNamespace(sceneApi, "mat", V115_MAT_NAMESPACE);
+      if (typeof makeV115LightNamespace === "function") registerAdditiveNamespace(sceneApi, "light", makeV115LightNamespace(scene));
+      if (typeof makeV115FoliageNamespace === "function") registerAdditiveNamespace(sceneApi, "foliage", makeV115FoliageNamespace(scene));
+      if (typeof makeV115ClothNamespace === "function") registerAdditiveNamespace(sceneApi, "cloth", makeV115ClothNamespace(scene));
     }
     return sceneApi;
   }

@@ -58,7 +58,6 @@ import androidx.compose.ui.unit.sp
 import app.codetovideo.studio.MainActivity
 import app.codetovideo.studio.ai.AiConfig
 import app.codetovideo.studio.ai.AiConfigStore
-import app.codetovideo.studio.ai.AiMode
 import app.codetovideo.studio.ai.AiVideoDirector
 import app.codetovideo.studio.ai.ByokProvider
 import app.codetovideo.studio.ai.MasterPromptV50
@@ -293,7 +292,7 @@ fun AiCreatorScreen(
 
     val parsedMeta = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull() }
     val cfg = AiConfigStore.load(activity)
-    val modeLabel = if (cfg.mode == AiMode.INSTANT_PROXY) "Proxy Instan" else if (cfg.provider == ByokProvider.GEMINI) "Gemini" else "OpenRouter"
+    val modeLabel = if (cfg.provider == ByokProvider.GEMINI) "Gemini (BYOK)" else "OpenRouter (BYOK)"
 
     val importScript = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -788,10 +787,9 @@ fun AiSettingsOverlay(
     onDismiss: () -> Unit
 ) {
     val p = LocalStudioPalette.current
+    app.codetovideo.studio.security.SecureWindowEffect(activity = activity, ownerToken = "AiSettingsOverlay")
     val initial = remember { AiConfigStore.load(activity) }
 
-    var mode by remember { mutableStateOf(initial.mode) }
-    var proxyUrl by remember { mutableStateOf(initial.proxyUrl) }
     var provider by remember { mutableStateOf(initial.provider) }
     var geminiKey by remember { mutableStateOf(initial.geminiKey) }
     var geminiModel by remember {
@@ -828,12 +826,12 @@ fun AiSettingsOverlay(
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(Modifier.weight(1f)) {
-                    Text("Pengaturan AI Director", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
-                    Text("Pilih koneksi proxy atau API key sendiri (disimpan lokal)", fontSize = 11.5.sp, color = p.textSecondary)
+                    Text("Pengaturan AI Director (BYOK)", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
+                    Text("API Key terenkripsi lokal di Android Keystore (tanpa proxy pihak ketiga)", fontSize = 11.5.sp, color = p.textSecondary)
                 }
                 Box(
                     modifier = Modifier
-                        .size(32.dp)
+                        .size(48.dp)
                         .clip(RoundedCornerShape(8.dp))
                         .background(p.surfaceTier2)
                         .border(1.dp, p.hairlineBorder, RoundedCornerShape(8.dp))
@@ -844,123 +842,75 @@ fun AiSettingsOverlay(
                 }
             }
 
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val pActive = mode == AiMode.INSTANT_PROXY
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (pActive) p.accentSoft else p.surfaceTier2)
-                        .border(1.dp, if (pActive) p.accent else p.hairlineBorder, RoundedCornerShape(12.dp))
-                        .clickable { mode = AiMode.INSTANT_PROXY }
-                        .padding(11.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Mode Instan", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (pActive) p.accent else p.textPrimary)
-                    Text("Pakai server proxy Worker tanpa API key di perangkat.", fontSize = 11.sp, lineHeight = 15.sp, color = p.textSecondary)
-                }
-
-                val bActive = mode == AiMode.BYOK
-                Column(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (bActive) p.accentSoft else p.surfaceTier2)
-                        .border(1.dp, if (bActive) p.accent else p.hairlineBorder, RoundedCornerShape(12.dp))
-                        .clickable { mode = AiMode.BYOK }
-                        .padding(11.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    Text("Kunci Sendiri (BYOK)", fontSize = 12.5.sp, fontWeight = FontWeight.Bold, color = if (bActive) p.accent else p.textPrimary)
-                    Text("API Key Google Gemini atau OpenRouter secara langsung.", fontSize = 11.sp, lineHeight = 15.sp, color = p.textSecondary)
-                }
+            Text("PENYEDIA AI (BYOK RESMI)", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                CraftChip("Google Gemini", provider == ByokProvider.GEMINI, p) { provider = ByokProvider.GEMINI }
+                CraftChip("OpenRouter", provider == ByokProvider.OPENROUTER, p) { provider = ByokProvider.OPENROUTER }
             }
 
-            if (mode == AiMode.INSTANT_PROXY) {
-                Text("ALAMAT SERVER PROXY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            if (provider == ByokProvider.GEMINI) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("GEMINI API KEY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                    Text(
+                        if (showSecret) "Sembunyikan" else "Lihat",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.accent,
+                        modifier = Modifier.clickable { showSecret = !showSecret }
+                    )
+                }
                 AiInputField(
-                    value = proxyUrl,
-                    onValueChange = { proxyUrl = it },
-                    placeholder = "https://ctv-ai-proxy.namamu.workers.dev/generate",
+                    value = geminiKey,
+                    onValueChange = { geminiKey = it },
+                    placeholder = "Tempel API Key (AIzaSy...)",
+                    secret = !showSecret,
                     p = p
                 )
+
+                Text("MODEL GEMINI (PILIH ATAU KETIK KUSTOM)", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    listOf("gemini-2.5-flash", "gemini-2.5-pro").forEach { m ->
+                        CraftChip(m, geminiModel == m, p) { geminiModel = m }
+                    }
+                }
+                AiInputField(
+                    value = geminiModel,
+                    onValueChange = { geminiModel = it.trim() },
+                    placeholder = "Model kustom (mis. gemini-2.5-flash)",
+                    p = p
+                )
+
                 Text(
-                    "Belum punya server proxy? Pilih 'Kunci Sendiri (BYOK)' untuk langsung menggunakan Google Gemini API Key.",
-                    fontSize = 11.5.sp,
+                    "Dapatkan API Key di aistudio.google.com/apikey. Kunci disimpan terenkripsi AES-256-GCM di perangkat lokal Anda.",
+                    fontSize = 11.sp,
                     lineHeight = 16.sp,
                     color = p.textSecondary
                 )
             } else {
-                Text("PENYEDIA AI", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    CraftChip("Google Gemini", provider == ByokProvider.GEMINI, p) { provider = ByokProvider.GEMINI }
-                    CraftChip("OpenRouter", provider == ByokProvider.OPENROUTER, p) { provider = ByokProvider.OPENROUTER }
-                }
-
-                if (provider == ByokProvider.GEMINI) {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("GEMINI API KEY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
-                        Text(
-                            if (showSecret) "Sembunyikan" else "Lihat",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.accent,
-                            modifier = Modifier.clickable { showSecret = !showSecret }
-                        )
-                    }
-                    AiInputField(
-                        value = geminiKey,
-                        onValueChange = { geminiKey = it },
-                        placeholder = "Tempel API Key (AIzaSy...)",
-                        secret = !showSecret,
-                        p = p
-                    )
-
-                    Text("MODEL GEMINI (PILIH ATAU KETIK KUSTOM)", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
-                    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf("gemini-2.5-flash", "gemini-2.5-pro").forEach { m ->
-                            CraftChip(m, geminiModel == m, p) { geminiModel = m }
-                        }
-                    }
-                    AiInputField(
-                        value = geminiModel,
-                        onValueChange = { geminiModel = it.trim() },
-                        placeholder = "Model kustom (mis. gemini-2.5-flash)",
-                        p = p
-                    )
-
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Text("OPENROUTER API KEY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                     Text(
-                        "Dapatkan API Key di aistudio.google.com/apikey. Kunci hanya disimpan di perangkat lokal Anda.",
+                        if (showSecret) "Sembunyikan" else "Lihat",
                         fontSize = 11.sp,
-                        lineHeight = 16.sp,
-                        color = p.textSecondary
-                    )
-                } else {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("OPENROUTER API KEY", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
-                        Text(
-                            if (showSecret) "Sembunyikan" else "Lihat",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = p.accent,
-                            modifier = Modifier.clickable { showSecret = !showSecret }
-                        )
-                    }
-                    AiInputField(
-                        value = orKey,
-                        onValueChange = { orKey = it },
-                        placeholder = "Tempel API Key (sk-or-v1-...)",
-                        secret = !showSecret,
-                        p = p
-                    )
-                    Text("MODEL OPENROUTER", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
-                    AiInputField(
-                        value = orModel,
-                        onValueChange = { orModel = it.trim() },
-                        placeholder = "google/gemini-2.5-flash",
-                        p = p
+                        fontWeight = FontWeight.SemiBold,
+                        color = p.accent,
+                        modifier = Modifier.clickable { showSecret = !showSecret }
                     )
                 }
+                AiInputField(
+                    value = orKey,
+                    onValueChange = { orKey = it },
+                    placeholder = "Tempel API Key (sk-or-v1-...)",
+                    secret = !showSecret,
+                    p = p
+                )
+                Text("MODEL OPENROUTER", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+                AiInputField(
+                    value = orModel,
+                    onValueChange = { orModel = it.trim() },
+                    placeholder = "google/gemini-2.5-flash",
+                    p = p
+                )
             }
 
             CraftPrimaryButton(
@@ -975,8 +925,6 @@ fun AiSettingsOverlay(
                     AiConfigStore.save(
                         activity,
                         AiConfig(
-                            mode = mode,
-                            proxyUrl = proxyUrl.trim(),
                             provider = provider,
                             geminiKey = geminiKey.trim(),
                             geminiModel = safeGeminiModel,

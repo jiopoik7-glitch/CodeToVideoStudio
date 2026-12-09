@@ -1,9 +1,9 @@
 {
-  "contractVersion": "11.0.0",
+  "contractVersion": "11.5.0",
   "engineName": "CodeToVideo Studio",
   "runtimeCompatibility": {
     "minRuntimeVersion": "10.0.0",
-    "targetRuntimeVersion": "11.0.0",
+    "targetRuntimeVersion": "11.5.0",
     "threeRevision": "149",
     "offlineFirstParity": true,
     "mediaCodecIsolation": true
@@ -139,6 +139,42 @@
           },
           "ownership": "Disposes only rig-owned geometries, materials, and contact shadow textures; never disposes caller-supplied borrowed materials.",
           "errorCodes": ["E_RIG_NO_THREE", "E_RIG_INVALID_SIDE"]
+        },
+        "createSculptedMannequin": {
+          "signature": "sc.rig.createSculptedMannequin(options)",
+          "parameters": {
+            "height": "number (default 1.72, clamped [0.4, 4.0])",
+            "materialPreset": "'warm_wood' (default) | 'matte_plaster' | 'sculpted_ceramic' | 'botanical_accent'",
+            "bodyColor": "optional hex override",
+            "jointColor": "optional hex override",
+            "seed": "integer (default 11520)",
+            "castShadow": "boolean (default true)",
+            "receiveShadow": "boolean (default true)",
+            "attach": "boolean (default true when created via sceneApi.rig)"
+          },
+          "returns": "{ kind, materialPreset, root, joints, bones, dimensions, materials, contactShadow, setGaze, applyBreathing, lockFootToGround, reachHand, stepFoot, resetPelvis, updateContactShadow, dispose, isDisposed }",
+          "instanceMethods": {
+            "setGaze": "rig.setGaze(targetVec3, weight)",
+            "applyBreathing": "rig.applyBreathing(t, amp)",
+            "lockFootToGround": "rig.lockFootToGround(side, surfaceOrGroundY, frame, opts)",
+            "reachHand": "rig.reachHand(side, targetVec3, opts)",
+            "stepFoot": "rig.stepFoot(side, targetVec3, opts)",
+            "updateContactShadow": "rig.updateContactShadow(groundY, footElevation)",
+            "dispose": "rig.dispose()"
+          },
+          "ownership": "Registers rig geometries as 'owned' and procedural PBR materials as 'cached' in SceneResourceTracker; dispose() never double-disposes cached materials.",
+          "errorCodes": ["E_RIG_NO_THREE", "E_RIG_INVALID_HEIGHT", "E_RIG_UNKNOWN_PRESET"]
+        },
+        "lockFootToGround": {
+          "signature": "sc.rig.lockFootToGround(rig, side, groundYOrFn, frame)",
+          "parameters": {
+            "rig": "MannequinRig returned by sc.rig.createMannequin or sc.rig.createSculptedMannequin",
+            "side": "'left' | 'right'",
+            "groundYOrFn": "number | GroundSurface | ((x, z, frame) => number)",
+            "frame": "optional frame index or { x, z } override"
+          },
+          "returns": "{ side, groundY, footBottomY, deltaY }",
+          "errorCodes": ["E_RIG_INVALID_SIDE"]
         }
       }
     },
@@ -247,6 +283,34 @@
           },
           "returns": "{ u, position, target, fov, parallelUpFallback }",
           "errorCodes": ["E_CAM_INVALID_CAMERA", "E_CAM_INVALID_TIME", "E_CAM_INVALID_CONFIG", "E_CAM_NONFINITE_STATE"]
+        },
+        "createSplineTrack": {
+          "signature": "sc.cam.createSplineTrack(options)",
+          "parameters": {
+            "positions": "Array<[x,y,z] | {x,y,z}> (length >= 2)",
+            "targets": "optional Array<[x,y,z] | {x,y,z}>",
+            "mode": "'tracking' | 'dolly' | 'orbit' | 'whipPan' | 'dollyZoom' | 'rackFocus'",
+            "interpolation": "'catmullRom' (default) | 'hermite' | 'linear'",
+            "easing": "'cinematic' | 'linear' | 'smoothstep' | 'whip' | 'easeIn' | 'easeOut'",
+            "fovStart": "number (default 42)",
+            "fovEnd": "number (default fovStart)",
+            "durationFrames": "integer >= 2 (default 150)",
+            "breathing": "false | { amplitude, frequency }",
+            "seed": "integer (default 11590)"
+          },
+          "returns": "Frozen CameraSplineTrack descriptor",
+          "errorCodes": ["E_CAM_SPLINE_KEYFRAMES", "E_CAM_SPLINE_MODE", "E_V115_INVALID_VEC3"]
+        },
+        "applySpline": {
+          "signature": "sc.cam.applySpline(camera, track, frame, config)",
+          "parameters": {
+            "camera": "THREE.Camera",
+            "track": "CameraSplineTrack from sc.cam.createSplineTrack",
+            "frame": "finite frame number (stateless evaluation)",
+            "config": "optional { fps, startFrame, durationFrames, surface, minHeight, footprintRadius, orbitSweep }"
+          },
+          "returns": "{ frame, u, rawU, mode, segmentIndex, position, target, fov, focusDistance, clearance }",
+          "errorCodes": ["E_CAM_INVALID_CAMERA", "E_CAM_INVALID_TRACK", "E_CAM_INVALID_FRAME"]
         }
       }
     },
@@ -306,6 +370,266 @@
           },
           "returns": "{ drawn, anchor, bounds, collided, shifted, remainingOverlap, lines, safeZone }",
           "errorCodes": ["E_HUD_INVALID_CTX"]
+        }
+      }
+    },
+    "ground": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createHeightfield": {
+          "signature": "sc.ground.createHeightfield(options)",
+          "parameters": {
+            "width": "positive finite number (default 28)",
+            "depth": "positive finite number (default 28)",
+            "amplitude": "number (default 1.4)",
+            "frequency": "number >= 0 (default 0.12)",
+            "octaves": "integer [1..8] (default 4)",
+            "baseY": "number (default 0)",
+            "seed": "integer (default 11501)",
+            "flatCenterRadius": "number >= 0 (default 0)",
+            "buildMesh": "boolean (default true)"
+          },
+          "returns": "{ kind: 'heightfield', width, depth, bounds, mesh, heightAt, normalAt, dispose, isDisposed }",
+          "ownership": "Tracks mesh geometry and owned material in SceneResourceTracker.",
+          "errorCodes": ["E_GROUND_INVALID_CONFIG", "E_GROUND_INVALID_COORDS"]
+        },
+        "createStairSurface": {
+          "signature": "sc.ground.createStairSurface(options)",
+          "parameters": {
+            "stepCount": "integer [1..120] (default 10)",
+            "rise": "positive finite number > 0.01 (default 0.18)",
+            "run": "positive finite number > 0.05 (default 0.34)",
+            "width": "positive finite number > 0.2 (default 3.2)",
+            "landingDepth": "number >= 0 (default 1.6)",
+            "topLandingDepth": "number >= 0 (default 2.2)",
+            "direction": "'+z' | '-z' | '+x' | '-x' (default '-z')",
+            "buildMesh": "boolean (default true)"
+          },
+          "returns": "{ kind: 'stairs', stepCount, rise, run, totalRise, totalRun, mesh, heightAt, normalAt, stepIndexAt, getStepCenter, dispose, isDisposed }",
+          "ownership": "Tracks generated stair step geometries and owned material in SceneResourceTracker.",
+          "errorCodes": ["E_GROUND_INVALID_CONFIG", "E_GROUND_INVALID_COORDS"]
+        },
+        "heightAt": {
+          "signature": "sc.ground.heightAt(surface, x, z)",
+          "returns": "finite ground elevation Y",
+          "errorCodes": ["E_GROUND_INVALID_COORDS", "E_GROUND_INVALID_SURFACE", "E_GROUND_INVALID_RESULT"]
+        },
+        "normalAt": {
+          "signature": "sc.ground.normalAt(surface, x, z)",
+          "returns": "{ x, y, z } unit normal vector",
+          "errorCodes": ["E_GROUND_INVALID_COORDS", "E_GROUND_INVALID_SURFACE"]
+        },
+        "snapObject": {
+          "signature": "sc.ground.snapObject(obj, surface, x, z, opts)",
+          "parameters": {
+            "obj": "THREE.Object3D",
+            "surface": "GroundSurface | function | number",
+            "x": "finite world X",
+            "z": "finite world Z",
+            "opts": "{ contactOffset, alignNormal, yaw }"
+          },
+          "returns": "{ x, y, z, surfaceY, bottomOffset, normal, aligned, residualGap }",
+          "errorCodes": ["E_GROUND_INVALID_OBJECT", "E_GROUND_INVALID_COORDS", "E_GROUND_INVALID_SURFACE"]
+        },
+        "resolveCameraClearance": {
+          "signature": "sc.ground.resolveCameraClearance(camPos, surface, minHeight, opts)",
+          "parameters": {
+            "camPos": "THREE.Vector3 | [x,y,z] | {x,y,z}",
+            "surface": "GroundSurface | function | number",
+            "minHeight": "positive clearance above surface (default 0.6)",
+            "opts": "{ footprintRadius, normalMargin, samples, mutate }"
+          },
+          "returns": "{ position: {x,y,z}, adjusted, clearance, surfaceHeight, maxFootprintHeight, normal }",
+          "errorCodes": ["E_V115_INVALID_VEC3", "E_GROUND_INVALID_SURFACE"]
+        }
+      }
+    },
+    "mat": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createProceduralPBR": {
+          "signature": "sc.mat.createProceduralPBR(kind, options)",
+          "parameters": {
+            "kind": "'wood' | 'brass' | 'rock' | 'fabric' | 'plaster' | 'botanical_leaf'",
+            "resolution": "power-of-two [32..1024] (default 256 in FAST_PLAYBACK, 512 in REFERENCE/export)",
+            "seed": "integer (default 1157)",
+            "color": "optional hex override",
+            "accentColor": "optional hex override",
+            "repeat": "number [0.25..16]",
+            "roughness": "number [0.05..1]",
+            "metalness": "number [0..1]",
+            "bumpScale": "number [0..0.25]"
+          },
+          "returns": "Cached THREE.MeshStandardMaterial with procedural albedo, roughness, and bump textures",
+          "ownership": "Cached in SceneResourceTracker with ownership 'cached'; invalidated cleanly on renderer context epoch bump or invalidateCaches().",
+          "errorCodes": ["E_MAT_UNKNOWN_KIND", "E_MAT_NO_THREE", "E_MAT_INVALID_RESOLUTION"]
+        },
+        "getCacheStats": {
+          "signature": "sc.mat.getCacheStats()",
+          "returns": "{ activeEntries, totalHits, resolutions, epoch }"
+        },
+        "invalidateCache": {
+          "signature": "sc.mat.invalidateCache()",
+          "returns": "number of invalidated procedural PBR entries"
+        }
+      }
+    },
+    "light": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createAtmosphereRig": {
+          "signature": "sc.light.createAtmosphereRig(preset, options)",
+          "parameters": {
+            "preset": "'golden_hour_meadow' | 'chiaroscuro_stage' | 'overcast_melancholy' | 'botanical_greenhouse' | 'midnight_noir'",
+            "skyDome": "boolean (default true; mobile-safe vertex gradient, zero volumetric raymarching)",
+            "shadows": "boolean (default true when hardware GPU)",
+            "lightShafts": "boolean (default preset-dependent)",
+            "dof": "boolean (auto-disabled on software GPU or FAST_PLAYBACK)"
+          },
+          "returns": "{ preset, root, skyDome, lights, lightShaft, fog, toneMappingConfig, darkSceneIntent, dof, applyToRenderer, setFocus, dispose, isDisposed }",
+          "ownership": "Acquires lights from LightRigPool and registers owned sky/shaft assets in SceneResourceTracker.",
+          "errorCodes": ["E_LIGHT_NO_THREE", "E_LIGHT_UNKNOWN_PRESET"]
+        }
+      }
+    },
+    "foliage": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createGroundedMeadow": {
+          "signature": "sc.foliage.createGroundedMeadow(surface, options)",
+          "parameters": {
+            "surface": "GroundSurface from sc.ground",
+            "kind": "'grass' | 'flowers' | 'rocks' | 'botanical_clusters'",
+            "count": "integer [1..8000] (scaled 50% in FAST_PLAYBACK, 100% in REFERENCE/export)",
+            "seed": "integer (default 11540)",
+            "exclusions": "Array<{ type: 'circle'|'box'|'path', ... }>",
+            "footZones": "Array<{ x, z, radius }>",
+            "excludeFn": "optional (x, z) => boolean"
+          },
+          "returns": "{ kind, mesh: THREE.InstancedMesh, count, requestedCount, qualityProfile, instances, updateWind, dispose, isDisposed }",
+          "ownership": "Registers InstancedMesh and geometry as 'owned' in SceneResourceTracker; updateWind(t) uses pre-allocated scratch math objects (0 per-frame allocations).",
+          "errorCodes": ["E_FOLIAGE_NO_THREE", "E_FOLIAGE_NO_SURFACE", "E_FOLIAGE_UNKNOWN_KIND"]
+        }
+      }
+    },
+    "cloth": {
+      "exposedOn": ["topLevelSc", "sceneApi"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createDeterministicRibbon": {
+          "signature": "sc.cloth.createDeterministicRibbon(anchorFn, options)",
+          "parameters": {
+            "anchorFn": "(tSec) => [x,y,z] | {x,y,z}",
+            "segments": "integer [3..40] (scaled in FAST_PLAYBACK)",
+            "length": "number [0.15..12.0] (default 1.6)",
+            "width": "number [0.01..2.0] (default 0.18)",
+            "gravity": "number (default -6.2)",
+            "damping": "number [0.75..0.999] (default 0.965)",
+            "windStrength": "number (default 1.8)",
+            "surface": "optional GroundSurface for cloth-ground clearance",
+            "seed": "integer (default 11560)"
+          },
+          "returns": "{ kind, segments, requestedSegments, nodeCount, qualityProfile, mesh, evaluateAtTime, evaluateAtFrame, updateMesh, getStats, invalidateCache, dispose, isDisposed }",
+          "ownership": "Backed by CheckpointedPhysicsSolver (60-step checkpoints across 0-180s) and SceneResourceTracker.",
+          "errorCodes": ["E_CLOTH_INVALID_ANCHOR"]
+        }
+      }
+    }
+  },
+  "editorial2dNamespaces": {
+    "ktype": {
+      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "renderBlock": {
+          "signature": "ktype.renderBlock(ctx, opts)",
+          "parameters": {
+            "ctx": "CanvasRenderingContext2D",
+            "opts": "{ text, mode: 'char'|'word'|'line', x, y, maxWidth, fontSize, fontFamily, letterSpacing, opticalKerning, clipReveal, t, startTime, enterDuration, exitTime, stagger, color, accentColor, accentWords, eyebrow, audioSync: { source: 'vo'|'bgm', mode: 'beatPulse'|'mouthOpen'|'energy', intensity } }"
+          },
+          "returns": "{ drawn, mode, tokenCount, lines, bounds, audioSync }",
+          "errorCodes": ["E_KTYPE_INVALID_CTX", "E_KTYPE_INVALID_MODE"]
+        }
+      }
+    },
+    "layout": {
+      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createGrid": {
+          "signature": "layout.createGrid(W, H, opts)",
+          "parameters": {
+            "W": "composition pixel width >= 16",
+            "H": "composition pixel height >= 16",
+            "opts": "{ columns, rows, marginX, marginTop, marginBottom, gutter, baseline }"
+          },
+          "returns": "{ kind, W, H, aspect, isPortrait, columns, rows, gutter, baseline, colWidth, rowHeight, colEdges, safeZone, thirds, golden, col, row, cell }",
+          "errorCodes": ["E_LAYOUT_INVALID_DIMENSIONS"]
+        },
+        "drawBlueprintGuides": {
+          "signature": "layout.drawBlueprintGuides(ctx, grid, opts)",
+          "returns": "{ drawn, safeZone }",
+          "errorCodes": ["E_LAYOUT_INVALID_CTX", "E_LAYOUT_INVALID_GRID"]
+        },
+        "drawSpecimenCaption": {
+          "signature": "layout.drawSpecimenCaption(ctx, grid, opts)",
+          "returns": "{ drawn, bounds }",
+          "errorCodes": ["E_LAYOUT_INVALID_CTX", "E_LAYOUT_INVALID_GRID"]
+        }
+      }
+    },
+    "vec2d": {
+      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "drawTrimPath": {
+          "signature": "vec2d.drawTrimPath(ctx, points, startU, endU, opts)",
+          "returns": "{ drawn, lengthDrawn, totalLength, pointCount, head }",
+          "errorCodes": ["E_VEC2D_INVALID_CTX", "E_VEC2D_INVALID_PATH", "E_VEC2D_INVALID_POINT"]
+        },
+        "morphPaths": {
+          "signature": "vec2d.morphPaths(pathA, pathB, t, opts)",
+          "returns": "{ points, t, sampleCount, closed, alignedShift, reversed }",
+          "errorCodes": ["E_VEC2D_INVALID_PATH", "E_VEC2D_INVALID_POINT"]
+        },
+        "drawOrganicInkStroke": {
+          "signature": "vec2d.drawOrganicInkStroke(ctx, points, opts)",
+          "returns": "{ drawn, segmentsDrawn, progress }",
+          "errorCodes": ["E_VEC2D_INVALID_CTX", "E_VEC2D_INVALID_PATH", "E_VEC2D_INVALID_POINT"]
+        }
+      }
+    },
+    "fx": {
+      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "motionBlurPass": {
+          "signature": "fx.motionBlurPass(ctx, drawFn, opts)",
+          "returns": "{ drawn, samples, shutterAngle, spanSec, qualityProfile }",
+          "errorCodes": ["E_FX_INVALID_CTX", "E_FX_INVALID_DRAWFN"]
+        },
+        "prismEdge": {
+          "signature": "fx.prismEdge(ctx, drawFn, opts)",
+          "returns": "{ drawn, offset, edgeAlpha }",
+          "errorCodes": ["E_FX_INVALID_CTX", "E_FX_INVALID_DRAWFN"]
+        },
+        "liquidGlassCard": {
+          "signature": "fx.liquidGlassCard(ctx, x, y, w, h, opts)",
+          "returns": "{ drawn, bounds }",
+          "errorCodes": ["E_FX_INVALID_CTX", "E_FX_INVALID_BOUNDS"]
         }
       }
     }
@@ -373,5 +697,40 @@
       "E_ASYNC_CIRCULAR_REENTRY",
       "E_STALE_CONTEXT"
     ]
+  },
+  "audioEnvelopeSoaV2": {
+    "version": 2,
+    "format": "soa",
+    "backwardCompatibleAos": true,
+    "fields": {
+      "version": "2",
+      "format": "'soa'",
+      "fps": "24 | 30 | 60",
+      "totalFrames": "integer >= 0",
+      "offsetSec": "finite number (default 0.0)",
+      "vo": {
+        "rms": "number[] in [0, 1]",
+        "peak": "number[] in [0, 1]",
+        "active": "(0 | 1)[]",
+        "mouthOpen": "number[] in [0, 1]",
+        "syllablePulse": "number[] in [0, 1]"
+      },
+      "bgm": {
+        "rms": "number[] in [0, 1]",
+        "bass": "number[] in [0, 1]",
+        "mid": "number[] in [0, 1]",
+        "treble": "number[] in [0, 1]",
+        "beat": "(0 | 1)[]",
+        "beatIntensity": "number[] in [0, 1]",
+        "onset": "number[] in [0, 1]"
+      },
+      "energy": "number[] in [0, 1]"
+    },
+    "runtimeApi": {
+      "vo": "audio.react.vo(frame) -> { rms, peak, active, mouthOpen, syllablePulse }",
+      "bgm": "audio.react.bgm(frame) -> { rms, bass, mid, treble, beat, beatIntensity, onset }",
+      "energy": "audio.react.energy(frame) -> number",
+      "beatPump": "audio.react.beatPump(frame) -> number"
+    }
   }
 }

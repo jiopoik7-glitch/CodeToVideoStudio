@@ -896,30 +896,328 @@ function ensureExportCanvas(width, height) {
   return { c: canvas, c2d: ctx };
 }
 
-function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
-  const table = message && message.audioReact && typeof message.audioReact === "object" ? message.audioReact : null;
-  const voArr = table && Array.isArray(table.vo) ? table.vo : null;
-  const bgmArr = table && Array.isArray(table.bgm) ? table.bgm : null;
-  const energyArr = table && Array.isArray(table.energy) ? table.energy : null;
-  const seed = (message && message.seed) ? (message.seed | 0) : 42;
+const __AUDIO_SOA_VO_CHANNELS = ["rms", "peak", "active", "mouthOpen", "syllablePulse"];
+const __AUDIO_SOA_BGM_CHANNELS = ["rms", "bass", "mid", "treble", "beat", "beatIntensity", "onset"];
 
-  function evalVoAt(fArg) {
-    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
-    if (voArr && voArr.length > 0) {
-      const idx = Math.min(voArr.length - 1, f);
-      const item = voArr[idx];
-      if (item && typeof item === "object") {
-        return {
-          rms: clampNum(Number(item.rms ?? 0), 0, 1),
-          peak: clampNum(Number(item.peak ?? item.rms ?? 0), 0, 1),
-          active: !!item.active,
-          mouthOpen: clampNum(Number(item.mouthOpen ?? item.rms ?? 0), 0, 1),
-          syllablePulse: clampNum(Number(item.syllablePulse ?? item.mouthOpen ?? 0), 0, 1)
-        };
+function __isValidFiniteChannel(arr, expectedLen, isBinary) {
+  if (!arr || (typeof arr.length !== "number")) return { ok: false, reason: "channel is not array-like" };
+  if (expectedLen !== null && arr.length !== expectedLen) {
+    return { ok: false, reason: `channel length ${arr.length} != expected ${expectedLen}` };
+  }
+  for (let i = 0; i < arr.length; i++) {
+    const v = Number(arr[i]);
+    if (!Number.isFinite(v)) {
+      return { ok: false, reason: `non-finite value at index ${i}` };
+    }
+    if (isBinary) {
+      if (v !== 0 && v !== 1) return { ok: false, reason: `non-binary flag ${v} at index ${i}` };
+    } else if (v < -0.001 || v > 1.001) {
+      return { ok: false, reason: `out-of-range sample ${v} at index ${i}` };
+    }
+  }
+  return { ok: true };
+}
+
+function validateAudioEnvelopeTable(table) {
+  const errors = [];
+  if (!table || typeof table !== "object") {
+    return { valid: false, format: "none", frameCount: 0, errors: ["audioReact table is null or non-object"] };
+  }
+  const hasSoaFormat = table.format === "soa" || table.version === 2 ||
+    (table.vo && typeof table.vo === "object" && !Array.isArray(table.vo)) ||
+    (table.bgm && typeof table.bgm === "object" && !Array.isArray(table.bgm));
+
+  if (hasSoaFormat) {
+    if (table.format !== undefined && table.format !== "soa") {
+      errors.push(`Unsupported format '${table.format}' (expected 'soa')`);
+    }
+    if (table.version !== undefined && Number(table.version) !== 2) {
+      errors.push(`Unsupported SoA version '${table.version}' (expected 2)`);
+    }
+    if (table.offsetSec !== undefined && !Number.isFinite(Number(table.offsetSec))) {
+      errors.push("offsetSec must be finite");
+    }
+    let expectedLen = Number.isInteger(table.totalFrames) && table.totalFrames >= 0 ? table.totalFrames : null;
+    if (table.vo !== undefined) {
+      if (!table.vo || typeof table.vo !== "object" || Array.isArray(table.vo)) {
+        errors.push("SoA vo must be a channel object");
+      } else {
+        for (const key of __AUDIO_SOA_VO_CHANNELS) {
+          const ch = table.vo[key];
+          if (!ch || typeof ch.length !== "number") {
+            errors.push(`SoA vo.${key} is missing or not array-like`);
+          } else {
+            if (expectedLen === null) expectedLen = ch.length;
+            const check = __isValidFiniteChannel(ch, expectedLen, key === "active");
+            if (!check.ok) errors.push(`SoA vo.${key}: ${check.reason}`);
+          }
+        }
       }
     }
-    // Deterministic organic speech envelope fallback when no external VO is imported
-    const tSec = f / Math.max(1, fps);
+    if (table.bgm !== undefined) {
+      if (!table.bgm || typeof table.bgm !== "object" || Array.isArray(table.bgm)) {
+        errors.push("SoA bgm must be a channel object");
+      } else {
+        for (const key of __AUDIO_SOA_BGM_CHANNELS) {
+          const ch = table.bgm[key];
+          if (!ch || typeof ch.length !== "number") {
+            errors.push(`SoA bgm.${key} is missing or not array-like`);
+          } else {
+            if (expectedLen === null) expectedLen = ch.length;
+            const check = __isValidFiniteChannel(ch, expectedLen, key === "beat");
+            if (!check.ok) errors.push(`SoA bgm.${key}: ${check.reason}`);
+          }
+        }
+      }
+    }
+    if (table.energy !== undefined) {
+      const check = __isValidFiniteChannel(table.energy, expectedLen, false);
+      if (!check.ok) errors.push(`SoA energy: ${check.reason}`);
+      else if (expectedLen === null) expectedLen = table.energy.length;
+    }
+    return {
+      valid: errors.length === 0,
+      format: "soa",
+      version: Number(table.version ?? 2),
+      frameCount: expectedLen ?? 0,
+      errors
+    };
+  }
+
+  // Backward-compatible AoS format validation
+  const voArr = Array.isArray(table.vo) ? table.vo : null;
+  const bgmArr = Array.isArray(table.bgm) ? table.bgm : null;
+  const energyArr = Array.isArray(table.energy) ? table.energy : null;
+  if (!voArr && !bgmArr && !energyArr) {
+    return { valid: false, format: "unknown", frameCount: 0, errors: ["Unrecognized audioReact schema"] };
+  }
+  const len = voArr ? voArr.length : (bgmArr ? bgmArr.length : energyArr.length);
+  if (voArr && bgmArr && voArr.length !== bgmArr.length) {
+    errors.push(`AoS length mismatch: vo=${voArr.length}, bgm=${bgmArr.length}`);
+  }
+  if (energyArr && energyArr.length !== len) {
+    errors.push(`AoS length mismatch: energy=${energyArr.length}, expected=${len}`);
+  }
+  if (voArr) {
+    for (let i = 0; i < voArr.length; i++) {
+      const it = voArr[i];
+      if (!it || typeof it !== "object" || !Number.isFinite(Number(it.rms ?? 0))) {
+        errors.push(`AoS vo[${i}] contains invalid or non-finite rms`);
+        break;
+      }
+    }
+  }
+  if (bgmArr) {
+    for (let i = 0; i < bgmArr.length; i++) {
+      const it = bgmArr[i];
+      if (!it || typeof it !== "object" || !Number.isFinite(Number(it.rms ?? 0))) {
+        errors.push(`AoS bgm[${i}] contains invalid or non-finite rms`);
+        break;
+      }
+    }
+  }
+  if (energyArr) {
+    const check = __isValidFiniteChannel(energyArr, energyArr.length, false);
+    if (!check.ok) errors.push(`AoS energy: ${check.reason}`);
+  }
+  return { valid: errors.length === 0, format: "aos", version: 1, frameCount: len, errors };
+}
+
+function __toFloat32Channel(arr, len) {
+  const out = new Float32Array(len);
+  if (!arr) return out;
+  const n = Math.min(len, arr.length);
+  for (let i = 0; i < n; i++) {
+    out[i] = clampNum(Number(arr[i]), 0, 1);
+  }
+  return out;
+}
+
+function __sampleChannelLinear(arr, fFloat) {
+  const n = arr.length;
+  if (n === 0) return 0;
+  if (fFloat <= 0) return arr[0];
+  if (fFloat >= n - 1) return arr[n - 1];
+  const i0 = Math.floor(fFloat);
+  const i1 = Math.min(n - 1, i0 + 1);
+  const frac = fFloat - i0;
+  return arr[i0] + (arr[i1] - arr[i0]) * frac;
+}
+
+function __sampleFlagNearest(arr, fFloat) {
+  const n = arr.length;
+  if (n === 0) return false;
+  const idx = Math.max(0, Math.min(n - 1, Math.round(fFloat)));
+  return arr[idx] >= 0.5;
+}
+
+function makeAudioReactRuntime(message, currentFrame, fps, totalFrames, opts) {
+  const rawTable = message && message.audioReact !== undefined ? message.audioReact : null;
+  const seed = (message && message.seed) ? (message.seed | 0) : 42;
+  const safeFps = Math.max(1, Number(fps) || 30);
+  const safeTotalFrames = Math.max(1, Number(totalFrames) || 1);
+
+  const ZERO_VO = Object.freeze({ rms: 0, peak: 0, active: false, mouthOpen: 0, syllablePulse: 0 });
+  const ZERO_BGM = Object.freeze({ rms: 0, bass: 0, mid: 0, treble: 0, beat: false, beatIntensity: 0, onset: 0 });
+
+  // Case 1: Explicit audio envelope table supplied (SoA v2 or legacy AoS) — NEVER substitute synthetic sine waves!
+  if (rawTable !== null) {
+    const validation = validateAudioEnvelopeTable(rawTable);
+    if (!validation.valid) {
+      if (opts && opts.strict) {
+        throw new Error(`Invalid audio envelope table: ${validation.errors.join("; ")}`);
+      }
+      const errList = Object.freeze(validation.errors.slice());
+      return Object.freeze({
+        fps: safeFps,
+        totalFrames: safeTotalFrames,
+        format: validation.format,
+        valid: false,
+        validationErrors: errList,
+        vo: () => ZERO_VO,
+        bgm: () => ZERO_BGM,
+        energy: () => 0,
+        beatPump: () => 0
+      });
+    }
+
+    const frameCount = validation.frameCount;
+    const offsetFrames = Number.isFinite(Number(rawTable.offsetSec))
+      ? Number(rawTable.offsetSec) * safeFps
+      : 0;
+
+    let voRms, voPeak, voActive, voMouth, voSyllable;
+    let bgmRms, bgmBass, bgmMid, bgmTreble, bgmBeat, bgmBeatInt, bgmOnset;
+    let energyBuf;
+
+    if (validation.format === "soa") {
+      voRms = __toFloat32Channel(rawTable.vo && rawTable.vo.rms, frameCount);
+      voPeak = __toFloat32Channel(rawTable.vo && rawTable.vo.peak, frameCount);
+      voActive = __toFloat32Channel(rawTable.vo && rawTable.vo.active, frameCount);
+      voMouth = __toFloat32Channel(rawTable.vo && rawTable.vo.mouthOpen, frameCount);
+      voSyllable = __toFloat32Channel(rawTable.vo && rawTable.vo.syllablePulse, frameCount);
+
+      bgmRms = __toFloat32Channel(rawTable.bgm && rawTable.bgm.rms, frameCount);
+      bgmBass = __toFloat32Channel(rawTable.bgm && rawTable.bgm.bass, frameCount);
+      bgmMid = __toFloat32Channel(rawTable.bgm && rawTable.bgm.mid, frameCount);
+      bgmTreble = __toFloat32Channel(rawTable.bgm && rawTable.bgm.treble, frameCount);
+      bgmBeat = __toFloat32Channel(rawTable.bgm && rawTable.bgm.beat, frameCount);
+      bgmBeatInt = __toFloat32Channel(rawTable.bgm && rawTable.bgm.beatIntensity, frameCount);
+      bgmOnset = __toFloat32Channel(rawTable.bgm && rawTable.bgm.onset, frameCount);
+
+      if (rawTable.energy) {
+        energyBuf = __toFloat32Channel(rawTable.energy, frameCount);
+      } else {
+        energyBuf = new Float32Array(frameCount);
+        for (let i = 0; i < frameCount; i++) {
+          energyBuf[i] = clampNum(voRms[i] * 0.55 + bgmRms[i] * 0.45, 0, 1);
+        }
+      }
+    } else {
+      // Legacy AoS adapter -> compiled once into Float32Array SoA buffers
+      const voArr = Array.isArray(rawTable.vo) ? rawTable.vo : [];
+      const bgmArr = Array.isArray(rawTable.bgm) ? rawTable.bgm : [];
+      const energyArr = Array.isArray(rawTable.energy) ? rawTable.energy : null;
+      voRms = new Float32Array(frameCount);
+      voPeak = new Float32Array(frameCount);
+      voActive = new Float32Array(frameCount);
+      voMouth = new Float32Array(frameCount);
+      voSyllable = new Float32Array(frameCount);
+      bgmRms = new Float32Array(frameCount);
+      bgmBass = new Float32Array(frameCount);
+      bgmMid = new Float32Array(frameCount);
+      bgmTreble = new Float32Array(frameCount);
+      bgmBeat = new Float32Array(frameCount);
+      bgmBeatInt = new Float32Array(frameCount);
+      bgmOnset = new Float32Array(frameCount);
+      energyBuf = new Float32Array(frameCount);
+
+      for (let i = 0; i < frameCount; i++) {
+        const v = voArr[i] || {};
+        voRms[i] = clampNum(Number(v.rms ?? 0), 0, 1);
+        voPeak[i] = clampNum(Number(v.peak ?? v.rms ?? 0), 0, 1);
+        voActive[i] = v.active ? 1 : 0;
+        voMouth[i] = clampNum(Number(v.mouthOpen ?? v.rms ?? 0), 0, 1);
+        voSyllable[i] = clampNum(Number(v.syllablePulse ?? v.mouthOpen ?? 0), 0, 1);
+
+        const b = bgmArr[i] || {};
+        bgmRms[i] = clampNum(Number(b.rms ?? 0), 0, 1);
+        bgmBass[i] = clampNum(Number(b.bass ?? 0), 0, 1);
+        bgmMid[i] = clampNum(Number(b.mid ?? 0), 0, 1);
+        bgmTreble[i] = clampNum(Number(b.treble ?? 0), 0, 1);
+        bgmBeat[i] = b.beat ? 1 : 0;
+        bgmBeatInt[i] = clampNum(Number(b.beatIntensity ?? b.bass ?? 0), 0, 1);
+        bgmOnset[i] = clampNum(Number(b.onset ?? 0), 0, 1);
+
+        energyBuf[i] = energyArr && i < energyArr.length
+          ? clampNum(Number(energyArr[i] ?? 0), 0, 1)
+          : clampNum(voRms[i] * 0.55 + bgmRms[i] * 0.45, 0, 1);
+      }
+    }
+
+    function resolveSampleFrame(fArg) {
+      const raw = fArg !== undefined ? Number(fArg) : Number(currentFrame);
+      if (!Number.isFinite(raw)) return 0;
+      const shifted = raw - offsetFrames;
+      if (frameCount <= 0) return -1;
+      return clampNum(shifted, 0, Math.max(0, frameCount - 1));
+    }
+
+    function evalVoAt(fArg) {
+      if (frameCount === 0) return ZERO_VO;
+      const f = resolveSampleFrame(fArg);
+      return {
+        rms: clampNum(__sampleChannelLinear(voRms, f), 0, 1),
+        peak: clampNum(__sampleChannelLinear(voPeak, f), 0, 1),
+        active: __sampleFlagNearest(voActive, f),
+        mouthOpen: clampNum(__sampleChannelLinear(voMouth, f), 0, 1),
+        syllablePulse: clampNum(__sampleChannelLinear(voSyllable, f), 0, 1)
+      };
+    }
+
+    function evalBgmAt(fArg) {
+      if (frameCount === 0) return ZERO_BGM;
+      const f = resolveSampleFrame(fArg);
+      return {
+        rms: clampNum(__sampleChannelLinear(bgmRms, f), 0, 1),
+        bass: clampNum(__sampleChannelLinear(bgmBass, f), 0, 1),
+        mid: clampNum(__sampleChannelLinear(bgmMid, f), 0, 1),
+        treble: clampNum(__sampleChannelLinear(bgmTreble, f), 0, 1),
+        beat: __sampleFlagNearest(bgmBeat, f),
+        beatIntensity: clampNum(__sampleChannelLinear(bgmBeatInt, f), 0, 1),
+        onset: clampNum(__sampleChannelLinear(bgmOnset, f), 0, 1)
+      };
+    }
+
+    function evalEnergyAt(fArg) {
+      if (frameCount === 0) return 0;
+      const f = resolveSampleFrame(fArg);
+      return clampNum(__sampleChannelLinear(energyBuf, f), 0, 1);
+    }
+
+    function evalBeatPump(fArg) {
+      if (frameCount === 0) return 0;
+      const b = evalBgmAt(fArg);
+      return clampNum(b.beatIntensity * 0.7 + b.bass * 0.3, 0, 1);
+    }
+
+    return Object.freeze({
+      fps: safeFps,
+      totalFrames: frameCount,
+      format: validation.format,
+      valid: true,
+      validationErrors: Object.freeze([]),
+      vo: evalVoAt,
+      bgm: evalBgmAt,
+      energy: evalEnergyAt,
+      beatPump: evalBeatPump
+    });
+  }
+
+  // Case 2: No audioReact payload supplied at all -> deterministic preview-only fallback
+  function evalVoFallback(fArg) {
+    const f = clampNum(fArg !== undefined ? Number(fArg) : currentFrame, 0, Math.max(0, safeTotalFrames - 1));
+    const tSec = f / safeFps;
     const phraseGate = Math.sin(tSec * 1.45 + (seed % 7) * 0.3) > -0.22 ? 1 : 0;
     const sylA = Math.max(0, Math.sin(tSec * 11.8));
     const sylB = Math.max(0, Math.cos(tSec * 6.4 + 0.7));
@@ -934,25 +1232,9 @@ function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
     };
   }
 
-  function evalBgmAt(fArg) {
-    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
-    if (bgmArr && bgmArr.length > 0) {
-      const idx = Math.min(bgmArr.length - 1, f);
-      const item = bgmArr[idx];
-      if (item && typeof item === "object") {
-        return {
-          rms: clampNum(Number(item.rms ?? 0), 0, 1),
-          bass: clampNum(Number(item.bass ?? 0), 0, 1),
-          mid: clampNum(Number(item.mid ?? 0), 0, 1),
-          treble: clampNum(Number(item.treble ?? 0), 0, 1),
-          beat: !!item.beat,
-          beatIntensity: clampNum(Number(item.beatIntensity ?? item.bass ?? 0), 0, 1),
-          onset: clampNum(Number(item.onset ?? 0), 0, 1)
-        };
-      }
-    }
-    // Deterministic 120 BPM (2 beats/sec) musical pulse fallback
-    const tSec = f / Math.max(1, fps);
+  function evalBgmFallback(fArg) {
+    const f = clampNum(fArg !== undefined ? Number(fArg) : currentFrame, 0, Math.max(0, safeTotalFrames - 1));
+    const tSec = f / safeFps;
     const beatPhase = (tSec * 2.0) % 1;
     const beatPulse = Math.exp(-beatPhase * 5.2);
     const bass = clampNum(0.22 + beatPulse * 0.74, 0, 1);
@@ -964,29 +1246,31 @@ function makeAudioReactRuntime(message, currentFrame, fps, totalFrames) {
       bass,
       mid,
       treble,
-      beat: beatPhase < (1.8 / Math.max(24, fps)),
+      beat: beatPhase < (1.8 / Math.max(24, safeFps)),
       beatIntensity: clampNum(beatPulse, 0, 1),
       onset: clampNum(beatPulse * 0.9, 0, 1)
     };
   }
 
-  function evalEnergyAt(fArg) {
-    const f = Math.max(0, Math.min(totalFrames - 1, Math.round(fArg !== undefined ? Number(fArg) : currentFrame)));
-    if (energyArr && energyArr.length > 0) {
-      const idx = Math.min(energyArr.length - 1, f);
-      return clampNum(Number(energyArr[idx] ?? 0), 0, 1);
-    }
-    const v = evalVoAt(f);
-    const b = evalBgmAt(f);
+  function evalEnergyFallback(fArg) {
+    const v = evalVoFallback(fArg);
+    const b = evalBgmFallback(fArg);
     return clampNum(v.rms * 0.55 + b.rms * 0.45, 0, 1);
   }
 
   return Object.freeze({
-    fps,
-    totalFrames,
-    vo: evalVoAt,
-    bgm: evalBgmAt,
-    energy: evalEnergyAt
+    fps: safeFps,
+    totalFrames: safeTotalFrames,
+    format: "fallback",
+    valid: true,
+    validationErrors: Object.freeze([]),
+    vo: evalVoFallback,
+    bgm: evalBgmFallback,
+    energy: evalEnergyFallback,
+    beatPump: (fArg) => {
+      const b = evalBgmFallback(fArg);
+      return clampNum(b.beatIntensity * 0.7 + b.bass * 0.3, 0, 1);
+    }
   });
 }
 
@@ -1054,43 +1338,47 @@ function makeCam2DApi(W, H, S, t) {
   });
 }
 
-// Fast 12x12 grid sampler for Smart Blank-Frame Guard (anti-black-screen diagnostic)
-function inspectCanvasBlankness(targetCtx, W, H, overlayMode) {
+// Phase 4.4: Single-pass 32x32 downsampled blank-frame & noir-safe diagnostic
+function inspectCanvasBlankness(targetCtx, W, H, overlayMode, opts) {
   if (overlayMode === "pure_black") {
-    return { blankFrame: false, blankReason: null };
+    return { blankFrame: false, blankReason: null, readbackCalls: 0, classification: "PURE_BLACK_ALLOWED" };
   }
   if (!targetCtx || typeof targetCtx.getImageData !== "function" || W < 4 || H < 4) {
-    return { blankFrame: false, blankReason: null };
+    return { blankFrame: false, blankReason: null, readbackCalls: 0, classification: "SKIPPED" };
   }
   try {
-    const steps = 10;
-    let nonEmpty = 0;
-    let opaqueBlack = 0;
-    let total = 0;
-    for (let gy = 0; gy < steps; gy++) {
-      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / steps) * H));
-      for (let gx = 0; gx < steps; gx++) {
-        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / steps) * W));
-        const d = targetCtx.getImageData(px, py, 1, 1).data;
-        total++;
-        if (d[3] >= 8) {
-          if (d[0] > 4 || d[1] > 4 || d[2] > 4) {
-            nonEmpty++;
-          } else {
-            opaqueBlack++;
-          }
-        }
-      }
+    const px = typeof analyzeCanvasDownsampled32x32 === "function"
+      ? analyzeCanvasDownsampled32x32(targetCtx, W, H)
+      : { validBuffer: false, readbackCalls: 0 };
+    if (!px.validBuffer) {
+      return { blankFrame: false, blankReason: null, readbackCalls: px.readbackCalls || 0, classification: "UNREADABLE" };
     }
-    if (nonEmpty === 0 && total > 0) {
-      const reason = opaqueBlack > 0
-        ? "Frame merender hitam polos (0 piksel berwarna). Pastikan latar & objek digambar ke ctx, atau cek apakah fungsi render() dipanggil."
-        : "Frame kosong/transparan (0 piksel tergambar). Pastikan kode menggambar ke ctx pada frame saat ini.";
-      return { blankFrame: true, blankReason: reason };
+    const verdict = typeof evaluateBlackFramePolicy === "function"
+      ? evaluateBlackFramePolicy(px, opts || {})
+      : { isBlank: px.nonBlackRatio === 0, classification: px.nonTransparentRatio === 0 ? "TRANSPARENT_EMPTY" : "SOLID_BLACK_SUSPECTED" };
+    if (verdict.isBlank) {
+      const reason = verdict.classification === "TRANSPARENT_EMPTY"
+        ? "Frame kosong/transparan (0 piksel tergambar). Pastikan kode menggambar ke ctx pada frame saat ini."
+        : "Frame merender hitam polos (0 piksel berwarna, 0 kontras). Pastikan latar & objek digambar ke ctx, atau cek apakah fungsi render() dipanggil.";
+      return {
+        blankFrame: true,
+        blankReason: reason,
+        readbackCalls: px.readbackCalls,
+        classification: verdict.classification,
+        lumaStdDev: px.lumaStdDev,
+        avgLuma: px.avgLuma
+      };
     }
-    return { blankFrame: false, blankReason: null };
+    return {
+      blankFrame: false,
+      blankReason: null,
+      readbackCalls: px.readbackCalls,
+      classification: verdict.classification,
+      lumaStdDev: px.lumaStdDev,
+      avgLuma: px.avgLuma
+    };
   } catch (_) {
-    return { blankFrame: false, blankReason: null };
+    return { blankFrame: false, blankReason: null, readbackCalls: 0, classification: "ERROR" };
   }
 }
 
@@ -1132,7 +1420,7 @@ function compileUserBody(rawSourceBody) {
     "spring", "interpolate", "bezier", "cam", "cam2D", "ui", "fx", "d3", "g3d",
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online", "sc",
-    "props", "duration", "totalFrames", "meta",
+    "props", "duration", "totalFrames", "meta", "ktype", "layout", "vec2d",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -1212,6 +1500,11 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
     gradePresets: optical.presets,
     swarm: swarmApi,
     cinema: cinema25DApi,
+    motionBlurPass: typeof fxMotionBlurPass === "function"
+      ? (c, drawFn, opts) => fxMotionBlurPass(c, drawFn, Object.assign({ t, fps, isExportMode }, opts || {}))
+      : null,
+    prismEdge: typeof fxPrismEdge === "function" ? fxPrismEdge : null,
+    liquidGlassCard: typeof fxLiquidGlassCard === "function" ? fxLiquidGlassCard : null,
     captions(c, cues, tSec, opts) {
       if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
       return drawViralCaptions(c, W, H, S, t, ui, cues, tSec, opts);
@@ -1285,6 +1578,10 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
 
   const topLevelSc = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : null;
 
+  const ktypeApi = typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null;
+  const layoutApi = typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null;
+  const vec2dApi = typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null;
+
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
   let detIdx = ((message.seed | 0) ^ (Math.round(clampedFrame * 100) * 2654435761)) | 0;
@@ -1299,7 +1596,7 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
       audio, sfx, music, phys2D, phys3D, dkv, online, topLevelSc,
-      P, D, totalFrames, Object.freeze(message.meta || {})
+      P, D, totalFrames, Object.freeze(message.meta || {}), ktypeApi, layoutApi, vec2dApi
     );
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
@@ -1363,13 +1660,13 @@ function scriptUses3d(sourceBody) {
 }
 
 const StudioEngine = {
-  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.0.0",
-  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.0.0",
+  VERSION: typeof STUDIO_RUNTIME_VERSION !== "undefined" ? STUDIO_RUNTIME_VERSION : "11.5.0",
+  CONTRACT_VERSION: typeof STUDIO_CONTRACT_VERSION !== "undefined" ? STUDIO_CONTRACT_VERSION : "11.5.0",
 
   async init(onProgress) {
     if (typeof onProgress === "function") onProgress("Memuat Font Offline…");
     await preloadFontsOnce();
-    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.0…");
+    if (typeof onProgress === "function") onProgress("Menyiapkan Cinema Engine v11.5…");
     ensureThreeLoaded();
     await yieldAnimationFrame();
     return {
@@ -1400,7 +1697,12 @@ const StudioEngine = {
       threeLoaded: __threeReady,
       softwareGpu: __gpuProfile.isSoftware,
       lightPreview: shouldUseLightPreview(false),
-      gpuRenderer: __gpuProfile.renderer
+      previewProfile: typeof getPreviewQualityProfile === "function" ? getPreviewQualityProfile() : "REFERENCE",
+      gpuRenderer: __gpuProfile.renderer,
+      webglContexts: typeof __webglContextArbiter !== "undefined" ? __webglContextArbiter.getStats() : null,
+      gpuResources: typeof __sceneResourceTracker !== "undefined" ? __sceneResourceTracker.getDiagnostics() : null,
+      lightPool: typeof __lightRigPool !== "undefined" ? __lightRigPool.getDiagnostics() : null,
+      physicsCache: typeof getPhysicsCheckpointStats === "function" ? getPhysicsCheckpointStats() : null
     };
   },
 
@@ -1410,6 +1712,23 @@ const StudioEngine = {
 
   extractLineColumn,
   inspectCanvasBlankness,
+  analyzeCanvasDownsampled32x32: typeof analyzeCanvasDownsampled32x32 === "function" ? analyzeCanvasDownsampled32x32 : null,
+  evaluateBlackFramePolicy: typeof evaluateBlackFramePolicy === "function" ? evaluateBlackFramePolicy : null,
+  setPreviewQualityProfile: typeof setPreviewQualityProfile === "function" ? setPreviewQualityProfile : null,
+  getPreviewQualityProfile: typeof getPreviewQualityProfile === "function" ? getPreviewQualityProfile : null,
+  createSceneResourceTracker: typeof createSceneResourceTracker === "function" ? createSceneResourceTracker : null,
+  sceneResourceTracker: typeof __sceneResourceTracker !== "undefined" ? __sceneResourceTracker : null,
+  createLightRigPool: typeof createLightRigPool === "function" ? createLightRigPool : null,
+  lightRigPool: typeof __lightRigPool !== "undefined" ? __lightRigPool : null,
+  createWebGLContextArbiter: typeof createWebGLContextArbiter === "function" ? createWebGLContextArbiter : null,
+  webglContextArbiter: typeof __webglContextArbiter !== "undefined" ? __webglContextArbiter : null,
+  createCheckpointedPhysicsSolver: typeof createCheckpointedPhysicsSolver === "function" ? createCheckpointedPhysicsSolver : null,
+  createPhysics3DApi: typeof makePhysics3DApi === "function" ? makePhysics3DApi : null,
+  createPhysics2DApi: typeof makePhysics2DApi === "function" ? makePhysics2DApi : null,
+  getPhysicsCheckpointStats: typeof getPhysicsCheckpointStats === "function" ? getPhysicsCheckpointStats : null,
+  clearPhysicsCheckpointCache: typeof clearPhysicsCheckpointCache === "function" ? clearPhysicsCheckpointCache : null,
+  createAudioReactRuntime: makeAudioReactRuntime,
+  validateAudioEnvelope: validateAudioEnvelopeTable,
   runPreFlight: typeof runV11PreFlight === "function" ? runV11PreFlight : null,
   validateGlsl: typeof validateGlslSource === "function" ? validateGlslSource : null,
   buildGlslFragmentWithLineMap: typeof buildGlslFragmentWithLineMap === "function" ? buildGlslFragmentWithLineMap : null,
@@ -1418,17 +1737,33 @@ const StudioEngine = {
   createResourceCacheMachine: typeof createResourceCacheMachine === "function" ? createResourceCacheMachine : null,
   getTopLevelSc: typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController : null,
   disposeV11PostResources: typeof disposeV11PostResources === "function" ? disposeV11PostResources : null,
+  invalidateSandboxSession: typeof invalidateHtmlSandboxSession === "function" ? invalidateHtmlSandboxSession : null,
+  buildHardenedHtmlSandboxDoc: typeof buildHardenedHtmlSandboxDoc === "function" ? buildHardenedHtmlSandboxDoc : null,
+  validateSandboxBridgeMessage: typeof validateSandboxBridgeMessage === "function" ? validateSandboxBridgeMessage : null,
+  isAllowedLocalVaultPath: typeof isAllowedLocalVaultPath === "function" ? isAllowedLocalVaultPath : null,
+  htmlSandboxInnerCsp: typeof HTML_SANDBOX_INNER_CSP === "string" ? HTML_SANDBOX_INNER_CSP : "",
+  ktype: typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null,
+  layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
+  vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
+  opticalFx: typeof V115_OPTICAL_FX_EXTENSIONS !== "undefined" ? V115_OPTICAL_FX_EXTENSIONS : null,
   getV11ApiSurface() {
     const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
     return {
       version: StudioEngine.VERSION,
       contractVersion: StudioEngine.CONTRACT_VERSION,
-      sc: top
+      sc: top,
+      ktype: typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null,
+      layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
+      vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
+      fx: typeof V115_OPTICAL_FX_EXTENSIONS !== "undefined" ? V115_OPTICAL_FX_EXTENSIONS : null
     };
   },
 
   async renderPreviewToCanvas(displayCanvas, message) {
     const t0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+    if (message && message.previewProfile && typeof setPreviewQualityProfile === "function") {
+      setPreviewQualityProfile(message.previewProfile);
+    }
     const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
     await preloadFontsOnce();
     await preloadMediaAssets(message.mediaAssets);
@@ -1486,7 +1821,10 @@ const StudioEngine = {
         domStage.style.transform = `scale(${scale.toFixed(4)})`;
       }
 
-      const hasDomVisuals = domStage.children.length > 0 && (domStage.textContent.trim().length > 0 || domStage.querySelector("div,svg,canvas,img,p,h1,h2,h3,span,section") !== null);
+      const hasDomVisuals = domStage.children.length > 0 && (
+        domStage.textContent.trim().length > 0 ||
+        domStage.querySelector("iframe,div,svg,canvas,img,p,h1,h2,h3,span,section") !== null
+      );
       const renderMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - t0;
       recordPreviewRenderTime(renderMs);
       return {

@@ -97,6 +97,12 @@ class NetworkModeController(
         offlineListeners.remove(listener)
     }
 
+    fun snapshotListeners(): List<OfflineSwitchListener> = offlineListeners.toList()
+
+    fun clearListeners() {
+        offlineListeners.clear()
+    }
+
     private fun notifyOfflineSwitch() {
         for (listener in offlineListeners) {
             runCatching { listener.onSwitchedToOffline() }
@@ -119,17 +125,19 @@ object NetworkModeManager {
     val currentController: NetworkModeController
         get() = controller
 
+    @Synchronized
     fun initialize(context: Context) {
         val prefs = context.applicationContext.getSharedPreferences(
             NetworkModeController.PREFS_NAME,
             Context.MODE_PRIVATE
         )
-        val existingListeners = mutableListOf<OfflineSwitchListener>()
+        val existingListeners = controller.snapshotListeners()
         controller = NetworkModeController(preferences = prefs).also { next ->
             existingListeners.forEach { next.registerOfflineSwitchListener(it) }
         }
     }
 
+    @Synchronized
     fun replaceControllerForTesting(custom: NetworkModeController) {
         controller = custom
     }

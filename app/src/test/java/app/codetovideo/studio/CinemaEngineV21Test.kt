@@ -1,7 +1,6 @@
 package app.codetovideo.studio
 
-import app.codetovideo.studio.ai.MasterPromptV21
-import app.codetovideo.studio.ai.MasterPromptV30
+import app.codetovideo.studio.ai.MasterPromptV50
 import app.codetovideo.studio.core.AudioCue
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.PropType
@@ -277,7 +276,7 @@ class CinemaEngineV21Test {
         assertTrue(StudioTemplates.PIXAR_GARDEN_3D.contains("/*<studio-meta>"))
         assertTrue(StudioTemplates.LIQUID_GLASS_SHADER.contains("/*<studio-meta>"))
 
-        val prompt = MasterPromptV30.buildCopyablePrompt()
+        val prompt = MasterPromptV50.buildCopyablePrompt()
         listOf(
             "rm.spring",
             "rm.interpolateColors",

@@ -27,8 +27,87 @@ data class LocalMediaAsset(
  * 32 MP decompression bomb limit, anti-malware rejection) and `.svg` files are sanitized via
  * [SvgSanitizer] before being written to disk.
  */
+class BoundedStreamLimitExceededException(
+    val limitBytes: Long,
+    message: String = "Ukuran file melebihi batas maksimal ${limitBytes / (1024 * 1024)} MB."
+) : IllegalArgumentException(message)
+
+/**
+ * Hardened bounded InputStream wrapper enforcing [maxBytes] on-the-fly during streaming reads.
+ * Rejects oversized unknown-length streams immediately without buffering unbounded memory,
+ * handles partial/interrupted reads cleanly, and guarantees underlying stream closure.
+ */
+class BoundedInputStream(
+    private val delegate: java.io.InputStream,
+    private val maxBytes: Long
+) : java.io.InputStream() {
+    init {
+        require(maxBytes > 0L) { "maxBytes must be > 0, got $maxBytes" }
+    }
+
+    var bytesRead: Long = 0L
+        private set
+    @Volatile var isClosed: Boolean = false
+        private set
+
+    override fun read(): Int {
+        val b = delegate.read()
+        if (b == -1) return -1
+        bytesRead++
+        if (bytesRead > maxBytes) {
+            throw BoundedStreamLimitExceededException(maxBytes)
+        }
+        return b
+    }
+
+    override fun read(b: ByteArray, off: Int, len: Int): Int {
+        if (len == 0) return 0
+        val remaining = maxBytes - bytesRead
+        if (remaining <= 0L) {
+            // Probe 1 byte to check if stream actually exceeds maxBytes
+            val probe = delegate.read()
+            if (probe == -1) return -1
+            throw BoundedStreamLimitExceededException(maxBytes)
+        }
+        val toRead = minOf(len.toLong(), remaining + 1L).toInt().coerceAtLeast(1)
+        val n = delegate.read(b, off, toRead)
+        if (n <= 0) return n
+        bytesRead += n
+        if (bytesRead > maxBytes) {
+            throw BoundedStreamLimitExceededException(maxBytes)
+        }
+        return n
+    }
+
+    override fun close() {
+        if (!isClosed) {
+            isClosed = true
+            delegate.close()
+        }
+    }
+
+    companion object {
+        fun readAllBounded(
+            input: java.io.InputStream,
+            maxBytes: Long,
+            bufferSize: Int = 16_384
+        ): ByteArray {
+            BoundedInputStream(input, maxBytes).use { bounded ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(bufferSize.coerceIn(256, 65_536))
+                while (true) {
+                    val n = bounded.read(buf, 0, buf.size)
+                    if (n == -1) break
+                    if (n > 0) out.write(buf, 0, n)
+                }
+                return out.toByteArray()
+            }
+        }
+    }
+}
+
 object MediaAssetRepository {
-    private const val MAX_FILE_BYTES = 12 * 1024 * 1024L // 12 MB per image asset
+    const val MAX_FILE_BYTES = 12 * 1024 * 1024L // 12 MB per image asset
 
     fun dir(context: Context): File = File(context.filesDir, "media_assets").apply { mkdirs() }
 
@@ -47,10 +126,9 @@ object MediaAssetRepository {
         val mime = resolver.getType(uri) ?: guessMime(displayName)
         val isSvg = mime.contains("svg", true) || displayName.endsWith(".svg", true)
 
-        val rawBytes = resolver.openInputStream(uri)?.use { input ->
-            val buf = input.readBytes()
+        val rawBytes = resolver.openInputStream(uri)?.let { input ->
+            val buf = BoundedInputStream.readAllBounded(input, MAX_FILE_BYTES)
             require(buf.isNotEmpty()) { "File gambar kosong." }
-            require(buf.size <= MAX_FILE_BYTES) { "Ukuran gambar maksimal 12 MB." }
             buf
         } ?: throw IllegalStateException("Gambar tidak bisa dibaca.")
 

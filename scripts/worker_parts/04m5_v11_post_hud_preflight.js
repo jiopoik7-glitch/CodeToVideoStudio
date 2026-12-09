@@ -868,7 +868,12 @@ function makeV11TopLevelScController() {
     fx: typeof V11_FX_NAMESPACE !== "undefined" ? V11_FX_NAMESPACE : null,
     cam: typeof V11_CAM_NAMESPACE !== "undefined" ? V11_CAM_NAMESPACE : null,
     post: postNamespace,
-    hud: V11_HUD_NAMESPACE
+    hud: V11_HUD_NAMESPACE,
+    ground: typeof V115_GROUND_NAMESPACE !== "undefined" ? V115_GROUND_NAMESPACE : null,
+    mat: typeof V115_MAT_NAMESPACE !== "undefined" ? V115_MAT_NAMESPACE : null,
+    light: typeof V115_LIGHT_NAMESPACE !== "undefined" ? V115_LIGHT_NAMESPACE : null,
+    foliage: typeof V115_FOLIAGE_NAMESPACE !== "undefined" ? V115_FOLIAGE_NAMESPACE : null,
+    cloth: typeof V115_CLOTH_NAMESPACE !== "undefined" ? V115_CLOTH_NAMESPACE : null
   });
 }
 
@@ -884,13 +889,18 @@ function makeV11TopLevelScController() {
 
 const V11_KNOWN_SC_NAMESPACES = Object.freeze({
   ik: new Set(["solve2Bone", "worldToLocalQuaternion"]),
-  rig: new Set(["createMannequin"]),
+  rig: new Set(["createMannequin", "createSculptedMannequin", "lockFootToGround"]),
   scatter: new Set(["distribute"]),
   mesh: new Set(["createDrapedSkirt"]),
   fx: new Set(["createGlassFractureMaterial", "createLightShaft"]),
-  cam: new Set(["applyShot"]),
+  cam: new Set(["applyShot", "createSplineTrack", "applySpline"]),
   post: new Set(["configure", "getConfig", "preset", "getActive"]),
-  hud: new Set(["getSafeZone", "title", "subtitle"])
+  hud: new Set(["getSafeZone", "title", "subtitle"]),
+  ground: new Set(["createHeightfield", "createStairSurface", "heightAt", "normalAt", "snapObject", "resolveCameraClearance"]),
+  mat: new Set(["createProceduralPBR", "getCacheStats", "invalidateCache"]),
+  light: new Set(["createAtmosphereRig"]),
+  foliage: new Set(["createGroundedMeadow"]),
+  cloth: new Set(["createDeterministicRibbon"])
 });
 
 let __v11PreFlightCanvas = null;
@@ -954,56 +964,203 @@ function collectPreFlightSampleFrames(totalFrames, fps, metaObj, rawSource) {
   return Array.from(frameSet).sort((a, b) => a - b).slice(0, 6);
 }
 
-function analyzePreFlightFramePixels(ctx, W, H) {
+let __studioAnalysisCanvas32 = null;
+let __studioAnalysisCtx32 = null;
+
+function ensureAnalysisSurface32() {
+  if (!__studioAnalysisCanvas32) {
+    __studioAnalysisCanvas32 = makeCanvas(32, 32);
+    __studioAnalysisCtx32 = __studioAnalysisCanvas32.getContext("2d", { alpha: true, willReadFrequently: true });
+  }
+  if (__studioAnalysisCanvas32.width !== 32 || __studioAnalysisCanvas32.height !== 32) {
+    __studioAnalysisCanvas32.width = 32;
+    __studioAnalysisCanvas32.height = 32;
+  }
+  return { canvas: __studioAnalysisCanvas32, ctx: __studioAnalysisCtx32 };
+}
+
+/**
+ * Phase 4.4: Single-pass controlled 32x32 downsampled readback analyzer.
+ * Eliminates 100-256x getImageData(1,1) loops and computes alpha coverage,
+ * spatial quadrant distribution, luma contrast/variance, and edge activity
+ * for the Noir-Safe Black Frame Policy.
+ */
+function analyzeCanvasDownsampled32x32(ctx, W, H) {
   if (!ctx || typeof ctx.getImageData !== "function" || W < 2 || H < 2) {
-    return { validBuffer: false };
+    return { validBuffer: false, readbackCalls: 0 };
   }
   try {
-    const stepsX = Math.min(16, W);
-    const stepsY = Math.min(16, H);
-    let total = 0;
+    let imgData = null;
+    const srcCanvas = ctx.canvas || null;
+    const isNativeDrawableCanvas = !!(
+      srcCanvas &&
+      (
+        (typeof HTMLCanvasElement !== "undefined" && srcCanvas instanceof HTMLCanvasElement) ||
+        (typeof OffscreenCanvas !== "undefined" && srcCanvas instanceof OffscreenCanvas) ||
+        srcCanvas.__supportsPixelDownsample === true
+      )
+    );
+
+    if (isNativeDrawableCanvas) {
+      const surf = ensureAnalysisSurface32();
+      if (surf.ctx && typeof surf.ctx.drawImage === "function") {
+        surf.ctx.save();
+        surf.ctx.setTransform(1, 0, 0, 1, 0, 0);
+        surf.ctx.clearRect(0, 0, 32, 32);
+        surf.ctx.drawImage(srcCanvas, 0, 0, W, H, 0, 0, 32, 32);
+        surf.ctx.restore();
+        imgData = surf.ctx.getImageData(0, 0, 32, 32);
+      }
+    }
+
+    if (!imgData) {
+      const sw = Math.min(32, Math.max(1, W | 0));
+      const sh = Math.min(32, Math.max(1, H | 0));
+      imgData = ctx.getImageData(0, 0, sw, sh);
+    }
+
+    const d = imgData && imgData.data;
+    const sw = Math.max(1, Number(imgData && imgData.width) || 32);
+    const sh = Math.max(1, Number(imgData && imgData.height) || 32);
+    if (!d || d.length < 4) return { validBuffer: false, readbackCalls: 1 };
+
+    const total = Math.min(sw * sh, Math.floor(d.length / 4));
     let nonTransparent = 0;
     let nonBlack = 0;
     let nearWhite = 0;
     let sumLuma = 0;
+    let sumLumaSq = 0;
+    let minLuma = 255;
+    let maxLuma = 0;
+    let edgeCount = 0;
+    const quadrantLit = [0, 0, 0, 0];
+    const halfW = sw * 0.5;
+    const halfH = sh * 0.5;
 
-    for (let gy = 0; gy < stepsY; gy++) {
-      const py = Math.min(H - 1, Math.floor(((gy + 0.5) / stepsY) * H));
-      for (let gx = 0; gx < stepsX; gx++) {
-        const px = Math.min(W - 1, Math.floor(((gx + 0.5) / stepsX) * W));
-        const d = ctx.getImageData(px, py, 1, 1).data;
-        if (!d || d.length < 4) return { validBuffer: false };
-        total++;
-        const r = d[0], g = d[1], b = d[2], a = d[3];
+    for (let y = 0; y < sh; y++) {
+      const rowOff = y * sw;
+      for (let x = 0; x < sw; x++) {
+        const idx = rowOff + x;
+        if (idx >= total) break;
+        const p = idx * 4;
+        const r = d[p], g = d[p + 1], b = d[p + 2], a = d[p + 3];
         if (a >= 8) {
           nonTransparent++;
           const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
           sumLuma += luma;
-          if (r > 4 || g > 4 || b > 4) nonBlack++;
+          sumLumaSq += luma * luma;
+          if (luma < minLuma) minLuma = luma;
+          if (luma > maxLuma) maxLuma = luma;
+          if (r > 3 || g > 3 || b > 3) {
+            nonBlack++;
+            const q = (y >= halfH ? 2 : 0) + (x >= halfW ? 1 : 0);
+            quadrantLit[q]++;
+          }
           if (r >= 250 && g >= 250 && b >= 250 && a >= 250) nearWhite++;
+          if (x > 0) {
+            const lp = (idx - 1) * 4;
+            const prevLuma = 0.2126 * d[lp] + 0.7152 * d[lp + 1] + 0.0722 * d[lp + 2];
+            if (Math.abs(luma - prevLuma) >= 2.0) edgeCount++;
+          }
         }
       }
     }
 
     const avgLuma = total > 0 ? sumLuma / total : 0;
+    const meanOpaqueLuma = nonTransparent > 0 ? sumLuma / nonTransparent : 0;
+    const variance = nonTransparent > 0
+      ? Math.max(0, (sumLumaSq / nonTransparent) - (meanOpaqueLuma * meanOpaqueLuma))
+      : 0;
+    const lumaStdDev = Math.sqrt(variance);
+    const dynamicRange = nonTransparent > 0 ? Math.max(0, maxLuma - minLuma) : 0;
+    const activeQuadrants = quadrantLit.filter((c) => c > 0).length;
+    const spatialActivity = total > 0 ? edgeCount / total : 0;
     const nearWhiteRatio = total > 0 ? nearWhite / total : 0;
     const nonTransparentRatio = total > 0 ? nonTransparent / total : 0;
     const nonBlackRatio = total > 0 ? nonBlack / total : 0;
 
     return {
       validBuffer: true,
+      readbackCalls: 1,
+      analysisWidth: sw,
+      analysisHeight: sh,
       totalSamples: total,
       nonTransparent,
       nonBlack,
       nearWhite,
       avgLuma,
+      minLuma: nonTransparent > 0 ? minLuma : 0,
+      maxLuma: nonTransparent > 0 ? maxLuma : 0,
+      dynamicRange,
+      lumaStdDev,
+      activeQuadrants,
+      spatialActivity,
       nearWhiteRatio,
       nonTransparentRatio,
       nonBlackRatio
     };
   } catch (_) {
-    return { validBuffer: false };
+    return { validBuffer: false, readbackCalls: 1 };
   }
+}
+
+/**
+ * Noir-Safe Black Frame Policy:
+ * Combines alpha coverage, spatial distribution, contrast/variance, scene mood,
+ * and runtime diagnostics so noir/night/chiaroscuro/low-key cinema frames are
+ * valid without false-positive black-frame rejection.
+ */
+function evaluateBlackFramePolicy(px, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const isDarkIntent = !!o.isDarkIntent;
+  const hasRuntimeError = !!o.hasRuntimeError;
+  const anyBrightFrame = !!o.anyBrightFrame;
+  const frameIndex = Number(o.frame || 0);
+
+  if (!px || !px.validBuffer || hasRuntimeError) {
+    return { classification: "INVALID_BUFFER", isBlank: true, severity: "error", code: "BLOCKED_INVALID_FRAMEBUFFER" };
+  }
+  if (px.nonTransparentRatio === 0) {
+    return { classification: "TRANSPARENT_EMPTY", isBlank: true, severity: "warning", code: "WARN_SUSPECTED_BLANK" };
+  }
+
+  // Genuine visual signal: even very low-key noir/chiaroscuro frames have contrast, edges, or lit regions
+  const hasVisualSignal =
+    px.nonBlackRatio >= 0.002 ||
+    px.lumaStdDev >= 1.0 ||
+    px.dynamicRange >= 5.0 ||
+    px.spatialActivity >= 0.002 ||
+    px.activeQuadrants >= 1;
+
+  if (hasVisualSignal) {
+    const isLowKey = px.avgLuma < 24 && (px.lumaStdDev >= 0.5 || px.dynamicRange >= 4 || px.nonBlackRatio > 0);
+    return {
+      classification: isLowKey ? "VALID_LOW_KEY_NOIR" : "VALID",
+      isBlank: false,
+      severity: "ok",
+      code: null
+    };
+  }
+
+  // Uniform solid black (0 lit pixels, 0 contrast, 0 spatial activity)
+  if ((frameIndex === 0 && anyBrightFrame) || isDarkIntent) {
+    return {
+      classification: "INTENTIONAL_DARK_FRAME",
+      isBlank: false,
+      severity: "warning",
+      code: "WARN_INTENTIONAL_DARK_SCENE"
+    };
+  }
+  return {
+    classification: "SOLID_BLACK_SUSPECTED",
+    isBlank: true,
+    severity: "warning",
+    code: "WARN_SUSPECTED_BLANK"
+  };
+}
+
+function analyzePreFlightFramePixels(ctx, W, H) {
+  return analyzeCanvasDownsampled32x32(ctx, W, H);
 }
 
 async function runV11PreFlight(message) {
@@ -1114,8 +1271,8 @@ async function runV11PreFlight(message) {
       );
     }
 
-    // Check unknown v11 sc.<namespace>.<method> calls
-    const scCallRe = /\bsc\.(ik|rig|scatter|mesh|fx|cam|post|hud)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
+    // Check unknown v11/v11.5 sc.<namespace>.<method> calls
+    const scCallRe = /\bsc\.(ik|rig|scatter|mesh|fx|cam|post|hud|ground|mat|light|foliage|cloth)\.([A-Za-z_$][A-Za-z0-9_$]*)/g;
     let m;
     while ((m = scCallRe.exec(cleanNoComments)) !== null) {
       const ns = m[1];
@@ -1252,6 +1409,11 @@ async function runV11PreFlight(message) {
         frameDiagnostics.push({
           frame: f,
           avgLuma: Number(px.avgLuma.toFixed(2)),
+          lumaStdDev: Number((px.lumaStdDev || 0).toFixed(2)),
+          dynamicRange: Number((px.dynamicRange || 0).toFixed(2)),
+          activeQuadrants: px.activeQuadrants || 0,
+          spatialActivity: Number((px.spatialActivity || 0).toFixed(4)),
+          readbackCalls: px.readbackCalls || 1,
           nonTransparentRatio: Number(px.nonTransparentRatio.toFixed(4)),
           nonBlackRatio: Number(px.nonBlackRatio.toFixed(4)),
           nearWhiteRatio: Number(px.nearWhiteRatio.toFixed(4))
@@ -1261,40 +1423,41 @@ async function runV11PreFlight(message) {
       setV11DryRunActive(false);
     }
 
-    // Differentiated Anti-Blanking & Anti-Overexposure evaluation across ALL sampled frames
+    // Differentiated Anti-Blanking (Noir-Safe Black Frame Policy) & Anti-Overexposure evaluation
     if (errors.length === 0 && frameDiagnostics.length > 0 && overlayMode === "normal") {
       const anyBrightFrame = frameDiagnostics.some((fd) => fd.nonBlackRatio > 0.01);
 
       for (let i = 0; i < frameDiagnostics.length; i++) {
         const fd = frameDiagnostics[i];
-        if (fd.nonTransparentRatio === 0) {
+        const verdict = evaluateBlackFramePolicy(
+          Object.assign({ validBuffer: true }, fd),
+          { isDarkIntent, anyBrightFrame, frame: fd.frame }
+        );
+        fd.blackFramePolicy = verdict.classification;
+
+        if (verdict.code === "WARN_SUSPECTED_BLANK") {
           stageStatus.graphicsAndPixelDiagnostics = "WARN";
+          const isTrans = verdict.classification === "TRANSPARENT_EMPTY";
           pushWarning(
             "graphicsAndPixelDiagnostics",
             "WARN_SUSPECTED_BLANK",
-            `Frame ${fd.frame} is fully transparent (0% painted pixels).`,
-            `Frame ${fd.frame} transparan kosong (0% piksel tergambar).`,
-            { frame: fd.frame }
+            isTrans
+              ? `Frame ${fd.frame} is fully transparent (0% painted pixels).`
+              : `Frame ${fd.frame} rendered solid black (0% lit pixels, 0 contrast). Check lighting, camera target, or ctx draw calls.`,
+            isTrans
+              ? `Frame ${fd.frame} transparan kosong (0% piksel tergambar).`
+              : `Frame ${fd.frame} merender hitam polos (0% piksel terang, 0 kontras). Periksa pencahayaan, target kamera, atau gambar ke ctx.`,
+            { frame: fd.frame, classification: verdict.classification }
           );
-        } else if (fd.nonBlackRatio === 0) {
+        } else if (verdict.code === "WARN_INTENTIONAL_DARK_SCENE") {
           stageStatus.graphicsAndPixelDiagnostics = "WARN";
-          if ((fd.frame === 0 && anyBrightFrame) || isDarkIntent) {
-            pushWarning(
-              "graphicsAndPixelDiagnostics",
-              "WARN_INTENTIONAL_DARK_SCENE",
-              `Frame ${fd.frame} is completely dark (possible fade-in or intentional dark/noir opening).`,
-              `Frame ${fd.frame} gelap penuh (kemungkinan fade-in atau adegan gelap/noir yang disengaja).`,
-              { frame: fd.frame }
-            );
-          } else {
-            pushWarning(
-              "graphicsAndPixelDiagnostics",
-              "WARN_SUSPECTED_BLANK",
-              `Frame ${fd.frame} rendered solid black (0% lit pixels). Check lighting, camera target, or ctx draw calls.`,
-              `Frame ${fd.frame} merender hitam polos (0% piksel terang). Periksa pencahayaan, target kamera, atau gambar ke ctx.`,
-              { frame: fd.frame }
-            );
-          }
+          pushWarning(
+            "graphicsAndPixelDiagnostics",
+            "WARN_INTENTIONAL_DARK_SCENE",
+            `Frame ${fd.frame} is uniformly dark (possible fade-in or intentional dark/noir opening).`,
+            `Frame ${fd.frame} gelap penuh (kemungkinan fade-in atau adegan gelap/noir yang disengaja).`,
+            { frame: fd.frame, classification: verdict.classification }
+          );
         }
 
         // Differentiated Anti-Overexposure (>98% near-white coverage -> warning ONLY, never mutates pixels/lighting)

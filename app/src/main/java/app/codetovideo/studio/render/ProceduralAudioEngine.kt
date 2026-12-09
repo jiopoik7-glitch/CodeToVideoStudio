@@ -241,131 +241,572 @@ object ProceduralAudioEngine {
         bgmUri: String = "",
         bgmGain: Float = 0.75f,
         bgmLoop: Boolean = true,
-        autoDucking: Boolean = true
+        autoDucking: Boolean = true,
+        isCancelled: () -> Boolean = { false }
     ): EncodedAudioTrack {
         val dur = durationSeconds.coerceIn(1, 180)
         val totalFrames = dur * SAMPLE_RATE
-        // ambDry holds Track 2 (BGM) + Track 4 (Ambience Bed) before auto-ducking, then receives Track 3 (SFX)
-        val ambDry = FloatArray(totalFrames * CHANNELS)
-        val revSend = FloatArray(totalFrames * CHANNELS)
-        val rng = FastRng(seed * 31 + 17)
-        val wavCache = HashMap<String, WavSample?>()
 
-        // Track 1: Voiceover (VO) with offsetSeconds support
-        val voiceoverMix = if (voiceoverUri.isNotBlank() && voiceoverGain > 0.01f) {
-            runCatching {
-                decodeAudioUriWithOffsetAndLoop(
-                    context = context,
-                    uriString = voiceoverUri,
-                    totalFrames = totalFrames,
-                    offsetSec = voiceoverOffsetSec,
-                    loop = false
-                )
-            }.getOrNull()
+        // Track 1: Voiceover (VO) wrapped in StreamingPcmSource (avoids extra full-duration shifted copy)
+        val voSource: StreamingPcmSource? = if (voiceoverUri.isNotBlank() && voiceoverGain > 0.01f) {
+            val rawVo = decodeAudioUri(context, voiceoverUri, totalFrames)
+                ?: throw IllegalStateException("File voiceover tidak dapat didekode.")
+            val offsetFrames = (voiceoverOffsetSec.coerceIn(0f, 180f) * SAMPLE_RATE).toInt()
+            ArrayStreamingPcmSource(
+                samples = rawVo,
+                channels = CHANNELS,
+                offsetFrames = offsetFrames,
+                loop = false,
+                gain = voiceoverGain.coerceIn(0f, 2.0f)
+            )
         } else null
 
-        // Track 2: BGM (Imported BGM file OR Offline Procedural BGM `music.bed`)
+        // Track 2: External BGM source OR streaming procedural BGM generator
         val effBgmPreset = if (bgmPreset != "none" && bgmPreset.isNotBlank()) bgmPreset else config.bgmPreset
         val effBgmVol = (config.bgmVolume * bgmGain).coerceIn(0f, 1.2f)
-        var hasBgmOrAmb = false
-        if (bgmUri.isNotBlank() && bgmGain > 0.005f) {
-            val decodedBgm = runCatching {
-                decodeAudioUriWithOffsetAndLoop(
-                    context = context,
-                    uriString = bgmUri,
-                    totalFrames = totalFrames,
-                    offsetSec = 0f,
-                    loop = bgmLoop
+        val bedGenerators = mutableListOf<StreamingBedGenerator>()
+        val bgmSource: StreamingPcmSource? = if (bgmUri.isNotBlank() && bgmGain > 0.005f) {
+            val rawBgm = decodeAudioUri(context, bgmUri, totalFrames)
+                ?: throw IllegalStateException("File BGM tidak dapat didekode.")
+            val trimmedBgm = if (bgmLoop) trimTrailingSilenceForLoop(rawBgm, totalFrames) else rawBgm
+            ArrayStreamingPcmSource(
+                samples = trimmedBgm,
+                channels = CHANNELS,
+                offsetFrames = 0,
+                loop = bgmLoop,
+                gain = bgmGain.coerceIn(0f, 1.4f)
+            )
+        } else {
+            if (effBgmPreset != "none" && effBgmVol > 0.005f) {
+                bedGenerators += createStreamingProceduralBgmGenerator(
+                    durSec = dur.toDouble(),
+                    preset = effBgmPreset,
+                    vol = effBgmVol,
+                    seed = seed * 53 + 11
                 )
-            }.getOrNull()
-            if (decodedBgm != null) {
-                hasBgmOrAmb = true
-                val g = bgmGain.coerceIn(0f, 1.4f)
-                val fadeOutFrames = min((1.2 * SAMPLE_RATE).toInt(), totalFrames / 5).coerceAtLeast(1)
-                for (i in 0 until totalFrames) {
-                    val env = if (i > totalFrames - fadeOutFrames) (totalFrames - i).toFloat() / fadeOutFrames else 1f
-                    val base = i * CHANNELS
-                    ambDry[base] += decodedBgm[base] * g * env
-                    ambDry[base + 1] += decodedBgm[base + 1] * g * env
-                }
             }
-        } else if (effBgmPreset != "none" && effBgmVol > 0.005f) {
-            hasBgmOrAmb = true
-            renderProceduralBgm(ambDry, revSend, totalFrames, dur.toDouble(), effBgmPreset, effBgmVol, FastRng(seed * 53 + 11))
+            null
         }
 
-        // Track 4: Ambience Bed
+        // Track 4: Streaming Ambience Bed generator
         val effAmbVol = (config.ambienceVolume * ambienceMasterGain).coerceIn(0f, 1.2f)
         if (config.ambience != "none" && effAmbVol > 0.005f) {
-            hasBgmOrAmb = true
-            renderAmbience(ambDry, revSend, totalFrames, dur.toDouble(), config.ambience, effAmbVol, rng)
+            bedGenerators += createStreamingAmbienceGenerator(
+                durSec = dur.toDouble(),
+                type = config.ambience,
+                vol = effAmbVol,
+                seed = seed * 31 + 17
+            )
         }
 
-        // True Sidechain Auto-Ducking: ducks BOTH Track 2 (BGM) & Track 4 (Ambience Bed) smoothly
-        // whenever Track 1 (Voiceover) is speaking or Track 3 (Impact SFX) fires
-        if (autoDucking && hasBgmOrAmb) {
-            val impactMask = FloatArray(totalFrames)
-            if (sfxMasterGain > 0.005f) {
-                config.cues.forEach { cue ->
-                    val timeSec = if (cue.atProgress != null) cue.atProgress * dur.toDouble() else cue.atSeconds
-                    val startFrame = (timeSec * SAMPLE_RATE).toInt()
-                    if (startFrame in 0 until totalFrames && SfxCatalog.isImpactSfx(cue.sfx)) {
-                        val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
-                        val duckLen = (0.75 * SAMPLE_RATE).toInt()
-                        for (k in 0 until duckLen) {
-                            val idxF = startFrame + k
-                            if (idxF >= totalFrames) break
-                            val u = k.toFloat() / duckLen
-                            val env = if (u < 0.06f) u / 0.06f else (1f - (u - 0.06f) / 0.94f)
-                            impactMask[idxF] = max(impactMask[idxF], env.coerceIn(0f, 1f) * gain.coerceAtMost(1f))
+        // Track 3: Lazy chunk-scoped SFX cue windows (evicted as soon as chunk cursor passes them)
+        val sfxProvider = createLazySfxWindowProvider(
+            context = context,
+            durSec = dur.toDouble(),
+            totalFrames = totalFrames,
+            seed = seed,
+            config = config,
+            sfxMasterGain = sfxMasterGain
+        )
+
+        val mixer = StreamingAudioMixer(
+            sampleRate = SAMPLE_RATE,
+            chunkFrames = StreamingAudioMixer.DEFAULT_CHUNK_FRAMES,
+            edgeFade = true,
+            autoDucking = autoDucking
+        )
+        return mixer.encodeStreamingToAac(
+            totalFrames = totalFrames,
+            bitRate = BIT_RATE,
+            voiceover = voSource,
+            bgmSource = bgmSource,
+            bedGenerators = bedGenerators,
+            sfxWindowProvider = sfxProvider,
+            isCancelled = isCancelled
+        )
+    }
+
+    private fun trimTrailingSilenceForLoop(raw: FloatArray, totalFrames: Int): FloatArray {
+        var lastNonZero = totalFrames - 1
+        while (lastNonZero > 2000 && abs(raw[lastNonZero * 2]) < 0.0002f && abs(raw[lastNonZero * 2 + 1]) < 0.0002f) {
+            lastNonZero--
+        }
+        val activeFrames = (lastNonZero + 1).coerceIn(2048, totalFrames)
+        return if (activeFrames == totalFrames) raw else raw.copyOf(activeFrames * CHANNELS)
+    }
+
+    private data class ScheduledCueDescriptor(
+        val idx: Int,
+        val startFrame: Int,
+        val resolvedSfx: String,
+        val pan: Float,
+        val gain: Float,
+        val pitch: Float,
+        val revMult: Float,
+        val underwater: Boolean,
+        val isImpact: Boolean
+    )
+
+    private fun createLazySfxWindowProvider(
+        context: Context,
+        durSec: Double,
+        totalFrames: Int,
+        seed: Int,
+        config: StudioAudioConfig,
+        sfxMasterGain: Float
+    ): (Int, Int) -> List<StreamingSfxWindow> {
+        if (sfxMasterGain <= 0.005f || config.cues.isEmpty()) {
+            return { _, _ -> emptyList() }
+        }
+        val cues = config.cues.mapIndexedNotNull { idx, cue ->
+            val timeSec = if (cue.atProgress != null) cue.atProgress * durSec else cue.atSeconds
+            val startFrame = (timeSec * SAMPLE_RATE).toInt()
+            if (startFrame !in 0 until totalFrames) return@mapIndexedNotNull null
+            val resolvedSfx = SfxCatalog.resolveAlias(cue.sfx)
+            val pan = if (abs(cue.pan) > 0.001f) cue.pan.coerceIn(-1f, 1f) else ((idx % 3) - 1) * 0.10f
+            val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
+            ScheduledCueDescriptor(
+                idx = idx,
+                startFrame = startFrame,
+                resolvedSfx = resolvedSfx,
+                pan = pan,
+                gain = gain,
+                pitch = cue.pitch,
+                revMult = reverbMultiplier(cue.reverb),
+                underwater = cue.reverb.trim().equals("underwater", true),
+                isImpact = SfxCatalog.isImpactSfx(cue.sfx)
+            )
+        }.sortedBy { it.startFrame }
+
+        val wavCache = HashMap<String, WavSample?>()
+        val activeWindows = mutableListOf<StreamingSfxWindow>()
+        var nextIdx = 0
+        val maxAcousticCueFrames = (1.65 * SAMPLE_RATE).toInt()
+
+        return { chunkStartFrame, chunkEndExclusive ->
+            // Evict completed cue windows immediately to keep working memory bounded
+            activeWindows.removeAll { it.endFrameExclusive <= chunkStartFrame }
+
+            while (nextIdx < cues.size && cues[nextIdx].startFrame < chunkEndExclusive) {
+                val c = cues[nextIdx++]
+                val remaining = (totalFrames - c.startFrame).coerceAtLeast(1)
+                val customOrAsset = loadExternalSfx(context, c.resolvedSfx, wavCache)
+                val cueFrames = if (customOrAsset != null) {
+                    val step = (customOrAsset.sampleRate.toDouble() / SAMPLE_RATE.toDouble()) *
+                        c.pitch.toDouble().coerceIn(0.4, 2.5)
+                    val estimated = ((customOrAsset.frames / step.coerceAtLeast(0.1)).toInt() + 16)
+                        .coerceIn(64, maxAcousticCueFrames * 2)
+                    min(remaining, estimated)
+                } else {
+                    min(remaining, maxAcousticCueFrames)
+                }
+                val cueDry = FloatArray(cueFrames * CHANNELS)
+                val cueRev = FloatArray(cueFrames * CHANNELS)
+                if (customOrAsset != null) {
+                    mixWavSample(cueDry, cueRev, cueFrames, 0, customOrAsset, c.gain, c.pitch, c.pan, 0.14f * c.revMult, c.underwater)
+                } else {
+                    val cueRng = FastRng(seed * 131 + c.idx * 977 + c.resolvedSfx.hashCode())
+                    renderAcousticSfx(cueDry, cueRev, cueFrames, 0, c.resolvedSfx, c.gain, c.pitch, c.pan, cueRng, c.revMult, c.underwater)
+                }
+                activeWindows += StreamingSfxWindow(
+                    startFrame = c.startFrame,
+                    frames = cueFrames,
+                    dryStereo = cueDry,
+                    revStereo = cueRev,
+                    isImpact = c.isImpact,
+                    impactGain = c.gain.coerceAtMost(1f)
+                )
+            }
+            activeWindows
+        }
+    }
+
+    /**
+     * Stateful chunk-streaming procedural BGM generator (identical sonic architecture to
+     * [renderProceduralBgm] with O(1) memory per chunk across arbitrary durations up to 180s).
+     */
+    internal fun createStreamingProceduralBgmGenerator(
+        durSec: Double,
+        preset: String,
+        vol: Float,
+        seed: Int
+    ): StreamingBedGenerator {
+        val bpm = when (preset) {
+            "lofi_warm_piano" -> 84.0
+            "editorial_minimal_pad" -> 108.0
+            "upbeat_explainer_marimba" -> 116.0
+            "dark_suspense_pulse" -> 96.0
+            "cinematic_emotional_strings" -> 78.0
+            "playful_toon_plucks" -> 120.0
+            else -> 100.0
+        }
+        val beatSec = 60.0 / bpm
+        val barSec = beatSec * 4.0
+        val introSec = min(1.2, durSec * 0.15)
+        val outroSec = min(2.0, durSec * 0.24)
+        val prog: Array<DoubleArray> = when (preset) {
+            "dark_suspense_pulse" -> arrayOf(
+                doubleArrayOf(55.00, 110.00, 130.81, 164.81),
+                doubleArrayOf(51.91, 103.83, 130.81, 155.56),
+                doubleArrayOf(43.65, 87.31, 130.81, 164.81),
+                doubleArrayOf(49.00, 98.00, 123.47, 146.83)
+            )
+            "upbeat_explainer_marimba", "playful_toon_plucks" -> arrayOf(
+                doubleArrayOf(261.63, 329.63, 392.00, 523.25),
+                doubleArrayOf(196.00, 246.94, 293.66, 392.00),
+                doubleArrayOf(220.00, 261.63, 329.63, 440.00),
+                doubleArrayOf(174.61, 220.00, 261.63, 349.23)
+            )
+            "cinematic_emotional_strings" -> arrayOf(
+                doubleArrayOf(110.00, 164.81, 220.00, 261.63),
+                doubleArrayOf(87.31, 130.81, 174.61, 261.63),
+                doubleArrayOf(130.81, 196.00, 261.63, 329.63),
+                doubleArrayOf(98.00, 146.83, 196.00, 246.94)
+            )
+            else -> arrayOf(
+                doubleArrayOf(130.81, 164.81, 196.00, 246.94),
+                doubleArrayOf(110.00, 164.81, 196.00, 261.63),
+                doubleArrayOf(87.31, 130.81, 164.81, 220.00),
+                doubleArrayOf(98.00, 146.83, 196.00, 246.94)
+            )
+        }
+
+        class ActivePluck(
+            val startFrame: Int,
+            val endFrame: Int,
+            val voice: KarplusVoice,
+            val noteGain: Float,
+            val panSide: Float
+        )
+
+        val stepDiv = if (preset == "upbeat_explainer_marimba" || preset == "playful_toon_plucks") 2.0 else 1.0
+        val stepSec = beatSec / stepDiv
+        val activeEnd = max(0.5, durSec - outroSec * 0.75)
+        val noteFrames = (0.42 * SAMPLE_RATE).toInt()
+        val resolveStartFrame = ((durSec - outroSec).coerceAtLeast(0.2) * SAMPLE_RATE).toInt()
+        val resolveDurFrames = (outroSec * SAMPLE_RATE).toInt()
+
+        var nextStepT = 0.08
+        var nextStepIdx = 0
+        val activePlucks = mutableListOf<ActivePluck>()
+        var resolveVoices: List<KarplusVoice>? = null
+        val rng = FastRng(seed)
+        val padLpL = SilkyAirFilter()
+        val padLpR = SilkyAirFilter()
+        var subPh = 0.0
+
+        return StreamingBedGenerator { chunkStartFrame, chunkFrames, totalFrames, dry, rev ->
+            val chunkEnd = chunkStartFrame + chunkFrames
+
+            // Spawn plucks starting in this chunk
+            while (nextStepT < activeEnd) {
+                val sf = (nextStepT * SAMPLE_RATE).toInt()
+                if (sf >= chunkEnd) break
+                val bar = ((nextStepT / barSec).toInt()) % prog.size
+                val chord = prog[bar]
+                val noteMult = when (preset) {
+                    "upbeat_explainer_marimba", "playful_toon_plucks" -> 2.0
+                    "editorial_minimal_pad" -> 1.5
+                    else -> 1.0
+                }
+                val noteHz = chord[nextStepIdx % chord.size] * noteMult
+                val noteRng = FastRng(nextStepIdx * 103 + preset.hashCode())
+                val bright = if (preset == "playful_toon_plucks") 0.34f else 0.22f
+                val decay = if (preset == "playful_toon_plucks") 0.991f else 0.996f
+                val accent = if (nextStepIdx % 4 == 0) 0.30f else 0.19f
+                val panSide = 0.84f + (nextStepIdx % 3) * 0.16f
+                activePlucks += ActivePluck(
+                    startFrame = sf,
+                    endFrame = sf + noteFrames,
+                    voice = KarplusVoice(noteHz, bright, decay, noteRng),
+                    noteGain = vol * accent,
+                    panSide = panSide
+                )
+                nextStepT += stepSec
+                nextStepIdx++
+            }
+
+            if (resolveVoices == null && chunkEnd > resolveStartFrame && resolveStartFrame in 0 until totalFrames) {
+                resolveVoices = prog[0].map { KarplusVoice(it * 2.0, 0.25f, 0.9982f, rng) }
+            }
+
+            for (i in 0 until chunkFrames) {
+                val gf = chunkStartFrame + i
+                val t = gf.toDouble() / SAMPLE_RATE
+                val base = i * CHANNELS
+
+                // 1. Active melodic plucks
+                var pDryL = 0f; var pDryR = 0f
+                var pRevL = 0f; var pRevR = 0f
+                for (p in activePlucks) {
+                    if (gf in p.startFrame until p.endFrame) {
+                        val dt = (gf - p.startFrame).toDouble() / SAMPLE_RATE
+                        val env = min(1.0, dt / 0.006) * exp(-dt * 5.8)
+                        val s = p.voice.step() * env.toFloat() * p.noteGain
+                        val sL = s * p.panSide
+                        val sR = s * (2f - p.panSide)
+                        pDryL += sL; pDryR += sR
+                        pRevL += sL * 0.56f; pRevR += sR * 0.56f
+                    }
+                }
+
+                // 2. Outro chord resolve
+                val rVoices = resolveVoices
+                if (rVoices != null && gf >= resolveStartFrame && gf < resolveStartFrame + resolveDurFrames) {
+                    val dt = (gf - resolveStartFrame).toDouble() / SAMPLE_RATE
+                    val env = min(1.0, dt / 0.015) * exp(-dt * 1.8)
+                    var sum = 0f
+                    for (v in rVoices) sum += v.step()
+                    val s = sum * 0.22f * env.toFloat() * vol
+                    pDryL += s; pDryR += s
+                    pRevL += s * 0.82f; pRevR += s * 0.82f
+                }
+
+                // 3. Harmonic pad + soft rhythmic kick
+                val eIn = if (t < introSec) (t / introSec).pow(1.3) else 1.0
+                val eOut = if (t > durSec - outroSec) max(0.0, (durSec - t) / outroSec).pow(1.4) else 1.0
+                val env = (eIn * eOut).toFloat() * vol * 0.62f
+
+                val barFloat = t / barSec
+                val barIdx = barFloat.toInt() % prog.size
+                val nextIdx = (barIdx + 1) % prog.size
+                val barPos = barFloat - barFloat.toInt()
+                val xfade = if (barPos > 0.78) ((barPos - 0.78) / 0.22).coerceIn(0.0, 1.0) else 0.0
+                val wA = cos(xfade * PI * 0.5).toFloat()
+                val wB = sin(xfade * PI * 0.5).toFloat()
+
+                var l = 0f; var r = 0f
+                val cA = prog[barIdx]; val cB = prog[nextIdx]
+                for (k in cA.indices) {
+                    val wk = 0.20f / (1f + k * 0.26f)
+                    val fA = cA[k]; val fB = cB[k]
+                    val sAL = (sin(TWO_PI * fA * t) + sin(TWO_PI * fA * 2.0 * t) * 0.14).toFloat()
+                    val sAR = (sin(TWO_PI * fA * 1.002 * t + 0.4) + sin(TWO_PI * fA * 2.004 * t) * 0.14).toFloat()
+                    val sBL = if (xfade > 0.001) sin(TWO_PI * fB * t).toFloat() else 0f
+                    val sBR = if (xfade > 0.001) sin(TWO_PI * fB * 1.002 * t + 0.4).toFloat() else 0f
+                    l += (sAL * wA + sBL * wB) * wk
+                    r += (sAR * wA + sBR * wB) * wk
+                }
+                val cut = if (preset == "dark_suspense_pulse") 340.0 else 780.0
+                l = padLpL.step(l, cut, 42.0)
+                r = padLpR.step(r, cut, 42.0)
+
+                val beatPos = (t / beatSec) % 1.0
+                val kEnv = exp(-beatPos * 12.0).toFloat()
+                subPh += TWO_PI * (48.0 + 26.0 * exp(-beatPos * 26.0)) / SAMPLE_RATE
+                val kick = sin(subPh).toFloat() * kEnv * (if (preset == "cinematic_emotional_strings") 0.12f else 0.26f)
+                val padL = (l * 0.78f + kick) * env
+                val padR = (r * 0.78f + kick) * env
+
+                dry[base] += pDryL + padL
+                dry[base + 1] += pDryR + padR
+                rev[base] += pRevL + padL * 0.54f
+                rev[base + 1] += pRevR + padR * 0.54f
+            }
+
+            activePlucks.removeAll { it.endFrame <= chunkEnd }
+        }
+    }
+
+    /**
+     * Stateful chunk-streaming ambience bed generator (O(1) memory per chunk across up to 180s).
+     */
+    internal fun createStreamingAmbienceGenerator(
+        durSec: Double,
+        type: String,
+        vol: Float,
+        seed: Int
+    ): StreamingBedGenerator {
+        val fadeIn = min(0.55, durSec * 0.16)
+        val fadeOut = min(0.80, durSec * 0.22)
+        val padLpL = SilkyAirFilter(); val padLpR = SilkyAirFilter()
+        val airL = SilkyAirFilter(); val airR = SilkyAirFilter()
+        val rng = FastRng(seed)
+
+        val prog: Array<DoubleArray> = when (type) {
+            "dark_cinema", "deep_space", "dark_cinema_drone", "heavy_thunder_rumble" -> arrayOf(
+                doubleArrayOf(55.00, 82.41, 110.00, 164.81),
+                doubleArrayOf(49.00, 73.42, 98.00, 146.83),
+                doubleArrayOf(43.65, 65.41, 87.31, 130.81),
+                doubleArrayOf(49.00, 73.42, 98.00, 164.81)
+            )
+            "lofi_garden", "acoustic_studio" -> arrayOf(
+                doubleArrayOf(130.81, 164.81, 196.00, 246.94),
+                doubleArrayOf(110.00, 164.81, 196.00, 261.63),
+                doubleArrayOf(87.31, 130.81, 164.81, 220.00),
+                doubleArrayOf(98.00, 146.83, 196.00, 246.94)
+            )
+            "documentary_pulse", "tech_minimal" -> arrayOf(
+                doubleArrayOf(146.83, 220.00, 293.66, 329.63),
+                doubleArrayOf(123.47, 185.00, 246.94, 293.66),
+                doubleArrayOf(98.00, 146.83, 196.00, 246.94),
+                doubleArrayOf(110.00, 164.81, 220.00, 277.18)
+            )
+            "ios_glass_chimes", "warm_editorial_hum" -> arrayOf(
+                doubleArrayOf(196.00, 246.94, 293.66, 369.99),
+                doubleArrayOf(164.81, 246.94, 293.66, 392.00),
+                doubleArrayOf(130.81, 196.00, 246.94, 293.66),
+                doubleArrayOf(146.83, 220.00, 293.66, 369.99)
+            )
+            "room_tone", "warm_room_tone", "soft_wind", "soil_nature", "night_rain", "soft_rain", "underwater_bubbles", "night_crickets" -> arrayOf(
+                doubleArrayOf(65.41, 98.00, 130.81, 196.00),
+                doubleArrayOf(65.41, 98.00, 146.83, 196.00),
+                doubleArrayOf(65.41, 98.00, 130.81, 164.81),
+                doubleArrayOf(65.41, 98.00, 130.81, 196.00)
+            )
+            else -> arrayOf(
+                doubleArrayOf(130.81, 196.00, 246.94, 293.66),
+                doubleArrayOf(110.00, 164.81, 246.94, 261.63),
+                doubleArrayOf(87.31, 130.81, 196.00, 220.00),
+                doubleArrayOf(98.00, 146.83, 196.00, 246.94)
+            )
+        }
+
+        class ActiveAmbPluck(
+            val startFrame: Int,
+            val endFrame: Int,
+            val voice: KarplusVoice,
+            val noteGain: Float,
+            val panSide: Float
+        )
+
+        val barSec = 2.4
+        var subPh = 0.0
+        val hasPlucks = type == "documentary_pulse" || type == "lofi_garden" || type == "tech_minimal" || type == "acoustic_studio"
+        val pluckStepSec = 60.0 / (if (type == "documentary_pulse") 106.0 else 86.0) / 2.0
+        val pluckDurFrames = (0.38 * SAMPLE_RATE).toInt()
+        var nextPluckT = 0.15
+        var nextPluckIdx = 0
+        val activePlucks = mutableListOf<ActiveAmbPluck>()
+
+        return StreamingBedGenerator { chunkStartFrame, chunkFrames, _, dry, rev ->
+            val chunkEnd = chunkStartFrame + chunkFrames
+            if (hasPlucks) {
+                while (nextPluckT < durSec - 0.5) {
+                    val sf = (nextPluckT * SAMPLE_RATE).toInt()
+                    if (sf >= chunkEnd) break
+                    val bar = ((nextPluckT / barSec).toInt()) % prog.size
+                    val chord = prog[bar]
+                    val noteHz = chord[nextPluckIdx % chord.size] * (if (type == "documentary_pulse") 2.0 else 1.0)
+                    val noteRng = FastRng(nextPluckIdx * 97 + type.hashCode())
+                    activePlucks += ActiveAmbPluck(
+                        startFrame = sf,
+                        endFrame = sf + pluckDurFrames,
+                        voice = KarplusVoice(noteHz, if (type == "documentary_pulse") 0.22f else 0.18f, 0.994f, noteRng),
+                        noteGain = vol * (if (nextPluckIdx % 2 == 0) 0.26f else 0.16f),
+                        panSide = if (nextPluckIdx % 2 == 0) 0.85f else 1.15f
+                    )
+                    nextPluckT += pluckStepSec
+                    nextPluckIdx++
+                }
+            }
+
+            for (i in 0 until chunkFrames) {
+                val gf = chunkStartFrame + i
+                val t = gf.toDouble() / SAMPLE_RATE
+                val base = i * CHANNELS
+
+                var pDryL = 0f; var pDryR = 0f
+                var pRevL = 0f; var pRevR = 0f
+                if (activePlucks.isNotEmpty()) {
+                    for (p in activePlucks) {
+                        if (gf in p.startFrame until p.endFrame) {
+                            val dt = (gf - p.startFrame).toDouble() / SAMPLE_RATE
+                            val env = min(1.0, dt / 0.008) * exp(-dt * 6.5)
+                            val s = p.voice.step() * env.toFloat() * p.noteGain
+                            val sL = s * p.panSide
+                            val sR = s * (2f - p.panSide)
+                            pDryL += sL; pDryR += sR
+                            pRevL += sL * 0.52f; pRevR += sR * 0.52f
                         }
                     }
                 }
-            }
-            var duckEnv = 0f
-            for (i in 0 until totalFrames) {
-                val base = i * CHANNELS
-                val voTrig = if (voiceoverMix != null) {
-                    (abs(voiceoverMix[base]) + abs(voiceoverMix[base + 1])) * 0.5f * voiceoverGain
-                } else 0f
-                val impTrig = impactMask[i] * 0.35f
-                val trig = max(voTrig, impTrig)
-                if (voiceoverMix != null || impTrig > 0.001f || duckEnv > 0.001f) {
-                    val coeff = if (trig > duckEnv) 0.008f else 0.00022f
-                    duckEnv += coeff * (trig - duckEnv)
-                    val duckMult = 1f - (duckEnv * 4.2f).coerceIn(0f, 0.74f)
-                    ambDry[base] *= duckMult
-                    ambDry[base + 1] *= duckMult
-                    revSend[base] *= duckMult
-                    revSend[base + 1] *= duckMult
-                }
-            }
-        }
 
-        // Track 3: Studio SFX (265+) with 3D Spatial Pan (-1..1), Pitch (0.5..2.0) & Room Reverb
-        if (sfxMasterGain > 0.005f) {
-            config.cues.forEachIndexed { idx, cue ->
-                val timeSec = if (cue.atProgress != null) cue.atProgress * dur.toDouble() else cue.atSeconds
-                val startFrame = (timeSec * SAMPLE_RATE).toInt()
-                if (startFrame in 0 until totalFrames) {
-                    val resolvedSfx = SfxCatalog.resolveAlias(cue.sfx)
-                    val pan = if (abs(cue.pan) > 0.001f) cue.pan.coerceIn(-1f, 1f) else ((idx % 3) - 1) * 0.10f
-                    val gain = (cue.gain * sfxMasterGain).coerceIn(0f, 1.5f)
-                    val revMult = reverbMultiplier(cue.reverb)
-                    val underwater = cue.reverb.trim().equals("underwater", true)
-                    val customOrAsset = loadExternalSfx(context, resolvedSfx, wavCache)
-                    if (customOrAsset != null) {
-                        mixWavSample(ambDry, revSend, totalFrames, startFrame, customOrAsset, gain, cue.pitch, pan, 0.14f * revMult, underwater)
-                    } else {
-                        val cueRng = FastRng(seed * 131 + idx * 977 + resolvedSfx.hashCode())
-                        renderAcousticSfx(ambDry, revSend, totalFrames, startFrame, resolvedSfx, gain, cue.pitch, pan, cueRng, revMult, underwater)
+                val eIn = if (t < fadeIn) (t / fadeIn).pow(1.4) else 1.0
+                val eOut = if (t > durSec - fadeOut) max(0.0, (durSec - t) / fadeOut).pow(1.4) else 1.0
+                val env = (eIn * eOut).toFloat() * vol * 0.72f
+
+                val barFloat = t / barSec
+                val barIdx = barFloat.toInt() % prog.size
+                val nextIdx = (barIdx + 1) % prog.size
+                val barPos = barFloat - barFloat.toInt()
+                val xfade = if (barPos > 0.76) ((barPos - 0.76) / 0.24).coerceIn(0.0, 1.0) else 0.0
+                val wA = cos(xfade * PI * 0.5).toFloat()
+                val wB = sin(xfade * PI * 0.5).toFloat()
+
+                var l = 0f; var r = 0f
+                val cA = prog[barIdx]; val cB = prog[nextIdx]
+                for (k in cA.indices) {
+                    val wk = 0.22f / (1f + k * 0.25f)
+                    val fA = cA[k]; val fB = cB[k]
+                    val sAL = (sin(TWO_PI * fA * t) + sin(TWO_PI * fA * 2.0 * t) * 0.12).toFloat()
+                    val sAR = (sin(TWO_PI * fA * 1.0024 * t + 0.5) + sin(TWO_PI * fA * 2.0048 * t) * 0.12).toFloat()
+                    val sBL = if (xfade > 0.001) (sin(TWO_PI * fB * t) + sin(TWO_PI * fB * 2.0 * t) * 0.12).toFloat() else 0f
+                    val sBR = if (xfade > 0.001) (sin(TWO_PI * fB * 1.0024 * t + 0.5) + sin(TWO_PI * fB * 2.0048 * t) * 0.12).toFloat() else 0f
+                    l += (sAL * wA + sBL * wB) * wk
+                    r += (sAR * wA + sBR * wB) * wk
+                }
+
+                val cut = when (type) {
+                    "dark_cinema", "dark_cinema_drone", "underwater_bubbles" -> 260.0 + 110.0 * sin(TWO_PI * 0.12 * t)
+                    "ios_glass_chimes" -> 1100.0 + 320.0 * sin(TWO_PI * 0.16 * t)
+                    else -> 640.0 + 220.0 * sin(TWO_PI * 0.14 * t)
+                }
+                l = padLpL.step(l, cut, 40.0)
+                r = padLpR.step(r, cut, 40.0)
+
+                when (type) {
+                    "botanical_air", "forest_air", "soft_wind" -> {
+                        val br = 0.45f + 0.55f * sin(TWO_PI * 0.14 * t).toFloat()
+                        l += airL.step(rng.nextPink(), 540.0 + 240.0 * br, 160.0) * 0.20f * br
+                        r += airR.step(rng.nextPink(), 580.0 + 240.0 * br, 160.0) * 0.20f * br
+                    }
+                    "soft_rain", "night_rain" -> {
+                        val rainL = airL.step(rng.nextPink(), 2400.0, 380.0) * 0.18f
+                        val rainR = airR.step(rng.nextPink(), 2500.0, 380.0) * 0.18f
+                        l += rainL; r += rainR
+                    }
+                    "heavy_thunder_rumble" -> {
+                        val rumble = airL.step(rng.nextPink(), 160.0, 25.0) * (0.35f + 0.30f * abs(sin(TWO_PI * 0.28 * t)).toFloat())
+                        l += rumble; r += rumble
+                    }
+                    "underwater_bubbles" -> {
+                        val flow = airL.step(rng.nextPink(), 340.0 + 120.0 * sin(TWO_PI * 0.35 * t), 45.0) * 0.26f
+                        l += flow; r += flow
+                    }
+                    "night_crickets" -> {
+                        val chirpGate = max(0.0, sin(TWO_PI * 2.2 * t)) * max(0.0, sin(TWO_PI * 18.0 * t))
+                        val chirp = (sin(TWO_PI * 3950.0 * t) * chirpGate).toFloat() * 0.045f
+                        l += chirp; r += chirp * 0.9f
+                    }
+                    "lofi_garden", "warm_room_tone", "room_tone" -> {
+                        val dust = airL.step(rng.nextPink(), 2600.0, 900.0) * 0.035f
+                        l += dust; r += dust
+                    }
+                    "keynote_pulse", "apple_keynote_minimal", "minimal_pulse" -> {
+                        val bpm = if (type == "minimal_pulse") 108.0 else 112.0
+                        val pos = (t * bpm / 60.0) % 1.0
+                        val kEnv = exp(-pos * 13.0).toFloat()
+                        subPh += TWO_PI * (50.0 + 24.0 * exp(-pos * 28.0)) / SAMPLE_RATE
+                        val sub = sin(subPh).toFloat() * kEnv * 0.28f
+                        l = l * 0.74f + sub; r = r * 0.74f + sub
+                    }
+                    "dark_cinema", "dark_cinema_drone" -> {
+                        subPh += TWO_PI * 41.2 / SAMPLE_RATE
+                        val sub = sin(subPh).toFloat() * 0.24f
+                        l += sub; r += sub
                     }
                 }
+                val ambL = l * env
+                val ambR = r * env
+                dry[base] += pDryL + ambL
+                dry[base + 1] += pDryR + ambR
+                rev[base] += pRevL + ambL * 0.58f
+                rev[base + 1] += pRevR + ambR * 0.58f
             }
-        }
 
-        val pcm = masterToPcm16(ambDry, revSend, voiceoverMix, totalFrames, voiceoverGain, true)
-        return encodePcmToAac(pcm)
+            activePlucks.removeAll { it.endFrame <= chunkEnd }
+        }
     }
 
     /** Generates a lightweight visual waveform energy profile (0f..1f) for the Render Timeline UI. */

@@ -1,6 +1,21 @@
 (() => {
   'use strict';
 
+  // Phase 3 / Q1: Capture studioNative inside private closure and remove it from global window
+  // so arbitrary user scripts can NEVER reach or spoof the native Android WebMessage bridge.
+  const nativeBridge = (typeof window !== 'undefined' && window.studioNative) ? window.studioNative : null;
+  if (typeof window !== 'undefined') {
+    try { delete window.studioNative; } catch (_) {}
+    try {
+      Object.defineProperty(window, 'studioNative', {
+        value: undefined,
+        writable: false,
+        configurable: false,
+        enumerable: false
+      });
+    } catch (_) {}
+  }
+
   const canvas = document.getElementById('preview');
   const previewContext = canvas ? canvas.getContext('2d', { alpha: true, willReadFrequently: true }) : null;
   const engine = window.StudioEngine || null;
@@ -15,11 +30,73 @@
   let activePreviewWatchdog = null;
   let initPromise = null;
 
+  // BridgeProtocolV2 session cache (avoids re-serializing sourceBody/props/media/audioReact every preview frame)
+  let activeSession = null;
+  let outboundSeq = 0;
+
+  function inferChannelForType(type) {
+    switch (type) {
+      case 'initProgress':
+      case 'ready':
+      case 'status':
+        return 'lifecycle';
+      case 'previewOk':
+        return 'preview';
+      case 'frame':
+        return 'export';
+      case 'preFlightResult':
+        return 'preflight';
+      default:
+        return 'telemetry';
+    }
+  }
+
   function postNative(obj) {
-    if (!window.studioNative) return;
+    if (!nativeBridge) return;
     try {
-      window.studioNative.postMessage(JSON.stringify(obj));
+      const envelope = {
+        protocolVersion: 2,
+        channel: (obj && obj.channel) || inferChannelForType(obj && obj.type),
+        sequence: ++outboundSeq,
+        projectSessionId: (obj && obj.projectSessionId) || (activeSession && activeSession.projectSessionId) || '',
+        requestId: (obj && (obj.requestId || obj.token)) ? String(obj.requestId || obj.token) : '',
+        ...obj
+      };
+      nativeBridge.postMessage(JSON.stringify(envelope));
     } catch (_) {}
+  }
+
+  function resolveEffectivePayload(input) {
+    if (!input || typeof input !== 'object') {
+      throw new Error('Bridge payload kosong.');
+    }
+    if (typeof input.sourceBody === 'string') {
+      return input;
+    }
+    const reqSessionId = String(input.projectSessionId || '');
+    if (!activeSession || !activeSession.projectSessionId) {
+      throw new Error('BridgeProtocolV2: Sesi proyek belum diinisialisasi (setProjectSession diperlukan).');
+    }
+    if (reqSessionId && reqSessionId !== activeSession.projectSessionId) {
+      throw new Error('BridgeProtocolV2: Stale projectSessionId ditolak.');
+    }
+    return {
+      sourceBody: activeSession.sourceBody,
+      props: activeSession.props,
+      mediaAssets: activeSession.mediaAssets,
+      subtitles: activeSession.subtitles,
+      audioReact: activeSession.audioReact,
+      onlineAssetMap: activeSession.onlineAssetMap,
+      colorGradePreset: activeSession.colorGradePreset,
+      fps: activeSession.fps,
+      D: activeSession.D,
+      totalFrames: activeSession.totalFrames,
+      seed: activeSession.seed,
+      runtimeMode: activeSession.runtimeMode,
+      overlayExportMode: activeSession.overlayExportMode,
+      ...input,
+      projectSessionId: activeSession.projectSessionId
+    };
   }
 
   function nextFrame() {
@@ -38,23 +115,24 @@
       if (!engine) {
         postNative({
           type: 'userError',
+          channel: 'lifecycle',
           message: 'StudioEngine gagal dimuat dari bundle aset lokal.'
         });
         return;
       }
 
-      postNative({ type: 'initProgress', stage: 'Menyiapkan Engine 3D…' });
+      postNative({ type: 'initProgress', channel: 'lifecycle', stage: 'Menyiapkan Engine 3D…' });
 
       // 25s non-fatal cold-start safety watchdog: never kills GPU contexts or shows red error box.
       const initWatchdog = setTimeout(() => {
         if (!engineReady) {
-          postNative({ type: 'initProgress', stage: 'Menyelesaikan inisialisasi GPU…' });
+          postNative({ type: 'initProgress', channel: 'lifecycle', stage: 'Menyelesaikan inisialisasi GPU…' });
         }
       }, 25000);
 
       try {
         const status = await engine.init((stage) => {
-          postNative({ type: 'initProgress', stage: String(stage || 'Menyiapkan Engine…') });
+          postNative({ type: 'initProgress', channel: 'lifecycle', stage: String(stage || 'Menyiapkan Engine…') });
         });
         fontsLoaded = !!(status && status.fontsLoaded);
         threeLoaded = !!(status && status.threeLoaded);
@@ -72,6 +150,7 @@
 
       postNative({
         type: 'ready',
+        channel: 'lifecycle',
         fontsLoaded,
         threeLoaded,
         softwareGpu
@@ -89,27 +168,39 @@
     isRenderingPreview = true;
     try {
       while (latestPreview) {
-        const job = latestPreview;
+        const rawJob = latestPreview;
         latestPreview = null;
+
+        let job;
+        try {
+          job = resolveEffectivePayload(rawJob);
+        } catch (sessionErr) {
+          postNative({
+            type: 'userError',
+            channel: 'preview',
+            requestId: rawJob && rawJob.requestId ? String(rawJob.requestId) : '',
+            projectSessionId: (rawJob && rawJob.projectSessionId) || '',
+            generation: (rawJob && rawJob.generation) || 0,
+            frame: rawJob && rawJob.frame,
+            message: String((sessionErr && sessionErr.message) || sessionErr || 'Sesi proyek tidak valid.').slice(0, 320)
+          });
+          continue;
+        }
 
         const needsWarmup = typeof engine.needsWarmup === 'function' && engine.needsWarmup(job.sourceBody);
         if (needsWarmup) {
-          postNative({ type: 'initProgress', stage: 'Menyiapkan Scene 3D…' });
-          // Yield 2 animation frames so Compose paints the frosted shimmer badge before synchronous GLSL compile
+          postNative({ type: 'initProgress', channel: 'preview', stage: 'Menyiapkan Scene 3D…' });
           await nextFrame();
           await nextFrame();
         } else {
-          // Single micro-yield keeps UI scrolling & scrubber drags silky smooth
           await nextFrame();
         }
 
-        // If another frame arrived while we yielded, skip straight to the latest requested frame
         if (latestPreview) continue;
 
-        // 15s soft per-frame preview watchdog — NEVER destroys GPU singletons or flashes red error card
         if (activePreviewWatchdog) clearTimeout(activePreviewWatchdog);
         activePreviewWatchdog = setTimeout(() => {
-          postNative({ type: 'initProgress', stage: 'Mengoptimalkan shader 3D…' });
+          postNative({ type: 'initProgress', channel: 'preview', stage: 'Mengoptimalkan shader 3D…' });
         }, 15000);
 
         try {
@@ -124,6 +215,10 @@
             softwareGpu = !!res.softwareGpu;
             postNative({
               type: 'previewOk',
+              channel: 'preview',
+              requestId: job.requestId || '',
+              projectSessionId: job.projectSessionId || '',
+              previewProfile: job.previewProfile || 'fast_playback',
               generation: job.generation || 0,
               frame: job.frame,
               width: res.width || canvas.width,
@@ -149,6 +244,9 @@
             : (job.runtimeMode || 'studio-v6');
           postNative({
             type: 'userError',
+            channel: 'preview',
+            requestId: job.requestId || '',
+            projectSessionId: job.projectSessionId || '',
             generation: job.generation || 0,
             frame: job.frame,
             runtimeMode: detectedMode,
@@ -168,13 +266,55 @@
     }
   }
 
+  window.setProjectSession = (sessionEnvelope) => {
+    if (!sessionEnvelope || typeof sessionEnvelope !== 'object') return false;
+    const data = (sessionEnvelope.payload && typeof sessionEnvelope.payload === 'object')
+      ? sessionEnvelope.payload
+      : sessionEnvelope;
+    const sessionId = String(sessionEnvelope.projectSessionId || data.projectSessionId || '');
+    if (!sessionId || typeof data.sourceBody !== 'string') return false;
+    activeSession = {
+      projectSessionId: sessionId,
+      sourceBody: data.sourceBody,
+      props: data.props || {},
+      mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : [],
+      subtitles: data.subtitles || {},
+      audioReact: data.audioReact || {},
+      onlineAssetMap: data.onlineAssetMap || {},
+      colorGradePreset: data.colorGradePreset || 'none',
+      fps: Number(data.fps || 30),
+      D: Number(data.D || 5),
+      totalFrames: Number(data.totalFrames || 150),
+      seed: Number(data.seed || 42),
+      runtimeMode: String(data.runtimeMode || 'auto'),
+      overlayExportMode: String(data.overlayExportMode || 'normal')
+    };
+    if (engine && typeof engine.invalidateSandboxSession === 'function') {
+      engine.invalidateSandboxSession(sessionId);
+    }
+    return true;
+  };
+
+  window.invalidateProjectSession = () => {
+    activeSession = null;
+    latestPreview = null;
+    if (engine && typeof engine.invalidateSandboxSession === 'function') {
+      engine.invalidateSandboxSession('');
+    }
+    return true;
+  };
+
   window.studioRuntimeStatus = () => ({
+    protocolVersion: 2,
     workerSupported: true,
-    exportSupported: !!engine && !!window.studioNative,
+    exportSupported: !!engine && !!nativeBridge,
     engineReady,
     fontsLoaded,
     threeLoaded,
-    softwareGpu
+    softwareGpu,
+    hasActiveSession: !!activeSession,
+    projectSessionId: activeSession ? activeSession.projectSessionId : '',
+    nativeBridgeExposedGlobally: typeof window.studioNative !== 'undefined'
   });
 
   window.renderPreview = (payload) => {
@@ -187,9 +327,12 @@
   };
 
   window.renderExportFrame = (payload) => {
-    if (!engine || !window.studioNative) {
+    if (!engine || !nativeBridge) {
       postNative({
         type: 'userError',
+        channel: 'export',
+        requestId: (payload && (payload.requestId || payload.token)) || '',
+        projectSessionId: (payload && payload.projectSessionId) || '',
         generation: (payload && payload.generation) || 0,
         frame: payload && payload.frame,
         token: payload && payload.token,
@@ -198,27 +341,35 @@
       return false;
     }
     (async () => {
+      let effective;
       try {
         if (!engineReady) await startInit();
-        const res = await engine.renderExportFrame({ ...payload, mode: 'export' });
+        effective = resolveEffectivePayload(payload);
+        const res = await engine.renderExportFrame({ ...effective, mode: 'export' });
         if (!res || !res.buffer) {
           throw new Error('Frame buffer ekspor kosong.');
         }
-        window.studioNative.postMessage(JSON.stringify({
+        postNative({
           type: 'frame',
+          channel: 'export',
+          requestId: (payload && (payload.requestId || payload.token)) || '',
+          projectSessionId: effective.projectSessionId || '',
           generation: (payload && payload.generation) || 0,
-          frame: payload.frame,
+          frame: effective.frame,
           token: payload.token,
           renderMs: res.renderMs || 0
-        }));
-        window.studioNative.postMessage(res.buffer);
+        });
+        nativeBridge.postMessage(res.buffer);
       } catch (err) {
         const loc = engine.extractLineColumn ? engine.extractLineColumn(err) : { line: null, column: null };
         const detectedMode = (typeof engine.detectRuntimeMode === 'function')
-          ? engine.detectRuntimeMode(payload && payload.sourceBody, payload && payload.runtimeMode)
+          ? engine.detectRuntimeMode(effective && effective.sourceBody, effective && effective.runtimeMode)
           : ((payload && payload.runtimeMode) || 'studio-v6');
         postNative({
           type: 'userError',
+          channel: 'export',
+          requestId: (payload && (payload.requestId || payload.token)) || '',
+          projectSessionId: (effective && effective.projectSessionId) || (payload && payload.projectSessionId) || '',
           generation: (payload && payload.generation) || 0,
           frame: payload && payload.frame,
           token: payload && payload.token,
@@ -246,15 +397,25 @@
   window.abortWorker = window.cancelStudioRender;
 
   window.runPreFlight = (payload) => {
+    // Phase 3: Strictly FAIL-CLOSED when Pre-Flight engine is unavailable
     if (!engine || typeof engine.runPreFlight !== 'function') {
       postNative({
         type: 'preFlightResult',
-        token: (payload && payload.token) || 0,
-        status: 'READY',
-        allowExport: true,
-        summaryLabel: 'Pre-Flight Passed • Sampled Frames Verified (0, Mid, End + Critical)',
-        summaryLabelId: 'Pre-Flight Lolos • Frame Sampel Terverifikasi',
-        errors: [],
+        channel: 'preflight',
+        requestId: (payload && (payload.requestId || payload.token)) || '',
+        projectSessionId: (payload && payload.projectSessionId) || '',
+        token: (payload && payload.token) || '',
+        status: 'BLOCKED BY ERRORS',
+        allowExport: false,
+        summaryLabel: 'Pre-Flight Blocked • Runtime Pre-Flight Engine Unavailable',
+        summaryLabelId: 'Pre-Flight Diblokir • Engine Pre-Flight Tidak Tersedia',
+        errors: [{
+          severity: 'error',
+          stage: 'bootstrap',
+          code: 'E_PREFLIGHT_UNAVAILABLE',
+          message: 'Pre-Flight engine is unavailable; export is blocked (fail-closed).',
+          messageId: 'Engine Pre-Flight tidak tersedia; ekspor diblokir (fail-closed).'
+        }],
         warnings: []
       });
       return false;
@@ -262,16 +423,23 @@
     (async () => {
       try {
         if (!engineReady) await startInit();
-        const report = await engine.runPreFlight(payload || {});
+        const effective = resolveEffectivePayload(payload || {});
+        const report = await engine.runPreFlight(effective);
         postNative({
           type: 'preFlightResult',
-          token: (payload && payload.token) || 0,
+          channel: 'preflight',
+          requestId: (payload && (payload.requestId || payload.token)) || '',
+          projectSessionId: effective.projectSessionId || '',
+          token: (payload && payload.token) || '',
           ...report
         });
       } catch (err) {
         postNative({
           type: 'preFlightResult',
-          token: (payload && payload.token) || 0,
+          channel: 'preflight',
+          requestId: (payload && (payload.requestId || payload.token)) || '',
+          projectSessionId: (payload && payload.projectSessionId) || '',
+          token: (payload && payload.token) || '',
           status: 'BLOCKED BY ERRORS',
           allowExport: false,
           summaryLabel: 'Pre-Flight Blocked • Critical Errors Detected',

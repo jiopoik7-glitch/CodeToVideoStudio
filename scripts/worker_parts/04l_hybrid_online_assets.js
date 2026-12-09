@@ -19,6 +19,39 @@ const __onlineAssetCache = {
   fallbacks: []
 };
 
+function invalidateOnlineGpuCaches() {
+  __onlineAssetCache.hdriTextures.forEach((entry) => {
+    try { entry && entry.rawTex && entry.rawTex.dispose && entry.rawTex.dispose(); } catch (_) {}
+    try { entry && entry.pmremTex && entry.pmremTex.dispose && entry.pmremTex.dispose(); } catch (_) {}
+  });
+  __onlineAssetCache.hdriTextures.clear();
+
+  __onlineAssetCache.pbrMaps.forEach((entry) => {
+    try { entry && entry.diffuseTex && entry.diffuseTex.dispose && entry.diffuseTex.dispose(); } catch (_) {}
+    try { entry && entry.roughnessTex && entry.roughnessTex.dispose && entry.roughnessTex.dispose(); } catch (_) {}
+    try { entry && entry.normalTex && entry.normalTex.dispose && entry.normalTex.dispose(); } catch (_) {}
+  });
+  __onlineAssetCache.pbrMaps.clear();
+
+  __onlineAssetCache.gltfScenes.forEach((entry) => {
+    if (entry && entry.rootGroup && typeof entry.rootGroup.traverse === "function") {
+      entry.rootGroup.traverse((child) => {
+        try { child.geometry && child.geometry.dispose && child.geometry.dispose(); } catch (_) {}
+        if (child.material) {
+          if (Array.isArray(child.material)) child.material.forEach((m) => { try { m && m.dispose && m.dispose(); } catch (_) {} });
+          else { try { child.material.dispose && child.material.dispose(); } catch (_) {} }
+        }
+      });
+    }
+  });
+  __onlineAssetCache.gltfScenes.clear();
+  __onlineAssetCache.lastManifestSignature = "";
+}
+
+if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+  __sceneResourceTracker.registerCacheInvalidator("hybrid_online_gpu", invalidateOnlineGpuCaches);
+}
+
 function normalizeLocalVaultUrl(rawUrl) {
   const s = String(rawUrl || "").trim();
   if (!s) return "";

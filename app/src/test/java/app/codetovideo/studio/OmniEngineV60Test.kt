@@ -321,7 +321,7 @@ class OmniEngineV60Test {
         val skillFile = resolveRepoDir("src/main/assets/docs/skill.md")
         val skillText = skillFile.readText()
         val requiredDocTokens = listOf(
-            "v11.0.0",
+            "v11.5.0",
             "remotion-native",
             "html-sandbox",
             "web-creative",
@@ -548,9 +548,9 @@ class OmniEngineV60Test {
 
         val skillFile = resolveRepoDir("src/main/assets/docs/skill.md")
         val skillText = skillFile.readText()
-        assertTrue("SKILL.md must be updated to v11.0.0", skillText.contains("v11.0.0"))
+        assertTrue("SKILL.md must be updated to v11.5.0", skillText.contains("v11.5.0"))
         assertFalse(
-            "SKILL.md v11.0 must be 100% offline with zero external http:// or https:// URLs",
+            "SKILL.md v11.5 must be 100% offline with zero external http:// or https:// URLs",
             Regex("""https?://[a-zA-Z0-9]""").containsMatchIn(skillText)
         )
     }

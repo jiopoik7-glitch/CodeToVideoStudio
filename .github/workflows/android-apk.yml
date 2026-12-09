@@ -13,22 +13,17 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: 1. Checkout
         uses: actions/checkout@v7
 
-      - name: Set up JDK 17
+      - name: 2. Set up JDK 17
         uses: actions/setup-java@v6
         with:
           distribution: temurin
           java-version: "17"
           cache: gradle
 
-      - name: Set up Gradle 9.5
-        uses: gradle/actions/setup-gradle@v6
-        with:
-          gradle-version: "9.5.0"
-
-      - name: Set up Android SDK
+      - name: 3. Set up Android SDK
         uses: android-actions/setup-android@v4.0.4
 
       - name: Install Android SDK packages
@@ -36,10 +31,57 @@ jobs:
           yes | sdkmanager --licenses
           sdkmanager "platforms;android-36" "build-tools;36.0.0" "platform-tools"
 
-      - name: Validate and build debug APK
+      - name: 4. Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: 5. Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: 6. Verify studio-engine.js bundle parity
+        run: python3 scripts/build_studio_engine.py --check
+
+      - name: 7. Run JS engine and contract tests
+        run: node --test tests/*.test.mjs
+
+      - name: 8. Verify runtime-api-contract.json SHA-256 parity
         run: |
-          gradle --no-daemon --stacktrace help
-          gradle --no-daemon --stacktrace testDebugUnitTest assembleDebug assembleRelease
+          ROOT_SHA=$(sha256sum runtime-api-contract.json | awk '{print $1}')
+          ASSETS_SHA=$(sha256sum app/src/main/assets/docs/runtime-api-contract.json | awk '{print $1}')
+          echo "root   runtime-api-contract.json: $ROOT_SHA"
+          echo "assets runtime-api-contract.json: $ASSETS_SHA"
+          test "$ROOT_SHA" = "$ASSETS_SHA"
+
+      - name: 9. Verify SKILL.md SHA-256 parity
+        run: |
+          ROOT_SHA=$(sha256sum SKILL.md | awk '{print $1}')
+          ASSETS_SHA=$(sha256sum app/src/main/assets/docs/skill.md | awk '{print $1}')
+          echo "root   SKILL.md:                   $ROOT_SHA"
+          echo "assets app/.../assets/docs/skill.md: $ASSETS_SHA"
+          test "$ROOT_SHA" = "$ASSETS_SHA"
+
+      - name: 9b. Verify contract, docs, prompt & engine parity (Phase 6)
+        run: python3 scripts/verify_contract_and_docs.py
+
+      - name: 10. Run Android unit tests via Gradle Wrapper
+        run: |
+          chmod +x gradlew
+          ./gradlew --no-daemon --stacktrace :app:testDebugUnitTest
+
+      - name: Upload JUnit XML test reports
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: android-junit-reports
+          path: app/build/test-results/testDebugUnitTest/*.xml
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: 11. Assemble Debug APK via Gradle Wrapper
+        run: ./gradlew --no-daemon --stacktrace :app:assembleDebug
 
       - name: Upload installable debug APK
         uses: actions/upload-artifact@v7

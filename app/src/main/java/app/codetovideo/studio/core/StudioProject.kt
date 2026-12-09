@@ -145,7 +145,7 @@ data class StudioProject(
     }
 
     fun toJson(): JSONObject = JSONObject().apply {
-        put("schemaVersion", 60)
+        put("schemaVersion", 115)
         put("projectId", projectId)
         put("name", name)
         put("sourceBody", sourceBody)
@@ -281,8 +281,8 @@ data class StudioProject(
 
 const val DEFAULT_SOURCE = """/*<studio-meta>
 {
-  "schemaVersion": 30,
-  "title": "Remotion & 3D Cinema Ultra v3.0",
+  "schemaVersion": 115,
+  "title": "Remotion & 3D Cinema Ultra v11.5",
   "defaultDurationSeconds": 8,
   "seed": 30,
   "colorGrade": "apple_clean",
@@ -330,6 +330,8 @@ sc.addVolumetricBeam({ pos: [0, 7.5, -2], target: [0, 0, 0], color: accent, radi
 sc.addParticleField3D({ count: 48, type: "dust", color: "#CFE8FF", spread: 12 });
 sc.cam3D.orbit(p, [0, 1.3, 0], [11.5, 9.2], [4.2, 3.2], -0.45, 0.65, { shake: 0.06 });
 sc.renderTo(ctx);
+// Grade the 3D scene BEFORE drawing crisp 2D kinetic HUD layers (Iron Rule #2 — zero [studio3D:E201])
+fx.grade(ctx, "apple_clean", { halation: 0.18, grain: 0.02, vignette: 0.24 });
 
 // Remotion kinetic typography & OKLab perceptual color interpolation
 const dynamicCol = rm.interpolateColors(p, [0, 0.5, 1], [accent, "#F6D365", "#A78BFA"]);
@@ -381,6 +383,5 @@ if (P.showGlassCard !== false) {
   ctx.restore();
 }
 
-fx.grade(ctx, "apple_clean", { halation: 0.18, grain: 0.02, vignette: 0.24 });
 ui.drawProgressBar(ctx, pad, H - pad - 8 * S, innerW, 8 * S, p, dynamicCol, "rgba(255,255,255,0.14)");
 """

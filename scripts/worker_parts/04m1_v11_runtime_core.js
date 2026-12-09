@@ -1,11 +1,11 @@
 // =======================================================
-// CODETOVIDEO STUDIO v11.0.0 — CORE RUNTIME PROTECTION
+// CODETOVIDEO STUDIO v11.5.0 — CORE RUNTIME PROTECTION
 // Additive Registration, Cache State Machine, Ownership,
 // Isolated PRNG Streams, and WebGL2/Canvas 2D State Isolation
 // =======================================================
 
-const STUDIO_RUNTIME_VERSION = "11.0.0";
-const STUDIO_CONTRACT_VERSION = "11.0.0";
+const STUDIO_RUNTIME_VERSION = "11.5.0";
+const STUDIO_CONTRACT_VERSION = "11.5.0";
 
 const V11_CACHE_STATE = Object.freeze({
   UNREGISTERED: "UNREGISTERED",

@@ -174,13 +174,31 @@ function ensureFxGl(W, H) {
       resetFxGlContext();
     }
     if (!__fxGlCanvas) {
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        const lease = __webglContextArbiter.acquire("fx_optical", {
+          owner: "fx_optical",
+          priority: 60,
+          onSuspend: () => resetFxGlContext()
+        });
+        if (!lease.granted) return null;
+      }
       __fxGlCanvas = createWorkCanvas(W, H);
       if (typeof __fxGlCanvas.addEventListener === "function") {
-        __fxGlCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetFxGlContext(); }, false);
+        __fxGlCanvas.addEventListener("webglcontextlost", (e) => {
+          e.preventDefault();
+          if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+            __webglContextArbiter.notifyContextLost("fx_optical");
+          } else {
+            resetFxGlContext();
+          }
+        }, false);
       }
       const glOpts = { alpha: true, premultipliedAlpha: false, preserveDrawingBuffer: true, powerPreference: "high-performance" };
       __fxGl = __fxGlCanvas.getContext("webgl2", glOpts) || __fxGlCanvas.getContext("webgl", glOpts);
       if (!__fxGl) return null;
+      if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+        __webglContextArbiter.attachContext("fx_optical", __fxGlCanvas, __fxGl);
+      }
       const gl = __fxGl;
       detectGpuProfile(gl);
       __fxQuadBuf = gl.createBuffer();
@@ -449,26 +467,21 @@ function parseRgbaTint(str) {
   return [rgb[0] / 255, rgb[1] / 255, rgb[2] / 255, 0.16];
 }
 
+// Phase 4.4: Zero-readback FX validation (eliminates hot-path gl.readPixels GPU pipeline stalls).
+// Validates live WebGL context, framebuffer completeness, canvas dimensions, and error state.
 function isFxGlOutputValid(gl, W, H) {
-  if (!gl || (typeof gl.isContextLost === "function" && gl.isContextLost())) return false;
+  if (!gl || W < 1 || H < 1) return false;
+  if (typeof gl.isContextLost === "function" && gl.isContextLost()) return false;
   if (typeof gl.getError === "function" && gl.getError() !== gl.NO_ERROR) return false;
-  try {
-    const px = new Uint8Array(4);
-    const pts = [
-      [Math.floor(W * 0.5), Math.floor(H * 0.5)],
-      [Math.floor(W * 0.25), Math.floor(H * 0.25)],
-      [Math.floor(W * 0.75), Math.floor(H * 0.25)],
-      [Math.floor(W * 0.25), Math.floor(H * 0.75)],
-      [Math.floor(W * 0.75), Math.floor(H * 0.75)]
-    ];
-    for (let i = 0; i < pts.length; i++) {
-      gl.readPixels(pts[i][0], pts[i][1], 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
-      if (px[3] > 8 && (px[0] > 3 || px[1] > 3 || px[2] > 3)) return true;
+  if (typeof gl.checkFramebufferStatus === "function" && gl.FRAMEBUFFER !== undefined) {
+    try {
+      const fb = gl.checkFramebufferStatus(gl.FRAMEBUFFER);
+      if (fb !== gl.FRAMEBUFFER_COMPLETE) return false;
+    } catch (_) {
+      return false;
     }
-    return false;
-  } catch (_) {
-    return false;
   }
+  return !!(__fxGlCanvas && __fxGlCanvas.width >= 1 && __fxGlCanvas.height >= 1);
 }
 
 function applyGrade2DSafe(targetCtx, W, H, base, intensity, vignette, warmth, ui) {

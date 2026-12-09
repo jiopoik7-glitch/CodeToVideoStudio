@@ -1,25 +1,263 @@
 // ---------------------------------------------------------------------------
-// 04i_physics_motion.js — Deterministic Physics & Secondary Motion Engine v4.0
-// Provides scrub-safe fixed-timestep seeded solvers for:
-//   - phys3D.createChain / phys2D.createChain (Verlet chain follow-through)
-//   - phys3D.world / phys2D.world (Lightweight rigid-body gravity & collisions)
-//   - phys3D.squashStretch (Volume-preserving Pixar/Blender jelly deformer)
+// 04i_physics_motion.js — Checkpointed Deterministic Physics Engine v11.5
+// Phase 4.5: CheckpointedPhysicsSolver (fixed DT=1/60s, checkpoints every 60
+// steps across 0–180s / 10,800 steps, LRU memory-budgeted cache + invalidation).
+// Mathematically eliminates:
+//   - ~1.5s chain snap (caused by sliding 90-step window restarting from rest)
+//   - ~40s rigid-body & ~60s chain freeze (caused by 2400/3600 step caps)
 // ---------------------------------------------------------------------------
 
-const __physCacheRegistry = new Map();
+const PHYSICS_SOLVER_VERSION = "11.5.0-cp60";
+const PHYSICS_FIXED_DT = 1 / 60;
+const PHYSICS_CHECKPOINT_INTERVAL = 60; // Every 60 fixed steps (1.0s)
+const PHYSICS_MAX_DURATION_SEC = 180;
+const PHYSICS_MAX_STEPS = PHYSICS_MAX_DURATION_SEC * 60; // 10,800 fixed steps
+const PHYSICS_CACHE_BUDGET_BYTES = 4 * 1024 * 1024; // 4 MiB LRU checkpoint budget
 const MAX_PHYS_CACHE_ENTRIES = 64;
 
-function getOrCreatePhysCache(key) {
+function hashPhysicsConfig(str) {
+  const s = String(str || "");
+  let h = 2166136261 >>> 0;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16).padStart(8, "0");
+}
+
+function createCheckpointedPhysicsSolver(options) {
+  const o = options && typeof options === "object" ? options : {};
+  const solverVersion = String(o.solverVersion || PHYSICS_SOLVER_VERSION);
+  const seed = Number(o.seed ?? 1337);
+  const fixedDt = Number(o.fixedDt || PHYSICS_FIXED_DT);
+  const checkpointInterval = Math.max(1, Math.round(Number(o.checkpointInterval) || PHYSICS_CHECKPOINT_INTERVAL));
+  const maxSteps = Math.max(checkpointInterval, Math.round(Number(o.maxSteps) || PHYSICS_MAX_STEPS));
+  const budgetBytes = Math.max(64 * 1024, Number(o.budgetBytes) || PHYSICS_CACHE_BUDGET_BYTES);
+  const configHash = String(o.configHash || "default");
+  const initialStateId = String(o.initialStateId || "init");
+  const constraintsHash = String(o.constraintsHash || "none");
+  const createInitialState = o.createInitialState;
+  const cloneState = o.cloneState;
+  const stepOne = o.stepOne;
+  const estimateStateBytes = typeof o.estimateStateBytes === "function"
+    ? o.estimateStateBytes
+    : () => 2048;
+
+  const signature = `${solverVersion}|${seed}|${configHash}|${fixedDt}|${initialStateId}|${constraintsHash}`;
+  const checkpoints = new Map(); // stepIndex -> { meta, state, byteEstimate, lastAccess }
+  let totalBytes = 0;
+  let accessSeq = 0;
+  let cacheHits = 0;
+  let cacheMisses = 0;
+  let evictions = 0;
+  let invalidations = 0;
+
+  function evictIfNeeded(incomingBytes) {
+    while (totalBytes + incomingBytes > budgetBytes && checkpoints.size > 1) {
+      let victimStep = null;
+      let oldestSeq = Infinity;
+      checkpoints.forEach((cp, stepIdx) => {
+        if (stepIdx === 0) return; // Always keep step 0 anchor if possible
+        if (cp.lastAccess < oldestSeq) {
+          oldestSeq = cp.lastAccess;
+          victimStep = stepIdx;
+        }
+      });
+      if (victimStep === null) break;
+      const removed = checkpoints.get(victimStep);
+      checkpoints.delete(victimStep);
+      totalBytes = Math.max(0, totalBytes - (removed ? removed.byteEstimate : 0));
+      evictions += 1;
+    }
+  }
+
+  function storeCheckpoint(stepIndex, state) {
+    const snap = cloneState(state);
+    const bytes = Math.max(128, Number(estimateStateBytes(snap)) || 2048);
+    if (checkpoints.has(stepIndex)) {
+      const prev = checkpoints.get(stepIndex);
+      totalBytes = Math.max(0, totalBytes - (prev ? prev.byteEstimate : 0));
+    }
+    evictIfNeeded(bytes);
+    const meta = Object.freeze({
+      solverVersion,
+      seed,
+      configHash,
+      fixedDt,
+      stepIndex,
+      initialStateId,
+      constraintsHash,
+      signature
+    });
+    checkpoints.set(stepIndex, {
+      meta,
+      state: snap,
+      byteEstimate: bytes,
+      lastAccess: ++accessSeq
+    });
+    totalBytes += bytes;
+  }
+
+  function findNearestCheckpoint(targetStep) {
+    let bestStep = -1;
+    checkpoints.forEach((_cp, stepIdx) => {
+      if (stepIdx <= targetStep && stepIdx > bestStep) {
+        bestStep = stepIdx;
+      }
+    });
+    if (bestStep < 0) return null;
+    const cp = checkpoints.get(bestStep);
+    cp.lastAccess = ++accessSeq;
+    return cp;
+  }
+
+  function invalidate(reason) {
+    checkpoints.clear();
+    totalBytes = 0;
+    invalidations += 1;
+    return reason || "manual";
+  }
+
+  function solveToStep(rawStep) {
+    const targetStep = Math.max(0, Math.min(maxSteps, Math.round(Number(rawStep) || 0)));
+
+    // Exact checkpoint hit
+    if (checkpoints.has(targetStep)) {
+      const exact = checkpoints.get(targetStep);
+      exact.lastAccess = ++accessSeq;
+      cacheHits += 1;
+      return {
+        step: targetStep,
+        state: cloneState(exact.state),
+        stepsSimulated: 0,
+        fromCheckpoint: targetStep,
+        meta: exact.meta
+      };
+    }
+
+    let cp = findNearestCheckpoint(targetStep);
+    let currentStep = 0;
+    let state;
+    if (cp) {
+      currentStep = cp.meta.stepIndex;
+      state = cloneState(cp.state);
+      cacheHits += 1;
+    } else {
+      cacheMisses += 1;
+      state = createInitialState();
+      storeCheckpoint(0, state);
+      currentStep = 0;
+    }
+
+    const startStep = currentStep;
+    let stepsSimulated = 0;
+    for (let step = currentStep + 1; step <= targetStep; step++) {
+      stepOne(state, step, fixedDt);
+      stepsSimulated++;
+      if (step % checkpointInterval === 0) {
+        storeCheckpoint(step, state);
+      }
+    }
+
+    return {
+      step: targetStep,
+      state,
+      stepsSimulated,
+      fromCheckpoint: startStep,
+      meta: Object.freeze({
+        solverVersion,
+        seed,
+        configHash,
+        fixedDt,
+        stepIndex: targetStep,
+        initialStateId,
+        constraintsHash,
+        signature
+      })
+    };
+  }
+
+  function solveToTime(tSec) {
+    const time = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, Number(tSec) || 0));
+    const targetStep = Math.min(maxSteps, Math.max(0, Math.round(time / fixedDt)));
+    return solveToStep(targetStep);
+  }
+
+  function getStats() {
+    return {
+      signature,
+      solverVersion,
+      seed,
+      configHash,
+      fixedDt,
+      checkpointInterval,
+      maxSteps,
+      checkpointCount: checkpoints.size,
+      storedSteps: Array.from(checkpoints.keys()).sort((a, b) => a - b),
+      totalBytes,
+      budgetBytes,
+      cacheHits,
+      cacheMisses,
+      evictions,
+      invalidations
+    };
+  }
+
+  return Object.freeze({
+    signature,
+    solveToStep,
+    solveToTime,
+    invalidate,
+    getStats
+  });
+}
+
+const __physCacheRegistry = new Map();
+
+function getOrCreatePhysSolver(key, factoryFn) {
   if (__physCacheRegistry.has(key)) {
-    return __physCacheRegistry.get(key);
+    const existing = __physCacheRegistry.get(key);
+    // LRU touch
+    __physCacheRegistry.delete(key);
+    __physCacheRegistry.set(key, existing);
+    return existing;
   }
   if (__physCacheRegistry.size >= MAX_PHYS_CACHE_ENTRIES) {
     const oldest = __physCacheRegistry.keys().next().value;
     if (oldest !== undefined) __physCacheRegistry.delete(oldest);
   }
-  const cache = { steps: new Map(), lastStep: -1 };
-  __physCacheRegistry.set(key, cache);
-  return cache;
+  const solver = factoryFn();
+  __physCacheRegistry.set(key, solver);
+  return solver;
+}
+
+function getPhysicsCheckpointStats() {
+  let totalCheckpoints = 0;
+  let totalBytes = 0;
+  __physCacheRegistry.forEach((solver) => {
+    if (solver && typeof solver.getStats === "function") {
+      const st = solver.getStats();
+      totalCheckpoints += st.checkpointCount;
+      totalBytes += st.totalBytes;
+    }
+  });
+  return {
+    solverVersion: PHYSICS_SOLVER_VERSION,
+    checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+    maxDurationSec: PHYSICS_MAX_DURATION_SEC,
+    maxSteps: PHYSICS_MAX_STEPS,
+    activeSolvers: __physCacheRegistry.size,
+    totalCheckpoints,
+    totalBytes,
+    budgetBytes: PHYSICS_CACHE_BUDGET_BYTES
+  };
+}
+
+function clearPhysicsCheckpointCache() {
+  __physCacheRegistry.forEach((solver) => {
+    if (solver && typeof solver.invalidate === "function") solver.invalidate("global_clear");
+  });
+  __physCacheRegistry.clear();
 }
 
 function makeSeededPrng(seedNum) {
@@ -34,7 +272,7 @@ function makeSeededPrng(seedNum) {
 }
 
 // ---------------------------------------------------------------------------
-// 1. VERLET CHAIN SIMULATION (2D & 3D)
+// 1. VERLET CHAIN SIMULATION (2D & 3D) — Checkpointed 0–180s (Zero ~1.5s Snap!)
 // ---------------------------------------------------------------------------
 function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   const id = String(opts.id || `chain3d_${opts.seed || 101}_${opts.segments || 8}_${opts.segmentLength || 0.14}`);
@@ -54,6 +292,8 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   const windFreq = Number(opts.windFreq ?? 2.6);
   const windTurbulence = Number(opts.windTurbulence ?? 0.45);
   const seed = Number(opts.seed ?? 42);
+  const hasFloor = opts.floorY !== undefined && opts.floorY !== null;
+  const floorYVal = hasFloor ? Number(opts.floorY) : null;
 
   const initAnchor = opts.anchor || opts.origin || [0, 1.2, 0];
   const ax0 = Number(initAnchor.x ?? initAnchor[0] ?? 0);
@@ -65,7 +305,7 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   const dy0 = Number(dir.y ?? dir[1] ?? -1);
   const dz0 = Number(dir.z ?? dir[2] ?? 0);
 
-  const DT = 1 / 60;
+  const DT = PHYSICS_FIXED_DT;
   let currentNodes = [];
 
   function makeNode(x, y, z, px = x, py = y, pz = z) {
@@ -107,7 +347,7 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
   }
 
   function evalAnchorAt(stepIdx, targetAnchor, anchorFn) {
-    if (typeof anchorFn === 'function') {
+    if (typeof anchorFn === "function") {
       const p = anchorFn(stepIdx * DT);
       if (p) {
         return {
@@ -117,7 +357,7 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
         };
       }
     }
-    if (targetAnchor && typeof targetAnchor === 'object') {
+    if (targetAnchor && typeof targetAnchor === "object") {
       return {
         x: Number(targetAnchor.x ?? targetAnchor[0] ?? ax0),
         y: Number(targetAnchor.y ?? targetAnchor[1] ?? ay0),
@@ -127,94 +367,121 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
     return { x: ax0, y: ay0, z: az0 };
   }
 
-  function solveToTime(tSec, anchorInput, windOverride) {
-    const time = Math.max(0, Number(tSec ?? defaultTimeSec) || 0);
-    const totalSteps = Math.min(3600, Math.max(0, Math.round(time / DT)));
-    const aEnd = evalAnchorAt(totalSteps, anchorInput, opts.anchorFn);
+  const baseConfigHash = hashPhysicsConfig(
+    `chain3d|${id}|${segments}|${segLen}|${stiffness}|${damping}|${iterations}|${gx},${gy},${gz}|${wxBase},${wyBase},${wzBase}|${windFreq}|${windTurbulence}|${ax0},${ay0},${az0}|${dx0},${dy0},${dz0}`
+  );
+  const constraintsHash = hashPhysicsConfig(`floor:${hasFloor ? floorYVal : "none"}|iter:${iterations}|stiff:${stiffness}`);
 
-    let nodes = buildInitialNodes(
-      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).x : aEnd.x,
-      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).y : aEnd.y,
-      typeof opts.anchorFn === 'function' ? evalAnchorAt(0, anchorInput, opts.anchorFn).z : aEnd.z
-    );
-
+  function getSolverForInputs(anchorInput, windOverride) {
     const wOver = windOverride || null;
     const wx0 = wOver ? Number(wOver.x ?? wOver[0] ?? wxBase) : wxBase;
     const wy0 = wOver ? Number(wOver.y ?? wOver[1] ?? wyBase) : wyBase;
     const wz0 = wOver ? Number(wOver.z ?? wOver[2] ?? wzBase) : wzBase;
 
-    // Simulate clean window of up to 90 steps leading up to totalSteps for instant scrub determinism
-    const startStep = Math.max(1, totalSteps - 90);
-    for (let step = startStep; step <= totalSteps; step++) {
-      const stTime = step * DT;
-      const anchorPos = typeof opts.anchorFn === 'function'
-        ? evalAnchorAt(step, anchorInput, opts.anchorFn)
-        : {
-            x: aEnd.x + (typeof anchorInput === 'object' && anchorInput && anchorInput.vx ? Number(anchorInput.vx) * (step - totalSteps) * DT : 0),
-            y: aEnd.y + (typeof anchorInput === 'object' && anchorInput && anchorInput.vy ? Number(anchorInput.vy) * (step - totalSteps) * DT : 0),
-            z: aEnd.z + (typeof anchorInput === 'object' && anchorInput && anchorInput.vz ? Number(anchorInput.vz) * (step - totalSteps) * DT : 0),
-          };
+    const hasFn = typeof opts.anchorFn === "function";
+    const anchorStatic = evalAnchorAt(0, anchorInput, opts.anchorFn);
+    const avx = (!hasFn && anchorInput && typeof anchorInput === "object" && anchorInput.vx) ? Number(anchorInput.vx) : 0;
+    const avy = (!hasFn && anchorInput && typeof anchorInput === "object" && anchorInput.vy) ? Number(anchorInput.vy) : 0;
+    const avz = (!hasFn && anchorInput && typeof anchorInput === "object" && anchorInput.vz) ? Number(anchorInput.vz) : 0;
 
-      nodes[0].px = nodes[0].x;
-      nodes[0].py = nodes[0].y;
-      nodes[0].pz = nodes[0].z;
-      nodes[0].x = anchorPos.x;
-      nodes[0].y = anchorPos.y;
-      nodes[0].z = anchorPos.z;
+    // For custom anchorFn closures, isolate solver per chain instance to prevent cross-closure cache aliasing
+    const key = hasFn
+      ? null
+      : `chain3d|${baseConfigHash}|${anchorStatic.x.toFixed(4)},${anchorStatic.y.toFixed(4)},${anchorStatic.z.toFixed(4)}|v:${avx.toFixed(3)},${avy.toFixed(3)},${avz.toFixed(3)}|w:${wx0.toFixed(3)},${wy0.toFixed(3)},${wz0.toFixed(3)}`;
 
-      for (let i = 1; i < nodes.length; i++) {
-        const n = nodes[i];
-        const vx = (n.x - n.px) * damping;
-        const vy = (n.y - n.py) * damping;
-        const vz = (n.z - n.pz) * damping;
-        n.px = n.x;
-        n.py = n.y;
-        n.pz = n.z;
+    const buildSolver = () => createCheckpointedPhysicsSolver({
+      seed,
+      configHash: `${baseConfigHash}_${hashPhysicsConfig(`${wx0},${wy0},${wz0}`)}`,
+      initialStateId: hashPhysicsConfig(`${anchorStatic.x},${anchorStatic.y},${anchorStatic.z}|${avx},${avy},${avz}`),
+      constraintsHash,
+      fixedDt: DT,
+      checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+      maxSteps: PHYSICS_MAX_STEPS,
+      createInitialState: () => buildInitialNodes(anchorStatic.x, anchorStatic.y, anchorStatic.z),
+      cloneState: (nodes) => cloneNodes(nodes),
+      estimateStateBytes: (nodes) => (nodes ? nodes.length * 64 + 128 : 512),
+      stepOne: (nodes, step, dt) => {
+        const stTime = step * dt;
+        const anchorPos = hasFn
+          ? evalAnchorAt(step, anchorInput, opts.anchorFn)
+          : {
+              x: anchorStatic.x + avx * stTime,
+              y: anchorStatic.y + avy * stTime,
+              z: anchorStatic.z + avz * stTime,
+            };
 
-        const phase = stTime * windFreq + i * 0.55 + seed * 0.13;
-        const gust = 1 + Math.sin(phase) * windTurbulence + Math.cos(phase * 1.7) * (windTurbulence * 0.5);
-        const wWeight = i / segments;
-        const axForce = gx + wx0 * gust * wWeight;
-        const ayForce = gy + wy0 * gust * wWeight;
-        const azForce = gz + wz0 * gust * wWeight;
-
-        n.x += vx + axForce * DT * DT;
-        n.y += vy + ayForce * DT * DT;
-        n.z += vz + azForce * DT * DT;
-      }
-
-      for (let iter = 0; iter < iterations; iter++) {
+        nodes[0].px = nodes[0].x;
+        nodes[0].py = nodes[0].y;
+        nodes[0].pz = nodes[0].z;
         nodes[0].x = anchorPos.x;
         nodes[0].y = anchorPos.y;
         nodes[0].z = anchorPos.z;
-        for (let i = 0; i < nodes.length - 1; i++) {
-          const a = nodes[i];
-          const b = nodes[i + 1];
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dz = b.z - a.z;
-          const dist = Math.hypot(dx, dy, dz) || 0.0001;
-          const diff = ((dist - segLen) / dist) * stiffness;
-          if (i === 0) {
-            b.x -= dx * diff;
-            b.y -= dy * diff;
-            b.z -= dz * diff;
-          } else {
-            a.x += dx * diff * 0.5;
-            a.y += dy * diff * 0.5;
-            a.z += dz * diff * 0.5;
-            b.x -= dx * diff * 0.5;
-            b.y -= dy * diff * 0.5;
-            b.z -= dz * diff * 0.5;
-          }
-          if (opts.floorY !== undefined && b.y < Number(opts.floorY)) {
-            b.y = Number(opts.floorY);
+
+        for (let i = 1; i < nodes.length; i++) {
+          const n = nodes[i];
+          const vx = (n.x - n.px) * damping;
+          const vy = (n.y - n.py) * damping;
+          const vz = (n.z - n.pz) * damping;
+          n.px = n.x;
+          n.py = n.y;
+          n.pz = n.z;
+
+          const phase = stTime * windFreq + i * 0.55 + seed * 0.13;
+          const gust = 1 + Math.sin(phase) * windTurbulence + Math.cos(phase * 1.7) * (windTurbulence * 0.5);
+          const wWeight = i / segments;
+          const axForce = gx + wx0 * gust * wWeight;
+          const ayForce = gy + wy0 * gust * wWeight;
+          const azForce = gz + wz0 * gust * wWeight;
+
+          n.x += vx + axForce * dt * dt;
+          n.y += vy + ayForce * dt * dt;
+          n.z += vz + azForce * dt * dt;
+        }
+
+        for (let iter = 0; iter < iterations; iter++) {
+          nodes[0].x = anchorPos.x;
+          nodes[0].y = anchorPos.y;
+          nodes[0].z = anchorPos.z;
+          for (let i = 0; i < nodes.length - 1; i++) {
+            const a = nodes[i];
+            const b = nodes[i + 1];
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dz = b.z - a.z;
+            const dist = Math.hypot(dx, dy, dz) || 0.0001;
+            const diff = ((dist - segLen) / dist) * stiffness;
+            if (i === 0) {
+              b.x -= dx * diff;
+              b.y -= dy * diff;
+              b.z -= dz * diff;
+            } else {
+              a.x += dx * diff * 0.5;
+              a.y += dy * diff * 0.5;
+              a.z += dz * diff * 0.5;
+              b.x -= dx * diff * 0.5;
+              b.y -= dy * diff * 0.5;
+              b.z -= dz * diff * 0.5;
+            }
+            if (hasFloor && b.y < floorYVal) {
+              b.y = floorYVal;
+            }
           }
         }
       }
-    }
+    });
 
-    currentNodes = cloneNodes(nodes);
+    if (key) return getOrCreatePhysSolver(key, buildSolver);
+    if (!fnSolverInstance) fnSolverInstance = buildSolver();
+    return fnSolverInstance;
+  }
+
+  let fnSolverInstance = null;
+
+  function solveToTime(tSec, anchorInput, windOverride) {
+    const time = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, Number(tSec ?? defaultTimeSec) || 0));
+    const solver = getSolverForInputs(anchorInput, windOverride);
+    const res = solver.solveToTime(time);
+    currentNodes = cloneNodes(res.state);
     return currentNodes;
   }
 
@@ -230,14 +497,17 @@ function createDeterministicChain3D(opts = {}, defaultTimeSec = 0) {
     getNodes() {
       return currentNodes;
     },
+    getSolverStats() {
+      return getSolverForInputs(initAnchor, null).getStats();
+    },
     update(anchorOrTime, maybeTimeSec, windOverride) {
       let anchorArg = initAnchor;
       let timeArg = defaultTimeSec;
-      if (typeof anchorOrTime === 'number') {
+      if (typeof anchorOrTime === "number") {
         timeArg = anchorOrTime;
-      } else if (anchorOrTime && typeof anchorOrTime === 'object') {
+      } else if (anchorOrTime && typeof anchorOrTime === "object") {
         anchorArg = anchorOrTime;
-        if (typeof maybeTimeSec === 'number') timeArg = maybeTimeSec;
+        if (typeof maybeTimeSec === "number") timeArg = maybeTimeSec;
       }
       const pts = solveToTime(timeArg, anchorArg, windOverride);
       if (attachedMeshes && Array.isArray(attachedMeshes)) {
@@ -303,6 +573,9 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
     getNodes() {
       return inner3D.getNodes();
     },
+    getSolverStats() {
+      return inner3D.getSolverStats();
+    },
     update(anchorOrTime, maybeTimeSec, windOverride) {
       return inner3D.update(anchorOrTime, maybeTimeSec, windOverride);
     },
@@ -311,10 +584,10 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
       const pts = inner3D.points;
       if (!pts || pts.length < 2) return;
       ctx.save();
-      ctx.strokeStyle = style.color || opts.color || '#38bdf8';
+      ctx.strokeStyle = style.color || opts.color || "#38bdf8";
       ctx.lineWidth = Number(style.width ?? opts.width ?? 6);
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 1; i < pts.length - 1; i++) {
@@ -327,7 +600,7 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
       ctx.stroke();
 
       if (style.drawNodes) {
-        ctx.fillStyle = style.nodeColor || style.color || '#f8fafc';
+        ctx.fillStyle = style.nodeColor || style.color || "#f8fafc";
         const r = Number(style.nodeRadius ?? 4);
         for (let i = 0; i < pts.length; i++) {
           ctx.beginPath();
@@ -341,7 +614,7 @@ function createDeterministicChain2D(opts = {}, defaultTimeSec = 0) {
 }
 
 // ---------------------------------------------------------------------------
-// 2. LIGHTWEIGHT RIGID-BODY WORLD (2D & 3D)
+// 2. LIGHTWEIGHT RIGID-BODY WORLD (2D & 3D) — Checkpointed 0–180s (Zero ~40s Freeze!)
 // ---------------------------------------------------------------------------
 function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
   const seed = Number(opts.seed ?? 2026);
@@ -357,6 +630,8 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
 
   const bodySpecs = [];
   let simulatedBodies = [];
+  let cachedSolver = null;
+  let cachedBodiesSignature = "";
 
   function addBody(spec = {}) {
     const idx = bodySpecs.length;
@@ -366,7 +641,7 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
     const angVel = spec.angVel || [0.8, 1.2, 0.5];
     const b = {
       id: spec.id || `body_${idx}`,
-      shape: spec.shape || 'sphere', // 'sphere' | 'box' | 'coin'
+      shape: spec.shape || "sphere",
       radius: Math.max(0.04, Number(spec.radius ?? (spec.size ? Number(spec.size) * 0.5 : 0.25))),
       size: spec.size || [0.4, 0.4, 0.4],
       mass: Math.max(0.05, Number(spec.mass ?? 1.0)),
@@ -385,7 +660,7 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
       avx0: Number(angVel.x ?? angVel[0] ?? 0.8),
       avy0: Number(angVel.y ?? angVel[1] ?? 1.1),
       avz0: Number(angVel.z ?? angVel[2] ?? 0.5),
-      color: spec.color || '#f59e0b',
+      color: spec.color || "#f59e0b",
       mesh: spec.mesh || null,
       x: Number(pos.x ?? pos[0] ?? 0),
       y: Number(pos.y ?? pos[1] ?? 2),
@@ -403,6 +678,9 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
       active: true,
     };
     bodySpecs.push(b);
+    // Invalidate solver cache when bodies mutate
+    cachedSolver = null;
+    cachedBodiesSignature = "";
     return b;
   }
 
@@ -410,147 +688,205 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
     opts.bodies.forEach((b) => addBody(b));
   }
 
+  function cloneWorld3DState(arr) {
+    return arr.map((s) => ({
+      id: s.id,
+      shape: s.shape,
+      radius: s.radius,
+      size: s.size,
+      mass: s.mass,
+      restitution: s.restitution,
+      friction: s.friction,
+      spawnTime: s.spawnTime,
+      color: s.color,
+      x: s.x,
+      y: s.y,
+      z: s.z,
+      vx: s.vx,
+      vy: s.vy,
+      vz: s.vz,
+      rx: s.rx,
+      ry: s.ry,
+      rz: s.rz,
+      avx: s.avx,
+      avy: s.avy,
+      avz: s.avz,
+      pos: [s.x, s.y, s.z],
+      vel: [s.vx, s.vy, s.vz],
+      rot: [s.rx, s.ry, s.rz],
+      bounces: s.bounces,
+      active: s.active,
+    }));
+  }
+
+  function getWorldSolver() {
+    const bodySig = hashPhysicsConfig(
+      bodySpecs.map((s) => `${s.id}:${s.radius}:${s.mass}:${s.restitution}:${s.friction}:${s.spawnTime}:${s.x0},${s.y0},${s.z0},${s.vx0},${s.vy0},${s.vz0},${s.rx0},${s.ry0},${s.rz0},${s.avx0},${s.avy0},${s.avz0}`).join(";")
+    );
+    if (cachedSolver && cachedBodiesSignature === bodySig) {
+      return cachedSolver;
+    }
+    const cfgHash = hashPhysicsConfig(`world3d|${seed}|${gx},${gy},${gz}|${floorY}|${boundsX[0]},${boundsX[1]}|${boundsZ[0]},${boundsZ[1]}`);
+    const key = `world3d|${cfgHash}|${bodySig}`;
+    cachedBodiesSignature = bodySig;
+    cachedSolver = getOrCreatePhysSolver(key, () => createCheckpointedPhysicsSolver({
+      seed,
+      configHash: cfgHash,
+      initialStateId: bodySig,
+      constraintsHash: hashPhysicsConfig(`floor:${floorY}|bx:${boundsX}|bz:${boundsZ}`),
+      fixedDt: PHYSICS_FIXED_DT,
+      checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+      maxSteps: PHYSICS_MAX_STEPS,
+      createInitialState: () => bodySpecs.map((s) => ({
+        id: s.id,
+        shape: s.shape,
+        radius: s.radius,
+        size: s.size,
+        mass: s.mass,
+        restitution: s.restitution,
+        friction: s.friction,
+        spawnTime: s.spawnTime,
+        color: s.color,
+        x: s.x0,
+        y: s.y0,
+        z: s.z0,
+        vx: s.vx0,
+        vy: s.vy0,
+        vz: s.vz0,
+        rx: s.rx0,
+        ry: s.ry0,
+        rz: s.rz0,
+        avx: s.avx0,
+        avy: s.avy0,
+        avz: s.avz0,
+        pos: [s.x0, s.y0, s.z0],
+        vel: [s.vx0, s.vy0, s.vz0],
+        rot: [s.rx0, s.ry0, s.rz0],
+        bounces: 0,
+        active: s.spawnTime <= 0,
+      })),
+      cloneState: cloneWorld3DState,
+      estimateStateBytes: (st) => (st ? st.length * 192 + 256 : 512),
+      stepOne: (state, step, DT) => {
+        const simT = step * DT;
+        for (let i = 0; i < state.length; i++) {
+          const b = state[i];
+          if (simT < b.spawnTime) {
+            b.active = false;
+            continue;
+          }
+          b.active = true;
+          b.vx += gx * DT;
+          b.vy += gy * DT;
+          b.vz += gz * DT;
+
+          b.x += b.vx * DT;
+          b.y += b.vy * DT;
+          b.z += b.vz * DT;
+
+          b.rx += b.avx * DT;
+          b.ry += b.avy * DT;
+          b.rz += b.avz * DT;
+
+          const minY = floorY + b.radius;
+          if (b.y < minY) {
+            b.y = minY;
+            if (b.vy < 0) {
+              b.vy = -b.vy * b.restitution;
+              b.vx *= b.friction;
+              b.vz *= b.friction;
+              b.avx *= b.friction;
+              b.avy *= b.friction;
+              b.avz *= b.friction;
+              b.bounces++;
+              if (Math.abs(b.vy) < 0.08) b.vy = 0;
+            }
+          }
+
+          if (b.x - b.radius < boundsX[0]) {
+            b.x = boundsX[0] + b.radius;
+            b.vx = Math.abs(b.vx) * b.restitution;
+          } else if (b.x + b.radius > boundsX[1]) {
+            b.x = boundsX[1] - b.radius;
+            b.vx = -Math.abs(b.vx) * b.restitution;
+          }
+
+          if (b.z - b.radius < boundsZ[0]) {
+            b.z = boundsZ[0] + b.radius;
+            b.vz = Math.abs(b.vz) * b.restitution;
+          } else if (b.z + b.radius > boundsZ[1]) {
+            b.z = boundsZ[1] - b.radius;
+            b.vz = -Math.abs(b.vz) * b.restitution;
+          }
+        }
+
+        for (let i = 0; i < state.length; i++) {
+          const a = state[i];
+          if (!a.active) continue;
+          for (let j = i + 1; j < state.length; j++) {
+            const b = state[j];
+            if (!b.active) continue;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const dz = b.z - a.z;
+            const minDist = a.radius + b.radius;
+            const distSq = dx * dx + dy * dy + dz * dz;
+            if (distSq > 0.000001 && distSq < minDist * minDist) {
+              const dist = Math.sqrt(distSq);
+              const nx = dx / dist;
+              const ny = dy / dist;
+              const nz = dz / dist;
+              const overlap = minDist - dist;
+              const totalMass = a.mass + b.mass;
+              const ratioA = b.mass / totalMass;
+              const ratioB = a.mass / totalMass;
+
+              a.x -= nx * overlap * ratioA;
+              a.y -= ny * overlap * ratioA;
+              a.z -= nz * overlap * ratioA;
+              b.x += nx * overlap * ratioB;
+              b.y += ny * overlap * ratioB;
+              b.z += nz * overlap * ratioB;
+
+              const rvx = b.vx - a.vx;
+              const rvy = b.vy - a.vy;
+              const rvz = b.vz - a.vz;
+              const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
+              if (velAlongNormal < 0) {
+                const e = Math.min(a.restitution, b.restitution);
+                const jImpulse = (-(1 + e) * velAlongNormal) / (1 / a.mass + 1 / b.mass);
+                const ix = jImpulse * nx;
+                const iy = jImpulse * ny;
+                const iz = jImpulse * nz;
+                a.vx -= ix / a.mass;
+                a.vy -= iy / a.mass;
+                a.vz -= iz / a.mass;
+                b.vx += ix / b.mass;
+                b.vy += iy / b.mass;
+                b.vz += iz / b.mass;
+              }
+            }
+          }
+        }
+      }
+    }));
+    return cachedSolver;
+  }
+
   function stepTo(timeOrFrame, fpsHint = 30) {
     let targetSec = Number(timeOrFrame ?? defaultTimeSec) || 0;
     if (opts.useFrames && targetSec > 10) {
       targetSec = targetSec / Math.max(1, fpsHint);
     }
-    targetSec = Math.max(0, targetSec);
+    targetSec = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, targetSec));
 
-    const DT = 1 / 60;
-    const totalSteps = Math.min(2400, Math.round(targetSec / DT));
+    const solver = getWorldSolver();
+    const res = solver.solveToTime(targetSec);
+    const state = res.state;
 
-    const state = bodySpecs.map((s) => ({
-      ...s,
-      x: s.x0,
-      y: s.y0,
-      z: s.z0,
-      vx: s.vx0,
-      vy: s.vy0,
-      vz: s.vz0,
-      rx: s.rx0,
-      ry: s.ry0,
-      rz: s.rz0,
-      avx: s.avx0,
-      avy: s.avy0,
-      avz: s.avz0,
-      pos: [s.x0, s.y0, s.z0],
-      vel: [s.vx0, s.vy0, s.vz0],
-      rot: [s.rx0, s.ry0, s.rz0],
-      bounces: 0,
-      active: targetSec >= s.spawnTime,
-    }));
-
-    for (let step = 1; step <= totalSteps; step++) {
-      const simT = step * DT;
-      // Integrate forces
-      for (let i = 0; i < state.length; i++) {
-        const b = state[i];
-        if (simT < b.spawnTime) {
-          b.active = false;
-          continue;
-        }
-        b.active = true;
-        b.vx += gx * DT;
-        b.vy += gy * DT;
-        b.vz += gz * DT;
-
-        b.x += b.vx * DT;
-        b.y += b.vy * DT;
-        b.z += b.vz * DT;
-
-        b.rx += b.avx * DT;
-        b.ry += b.avy * DT;
-        b.rz += b.avz * DT;
-
-        // Floor collision
-        const minY = floorY + b.radius;
-        if (b.y < minY) {
-          b.y = minY;
-          if (b.vy < 0) {
-            b.vy = -b.vy * b.restitution;
-            b.vx *= b.friction;
-            b.vz *= b.friction;
-            b.avx *= b.friction;
-            b.avy *= b.friction;
-            b.avz *= b.friction;
-            b.bounces++;
-            if (Math.abs(b.vy) < 0.08) b.vy = 0;
-          }
-        }
-
-        // Side bounds
-        if (b.x - b.radius < boundsX[0]) {
-          b.x = boundsX[0] + b.radius;
-          b.vx = Math.abs(b.vx) * b.restitution;
-        } else if (b.x + b.radius > boundsX[1]) {
-          b.x = boundsX[1] - b.radius;
-          b.vx = -Math.abs(b.vx) * b.restitution;
-        }
-
-        if (b.z - b.radius < boundsZ[0]) {
-          b.z = boundsZ[0] + b.radius;
-          b.vz = Math.abs(b.vz) * b.restitution;
-        } else if (b.z + b.radius > boundsZ[1]) {
-          b.z = boundsZ[1] - b.radius;
-          b.vz = -Math.abs(b.vz) * b.restitution;
-        }
-      }
-
-      // Pairwise sphere/box approximation collisions
-      for (let i = 0; i < state.length; i++) {
-        const a = state[i];
-        if (!a.active) continue;
-        for (let j = i + 1; j < state.length; j++) {
-          const b = state[j];
-          if (!b.active) continue;
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const dz = b.z - a.z;
-          const minDist = a.radius + b.radius;
-          const distSq = dx * dx + dy * dy + dz * dz;
-          if (distSq > 0.000001 && distSq < minDist * minDist) {
-            const dist = Math.sqrt(distSq);
-            const nx = dx / dist;
-            const ny = dy / dist;
-            const nz = dz / dist;
-            const overlap = minDist - dist;
-            const totalMass = a.mass + b.mass;
-            const ratioA = b.mass / totalMass;
-            const ratioB = a.mass / totalMass;
-
-            a.x -= nx * overlap * ratioA;
-            a.y -= ny * overlap * ratioA;
-            a.z -= nz * overlap * ratioA;
-            b.x += nx * overlap * ratioB;
-            b.y += ny * overlap * ratioB;
-            b.z += nz * overlap * ratioB;
-
-            const rvx = b.vx - a.vx;
-            const rvy = b.vy - a.vy;
-            const rvz = b.vz - a.vz;
-            const velAlongNormal = rvx * nx + rvy * ny + rvz * nz;
-            if (velAlongNormal < 0) {
-              const e = Math.min(a.restitution, b.restitution);
-              const jImpulse = (-(1 + e) * velAlongNormal) / (1 / a.mass + 1 / b.mass);
-              const ix = jImpulse * nx;
-              const iy = jImpulse * ny;
-              const iz = jImpulse * nz;
-              a.vx -= ix / a.mass;
-              a.vy -= iy / a.mass;
-              a.vz -= iz / a.mass;
-              b.vx += ix / b.mass;
-              b.vy += iy / b.mass;
-              b.vz += iz / b.mass;
-            }
-          }
-        }
-      }
-    }
-
-    // Sync back to bodySpecs & any attached Three.js mesh
     for (let i = 0; i < state.length; i++) {
       const st = state[i];
+      st.active = targetSec >= st.spawnTime;
       st.pos = [st.x, st.y, st.z];
       st.vel = [st.vx, st.vy, st.vz];
       st.rot = [st.rx, st.ry, st.rz];
@@ -591,6 +927,9 @@ function createDeterministicWorld3D(opts = {}, defaultTimeSec = 0) {
     addBody,
     stepTo,
     update: stepTo,
+    getSolverStats() {
+      return getWorldSolver().getStats();
+    },
     getBodies() {
       return simulatedBodies.length ? simulatedBodies : bodySpecs;
     },
@@ -604,29 +943,23 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
   const g2 = opts.gravity || [0, 980];
   const floorY = Number(opts.floorY ?? 1550);
   const boundsX = opts.boundsX || [40, 1040];
-  const inner = createDeterministicWorld3D(
-    {
-      ...opts,
-      gravity: [Number(g2.x ?? g2[0] ?? 0), Number(g2.y ?? g2[1] ?? 980), 0],
-      floorY: -999999, // In 2D canvas, +Y is downward; handled below
-      boundsX,
-    },
-    0
-  );
-
   const specs2D = [];
-  const seedRand = makeSeededPrng(opts.seed ?? 404);
+  const seed = Number(opts.seed ?? 404);
+  const seedRand = makeSeededPrng(seed);
   const restitutionDefault = clamp(Number(opts.restitution ?? 0.62), 0, 0.96);
   const frictionDefault = clamp(Number(opts.friction ?? 0.88), 0.1, 0.999);
   const gx = Number(g2.x ?? g2[0] ?? 0);
   const gy = Number(g2.y ?? g2[1] ?? 980);
+
+  let cachedSolver = null;
+  let cachedSig = "";
 
   function addBody(spec = {}) {
     const idx = specs2D.length;
     const r = Math.max(6, Number(spec.radius ?? spec.r ?? 24));
     const b = {
       id: spec.id || `b2d_${idx}`,
-      shape: spec.shape || 'circle', // 'circle' | 'box' | 'card' | 'coin'
+      shape: spec.shape || "circle",
       radius: r,
       w: Number(spec.w ?? r * 2),
       h: Number(spec.h ?? r * 2),
@@ -640,8 +973,8 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
       restitution: clamp(Number(spec.restitution ?? restitutionDefault), 0, 0.96),
       friction: clamp(Number(spec.friction ?? frictionDefault), 0.1, 0.999),
       spawnTime: Math.max(0, Number(spec.spawnTime ?? 0)),
-      color: spec.color || '#f59e0b',
-      label: spec.label || '',
+      color: spec.color || "#f59e0b",
+      label: spec.label || "",
       x: 0,
       y: 0,
       vx: 0,
@@ -653,6 +986,8 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
     b.x = b.x0;
     b.y = b.y0;
     specs2D.push(b);
+    cachedSolver = null;
+    cachedSig = "";
     return b;
   }
 
@@ -662,92 +997,149 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
 
   let current2D = [];
 
-  function stepTo(tSec = defaultTimeSec) {
-    const targetSec = Math.max(0, Number(tSec ?? defaultTimeSec) || 0);
-    const DT = 1 / 60;
-    const steps = Math.min(2400, Math.round(targetSec / DT));
-
-    const st = specs2D.map((s) => ({
-      ...s,
-      x: s.x0,
-      y: s.y0,
-      vx: s.vx0,
-      vy: s.vy0,
-      angle: s.angle0,
-      angVel: s.angVel0,
-      bounces: 0,
-      active: targetSec >= s.spawnTime,
+  function cloneWorld2DState(arr) {
+    return arr.map((s) => ({
+      id: s.id,
+      shape: s.shape,
+      radius: s.radius,
+      w: s.w,
+      h: s.h,
+      mass: s.mass,
+      restitution: s.restitution,
+      friction: s.friction,
+      spawnTime: s.spawnTime,
+      color: s.color,
+      label: s.label,
+      x: s.x,
+      y: s.y,
+      vx: s.vx,
+      vy: s.vy,
+      angle: s.angle,
+      angVel: s.angVel,
+      bounces: s.bounces,
+      active: s.active,
     }));
+  }
 
-    for (let step = 1; step <= steps; step++) {
-      const simT = step * DT;
-      for (let i = 0; i < st.length; i++) {
-        const b = st[i];
-        if (simT < b.spawnTime) {
-          b.active = false;
-          continue;
-        }
-        b.active = true;
-        b.vx += gx * DT;
-        b.vy += gy * DT;
-        b.x += b.vx * DT;
-        b.y += b.vy * DT;
-        b.angle += b.angVel * DT;
+  function getWorld2DSolver() {
+    const bodySig = hashPhysicsConfig(
+      specs2D.map((s) => `${s.id}:${s.radius}:${s.mass}:${s.restitution}:${s.friction}:${s.spawnTime}:${s.x0},${s.y0},${s.vx0},${s.vy0},${s.angle0},${s.angVel0}`).join(";")
+    );
+    if (cachedSolver && cachedSig === bodySig) return cachedSolver;
+    const cfgHash = hashPhysicsConfig(`world2d|${seed}|${gx},${gy}|${floorY}|${boundsX[0]},${boundsX[1]}`);
+    const key = `world2d|${cfgHash}|${bodySig}`;
+    cachedSig = bodySig;
+    cachedSolver = getOrCreatePhysSolver(key, () => createCheckpointedPhysicsSolver({
+      seed,
+      configHash: cfgHash,
+      initialStateId: bodySig,
+      constraintsHash: hashPhysicsConfig(`floor2d:${floorY}|bx:${boundsX}`),
+      fixedDt: PHYSICS_FIXED_DT,
+      checkpointInterval: PHYSICS_CHECKPOINT_INTERVAL,
+      maxSteps: PHYSICS_MAX_STEPS,
+      createInitialState: () => specs2D.map((s) => ({
+        id: s.id,
+        shape: s.shape,
+        radius: s.radius,
+        w: s.w,
+        h: s.h,
+        mass: s.mass,
+        restitution: s.restitution,
+        friction: s.friction,
+        spawnTime: s.spawnTime,
+        color: s.color,
+        label: s.label,
+        x: s.x0,
+        y: s.y0,
+        vx: s.vx0,
+        vy: s.vy0,
+        angle: s.angle0,
+        angVel: s.angVel0,
+        bounces: 0,
+        active: s.spawnTime <= 0,
+      })),
+      cloneState: cloneWorld2DState,
+      estimateStateBytes: (st) => (st ? st.length * 144 + 256 : 512),
+      stepOne: (st, step, DT) => {
+        const simT = step * DT;
+        for (let i = 0; i < st.length; i++) {
+          const b = st[i];
+          if (simT < b.spawnTime) {
+            b.active = false;
+            continue;
+          }
+          b.active = true;
+          b.vx += gx * DT;
+          b.vy += gy * DT;
+          b.x += b.vx * DT;
+          b.y += b.vy * DT;
+          b.angle += b.angVel * DT;
 
-        if (b.y + b.radius > floorY) {
-          b.y = floorY - b.radius;
-          if (b.vy > 0) {
-            b.vy = -b.vy * b.restitution;
-            b.vx *= b.friction;
-            b.angVel *= b.friction;
-            b.bounces++;
-            if (Math.abs(b.vy) < 12) b.vy = 0;
+          if (b.y + b.radius > floorY) {
+            b.y = floorY - b.radius;
+            if (b.vy > 0) {
+              b.vy = -b.vy * b.restitution;
+              b.vx *= b.friction;
+              b.angVel *= b.friction;
+              b.bounces++;
+              if (Math.abs(b.vy) < 12) b.vy = 0;
+            }
+          }
+          if (b.x - b.radius < boundsX[0]) {
+            b.x = boundsX[0] + b.radius;
+            b.vx = Math.abs(b.vx) * b.restitution;
+          } else if (b.x + b.radius > boundsX[1]) {
+            b.x = boundsX[1] - b.radius;
+            b.vx = -Math.abs(b.vx) * b.restitution;
           }
         }
-        if (b.x - b.radius < boundsX[0]) {
-          b.x = boundsX[0] + b.radius;
-          b.vx = Math.abs(b.vx) * b.restitution;
-        } else if (b.x + b.radius > boundsX[1]) {
-          b.x = boundsX[1] - b.radius;
-          b.vx = -Math.abs(b.vx) * b.restitution;
-        }
-      }
 
-      for (let i = 0; i < st.length; i++) {
-        const a = st[i];
-        if (!a.active) continue;
-        for (let j = i + 1; j < st.length; j++) {
-          const b = st[j];
-          if (!b.active) continue;
-          const dx = b.x - a.x;
-          const dy = b.y - a.y;
-          const minDist = a.radius + b.radius;
-          const dSq = dx * dx + dy * dy;
-          if (dSq > 0.0001 && dSq < minDist * minDist) {
-            const d = Math.sqrt(dSq);
-            const nx = dx / d;
-            const ny = dy / d;
-            const overlap = minDist - d;
-            a.x -= nx * overlap * 0.5;
-            a.y -= ny * overlap * 0.5;
-            b.x += nx * overlap * 0.5;
-            b.y += ny * overlap * 0.5;
-            const rvx = b.vx - a.vx;
-            const rvy = b.vy - a.vy;
-            const vn = rvx * nx + rvy * ny;
-            if (vn < 0) {
-              const e = Math.min(a.restitution, b.restitution);
-              const imp = (-(1 + e) * vn) / (1 / a.mass + 1 / b.mass);
-              a.vx -= (imp * nx) / a.mass;
-              a.vy -= (imp * ny) / a.mass;
-              b.vx += (imp * nx) / b.mass;
-              b.vy += (imp * ny) / b.mass;
+        for (let i = 0; i < st.length; i++) {
+          const a = st[i];
+          if (!a.active) continue;
+          for (let j = i + 1; j < st.length; j++) {
+            const b = st[j];
+            if (!b.active) continue;
+            const dx = b.x - a.x;
+            const dy = b.y - a.y;
+            const minDist = a.radius + b.radius;
+            const dSq = dx * dx + dy * dy;
+            if (dSq > 0.0001 && dSq < minDist * minDist) {
+              const d = Math.sqrt(dSq);
+              const nx = dx / d;
+              const ny = dy / d;
+              const overlap = minDist - d;
+              a.x -= nx * overlap * 0.5;
+              a.y -= ny * overlap * 0.5;
+              b.x += nx * overlap * 0.5;
+              b.y += ny * overlap * 0.5;
+              const rvx = b.vx - a.vx;
+              const rvy = b.vy - a.vy;
+              const vn = rvx * nx + rvy * ny;
+              if (vn < 0) {
+                const e = Math.min(a.restitution, b.restitution);
+                const imp = (-(1 + e) * vn) / (1 / a.mass + 1 / b.mass);
+                a.vx -= (imp * nx) / a.mass;
+                a.vy -= (imp * ny) / a.mass;
+                b.vx += (imp * nx) / b.mass;
+                b.vy += (imp * ny) / b.mass;
+              }
             }
           }
         }
       }
-    }
+    }));
+    return cachedSolver;
+  }
 
+  function stepTo(tSec = defaultTimeSec) {
+    const targetSec = Math.max(0, Math.min(PHYSICS_MAX_DURATION_SEC, Number(tSec ?? defaultTimeSec) || 0));
+    const solver = getWorld2DSolver();
+    const res = solver.solveToTime(targetSec);
+    const st = res.state;
+    for (let i = 0; i < st.length; i++) {
+      st[i].active = targetSec >= st[i].spawnTime;
+    }
     current2D = st;
     return current2D;
   }
@@ -760,6 +1152,9 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
     addBody,
     stepTo,
     update: stepTo,
+    getSolverStats() {
+      return getWorld2DSolver().getStats();
+    },
     getBodies() {
       return current2D.length ? current2D : specs2D;
     },
@@ -776,12 +1171,12 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
         ctx.save();
         ctx.translate(b.x, b.y);
         ctx.rotate(b.angle);
-        ctx.fillStyle = b.color || '#f59e0b';
-        if (b.shape === 'box' || b.shape === 'card') {
+        ctx.fillStyle = b.color || "#f59e0b";
+        if (b.shape === "box" || b.shape === "card") {
           const w = b.w || b.radius * 2;
           const h = b.h || b.radius * 2;
           ctx.beginPath();
-          if (typeof ctx.roundRect === 'function') {
+          if (typeof ctx.roundRect === "function") {
             ctx.roundRect(-w * 0.5, -h * 0.5, w, h, 8);
           } else {
             ctx.rect(-w * 0.5, -h * 0.5, w, h);
@@ -802,19 +1197,19 @@ function createDeterministicWorld2D(opts = {}, defaultTimeSec = 0) {
 // ---------------------------------------------------------------------------
 // 3. VOLUME-PRESERVING SQUASH-STRETCH & JELLY DEFORMER
 // ---------------------------------------------------------------------------
-function applySquashStretch3D(meshOrTarget, amount = 0, axis = 'y') {
+function applySquashStretch3D(meshOrTarget, amount = 0, axis = "y") {
   const clampedAmt = clamp(Number(amount) || 0, -0.65, 1.4);
   const mainScale = Math.max(0.25, 1 + clampedAmt);
   // Volume preservation: mainScale * perpScale * perpScale = 1  => perpScale = 1 / sqrt(mainScale)
   const perpScale = 1 / Math.sqrt(mainScale);
 
-  const ax = String(axis || 'y').toLowerCase();
-  const sx = ax === 'x' ? mainScale : perpScale;
-  const sy = ax === 'y' ? mainScale : perpScale;
-  const sz = ax === 'z' ? mainScale : perpScale;
+  const ax = String(axis || "y").toLowerCase();
+  const sx = ax === "x" ? mainScale : perpScale;
+  const sy = ax === "y" ? mainScale : perpScale;
+  const sz = ax === "z" ? mainScale : perpScale;
 
   const target = meshOrTarget && (meshOrTarget.group || meshOrTarget.mesh || meshOrTarget.root || meshOrTarget);
-  if (target && target.scale && typeof target.scale.set === 'function') {
+  if (target && target.scale && typeof target.scale.set === "function") {
     const baseScale = Number(target.__baseUniformScale ?? 1);
     target.scale.set(sx * baseScale, sy * baseScale, sz * baseScale);
   }
@@ -825,14 +1220,14 @@ function makePhysics3DApi(tSec = 0) {
   return {
     createChain: (opts = {}) => createDeterministicChain3D(opts, tSec),
     world: (opts = {}) => createDeterministicWorld3D(opts, tSec),
-    squashStretch: (meshOrActor, amount = 0, axis = 'y') => applySquashStretch3D(meshOrActor, amount, axis),
+    squashStretch: (meshOrActor, amount = 0, axis = "y") => applySquashStretch3D(meshOrActor, amount, axis),
     jellyPulse: (meshOrActor, tLocal, opts = {}) => {
       const freq = Number(opts.freq ?? 11);
       const decay = Number(opts.decay ?? 4.5);
       const amp = Number(opts.amp ?? 0.32);
       const dt = Math.max(0, Number(tLocal) || 0);
       const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
-      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+      return applySquashStretch3D(meshOrActor, val, opts.axis || "y");
     },
     followSpring: (fromPos, toPos, dtOrU, opts = {}) => {
       const a = Array.isArray(fromPos) ? fromPos : [0, 0, 0];
@@ -883,7 +1278,7 @@ function makePhysics3DApi(tSec = 0) {
       const amp = Number(opts.amp ?? 0.25);
       const dt = Math.max(0, Number(tLocal !== undefined ? tLocal : tSec) || 0);
       const val = Math.sin(dt * freq) * Math.exp(-dt * decay) * amp;
-      return applySquashStretch3D(meshOrActor, val, opts.axis || 'y');
+      return applySquashStretch3D(meshOrActor, val, opts.axis || "y");
     },
   };
 }
@@ -893,7 +1288,7 @@ function makePhysics2DApi(tSec = 0) {
     createChain: (opts = {}) => createDeterministicChain2D(opts, tSec),
     chain: (opts = {}) => createDeterministicChain2D(opts, tSec),
     world: (opts = {}) => createDeterministicWorld2D(opts, tSec),
-    squashStretch: (amount = 0, axis = 'y') => {
+    squashStretch: (amount = 0, axis = "y") => {
       const s = applySquashStretch3D(null, amount, axis);
       return { scaleX: s.x, scaleY: s.y };
     },

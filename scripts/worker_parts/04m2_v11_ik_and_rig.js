@@ -161,6 +161,7 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
   // Project poleVector (evaluated as world-space pole POSITION relative to rootPos) perpendicular to D_hat
   let px = 0, py = 0, pz = 0;
   let pLen = 0;
+  let poleDegenerate = false;
   if (pole) {
     const relX = pole.x - r.x;
     const relY = pole.y - r.y;
@@ -173,6 +174,7 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
   }
 
   if (pLen < 1e-9 * Math.max(1, sumL)) {
+    poleDegenerate = true;
     // Deterministic least-aligned world basis fallback
     const absZ = Math.abs(dz);
     const absX = Math.abs(dx);
@@ -213,16 +215,19 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
     ? targetOut.midPos.set(midX, midY, midZ)
     : v11MakeVec3(midX, midY, midZ);
 
-  const outEnd = (targetOut.clampedEndPos && typeof targetOut.clampedEndPos.set === "function" && !isAliased(targetOut.clampedEndPos))
-    ? targetOut.clampedEndPos.set(endX, endY, endZ)
-    : v11MakeVec3(endX, endY, endZ);
+  const endReuse = (targetOut.endPos && typeof targetOut.endPos.set === "function" && !isAliased(targetOut.endPos))
+    ? targetOut.endPos
+    : ((targetOut.clampedEndPos && typeof targetOut.clampedEndPos.set === "function" && !isAliased(targetOut.clampedEndPos))
+        ? targetOut.clampedEndPos
+        : null);
+  const outEnd = endReuse ? endReuse.set(endX, endY, endZ) : v11MakeVec3(endX, endY, endZ);
 
-  const outUpperRot = (targetOut.upperRot && typeof targetOut.upperRot.set === "function")
-    ? targetOut.upperRot
-    : v11MakeQuat();
-  const outLowerRot = (targetOut.lowerRot && typeof targetOut.lowerRot.set === "function")
-    ? targetOut.lowerRot
-    : v11MakeQuat();
+  const outUpperRot = (targetOut.upperQuat && typeof targetOut.upperQuat.set === "function")
+    ? targetOut.upperQuat
+    : ((targetOut.upperRot && typeof targetOut.upperRot.set === "function") ? targetOut.upperRot : v11MakeQuat());
+  const outLowerRot = (targetOut.lowerQuat && typeof targetOut.lowerQuat.set === "function")
+    ? targetOut.lowerQuat
+    : ((targetOut.lowerRot && typeof targetOut.lowerRot.set === "function") ? targetOut.lowerRot : v11MakeQuat());
 
   v11SetQuatFromPlusYToUnitDir(outUpperRot, midX - r.x, midY - r.y, midZ - r.z);
   v11SetQuatFromPlusYToUnitDir(outLowerRot, endX - midX, endY - midY, endZ - midZ);
@@ -234,8 +239,16 @@ function solve2BoneIK(rootPos, targetPos, len1, len2, poleVector, out) {
   reachObj.max = dMax;
   reachObj.clamped = clamped;
 
-  targetOut.rootPos = outRoot;
+  // Canonical v11.5 fields
+  targetOut.upperQuat = outUpperRot;
+  targetOut.lowerQuat = outLowerRot;
   targetOut.midPos = outMid;
+  targetOut.endPos = outEnd;
+  targetOut.clamped = clamped;
+  targetOut.reachable = !clamped;
+  targetOut.poleDegenerate = poleDegenerate;
+  // Preserved v11.0 legacy aliases
+  targetOut.rootPos = outRoot;
   targetOut.clampedEndPos = outEnd;
   targetOut.upperRot = outUpperRot;
   targetOut.lowerRot = outLowerRot;
@@ -335,10 +348,14 @@ function createArticulatedMannequin(options, attachScene) {
     return makeOwnedMat(defaultHex, rough, metal);
   };
 
-  const bodyMat = resolveMat(opts.material || opts.bodyMaterial, opts.bodyColor || "#C9A88C", 0.76, 0.04);
+  const bodyMat = resolveMat(opts.material || opts.bodyMaterial, opts.color || opts.bodyColor || "#D8DCE6", 0.76, 0.04);
   const jointMat = resolveMat(opts.jointMaterial, opts.jointColor || "#3D4756", 0.55, 0.22);
-  const accentMat = resolveMat(opts.accentMaterial, opts.accentColor || "#5A7696", 0.68, 0.08);
+  const accentMat = resolveMat(opts.accentMaterial, opts.accentColor || "#38BDF8", 0.68, 0.08);
   const footMat = resolveMat(opts.footMaterial, opts.footColor || "#2C3440", 0.62, 0.12);
+  const castShadowOpt = opts.castShadow !== false;
+  const receiveShadowOpt = opts.receiveShadow !== false;
+  const enableContactShadow = opts.contactShadow !== false;
+  const shouldAttach = opts.attach !== undefined ? opts.attach !== false : (opts.autoAdd !== false);
 
   // Build exact required anatomical hierarchy
   const root = new THREE.Group();
@@ -654,23 +671,35 @@ function createArticulatedMannequin(options, attachScene) {
     };
   }
 
-  function lockFootToGround(side, groundYOrFn, frame) {
+  function lockFootToGround(side, groundYOrFn, frameOrTarget) {
     ensureNotDisposed("lockFootToGround");
     const s = resolveSide(side, "lockFootToGround");
     const leg = s === "left" ? leftLeg : rightLeg;
     root.updateMatrixWorld(true);
     leg.foot.getWorldPosition(scratch.vFootWorld);
-    const fx = scratch.vFootWorld.x;
-    const fz = scratch.vFootWorld.z;
-    const groundY = evalGroundY(groundYOrFn, fx, fz, frame);
+    let fx = scratch.vFootWorld.x;
+    let fz = scratch.vFootWorld.z;
+    let frameVal = 0;
+    if (frameOrTarget && typeof frameOrTarget === "object") {
+      if (Number.isFinite(Number(frameOrTarget.x))) fx = Number(frameOrTarget.x);
+      if (Number.isFinite(Number(frameOrTarget.z))) fz = Number(frameOrTarget.z);
+      if (Number.isFinite(Number(frameOrTarget.frame))) frameVal = Number(frameOrTarget.frame);
+    } else if (frameOrTarget !== undefined && frameOrTarget !== null) {
+      frameVal = Number(frameOrTarget) || 0;
+    }
+    const prevSoleY = scratch.vFootWorld.y - dims.soleOffset;
+    const groundY = evalGroundY(groundYOrFn, fx, fz, frameVal);
     const res = stepFoot(s, { x: fx, y: groundY + dims.soleOffset, z: fz }, null, { keepFootLevel: true });
+    const soleY = res.anklePos.y - dims.soleOffset;
     return {
       side: s,
       groundY,
       soleOffset: dims.soleOffset,
       anklePos: res.anklePos,
       kneePos: res.kneePos,
-      soleY: res.anklePos.y - dims.soleOffset,
+      soleY,
+      footBottomY: soleY,
+      deltaY: soleY - prevSoleY,
       clamped: res.clamped,
       reach: res.reach
     };
@@ -839,16 +868,63 @@ function createArticulatedMannequin(options, attachScene) {
     contactShadowMesh = null;
   }
 
-  if (attachScene && typeof attachScene.add === "function" && opts.autoAdd !== false) {
+  root.traverse((obj) => {
+    if (obj && obj.isMesh) {
+      obj.castShadow = castShadowOpt;
+      obj.receiveShadow = receiveShadowOpt;
+    }
+  });
+
+  if (attachScene && typeof attachScene.add === "function" && shouldAttach) {
     attachScene.add(root);
   }
   root.updateMatrixWorld(true);
+
+  if (enableContactShadow) {
+    updateContactShadow(0, 0);
+  }
+
+  const limbs = Object.freeze({
+    leftArm: Object.freeze({
+      shoulder: leftArm.shoulder,
+      upper: leftArm.upperArm,
+      lower: leftArm.lowerArm,
+      end: leftArm.hand,
+      len1: dims.upperArmLength,
+      len2: dims.lowerArmLength
+    }),
+    rightArm: Object.freeze({
+      shoulder: rightArm.shoulder,
+      upper: rightArm.upperArm,
+      lower: rightArm.lowerArm,
+      end: rightArm.hand,
+      len1: dims.upperArmLength,
+      len2: dims.lowerArmLength
+    }),
+    leftLeg: Object.freeze({
+      upper: leftLeg.upperLeg,
+      lower: leftLeg.lowerLeg,
+      end: leftLeg.foot,
+      len1: dims.upperLegLength,
+      len2: dims.lowerLegLength
+    }),
+    rightLeg: Object.freeze({
+      upper: rightLeg.upperLeg,
+      lower: rightLeg.lowerLeg,
+      end: rightLeg.foot,
+      len1: dims.upperLegLength,
+      len2: dims.lowerLegLength
+    })
+  });
 
   return Object.freeze({
     root,
     joints,
     bones: joints,
+    limbs,
+    measurements: dims,
     dimensions: dims,
+    get contactShadow() { return contactShadowMesh; },
     lockFootToGround,
     reachHand,
     stepFoot,
@@ -858,9 +934,18 @@ function createArticulatedMannequin(options, attachScene) {
   });
 }
 
+function lockMannequinFootToGround(rig, side, groundYOrFn, frame) {
+  if (!rig || typeof rig.lockFootToGround !== "function") {
+    throw new Error("[sc.rig.lockFootToGround] First argument must be a mannequin rig created by sc.rig.createMannequin().");
+  }
+  return rig.lockFootToGround(side, groundYOrFn, frame);
+}
+
 function makeV11RigNamespace(attachScene) {
   return Object.freeze({
-    createMannequin: (options) => createArticulatedMannequin(options, attachScene || null)
+    createMannequin: (options) => createArticulatedMannequin(options, attachScene || null),
+    createSculptedMannequin: (options) => createSculptedMannequinRig(options, attachScene || null),
+    lockFootToGround: lockMannequinFootToGround
   });
 }
 

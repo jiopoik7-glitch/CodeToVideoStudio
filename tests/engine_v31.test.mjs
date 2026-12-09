@@ -13,7 +13,7 @@ const TEMPLATES_KT = fs.readFileSync(
 );
 const SKILL_MD = fs.readFileSync(path.join(ROOT, "app/src/main/assets/docs/skill.md"), "utf8");
 const MASTER_PROMPT_KT = fs.readFileSync(
-  path.join(ROOT, "app/src/main/java/app/codetovideo/studio/ai/MasterPromptV30.kt"),
+  path.join(ROOT, "app/src/main/java/app/codetovideo/studio/ai/MasterPromptV50.kt"),
   "utf8"
 );
 
@@ -649,11 +649,7 @@ test("Static guards: determinism, Worker-safe canvas, single exposure pipeline, 
   assert.ok(!/globalCompositeOperation\s*=\s*['"](lighter|screen|overlay)['"]/.test(hudSrc), "04h_comic_hud.js must NEVER use additive/screen/overlay");
 });
 
-test("Docs-drift guard: all public v3.1 & v4.0 APIs exist in studio-engine.js, skill.md, and MasterPromptV40.kt", () => {
-  const MASTER_PROMPT_V40 = fs.readFileSync(
-    path.join(ROOT, "app/src/main/java/app/codetovideo/studio/ai/MasterPromptV40.kt"),
-    "utf8"
-  );
+test("Docs-drift guard: all public v3.1 & v4.0 APIs exist in studio-engine.js, skill.md, and MasterPromptV50.kt", () => {
   const apiTokens = [
     "mat.toon",
     "enableSceneOutlines",
@@ -704,8 +700,8 @@ test("Docs-drift guard: all public v3.1 & v4.0 APIs exist in studio-engine.js, s
     assert.ok(ENGINE_JS.includes(engineNeedle), `Engine studio-engine.js missing API token: ${tok}`);
     assert.ok(SKILL_MD.includes(tok), `skill.md missing API token: ${tok}`);
     assert.ok(
-      MASTER_PROMPT_KT.includes(tok) || MASTER_PROMPT_V40.includes(tok),
-      `MasterPromptV40.kt missing API token: ${tok}`
+      MASTER_PROMPT_KT.includes(tok),
+      `MasterPromptV50.kt missing API token: ${tok}`
     );
   }
 });

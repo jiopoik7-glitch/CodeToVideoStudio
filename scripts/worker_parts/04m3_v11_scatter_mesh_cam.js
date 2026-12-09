@@ -71,9 +71,32 @@ function v11IsPointExcluded(x, z, index, zones) {
   return false;
 }
 
+function v11ParseRange(rangeOpt, fallbackMin, fallbackMax, label) {
+  if (rangeOpt === undefined || rangeOpt === null) {
+    return [fallbackMin, fallbackMax];
+  }
+  let lo, hi;
+  if (Array.isArray(rangeOpt)) {
+    if (rangeOpt.length < 2) {
+      throw new Error(`[sc.scatter.distribute] ${label} tuple must have [min, max].`);
+    }
+    lo = Number(rangeOpt[0]);
+    hi = Number(rangeOpt[1]);
+  } else if (typeof rangeOpt === "object") {
+    lo = Number(rangeOpt.min !== undefined ? rangeOpt.min : fallbackMin);
+    hi = Number(rangeOpt.max !== undefined ? rangeOpt.max : fallbackMax);
+  } else {
+    throw new Error(`[sc.scatter.distribute] ${label} must be [min, max] or { min, max }.`);
+  }
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || lo > hi) {
+    throw new Error(`[sc.scatter.distribute] Invalid ${label}: expected finite min <= max, got [${lo}, ${hi}].`);
+  }
+  return [lo, hi];
+}
+
 function distributeScatter(options) {
   const o = options || {};
-  const seed = o.seed !== undefined ? o.seed : 2026;
+  const seed = o.seed !== undefined ? o.seed : 1101;
   const count = o.count !== undefined ? Math.floor(Number(o.count)) : 100;
   if (!Number.isFinite(count) || count < 0 || count > 50000) {
     throw new Error(`[sc.scatter.distribute] count must be an integer in [0, 50000], got ${o.count}.`);
@@ -89,10 +112,10 @@ function distributeScatter(options) {
     throw new Error(`[sc.scatter.distribute] bounds require minX < maxX and minZ < maxZ.`);
   }
 
-  const minDistanceRaw = o.minDistance !== undefined ? o.minDistance : o.minSpacing;
-  const minDistance = minDistanceRaw !== undefined ? Number(minDistanceRaw) : 0.3;
+  const minDistanceRaw = o.minSpacing !== undefined ? o.minSpacing : o.minDistance;
+  const minDistance = minDistanceRaw !== undefined ? Number(minDistanceRaw) : 0.5;
   if (!Number.isFinite(minDistance) || minDistance < 0) {
-    throw new Error(`[sc.scatter.distribute] minDistance must be >= 0, got ${minDistanceRaw}.`);
+    throw new Error(`[sc.scatter.distribute] minSpacing must be >= 0, got ${minDistanceRaw}.`);
   }
   const maxAttemptsPerItem = o.maxAttemptsPerItem !== undefined
     ? Math.floor(Number(o.maxAttemptsPerItem))
@@ -101,22 +124,25 @@ function distributeScatter(options) {
     throw new Error(`[sc.scatter.distribute] maxAttemptsPerItem must be in [1, 512], got ${o.maxAttemptsPerItem}.`);
   }
 
-  const rotRange = o.rotationY || { min: 0, max: Math.PI * 2 };
-  const rotMin = Number(rotRange.min !== undefined ? rotRange.min : 0);
-  const rotMax = Number(rotRange.max !== undefined ? rotRange.max : Math.PI * 2);
-  const scaleRange = o.scale || { min: 0.8, max: 1.2 };
-  const scaleMin = Number(scaleRange.min !== undefined ? scaleRange.min : 0.8);
-  const scaleMax = Number(scaleRange.max !== undefined ? scaleRange.max : 1.2);
-  if (!Number.isFinite(rotMin) || !Number.isFinite(rotMax) || !Number.isFinite(scaleMin) || !Number.isFinite(scaleMax)) {
-    throw new Error("[sc.scatter.distribute] rotationY and scale ranges must be finite.");
-  }
+  const [rotMin, rotMax] = v11ParseRange(
+    o.rotationYRange !== undefined ? o.rotationYRange : o.rotationY,
+    0,
+    Math.PI * 2,
+    "rotationYRange"
+  );
+  const [scaleMin, scaleMax] = v11ParseRange(
+    o.scaleRange !== undefined ? o.scaleRange : o.scale,
+    0.85,
+    1.15,
+    "scaleRange"
+  );
 
   const ySpec = o.y !== undefined ? o.y : 0;
   if (typeof ySpec !== "function" && !Number.isFinite(Number(ySpec))) {
     throw new Error("[sc.scatter.distribute] y must be a finite number or deterministic function(x, z, index).");
   }
 
-  const zones = v11ValidateExclusionZones(o.excludeZones || o.exclude);
+  const zones = v11ValidateExclusionZones(o.exclusions || o.excludeZones || o.exclude);
   const rng = createIsolatedPrngStream(seed, "scatter");
 
   const items = [];
@@ -217,28 +243,32 @@ function createDrapedSkirtMesh(options) {
     throw new Error("[sc.mesh.createDrapedSkirt] Three.js runtime is required.");
   }
   const o = options || {};
-  const radiusTop = Number(o.radiusTop !== undefined ? o.radiusTop : 0.24);
-  const radiusBottom = Number(o.radiusBottom !== undefined ? o.radiusBottom : 0.55);
-  const height = Number(o.height !== undefined ? o.height : 0.75);
+  const radiusTopRaw = o.waistRadius !== undefined ? o.waistRadius : o.radiusTop;
+  const radiusBottomRaw = o.hemRadius !== undefined ? o.hemRadius : o.radiusBottom;
+  const radiusTop = Number(radiusTopRaw !== undefined ? radiusTopRaw : 0.24);
+  const radiusBottom = Number(radiusBottomRaw !== undefined ? radiusBottomRaw : 0.68);
+  const height = Number(o.height !== undefined ? o.height : 0.92);
 
   if (!Number.isFinite(radiusTop) || radiusTop <= 0.01) {
-    throw new Error(`[sc.mesh.createDrapedSkirt] radiusTop must be > 0.01, got ${o.radiusTop}.`);
+    throw new Error(`[sc.mesh.createDrapedSkirt] waistRadius must be > 0.01, got ${radiusTopRaw}.`);
   }
   if (!Number.isFinite(radiusBottom) || radiusBottom <= 0.01) {
-    throw new Error(`[sc.mesh.createDrapedSkirt] radiusBottom must be > 0.01, got ${o.radiusBottom}.`);
+    throw new Error(`[sc.mesh.createDrapedSkirt] hemRadius must be > 0.01, got ${radiusBottomRaw}.`);
   }
   if (!Number.isFinite(height) || height <= 0.01) {
     throw new Error(`[sc.mesh.createDrapedSkirt] height must be > 0.01, got ${o.height}.`);
   }
 
   // Mobile-safe bounded segment limits (Section 13.7)
-  const radialSegments = clampNum(Math.round(Number(o.radialSegments !== undefined ? o.radialSegments : 64)), 8, 128);
-  const heightSegments = clampNum(Math.round(Number(o.heightSegments !== undefined ? o.heightSegments : 8)), 1, 32);
-  const pleatCount = clampNum(Math.round(Number(o.pleatCount !== undefined ? o.pleatCount : 12)), 1, 32);
+  const radialSegments = clampNum(Math.round(Number(o.radialSegments !== undefined ? o.radialSegments : 48)), 8, 128);
+  const heightSegments = clampNum(Math.round(Number(o.heightSegments !== undefined ? o.heightSegments : 16)), 1, 32);
+  const pleatCount = clampNum(Math.round(Number(o.pleatCount !== undefined ? o.pleatCount : 10)), 1, 32);
 
-  const pleatAmp = clampNum(Number(o.pleatAmplitude !== undefined ? o.pleatAmplitude : 0.035), 0, radiusBottom * 0.35);
-  const waveAmp = clampNum(Number(o.waveAmplitude !== undefined ? o.waveAmplitude : 0.012), 0, radiusBottom * 0.25);
-  const seed = o.seed !== undefined ? o.seed : 2026;
+  const pleatDepthRaw = o.pleatDepth !== undefined ? o.pleatDepth : o.pleatAmplitude;
+  const waveAmpRaw = o.waveAmp !== undefined ? o.waveAmp : o.waveAmplitude;
+  const pleatAmp = clampNum(Number(pleatDepthRaw !== undefined ? pleatDepthRaw : 0.065), 0, radiusBottom * 0.35);
+  const waveAmp = clampNum(Number(waveAmpRaw !== undefined ? waveAmpRaw : 0.025), 0, radiusBottom * 0.25);
+  const seed = o.seed !== undefined ? o.seed : 1103;
 
   const rng = createIsolatedPrngStream(seed, "draped_skirt");
   const phasePrimary = rng() * Math.PI * 2;
@@ -315,7 +345,7 @@ function createDrapedSkirtMesh(options) {
   const mat = callerSuppliedMat
     ? o.material
     : new THREE.MeshStandardMaterial({
-        color: clampAlbedoHex(o.color || "#B85C68"),
+        color: clampAlbedoHex(o.color || "#D8C9B8"),
         roughness: clampNum(o.roughness !== undefined ? Number(o.roughness) : 0.82, 0.08, 1.0),
         metalness: clampNum(o.metalness !== undefined ? Number(o.metalness) : 0.02, 0, 1.0),
         side: THREE.DoubleSide
@@ -410,7 +440,7 @@ function applyCameraShot(camera, shotConfig, t) {
     throw new Error(`[sc.cam.applyShot] Invalid camera.far=${camera.far}: must be > near (${camera.near}).`);
   }
 
-  const type = String(shotConfig.type || "static").trim();
+  const type = String(shotConfig.type || shotConfig.mode || "static").trim();
   const SUPPORTED_TYPES = ["orbit", "pushIn", "crane", "pan", "static"];
   if (SUPPORTED_TYPES.indexOf(type) === -1) {
     throw new Error(`[sc.cam.applyShot] Unsupported shot type "${type}". Supported: ${SUPPORTED_TYPES.join(", ")}.`);
@@ -422,11 +452,13 @@ function applyCameraShot(camera, shotConfig, t) {
     throw new Error(`[sc.cam.applyShot] startTime must be finite and duration > 0.`);
   }
   const rawU = clampNum((timeSec - startTime) / duration, 0, 1);
-  const u = v11EvalEase(shotConfig.easing || shotConfig.ease, rawU);
+  const u = v11EvalEase(shotConfig.ease || shotConfig.easing, rawU);
 
+  const rawStartTarget = shotConfig.targetStart || shotConfig.fromTarget || shotConfig.targetFrom;
+  const rawEndTarget = shotConfig.targetEnd || shotConfig.toTarget || shotConfig.targetTo;
   const baseTarget = v11ReadVec3(shotConfig.target, [0, 1, 0], "shotConfig.target");
-  const startTarget = shotConfig.fromTarget ? v11ReadVec3(shotConfig.fromTarget, [0, 1, 0], "fromTarget") : baseTarget;
-  const endTarget = shotConfig.toTarget ? v11ReadVec3(shotConfig.toTarget, [0, 1, 0], "toTarget") : startTarget;
+  const startTarget = rawStartTarget ? v11ReadVec3(rawStartTarget, [0, 1, 0], "targetStart") : baseTarget;
+  const endTarget = rawEndTarget ? v11ReadVec3(rawEndTarget, [0, 1, 0], "targetEnd") : startTarget;
 
   let tx = lerpNum(startTarget.x, endTarget.x, u);
   let ty = lerpNum(startTarget.y, endTarget.y, u);
@@ -438,15 +470,37 @@ function applyCameraShot(camera, shotConfig, t) {
     const pos = v11ReadVec3(shotConfig.position || shotConfig.from, [0, 1.6, 6], "position");
     px = pos.x; py = pos.y; pz = pos.z;
   } else if (type === "orbit") {
-    const center = v11ReadVec3(shotConfig.center || shotConfig.target, [tx, ty, tz], "center");
-    const rStart = Number(shotConfig.startRadius !== undefined ? shotConfig.startRadius : (shotConfig.radius !== undefined ? shotConfig.radius : 6));
-    const rEnd = Number(shotConfig.endRadius !== undefined ? shotConfig.endRadius : rStart);
-    const hStart = Number(shotConfig.startHeight !== undefined ? shotConfig.startHeight : (shotConfig.height !== undefined ? shotConfig.height : 1.6));
-    const hEnd = Number(shotConfig.endHeight !== undefined ? shotConfig.endHeight : hStart);
-    const aStart = Number(shotConfig.startAngle !== undefined ? shotConfig.startAngle : 0);
-    const aEnd = Number(shotConfig.endAngle !== undefined ? shotConfig.endAngle : Math.PI * 0.5);
+    const center = v11ReadVec3(shotConfig.center || shotConfig.target || rawStartTarget, [tx, ty, tz], "center");
+    const rStartRaw = shotConfig.radiusStart !== undefined
+      ? shotConfig.radiusStart
+      : (shotConfig.startRadius !== undefined ? shotConfig.startRadius : (shotConfig.radius !== undefined ? shotConfig.radius : 6));
+    const rEndRaw = shotConfig.radiusEnd !== undefined
+      ? shotConfig.radiusEnd
+      : (shotConfig.endRadius !== undefined ? shotConfig.endRadius : rStartRaw);
+    const hStartRaw = shotConfig.heightStart !== undefined
+      ? shotConfig.heightStart
+      : (shotConfig.startHeight !== undefined ? shotConfig.startHeight : (shotConfig.height !== undefined ? shotConfig.height : 1.6));
+    const hEndRaw = shotConfig.heightEnd !== undefined
+      ? shotConfig.heightEnd
+      : (shotConfig.endHeight !== undefined ? shotConfig.endHeight : hStartRaw);
+    const aStartRaw = shotConfig.startAngle !== undefined
+      ? shotConfig.startAngle
+      : (shotConfig.angleFrom !== undefined ? shotConfig.angleFrom : 0);
+    const aEndRaw = shotConfig.endAngle !== undefined
+      ? shotConfig.endAngle
+      : (shotConfig.angleTo !== undefined ? shotConfig.angleTo : Math.PI * 0.5);
+
+    const rStart = Number(rStartRaw);
+    const rEnd = Number(rEndRaw);
+    const hStart = Number(hStartRaw);
+    const hEnd = Number(hEndRaw);
+    const aStart = Number(aStartRaw);
+    const aEnd = Number(aEndRaw);
     if (!Number.isFinite(rStart) || !Number.isFinite(rEnd) || rStart <= 0 || rEnd <= 0) {
       throw new Error("[sc.cam.applyShot] Orbit radius must be positive finite.");
+    }
+    if (!Number.isFinite(hStart) || !Number.isFinite(hEnd) || !Number.isFinite(aStart) || !Number.isFinite(aEnd)) {
+      throw new Error("[sc.cam.applyShot] Orbit height and angle must be finite.");
     }
     const r = lerpNum(rStart, rEnd, u);
     const h = lerpNum(hStart, hEnd, u);
@@ -454,7 +508,7 @@ function applyCameraShot(camera, shotConfig, t) {
     px = center.x + Math.sin(ang) * r;
     py = center.y + h;
     pz = center.z + Math.cos(ang) * r;
-    if (!shotConfig.fromTarget && !shotConfig.toTarget) {
+    if (!rawStartTarget && !rawEndTarget) {
       tx = center.x; ty = center.y; tz = center.z;
     }
   } else if (type === "pushIn") {
@@ -504,12 +558,15 @@ function applyCameraShot(camera, shotConfig, t) {
     pz = lerpNum(fromPos.z, toPos.z, u);
   }
 
-  // Deterministic seeded handheld micro-drift (smooth continuous function of absolute time t)
-  if (shotConfig.handheld && shotConfig.handheld.enabled !== false) {
-    const hh = typeof shotConfig.handheld === "object" ? shotConfig.handheld : {};
-    const amp = clampNum(Number(hh.amplitude !== undefined ? hh.amplitude : 0.03), 0, 0.5);
+  // Deterministic seeded handheld micro-drift (canonical `handheld` object or legacy `handheldAmplitude`)
+  const hasHandheldObj = shotConfig.handheld && shotConfig.handheld.enabled !== false;
+  const hasLegacyHandheld = shotConfig.handheldAmplitude !== undefined && Number(shotConfig.handheldAmplitude) > 0;
+  if (hasHandheldObj || hasLegacyHandheld) {
+    const hh = (shotConfig.handheld && typeof shotConfig.handheld === "object") ? shotConfig.handheld : {};
+    const ampRaw = hh.amplitude !== undefined ? hh.amplitude : (hasLegacyHandheld ? shotConfig.handheldAmplitude : 0.03);
+    const amp = clampNum(Number(ampRaw), 0, 0.5);
     const freq = clampNum(Number(hh.frequency !== undefined ? hh.frequency : 1.2), 0.05, 12);
-    const hhSeed = hh.seed !== undefined ? hh.seed : (shotConfig.seed !== undefined ? shotConfig.seed : 2026);
+    const hhSeed = hh.seed !== undefined ? hh.seed : (shotConfig.seed !== undefined ? shotConfig.seed : 1101);
     const hRng = createIsolatedPrngStream(hhSeed, "cam_handheld");
     const p1 = hRng() * Math.PI * 2;
     const p2 = hRng() * Math.PI * 2;
@@ -537,17 +594,25 @@ function applyCameraShot(camera, shotConfig, t) {
   } else {
     ux /= upLen; uy /= upLen; uz /= upLen;
   }
+  let parallelUpFallback = false;
   const dotViewUp = Math.abs((lookX / lookLen) * ux + (lookY / lookLen) * uy + (lookZ / lookLen) * uz);
   if (dotViewUp > 0.9995) {
+    parallelUpFallback = true;
     // Deterministic orthogonal fallback up axis
     if (Math.abs(lookZ / lookLen) < 0.9) { ux = 0; uy = 0; uz = 1; }
     else { ux = 1; uy = 0; uz = 0; }
   }
 
-  // Optional FOV interpolation
+  // Optional FOV interpolation (canonical fovStart/fovEnd + legacy fovFrom/fovTo + fov scalar/tuple/object)
   let appliedFov = camera.fov;
-  if (shotConfig.fov !== undefined) {
-    let fovVal;
+  const fovStartRaw = shotConfig.fovStart !== undefined ? shotConfig.fovStart : shotConfig.fovFrom;
+  const fovEndRaw = shotConfig.fovEnd !== undefined ? shotConfig.fovEnd : shotConfig.fovTo;
+  let fovVal;
+  if (fovStartRaw !== undefined || fovEndRaw !== undefined) {
+    const fs = Number(fovStartRaw !== undefined ? fovStartRaw : (camera.fov || 45));
+    const fe = Number(fovEndRaw !== undefined ? fovEndRaw : fs);
+    fovVal = lerpNum(fs, fe, u);
+  } else if (shotConfig.fov !== undefined) {
     if (typeof shotConfig.fov === "number") {
       fovVal = shotConfig.fov;
     } else if (Array.isArray(shotConfig.fov) && shotConfig.fov.length >= 2) {
@@ -555,6 +620,8 @@ function applyCameraShot(camera, shotConfig, t) {
     } else if (shotConfig.fov && typeof shotConfig.fov === "object") {
       fovVal = lerpNum(Number(shotConfig.fov.start), Number(shotConfig.fov.end), u);
     }
+  }
+  if (fovVal !== undefined) {
     if (!Number.isFinite(fovVal) || fovVal < 5 || fovVal > 160) {
       throw new Error(`[sc.cam.applyShot] Invalid FOV ${fovVal}: expected finite number in [5, 160].`);
     }
@@ -582,16 +649,20 @@ function applyCameraShot(camera, shotConfig, t) {
   v11ValidateMatrix16(camera.projectionMatrix, "projectionMatrix");
 
   return {
+    u,
+    progress: u,
     type,
     t: timeSec,
-    progress: u,
     position: { x: px, y: py, z: pz },
     target: { x: tx, y: ty, z: tz },
     up: { x: ux, y: uy, z: uz },
-    fov: appliedFov
+    fov: appliedFov,
+    parallelUpFallback
   };
 }
 
 const V11_CAM_NAMESPACE = Object.freeze({
-  applyShot: applyCameraShot
+  applyShot: applyCameraShot,
+  createSplineTrack: (options) => createCameraSplineTrack(options),
+  applySpline: (camera, track, frame, config) => applyCameraSpline(camera, track, frame, config)
 });

@@ -78,6 +78,7 @@ import app.codetovideo.studio.security.ScriptRiskStatus
 import app.codetovideo.studio.security.ScriptScanReport
 import app.codetovideo.studio.security.ScriptSecurityScanner
 import app.codetovideo.studio.security.SecureKeyVault
+import app.codetovideo.studio.security.SecureWindowEffect
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
 import app.codetovideo.studio.ui.theme.StudioPalette
@@ -300,21 +301,8 @@ fun SecurityCenterModal(
     val keyVault = remember { SecureKeyVault.getInstance(activity) }
     val vaultCache = remember { activity.canvasRuntime.vaultCacheManager }
 
-    // Threat T4 & Invariant I5: Enforce WindowManager.LayoutParams.FLAG_SECURE while Security Center / Key Vault is open
-    DisposableEffect(activity) {
-        val window = activity.window
-        val hadSecureFlag = (window?.attributes?.flags ?: 0) and WindowManager.LayoutParams.FLAG_SECURE != 0
-        runCatching {
-            window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
-        }
-        onDispose {
-            if (!hadSecureFlag) {
-                runCatching {
-                    window?.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
-                }
-            }
-        }
-    }
+    // Threat T4 & Invariant I5: Centralized ref-counted FLAG_SECURE protection while Security Center is open
+    SecureWindowEffect(activity = activity, ownerToken = "SecurityCenterModal")
 
     var selectedSection by remember { mutableIntStateOf(0) } // 0 = Fortress & Mode, 1 = API Key Vault, 2 = Cache 300 MB
     val initialStats = remember { vaultCache.getStats(project.assetLock) }

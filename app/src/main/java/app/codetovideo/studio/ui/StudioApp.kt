@@ -64,9 +64,11 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -110,8 +112,11 @@ import app.codetovideo.studio.core.StudioTemplatesV21
 import app.codetovideo.studio.core.StudioTemplatesV30
 import app.codetovideo.studio.core.StudioTemplatesV60
 import app.codetovideo.studio.core.StudioTemplatesV90
+import app.codetovideo.studio.core.StudioTemplatesV115
 import app.codetovideo.studio.net.PreFlightPlan
 import app.codetovideo.studio.render.AudioAuditionPlayer
+import app.codetovideo.studio.render.AudioRenderException
+import app.codetovideo.studio.render.PreviewProfile
 import app.codetovideo.studio.render.ProceduralAudioEngine
 import app.codetovideo.studio.render.RuntimeErrorInfo
 import app.codetovideo.studio.render.SfxCatalog
@@ -131,9 +136,10 @@ import app.codetovideo.studio.ui.theme.StudioPalette
 import app.codetovideo.studio.ui.theme.StudioSansFamily
 import app.codetovideo.studio.ui.theme.StudioSerifFamily
 import app.codetovideo.studio.ui.theme.StudioTheme
+import androidx.compose.runtime.withFrameNanos
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.codetovideo.studio.ui.theme.liquidGlass
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.util.Locale
@@ -610,27 +616,36 @@ private fun PageColumn(
 }
 
 @Composable
-fun StudioApp(activity: MainActivity) {
+fun StudioApp(
+    activity: MainActivity,
+    viewModel: StudioViewModel = activity.studioViewModel
+) {
     val repository = activity.projects
     val prefs = remember { activity.getSharedPreferences("ctv_studio_prefs", Context.MODE_PRIVATE) }
+    val coroutineScope = rememberCoroutineScope()
 
-    var project by remember { mutableStateOf(repository.loadOrCreate()) }
-    var selectedTab by remember { mutableStateOf(StudioTab.EDITOR) }
+    val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val runtimeTelemetry by activity.canvasRuntime.runtimeTelemetryFlow.collectAsStateWithLifecycle()
+    val runtimeSnapshot by activity.canvasRuntime.runtimeSnapshot.collectAsStateWithLifecycle()
+
+    val project = uiState.project
+    val selectedTab = StudioTab.entries.getOrElse(uiState.selectedTabIndex) { StudioTab.EDITOR }
+    fun setSelectedTab(tab: StudioTab) = viewModel.selectTab(tab.ordinal)
+    fun setProject(next: StudioProject, pushUndo: Boolean = false) = viewModel.updateProject(next, pushUndo = pushUndo)
+
     var isLightTheme by remember { mutableStateOf(false) }
-    var renderReady by remember { mutableStateOf(false) }
-    var exportSupported by remember { mutableStateOf(false) }
     var isRendering by remember { mutableStateOf(false) }
     var renderDone by remember { mutableIntStateOf(0) }
     var renderTotal by remember { mutableIntStateOf(0) }
     var renderStartMs by remember { mutableLongStateOf(0L) }
     var liveRenderBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var renderMessage by remember { mutableStateOf("") }
-    var refreshProjects by remember { mutableIntStateOf(0) }
+    var audioFailureRetryAction by remember { mutableStateOf<(() -> Unit)?>(null) }
     var refreshGallery by remember { mutableIntStateOf(0) }
     var previewTick by remember { mutableIntStateOf(0) }
     var creatorMode by remember { mutableStateOf(false) }
 
-    val networkMode by NetworkModeManager.modeFlow.collectAsState()
+    val networkMode by NetworkModeManager.modeFlow.collectAsStateWithLifecycle()
     var showAiSettings by remember { mutableStateOf(false) }
     var showQuickRevise by remember { mutableStateOf(false) }
     var showMediaManager by remember { mutableStateOf(false) }
@@ -643,74 +658,50 @@ fun StudioApp(activity: MainActivity) {
     var pendingSecurityScanScript by remember { mutableStateOf<Triple<String, String?, ScriptScanReport>?>(null) }
     var showOnboarding by remember { mutableStateOf(!prefs.getBoolean("ctv_v50_onboarding_seen", false)) }
 
-    var runtimeError by remember { mutableStateOf<RuntimeErrorInfo?>(null) }
-    var blankFrameWarning by remember { mutableStateOf<String?>(null) }
-    var lastUses3d by remember { mutableStateOf(false) }
-    var lastRenderMs by remember { mutableStateOf(0.0) }
-    var engineInitializing by remember { mutableStateOf(true) }
-    var initStageMessage by remember { mutableStateOf("Menyiapkan Engine Preview...") }
+    // Event-driven sync from WebCanvasRuntime StateFlows -> StudioViewModel (ZERO delay(280) polling)
+    LaunchedEffect(runtimeTelemetry, runtimeSnapshot) {
+        viewModel.onRuntimeSnapshotUpdated(
+            snapshot = runtimeSnapshot,
+            error = runtimeTelemetry.lastError,
+            blankWarning = runtimeTelemetry.blankFrameWarning,
+            lastRenderMs = runtimeTelemetry.lastRenderMs,
+            previewWidth = runtimeTelemetry.lastPreviewWidth,
+            previewHeight = runtimeTelemetry.lastPreviewHeight,
+            uses3d = runtimeTelemetry.lastUses3d,
+            isSoftwareGpu = runtimeTelemetry.isSoftwareGpu
+        )
+    }
 
-    val aiHistory = remember { mutableStateListOf<StudioProject>() }
-    val codeUndoStack = remember { mutableStateListOf<String>() }
-    val codeRedoStack = remember { mutableStateListOf<String>() }
+    val renderReady = runtimeTelemetry.ready
+    val exportSupported = runtimeTelemetry.exportSupported
+    val runtimeError = uiState.runtimeError
+    val blankFrameWarning = uiState.blankFrameWarning
+    val lastUses3d = runtimeTelemetry.lastUses3d
+    val lastRenderMs = runtimeTelemetry.lastRenderMs
+    val engineInitializing = runtimeTelemetry.engineInitializing
+    val initStageMessage = runtimeTelemetry.initStageMessage
+    val refreshProjects = uiState.projectsVersion
+    val audioFailureMessage = uiState.audioFailureMessage
 
     val preFlightPlan = remember(project.sourceBody, project.assetLock, previewTick) {
         activity.canvasRuntime.buildPreFlightPlan(project)
     }
 
-    // Synchronize project title & metadata fields automatically whenever source code changes
     fun applySourceUpdate(
         newSource: String,
         syncMetaFields: Boolean = false,
         pushUndo: Boolean = true,
         explicitName: String? = null
     ) {
-        val rawTrimmed = newSource.take(ProjectMetadataParser.MAX_SOURCE_CHARS)
-        val trimmed = if (syncMetaFields) {
-            app.codetovideo.studio.core.ScriptAutoSanitizer.sanitizeSourceCode(rawTrimmed)
-        } else {
-            rawTrimmed
-        }
-        if (pushUndo && trimmed != project.sourceBody) {
-            codeUndoStack.add(project.sourceBody)
-            if (codeUndoStack.size > 25) codeUndoStack.removeAt(0)
-            codeRedoStack.clear()
-        }
-        val syncedName = explicitName?.takeIf { it.isNotBlank() }
-            ?: ProjectMetadataParser.resolveSyncedTitle(trimmed, project.name)
+        viewModel.applySourceUpdate(
+            newSource = newSource,
+            syncMetaFields = syncMetaFields,
+            pushUndo = pushUndo,
+            explicitName = explicitName
+        )
         if (syncMetaFields) {
-            val meta = runCatching { ProjectMetadataParser.parse(trimmed) }.getOrNull()
-            val compMeta = app.codetovideo.studio.core.ScriptAutoSanitizer.extractRemotionCompositionMeta(trimmed)
-            val nextDur = meta?.defaultDurationSeconds
-                ?: compMeta?.durationSeconds()
-                ?: project.renderSettings.durationSeconds
-            val nextFps = compMeta?.fps?.takeIf { it in setOf(24, 30, 60) } ?: project.renderSettings.fps
-            val nextAspect = compMeta?.aspectRatio() ?: project.renderSettings.aspect
-            val nextGrade = meta?.colorGrade?.takeIf { it in StudioProject.COLOR_GRADE_PRESETS } ?: "none"
-            val nextBgm = meta?.audio?.bgmPreset ?: "none"
-            project = project.copy(
-                name = syncedName,
-                sourceBody = trimmed,
-                propsValues = emptyMap(),
-                audioCueOverrides = null,
-                subtitleConfig = StudioSubtitleConfig(),
-                renderSettings = project.renderSettings.copy(
-                    durationSeconds = nextDur,
-                    fps = nextFps,
-                    aspect = nextAspect,
-                    colorGradePreset = nextGrade,
-                    bgmPreset = nextBgm
-                )
-            )
             activity.canvasRuntime.clearError()
-            runtimeError = null
-            blankFrameWarning = null
             previewTick++
-        } else {
-            project = project.copy(
-                name = syncedName,
-                sourceBody = trimmed
-            )
         }
     }
 
@@ -725,7 +716,6 @@ fun StudioApp(activity: MainActivity) {
     }
 
     fun runTwoStageAutoFix() {
-        // Stage 1: Instant Offline Auto-Fix (<50ms)
         val offlineFix = app.codetovideo.studio.core.ScriptAutoSanitizer.instantOfflineAutoFix(project.sourceBody)
         if (offlineFix.changed) {
             applySourceUpdate(offlineFix.code, syncMetaFields = true, pushUndo = true)
@@ -737,61 +727,28 @@ fun StudioApp(activity: MainActivity) {
             return
         }
         if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
-            project = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
+            setProject(project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none")), pushUndo = true)
             activity.canvasRuntime.clearError()
-            blankFrameWarning = null
             previewTick++
             Toast.makeText(activity, "Color Grade diatur ke 'none' untuk pemulihan kanvas", Toast.LENGTH_SHORT).show()
             return
         }
-        // Stage 2: AI Quick Revise fallback
         showQuickRevise = true
     }
 
-    LaunchedEffect(
-        project.projectId,
-        project.name,
-        project.sourceBody,
-        project.propsValues,
-        project.renderSettings,
-        project.audioCueOverrides,
-        project.subtitleConfig,
-        project.assetLock
-    ) {
-        delay(600)
-        runCatching { repository.save(project) }
-            .onSuccess { refreshProjects++ }
-    }
-
-    LaunchedEffect(Unit) {
-        while (true) {
-            renderReady = activity.canvasRuntime.ready
-            exportSupported = activity.canvasRuntime.exportSupported
-            runtimeError = activity.canvasRuntime.lastError
-            blankFrameWarning = activity.canvasRuntime.blankFrameWarning
-            lastUses3d = activity.canvasRuntime.lastUses3d
-            lastRenderMs = activity.canvasRuntime.lastRenderMs
-            engineInitializing = activity.canvasRuntime.engineInitializing
-            initStageMessage = activity.canvasRuntime.initStageMessage
-            delay(280)
-        }
-    }
-
     val importProject = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
-        if (uri != null) runCatching {
-            val loaded = repository.importFrom(activity.contentResolver, uri)
-            val syncedName = ProjectMetadataParser.resolveSyncedTitle(loaded.sourceBody, loaded.name)
-            val scan = ScriptSecurityScanner.scan(loaded.sourceBody)
-            if (scan.findings.isNotEmpty()) {
-                project = loaded.copy(name = syncedName)
-                pendingSecurityScanScript = Triple(loaded.sourceBody, syncedName, scan)
-                selectedTab = StudioTab.EDITOR
-            } else {
-                project = loaded.copy(name = syncedName)
-                selectedTab = StudioTab.EDITOR
-                Toast.makeText(activity, "Proyek berhasil diimpor", Toast.LENGTH_SHORT).show()
+        if (uri != null) {
+            coroutineScope.launch {
+                val staged = withContext(Dispatchers.IO) {
+                    runCatching { activity.quarantineManager.stageProjectFromUri(activity.contentResolver, uri) }
+                }
+                staged.onSuccess { preview ->
+                    viewModel.setPendingQuarantine(preview)
+                }.onFailure { err ->
+                    Toast.makeText(activity, err.message ?: "Import gagal divalidasi", Toast.LENGTH_LONG).show()
+                }
             }
-        }.onFailure { Toast.makeText(activity, it.message ?: "Import gagal", Toast.LENGTH_LONG).show() }
+        }
     }
     val exportProject = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri: Uri? ->
         if (uri != null) runCatching { repository.exportTo(activity.contentResolver, uri, project) }
@@ -802,7 +759,7 @@ fun StudioApp(activity: MainActivity) {
         if (uri != null) {
             runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = queryDisplayName(activity, uri).take(60)
-            project = project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = uri.toString(), voiceoverName = name, includeAudio = true))
+            setProject(project.copy(renderSettings = project.renderSettings.copy(voiceoverUri = uri.toString(), voiceoverName = name, includeAudio = true)), pushUndo = true)
             Toast.makeText(activity, "Track 1 (Voiceover) dipilih: $name", Toast.LENGTH_SHORT).show()
         }
     }
@@ -810,7 +767,7 @@ fun StudioApp(activity: MainActivity) {
         if (uri != null) {
             runCatching { activity.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) }
             val name = queryDisplayName(activity, uri).take(60)
-            project = project.copy(renderSettings = project.renderSettings.copy(bgmUri = uri.toString(), bgmName = name, includeAudio = true))
+            setProject(project.copy(renderSettings = project.renderSettings.copy(bgmUri = uri.toString(), bgmName = name, includeAudio = true)), pushUndo = true)
             Toast.makeText(activity, "Track 2 (BGM) dipilih: $name", Toast.LENGTH_SHORT).show()
         }
     }
@@ -869,14 +826,13 @@ fun StudioApp(activity: MainActivity) {
                     CraftModeSwitcherBar(
                         creatorMode = creatorMode,
                         showQuickReviseBtn = false,
-                        canUndo = aiHistory.isNotEmpty(),
+                        canUndo = uiState.aiHistory.isNotEmpty(),
                         onModeChange = { nextCreator ->
                             creatorMode = nextCreator
                         },
                         onQuickRevise = { showQuickRevise = true },
                         onUndo = {
-                            if (aiHistory.isNotEmpty()) {
-                                project = aiHistory.removeAt(aiHistory.lastIndex)
+                            if (viewModel.popAiHistory() != null) {
                                 previewTick++
                                 Toast.makeText(activity, "Kembali ke versi sebelumnya", Toast.LENGTH_SHORT).show()
                             }
@@ -895,32 +851,30 @@ fun StudioApp(activity: MainActivity) {
                                 AiCreatorScreen(
                                     activity = activity,
                                     project = project,
-                                    canUndo = aiHistory.isNotEmpty(),
+                                    canUndo = uiState.aiHistory.isNotEmpty(),
                                     onApplyGenerated = { updated ->
-                                        aiHistory.add(project)
-                                        if (aiHistory.size > 10) aiHistory.removeAt(0)
+                                        viewModel.pushAiHistory(project)
                                         val cleanBody = app.codetovideo.studio.core.ScriptAutoSanitizer.sanitizeSourceCode(updated.sourceBody)
                                         val synced = updated.copy(
                                             sourceBody = cleanBody,
                                             name = ProjectMetadataParser.resolveSyncedTitle(cleanBody, updated.name)
                                         )
-                                        project = synced
-                                        selectedTab = StudioTab.RENDER
+                                        setProject(synced, pushUndo = true)
+                                        setSelectedTab(StudioTab.RENDER)
                                         previewTick++
                                     },
-                                    onProjectQuickChange = { project = it },
+                                    onProjectQuickChange = { setProject(it, pushUndo = true) },
                                     onOpenTemplates = { showTemplatesModal = true },
                                     onPickVoiceover = { pickVoiceover.launch(arrayOf("audio/*")) },
                                     onPickBgm = { pickBgm.launch(arrayOf("audio/*")) },
                                     onUndo = {
-                                        if (aiHistory.isNotEmpty()) {
-                                            project = aiHistory.removeAt(aiHistory.lastIndex)
+                                        if (viewModel.popAiHistory() != null) {
                                             previewTick++
                                         }
                                     },
                                     onOpenSettings = { showAiSettings = true },
                                     onSwitchToPro = { creatorMode = false },
-                                    onGoRender = { selectedTab = StudioTab.RENDER }
+                                    onGoRender = { setSelectedTab(StudioTab.RENDER) }
                                 )
                             } else {
                                 EditorScreen(
@@ -936,26 +890,12 @@ fun StudioApp(activity: MainActivity) {
                                     onOpenSecurityCenter = { showSecurityCenter = true },
                                     runtimeError = runtimeError,
                                     blankFrameWarning = blankFrameWarning,
-                                    canUndo = codeUndoStack.isNotEmpty(),
-                                    canRedo = codeRedoStack.isNotEmpty(),
-                                    onUndo = {
-                                        if (codeUndoStack.isNotEmpty()) {
-                                            codeRedoStack.add(project.sourceBody)
-                                            val prev = codeUndoStack.removeAt(codeUndoStack.lastIndex)
-                                            applySourceUpdate(prev, syncMetaFields = false, pushUndo = false)
-                                        }
-                                    },
-                                    onRedo = {
-                                        if (codeRedoStack.isNotEmpty()) {
-                                            codeUndoStack.add(project.sourceBody)
-                                            val next = codeRedoStack.removeAt(codeRedoStack.lastIndex)
-                                            applySourceUpdate(next, syncMetaFields = false, pushUndo = false)
-                                        }
-                                    },
+                                    canUndo = uiState.canUndo,
+                                    canRedo = uiState.canRedo,
+                                    onUndo = { viewModel.undo() },
+                                    onRedo = { viewModel.redo() },
                                     onDismissRuntimeError = {
                                         activity.canvasRuntime.clearError()
-                                        runtimeError = null
-                                        blankFrameWarning = null
                                     },
                                     onAutoFix = { runTwoStageAutoFix() },
                                     onOpenTemplates = { showTemplatesModal = true },
@@ -963,10 +903,10 @@ fun StudioApp(activity: MainActivity) {
                                     onOpenWizard = { showPromptWizard = true },
                                     onPasteWithSecurityCheck = { pasted -> handleScriptPasteOrImport(pasted) },
                                     onSourceEdited = { newSrc, syncMeta -> applySourceUpdate(newSrc, syncMetaFields = syncMeta) },
-                                    onProjectChange = { project = it },
+                                    onProjectChange = { setProject(it, pushUndo = true) },
                                     onGoRender = {
                                         previewTick++
-                                        selectedTab = StudioTab.RENDER
+                                        setSelectedTab(StudioTab.RENDER)
                                     },
                                     onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                     onExport = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
@@ -976,6 +916,10 @@ fun StudioApp(activity: MainActivity) {
                             StudioTab.RENDER -> RenderScreen(
                                 activity = activity,
                                 project = project,
+                                telemetry = uiState.telemetry,
+                                persistedPreviewFrame = uiState.previewFrame,
+                                onPreviewFrameChanged = { viewModel.setPreviewFrame(it) },
+                                onDroppedFramesUpdated = { viewModel.onDroppedPreviewFramesUpdated(it) },
                                 preFlightPlan = preFlightPlan,
                                 networkMode = networkMode,
                                 onSwitchToOnline = {
@@ -984,7 +928,7 @@ fun StudioApp(activity: MainActivity) {
                                 },
                                 onOpenPreFlightSheet = { showPreFlightModal = true },
                                 onOpenSecurityCenter = { showSecurityCenter = true },
-                                onProjectChange = { project = it },
+                                onProjectChange = { setProject(it, pushUndo = true) },
                                 runtime = activity.canvasRuntime,
                                 ready = renderReady,
                                 engineInitializing = engineInitializing,
@@ -996,16 +940,11 @@ fun StudioApp(activity: MainActivity) {
                                 blankFrameWarning = blankFrameWarning,
                                 onDismissRuntimeError = {
                                     activity.canvasRuntime.clearError()
-                                    runtimeError = null
-                                    blankFrameWarning = null
                                 },
                                 onAutoFix = { runTwoStageAutoFix() },
-                                canUndoAutoFix = codeUndoStack.isNotEmpty(),
+                                canUndoAutoFix = uiState.canUndo,
                                 onUndoAutoFix = {
-                                    if (codeUndoStack.isNotEmpty()) {
-                                        codeRedoStack.add(project.sourceBody)
-                                        val prev = codeUndoStack.removeAt(codeUndoStack.lastIndex)
-                                        applySourceUpdate(prev, syncMetaFields = true, pushUndo = false)
+                                    if (viewModel.undo() != null) {
                                         Toast.makeText(activity, "Perubahan auto-fix dibatalkan", Toast.LENGTH_SHORT).show()
                                     }
                                 },
@@ -1018,99 +957,138 @@ fun StudioApp(activity: MainActivity) {
                                 externalRefreshTick = previewTick,
                                 onPickVoiceover = { pickVoiceover.launch(arrayOf("audio/*")) },
                                 onPickBgm = { pickBgm.launch(arrayOf("audio/*")) },
-                                onPreview = { activity.canvasRuntime.preview(project, it) },
+                                onPreview = { frame, profile -> activity.canvasRuntime.preview(project, frame, profile) },
                                 onRender = {
-                                    renderMessage = "Menyiapkan Studio Craft ${AppVersion.DISPLAY} (${SfxCatalog.ALL.size} audio & encoder MP4)..."
-                                    isRendering = true
-                                    renderDone = 0
-                                    renderTotal = project.renderSettings.totalFrames()
-                                    renderStartMs = System.currentTimeMillis()
-                                    liveRenderBitmap = null
-                                    activity.renderController.render(
-                                        project,
-                                        onProgress = { done, total ->
-                                            renderDone = done
-                                            renderTotal = total
-                                            renderMessage = "Merender frame $done dari $total"
-                                        },
-                                        onLiveFrame = { bmp -> liveRenderBitmap = bmp },
-                                        onComplete = { result ->
-                                            isRendering = false
-                                            liveRenderBitmap = null
-                                            result.onSuccess {
-                                                renderMessage = "MP4 selesai disimpan ke Movies/CodeToVideoStudio"
-                                                refreshGallery++
-                                                Toast.makeText(activity, "Video tersimpan di Galeri", Toast.LENGTH_LONG).show()
-                                            }.onFailure { error ->
-                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Render gagal."
-                                                Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
+                                    fun startRender(target: StudioProject) {
+                                        renderMessage = "Menyiapkan Studio Craft ${AppVersion.DISPLAY} (${SfxCatalog.ALL.size} audio & encoder MP4)..."
+                                        isRendering = true
+                                        renderDone = 0
+                                        renderTotal = target.renderSettings.totalFrames()
+                                        renderStartMs = System.currentTimeMillis()
+                                        liveRenderBitmap = null
+                                        viewModel.onExportProgressUpdated(true, 0, renderTotal, 0.0, null)
+                                        activity.renderController.render(
+                                            target,
+                                            onProgress = { done, total ->
+                                                renderDone = done
+                                                renderTotal = total
+                                                renderMessage = "Merender frame $done dari $total"
+                                                val elapsed = ((System.currentTimeMillis() - renderStartMs).coerceAtLeast(100L) / 1000.0)
+                                                val fps = if (done > 1 && elapsed > 0.2) done / elapsed else 0.0
+                                                val eta = if (fps > 0.1 && total > done) ((total - done) / fps).roundToInt() else null
+                                                viewModel.onExportProgressUpdated(true, done, total, fps, eta)
+                                            },
+                                            onLiveFrame = { bmp -> liveRenderBitmap = bmp },
+                                            onComplete = { result ->
+                                                isRendering = false
+                                                liveRenderBitmap = null
+                                                viewModel.onExportProgressUpdated(false, 0, renderTotal, 0.0, null)
+                                                result.onSuccess {
+                                                    renderMessage = "MP4 selesai disimpan ke Movies/CodeToVideoStudio"
+                                                    refreshGallery++
+                                                    Toast.makeText(activity, "Video tersimpan di Galeri", Toast.LENGTH_LONG).show()
+                                                }.onFailure { error ->
+                                                    val msg = error.message?.takeIf { it.isNotBlank() } ?: "Render gagal."
+                                                    renderMessage = msg
+                                                    if (error is AudioRenderException || error.cause is AudioRenderException) {
+                                                        viewModel.setAudioFailureMessage(msg)
+                                                        audioFailureRetryAction = {
+                                                            startRender(target.copy(renderSettings = target.renderSettings.copy(includeAudio = false)))
+                                                        }
+                                                    } else {
+                                                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
+                                    startRender(project)
                                 },
                                 onDraftRender = {
+                                    fun startDraft(target: StudioProject) {
+                                        renderMessage = "Draft Kilat 480p: menyiapkan encoder..."
+                                        isRendering = true
+                                        renderDone = 0
+                                        renderTotal = target.renderSettings.totalFrames()
+                                        renderStartMs = System.currentTimeMillis()
+                                        liveRenderBitmap = null
+                                        activity.renderController.render(
+                                            target,
+                                            onProgress = { done, total ->
+                                                renderDone = done
+                                                renderTotal = total
+                                                renderMessage = "Draft Kilat 480p: frame $done / $total"
+                                            },
+                                            onLiveFrame = { bmp -> liveRenderBitmap = bmp },
+                                            onComplete = { result ->
+                                                isRendering = false
+                                                liveRenderBitmap = null
+                                                result.onSuccess {
+                                                    renderMessage = "Draft Kilat 480p tersimpan ke Galeri"
+                                                    refreshGallery++
+                                                    Toast.makeText(activity, "Draft Kilat 480p tersimpan di Galeri", Toast.LENGTH_LONG).show()
+                                                }.onFailure { error ->
+                                                    val msg = error.message?.takeIf { it.isNotBlank() } ?: "Render Draft gagal."
+                                                    renderMessage = msg
+                                                    if (error is AudioRenderException || error.cause is AudioRenderException) {
+                                                        viewModel.setAudioFailureMessage(msg)
+                                                        audioFailureRetryAction = {
+                                                            startDraft(target.copy(renderSettings = target.renderSettings.copy(includeAudio = false)))
+                                                        }
+                                                    } else {
+                                                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
+                                            }
+                                        )
+                                    }
                                     val draftProject = project.copy(
                                         name = "${project.name}_Draft480p",
                                         renderSettings = project.renderSettings.copy(longEdge = 480, quality = "medium", motionBlurSamples = 1)
                                     )
-                                    renderMessage = "Draft Kilat 480p: menyiapkan encoder..."
-                                    isRendering = true
-                                    renderDone = 0
-                                    renderTotal = draftProject.renderSettings.totalFrames()
-                                    renderStartMs = System.currentTimeMillis()
-                                    liveRenderBitmap = null
-                                    activity.renderController.render(
-                                        draftProject,
-                                        onProgress = { done, total ->
-                                            renderDone = done
-                                            renderTotal = total
-                                            renderMessage = "Draft Kilat 480p: frame $done / $total"
-                                        },
-                                        onLiveFrame = { bmp -> liveRenderBitmap = bmp },
-                                        onComplete = { result ->
-                                            isRendering = false
-                                            liveRenderBitmap = null
-                                            result.onSuccess {
-                                                renderMessage = "Draft Kilat 480p tersimpan ke Galeri"
-                                                refreshGallery++
-                                                Toast.makeText(activity, "Draft Kilat 480p tersimpan di Galeri", Toast.LENGTH_LONG).show()
-                                            }.onFailure { error ->
-                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Render Draft gagal."
-                                                Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
-                                            }
-                                        }
-                                    )
+                                    startDraft(draftProject)
                                 },
                                 onBatchRender = {
                                     val batchAspects = listOf("9:16", "16:9")
-                                    renderMessage = "Batch Auto-Reframe (9:16 + 16:9): menyiapkan antrean..."
-                                    isRendering = true
-                                    renderDone = 0
-                                    renderTotal = project.renderSettings.totalFrames()
-                                    renderStartMs = System.currentTimeMillis()
-                                    liveRenderBitmap = null
-                                    activity.renderController.renderBatch(
-                                        baseProject = project,
-                                        aspects = batchAspects,
-                                        onBatchProgress = { idx, totalB, aspect, done, total ->
-                                            renderDone = done
-                                            renderTotal = total
-                                            renderMessage = "Batch [$idx/$totalB - $aspect]: frame $done / $total"
-                                        },
-                                        onLiveFrame = { bmp -> liveRenderBitmap = bmp },
-                                        onComplete = { result ->
-                                            isRendering = false
-                                            liveRenderBitmap = null
-                                            result.onSuccess { uris ->
-                                                renderMessage = "Batch Export (${uris.size} video: 9:16 & 16:9) tersimpan ke Galeri"
-                                                refreshGallery++
-                                                Toast.makeText(activity, "Batch 9:16 + 16:9 tersimpan di Galeri", Toast.LENGTH_LONG).show()
-                                            }.onFailure { error ->
-                                                renderMessage = error.message?.takeIf { it.isNotBlank() } ?: "Batch Render gagal."
-                                                Toast.makeText(activity, renderMessage, Toast.LENGTH_LONG).show()
+                                    fun startBatch(target: StudioProject) {
+                                        renderMessage = "Batch Auto-Reframe (9:16 + 16:9): menyiapkan antrean..."
+                                        isRendering = true
+                                        renderDone = 0
+                                        renderTotal = target.renderSettings.totalFrames()
+                                        renderStartMs = System.currentTimeMillis()
+                                        liveRenderBitmap = null
+                                        activity.renderController.renderBatch(
+                                            baseProject = target,
+                                            aspects = batchAspects,
+                                            onBatchProgress = { idx, totalB, aspect, done, total ->
+                                                renderDone = done
+                                                renderTotal = total
+                                                renderMessage = "Batch [$idx/$totalB - $aspect]: frame $done / $total"
+                                            },
+                                            onLiveFrame = { bmp -> liveRenderBitmap = bmp },
+                                            onComplete = { result ->
+                                                isRendering = false
+                                                liveRenderBitmap = null
+                                                result.onSuccess { uris ->
+                                                    renderMessage = "Batch Export (${uris.size} video: 9:16 & 16:9) tersimpan ke Galeri"
+                                                    refreshGallery++
+                                                    Toast.makeText(activity, "Batch 9:16 + 16:9 tersimpan di Galeri", Toast.LENGTH_LONG).show()
+                                                }.onFailure { error ->
+                                                    val msg = error.message?.takeIf { it.isNotBlank() } ?: "Batch Render gagal."
+                                                    renderMessage = msg
+                                                    if (error is AudioRenderException || error.cause is AudioRenderException) {
+                                                        viewModel.setAudioFailureMessage(msg)
+                                                        audioFailureRetryAction = {
+                                                            startBatch(target.copy(renderSettings = target.renderSettings.copy(includeAudio = false)))
+                                                        }
+                                                    } else {
+                                                        Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+                                                    }
+                                                }
                                             }
-                                        }
-                                    )
+                                        )
+                                    }
+                                    startBatch(project)
                                 },
                                 onCancel = {
                                     activity.renderController.cancel()
@@ -1148,24 +1126,27 @@ fun StudioApp(activity: MainActivity) {
                                 keyRefresh = refreshProjects,
                                 currentProjectId = project.projectId,
                                 onOpen = { opened ->
-                                    project = opened.copy(name = ProjectMetadataParser.resolveSyncedTitle(opened.sourceBody, opened.name))
-                                    selectedTab = StudioTab.EDITOR
+                                    setProject(opened.copy(name = ProjectMetadataParser.resolveSyncedTitle(opened.sourceBody, opened.name)))
+                                    setSelectedTab(StudioTab.EDITOR)
                                 },
                                 onNew = {
                                     val fresh = StudioProject(name = "Proyek Studio Craft ${AppVersion.DISPLAY}")
-                                    project = repository.save(fresh)
-                                    selectedTab = StudioTab.EDITOR
+                                    setProject(repository.save(fresh))
+                                    setSelectedTab(StudioTab.EDITOR)
                                 },
-                                onDuplicate = { item -> repository.duplicate(item); refreshProjects++ },
+                                onDuplicate = { item ->
+                                    repository.duplicate(item)
+                                    viewModel.flushAutosaveAsync()
+                                },
                                 onRename = { item, name ->
                                     val updated = repository.save(item.copy(name = name.take(80)))
-                                    if (item.projectId == project.projectId) project = updated
-                                    refreshProjects++
+                                    if (item.projectId == project.projectId) setProject(updated)
+                                    viewModel.flushAutosaveAsync()
                                 },
                                 onDelete = { item ->
                                     repository.delete(item.projectId)
-                                    if (item.projectId == project.projectId) project = repository.loadOrCreate()
-                                    refreshProjects++
+                                    if (item.projectId == project.projectId) setProject(repository.loadOrCreate())
+                                    viewModel.flushAutosaveAsync()
                                 },
                                 onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                 onExportCurrent = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
@@ -1176,9 +1157,11 @@ fun StudioApp(activity: MainActivity) {
                                 defaultDurationSec = project.renderSettings.durationSeconds,
                                 defaultAspect = project.renderSettings.aspect,
                                 onLoadDemo = { demoTitle, demoScript ->
-                                    applySourceUpdate(demoScript, syncMetaFields = true, explicitName = demoTitle)
-                                    project = project.copy(renderSettings = project.renderSettings.copy(runtimeMode = "auto"))
-                                    selectedTab = StudioTab.RENDER
+                                    val updatedDemo = viewModel.applySourceUpdate(demoScript, syncMetaFields = true, explicitName = demoTitle)
+                                    setProject(updatedDemo.copy(renderSettings = updatedDemo.renderSettings.copy(runtimeMode = "auto")))
+                                    activity.canvasRuntime.clearError()
+                                    previewTick++
+                                    setSelectedTab(StudioTab.RENDER)
                                     Toast.makeText(activity, "Demo '$demoTitle' dimuat ke Live Preview", Toast.LENGTH_SHORT).show()
                                 },
                                 onSaveDocs = { saveDocs.launch("render-video-code-skill-${AppVersion.DISPLAY}.md") }
@@ -1190,7 +1173,7 @@ fun StudioApp(activity: MainActivity) {
 
             CraftBottomNavBar(
                 selectedTab = selectedTab,
-                onSelect = { selectedTab = it },
+                onSelect = { setSelectedTab(it) },
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -1200,15 +1183,19 @@ fun StudioApp(activity: MainActivity) {
             if (showTemplatesModal) {
                 TemplatesPickerDialog(
                     onPick = { title, code, dur, grade, bgm ->
-                        applySourceUpdate(code, syncMetaFields = true, explicitName = title)
-                        project = project.copy(
-                            renderSettings = project.renderSettings.copy(
-                                durationSeconds = dur,
-                                colorGradePreset = grade,
-                                bgmPreset = bgm,
-                                runtimeMode = "auto"
+                        val updatedTpl = viewModel.applySourceUpdate(code, syncMetaFields = true, explicitName = title)
+                        setProject(
+                            updatedTpl.copy(
+                                renderSettings = updatedTpl.renderSettings.copy(
+                                    durationSeconds = dur,
+                                    colorGradePreset = grade,
+                                    bgmPreset = bgm,
+                                    runtimeMode = "auto"
+                                )
                             )
                         )
+                        activity.canvasRuntime.clearError()
+                        previewTick++
                         showTemplatesModal = false
                         Toast.makeText(activity, "Template '$title' dimuat", Toast.LENGTH_SHORT).show()
                     },
@@ -1223,12 +1210,9 @@ fun StudioApp(activity: MainActivity) {
                     onDismiss = { showQuickRevise = false },
                     onOpenSettings = { showQuickRevise = false; showAiSettings = true },
                     onRevised = { updated ->
-                        aiHistory.add(project)
-                        if (aiHistory.size > 10) aiHistory.removeAt(0)
-                        project = updated.copy(name = ProjectMetadataParser.resolveSyncedTitle(updated.sourceBody, updated.name))
+                        viewModel.pushAiHistory(project)
+                        setProject(updated.copy(name = ProjectMetadataParser.resolveSyncedTitle(updated.sourceBody, updated.name)), pushUndo = true)
                         activity.canvasRuntime.clearError()
-                        runtimeError = null
-                        blankFrameWarning = null
                         previewTick++
                         showQuickRevise = false
                     }
@@ -1266,7 +1250,7 @@ fun StudioApp(activity: MainActivity) {
                             source = project.sourceBody,
                             propsDefaultsOverride = nextProps
                         )
-                        project = project.copy(propsValues = nextProps, sourceBody = updatedBody)
+                        setProject(project.copy(propsValues = nextProps, sourceBody = updatedBody), pushUndo = true)
                         previewTick++
                     },
                     onDismiss = { showMediaManager = false }
@@ -1293,7 +1277,7 @@ fun StudioApp(activity: MainActivity) {
                     activity = activity,
                     project = project,
                     onProjectUpdated = { updated ->
-                        project = updated
+                        setProject(updated, pushUndo = true)
                         previewTick++
                     },
                     onOpenPreFlightSheet = { showPreFlightModal = true },
@@ -1306,11 +1290,43 @@ fun StudioApp(activity: MainActivity) {
                     activity = activity,
                     project = project,
                     onProjectUpdated = { updated ->
-                        project = updated
+                        setProject(updated, pushUndo = true)
                         previewTick++
                     },
                     onOpenSecurityCenter = { showSecurityCenter = true },
                     onDismiss = { showPreFlightModal = false }
+                )
+            }
+            uiState.pendingQuarantine?.let { staged ->
+                ImportQuarantineBottomSheet(
+                    preview = staged,
+                    onConfirm = { useSanitized ->
+                        coroutineScope.launch {
+                            val res = withContext(Dispatchers.IO) {
+                                runCatching {
+                                    activity.quarantineManager.confirmProjectImport(
+                                        token = staged.token,
+                                        repository = repository,
+                                        useSanitizedScript = useSanitized
+                                    )
+                                }
+                            }
+                            viewModel.setPendingQuarantine(null)
+                            res.onSuccess { committed ->
+                                setProject(committed.project)
+                                setSelectedTab(StudioTab.EDITOR)
+                                previewTick++
+                                Toast.makeText(activity, "Proyek terverifikasi & berhasil diimpor", Toast.LENGTH_SHORT).show()
+                            }.onFailure { err ->
+                                Toast.makeText(activity, err.message ?: "Gagal menerapkan impor proyek", Toast.LENGTH_LONG).show()
+                            }
+                        }
+                    },
+                    onCancel = {
+                        activity.quarantineManager.cancelImport(staged.token)
+                        viewModel.setPendingQuarantine(null)
+                        Toast.makeText(activity, "Impor dibatalkan & file karantina dihapus", Toast.LENGTH_SHORT).show()
+                    }
                 )
             }
             if (showNetworkSheet) {
@@ -1354,6 +1370,80 @@ fun StudioApp(activity: MainActivity) {
                     }
                 )
             }
+            if (audioFailureMessage != null) {
+                val pAudioErr = LocalStudioPalette.current
+                val detailMsg = audioFailureMessage.orEmpty()
+                val retryCallback = audioFailureRetryAction
+                AlertDialog(
+                    onDismissRequest = {
+                        viewModel.setAudioFailureMessage(null)
+                        audioFailureRetryAction = null
+                    },
+                    containerColor = pAudioErr.dockFill,
+                    title = {
+                        Text(
+                            text = "Gagal Merender Audio",
+                            color = pAudioErr.textPrimary,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 15.5.sp,
+                            fontFamily = StudioSansFamily
+                        )
+                    },
+                    text = {
+                        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Text(
+                                text = detailMsg,
+                                color = pAudioErr.textSecondary,
+                                fontSize = 13.sp,
+                                fontFamily = StudioSansFamily
+                            )
+                            Text(
+                                text = "Ekspor dihentikan agar video tidak tersimpan bisu secara diam-diam. Anda dapat mencoba ulang tanpa trek audio.",
+                                color = pAudioErr.textMuted,
+                                fontSize = 12.sp,
+                                fontFamily = StudioSansFamily
+                            )
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.setAudioFailureMessage(null)
+                                audioFailureRetryAction = null
+                                retryCallback?.invoke()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("retry_video_only_button")
+                        ) {
+                            Text(
+                                text = "Retry Video-Only",
+                                color = pAudioErr.accent,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = StudioSansFamily
+                            )
+                        }
+                    },
+                    dismissButton = {
+                        TextButton(
+                            onClick = {
+                                viewModel.setAudioFailureMessage(null)
+                                audioFailureRetryAction = null
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("dismiss_audio_error_button")
+                        ) {
+                            Text(
+                                text = "Tutup",
+                                color = pAudioErr.textSecondary,
+                                fontWeight = FontWeight.Medium,
+                                fontFamily = StudioSansFamily
+                            )
+                        }
+                    }
+                )
+            }
             if (showRenameDialog) {
                 val pRename = LocalStudioPalette.current
                 var draftName by remember(project.name) { mutableStateOf(project.name) }
@@ -1387,7 +1477,7 @@ fun StudioApp(activity: MainActivity) {
                     confirmButton = {
                         TextButton(onClick = {
                             val clean = draftName.trim().ifBlank { project.name }
-                            project = project.copy(name = clean)
+                            setProject(project.copy(name = clean), pushUndo = true)
                             showRenameDialog = false
                         }) {
                             Text("Simpan", color = pRename.accent, fontWeight = FontWeight.Bold)
@@ -1795,33 +1885,29 @@ private fun EditorScreen(
                 }
             }
 
-            // Monospace Code Editor Well (Maximized vertical height for comfortable mobile code editing)
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 380.dp, max = 460.dp)
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(p.codeBg)
-                    .border(1.dp, p.hairlineBorder, RoundedCornerShape(16.dp))
-                    .padding(12.dp)
-            ) {
-                BasicTextField(
-                    value = project.sourceBody,
-                    onValueChange = { value ->
-                        if (value.length <= ProjectMetadataParser.MAX_SOURCE_CHARS) {
-                            onSourceEdited(value, false)
-                        }
-                    },
-                    modifier = Modifier.fillMaxSize().testTag("source_code_editor"),
-                    textStyle = TextStyle(
-                        color = p.codeInk,
-                        fontFamily = StudioMonoFamily,
-                        fontSize = 11.5.sp,
-                        lineHeight = 16.5.sp
-                    ),
-                    cursorBrush = SolidColor(p.accent)
+            // Code Editor with Line Gutter Markers, Error Highlights, Jump Strip & Targeted AI Repair
+            val editorDiagnostics = remember(project.sourceBody, runtimeError, health, parsed, blankFrameWarning) {
+                EditorDiagnosticLocator.collectDiagnostics(
+                    source = project.sourceBody,
+                    runtimeError = runtimeError,
+                    healthReport = health,
+                    metadataFailureMessage = parsed.exceptionOrNull()?.message,
+                    blankFrameWarning = blankFrameWarning
                 )
             }
+            CodeEditorWithDiagnostics(
+                sourceBody = project.sourceBody,
+                diagnostics = editorDiagnostics,
+                onSourceEdited = { value -> onSourceEdited(value, false) },
+                onCopyDiagnostic = { diag ->
+                    val clip = EditorDiagnosticLocator.formatDiagnosticClipboardText(diag, project.sourceBody)
+                    clipboard.setText(AnnotatedString(clip))
+                    Toast.makeText(activity, "Diagnostik Baris ${diag.line} disalin", Toast.LENGTH_SHORT).show()
+                },
+                onRequestAiRepair = {
+                    onAutoFix()
+                }
+            )
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
                 CraftPrimaryCta("Apply & Preview", onClick = onGoRender, icon = CraftIcon.PLAY, modifier = Modifier.weight(1.3f))
@@ -2118,6 +2204,56 @@ private fun TemplatesPickerDialog(
     )
     val items = remember {
         listOf(
+            TplEntry(
+                "Auteur v11.5",
+                "Editorial 2D",
+                "Golden 1 — Editorial Swiss Kinetic Typography",
+                "ktype.renderBlock + vec2d.drawTrimPath + layout.createGrid + Audio SoA • 100% Offline",
+                StudioTemplatesV115.GOLDEN_01_EDITORIAL_SWISS_KINETIC,
+                8,
+                "none",
+                "editorial_minimal_pad"
+            ),
+            TplEntry(
+                "Auteur v11.5",
+                "Auteur 3D",
+                "Golden 2 — Golden-Hour Meadow",
+                "Sculpted Wood Mannequin + Heightfield + Instanced Meadow + Checkpointed Ribbon + Spline Cam",
+                StudioTemplatesV115.GOLDEN_02_GOLDEN_HOUR_MEADOW,
+                10,
+                "none",
+                "cinematic_emotional_strings"
+            ),
+            TplEntry(
+                "Auteur v11.5",
+                "Chiaroscuro 3D",
+                "Golden 3 — Chiaroscuro Architectural Stairs",
+                "Piecewise Stair Surface + Foot Ground-Lock + Chiaroscuro Rig + Camera Riser Clearance",
+                StudioTemplatesV115.GOLDEN_03_CHIAROSCURO_STAIRS,
+                9,
+                "none",
+                "dark_suspense_pulse"
+            ),
+            TplEntry(
+                "Auteur v11.5",
+                "Specimen 3D+2D",
+                "Golden 4 — Botanical Specimen Showcase",
+                "Procedural PBR Botanical Leaf + Swiss Specimen Grid + Liquid Glass Card + Prism Edge",
+                StudioTemplatesV115.GOLDEN_04_BOTANICAL_SPECIMEN,
+                8,
+                "none",
+                "lofi_warm_piano"
+            ),
+            TplEntry(
+                "Auteur v11.5",
+                "Remotion TSX",
+                "Golden 5 — Remotion TSX Editorial Poster",
+                "Verified Offline Remotion TSX (@remotion/shapes, @remotion/paths, @remotion/noise, lucide)",
+                StudioTemplatesV115.GOLDEN_05_REMOTION_TSX_COMPOSITION,
+                8,
+                "none",
+                "editorial_minimal_pad"
+            ),
             TplEntry(
                 "Hybrid v9",
                 "3D HDRI + PBR",
@@ -2483,6 +2619,10 @@ private fun PropsPanel(
 private fun RenderScreen(
     activity: MainActivity,
     project: StudioProject,
+    telemetry: StudioTelemetrySnapshot,
+    persistedPreviewFrame: Int,
+    onPreviewFrameChanged: (Int) -> Unit,
+    onDroppedFramesUpdated: (Int) -> Unit,
     preFlightPlan: PreFlightPlan,
     networkMode: NetworkMode,
     onSwitchToOnline: () -> Unit,
@@ -2511,16 +2651,27 @@ private fun RenderScreen(
     externalRefreshTick: Int,
     onPickVoiceover: () -> Unit,
     onPickBgm: () -> Unit,
-    onPreview: (Int) -> Unit,
+    onPreview: (Int, PreviewProfile) -> Unit,
     onRender: () -> Unit,
     onDraftRender: () -> Unit,
     onBatchRender: () -> Unit,
     onCancel: () -> Unit
 ) {
     val p = LocalStudioPalette.current
-    // Default to Frame 0 so every project opens on a clean deterministic first frame
-    var previewFrame by remember(project.projectId) { mutableIntStateOf(0) }
+    var previewFrame by remember(project.projectId) { mutableIntStateOf(persistedPreviewFrame) }
     var isPlayingPreview by remember { mutableStateOf(false) }
+    var previewProfileOverride by remember { mutableStateOf<PreviewProfile?>(null) }
+    val effectivePreviewProfile = previewProfileOverride
+        ?: if (isPlayingPreview) PreviewProfile.FAST_PLAYBACK else PreviewProfile.REFERENCE
+    var webViewGeneration by remember { mutableIntStateOf(0) }
+    var surfaceLayoutReadyTick by remember { mutableIntStateOf(0) }
+    DisposableEffect(runtime) {
+        runtime.onWebViewRecreated = { webViewGeneration++ }
+        onDispose { runtime.onWebViewRecreated = null }
+    }
+    DisposableEffect(Unit) {
+        onDispose { activity.syncedPreviewPlayer.stop() }
+    }
     var previewHalfSpeed by remember { mutableStateOf(false) }
     var capturingCover by remember { mutableStateOf(false) }
     var previewExpanded by remember { mutableStateOf(false) }
@@ -2571,7 +2722,7 @@ private fun RenderScreen(
             activeSubTab = RenderSubTab.EXPORT
             renderScroll.animateScrollTo(0)
         } else if (ready) {
-            onPreview(previewFrame)
+            onPreview(previewFrame, effectivePreviewProfile)
         }
     }
     LaunchedEffect(project.renderSettings.totalFrames()) {
@@ -2589,25 +2740,42 @@ private fun RenderScreen(
         project.subtitleConfig,
         project.assetLock,
         previewFrame,
+        effectivePreviewProfile,
         ready,
         engineInitializing,
+        surfaceLayoutReadyTick,
         externalRefreshTick
     ) {
+        onPreviewFrameChanged(previewFrame)
         if (ready && !isRendering) {
-            onPreview(previewFrame)
-            // Secondary paint pass after WebView layout attachment guarantees zero black canvas on first tab switch
-            delay(85)
-            if (ready && !isRendering) onPreview(previewFrame)
+            onPreview(previewFrame, effectivePreviewProfile)
         }
     }
-    LaunchedEffect(isPlayingPreview, isRendering, ready, previewHalfSpeed, project.renderSettings) {
-        if (!isPlayingPreview || isRendering || !ready) return@LaunchedEffect
-        val totalF = project.renderSettings.totalFrames().coerceAtLeast(1)
-        val stepFrames = (project.renderSettings.fps / 10).coerceAtLeast(1)
-        val tickMs = if (previewHalfSpeed) 200L else 100L
-        while (isPlayingPreview && !isRendering && ready) {
-            previewFrame = (previewFrame + stepFrames) % totalF
-            delay(tickMs)
+    // Authoritative Native AudioTrack Master-Clock AV-Synced Preview Playback (replaces wall-clock delay loop)
+    LaunchedEffect(isPlayingPreview, isRendering, ready, previewHalfSpeed, project.projectId, project.renderSettings) {
+        if (!isPlayingPreview || isRendering || !ready) {
+            activity.syncedPreviewPlayer.stop()
+            return@LaunchedEffect
+        }
+        val rate = if (previewHalfSpeed) 0.5f else 1.0f
+        activity.syncedPreviewPlayer.start(
+            project = project,
+            startFrame = previewFrame,
+            playbackRate = rate,
+            onFrameTick = { _, _ -> }
+        )
+        try {
+            while (isPlayingPreview && !isRendering && ready) {
+                withFrameNanos {
+                    val step = activity.syncedPreviewPlayer.pollMasterClock(effectivePreviewProfile)
+                    if (step != null && step.shouldRender) {
+                        previewFrame = step.targetFrame
+                        onDroppedFramesUpdated(step.droppedTotal)
+                    }
+                }
+            }
+        } finally {
+            activity.syncedPreviewPlayer.stop()
         }
     }
 
@@ -2756,6 +2924,24 @@ private fun RenderScreen(
                         }
                     }
                 )
+                val profileChipLabel = when (previewProfileOverride) {
+                    null -> if (effectivePreviewProfile == PreviewProfile.FAST_PLAYBACK) "Auto: Fast" else "Auto: Ref"
+                    PreviewProfile.FAST_PLAYBACK -> "Fast"
+                    PreviewProfile.REFERENCE -> "Reference"
+                }
+                CraftActionChip(
+                    label = profileChipLabel,
+                    icon = CraftIcon.EYE,
+                    filled = effectivePreviewProfile == PreviewProfile.REFERENCE,
+                    onClick = {
+                        previewProfileOverride = when (previewProfileOverride) {
+                            null -> PreviewProfile.FAST_PLAYBACK
+                            PreviewProfile.FAST_PLAYBACK -> PreviewProfile.REFERENCE
+                            PreviewProfile.REFERENCE -> null
+                        }
+                    },
+                    modifier = Modifier.testTag("preview_profile_toggle")
+                )
                 CraftActionChip(
                     label = "Safe Zone",
                     icon = CraftIcon.SAFE_ZONE,
@@ -2775,8 +2961,14 @@ private fun RenderScreen(
                 CraftActionChip(
                     label = "Refresh",
                     icon = CraftIcon.REFRESH,
-                    onClick = { if (!isRendering && ready) { isPlayingPreview = false; onPreview(previewFrame) } }
+                    onClick = {
+                        if (!isRendering && ready) {
+                            isPlayingPreview = false
+                            onPreview(previewFrame, previewProfileOverride ?: PreviewProfile.REFERENCE)
+                        }
+                    }
                 )
+                StudioTelemetryHudPill(telemetry = telemetry)
             }
 
             // Preview Canvas Container
@@ -2789,11 +2981,25 @@ private fun RenderScreen(
                     .border(1.dp, p.hairlineBorder, RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                AndroidView(
-                    factory = { runtime.createWebView() },
-                    modifier = Modifier.fillMaxSize(),
-                    update = {}
-                )
+                key(webViewGeneration) {
+                    AndroidView(
+                        factory = {
+                            runtime.createWebView().apply {
+                                addOnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
+                                    val w = r - l
+                                    val h = b - t
+                                    val oldW = oldR - oldL
+                                    val oldH = oldB - oldT
+                                    if (w > 0 && h > 0 && (w != oldW || h != oldH)) {
+                                        surfaceLayoutReadyTick++
+                                    }
+                                }
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                        update = {}
+                    )
+                }
                 if (isRendering && liveBitmap != null) {
                     Image(
                         bitmap = liveBitmap.asImageBitmap(),

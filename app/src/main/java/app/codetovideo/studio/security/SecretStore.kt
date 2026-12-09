@@ -2,7 +2,6 @@ package app.codetovideo.studio.security
 
 import android.content.Context
 import android.content.SharedPreferences
-import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.nio.ByteBuffer
@@ -117,27 +116,25 @@ class AndroidKeystoreSecretStore(context: Context) : SecretStore {
             return existing.secretKey
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-            val strongBoxKey = runCatching {
-                val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
-                val spec = KeyGenParameterSpec.Builder(
-                    KEYSTORE_ALIAS,
-                    KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
-                )
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setKeySize(256)
-                    .setRandomizedEncryptionRequired(true)
-                    .setIsStrongBoxBacked(true)
-                    .build()
-                generator.init(spec)
-                generator.generateKey()
-            }.getOrNull()
+        val strongBoxKey = runCatching {
+            val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+            val spec = KeyGenParameterSpec.Builder(
+                KEYSTORE_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .setRandomizedEncryptionRequired(true)
+                .setIsStrongBoxBacked(true)
+                .build()
+            generator.init(spec)
+            generator.generateKey()
+        }.getOrNull()
 
-            if (strongBoxKey != null) {
-                strongBoxActive = true
-                return strongBoxKey
-            }
+        if (strongBoxKey != null) {
+            strongBoxActive = true
+            return strongBoxKey
         }
 
         val generator = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)

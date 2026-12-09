@@ -653,9 +653,9 @@ test("v10.0 ALL 5 built-in Remotion TSX templates transpile via Sucrase and eval
   }
 });
 
-test("v10.0/v11.0 SKILL.md Golden Examples: all canonical examples execute cleanly with zero external URLs or ghost APIs", async () => {
+test("v10.0/v11.5 SKILL.md Golden Examples: all canonical examples execute cleanly with zero external URLs or ghost APIs", async () => {
   const skillMd = fs.readFileSync(path.join(ROOT, "app/src/main/assets/docs/skill.md"), "utf8");
-  assert.ok(skillMd.includes("v11.0.0"), "SKILL.md must declare v11.0.0");
+  assert.ok(skillMd.includes("v11.5.0"), "SKILL.md must declare v11.5.0");
   assert.ok(!/https?:\/\/[a-zA-Z0-9]/.test(skillMd), "SKILL.md must contain zero external URLs");
 
   const section = skillMd.split("## 8. Canonical Golden Examples")[1] || "";

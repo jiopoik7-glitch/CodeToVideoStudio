@@ -8,6 +8,21 @@ const __toonOutlineMatCache = new Map();
 const __blobShadowTexCache = new Map();
 const __monsteraTexCache = new Map();
 
+function invalidateToonCaches() {
+  __toonGradientCache.forEach((tex) => { try { tex && tex.dispose && tex.dispose(); } catch (_) {} });
+  __toonOutlineMatCache.forEach((mat) => { try { mat && mat.dispose && mat.dispose(); } catch (_) {} });
+  __blobShadowTexCache.forEach((tex) => { try { tex && tex.dispose && tex.dispose(); } catch (_) {} });
+  __monsteraTexCache.forEach((tex) => { try { tex && tex.dispose && tex.dispose(); } catch (_) {} });
+  __toonGradientCache.clear();
+  __toonOutlineMatCache.clear();
+  __blobShadowTexCache.clear();
+  __monsteraTexCache.clear();
+}
+
+if (typeof __sceneResourceTracker !== "undefined" && __sceneResourceTracker) {
+  __sceneResourceTracker.registerCacheInvalidator("studio3d_toon", invalidateToonCaches);
+}
+
 function getToonGradientTexture(stepsInput) {
   const steps = clampNum(Math.round(Number(stepsInput) || 3), 2, 5);
   let tex = __toonGradientCache.get(steps);

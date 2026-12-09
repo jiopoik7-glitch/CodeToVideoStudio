@@ -8,8 +8,18 @@ import app.codetovideo.studio.security.SvgSanitizer
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.nio.file.AtomicMoveNotSupportedException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.security.DigestInputStream
+import java.security.MessageDigest
 import java.util.UUID
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicLong
 
 /**
  * Metadata record for an entry in the local `/vault/` cache (`context.cacheDir/online_vault`).
@@ -96,12 +106,34 @@ data class VaultCacheStats(
  */
 class VaultCacheManager(
     val vaultDir: File,
-    val maxQuotaBytes: Long = DEFAULT_MAX_QUOTA_BYTES
+    val maxQuotaBytes: Long = DEFAULT_MAX_QUOTA_BYTES,
+    private val indexFlushDebounceMs: Long = DEFAULT_INDEX_FLUSH_DEBOUNCE_MS
 ) {
     companion object {
         const val DEFAULT_MAX_QUOTA_BYTES: Long = 300L * 1024L * 1024L // 300 MB
         const val BYOK_STOCK_TTL_MS: Long = 24L * 60L * 60L * 1000L // 24 hours
+        const val STREAM_HASH_BUFFER_BYTES: Int = 64 * 1024 // 64 KB bounded streaming SHA-256 buffer
+        const val DEFAULT_INDEX_FLUSH_DEBOUNCE_MS: Long = 250L
         private const val INDEX_FILE_NAME = "vault_index.json"
+
+        private val indexFlushExecutor = Executors.newSingleThreadScheduledExecutor { runnable ->
+            Thread(runnable, "vault-index-flush").apply { isDaemon = true }
+        }
+
+        /**
+         * Computes lowercase hex SHA-256 over [file] using a bounded 64 KB [DigestInputStream]
+         * so large assets (e.g., 50 MB GLB/HDR) never allocate full-file byte arrays on heap.
+         */
+        fun computeStreamingSha256(file: File): String {
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(STREAM_HASH_BUFFER_BYTES)
+            DigestInputStream(FileInputStream(file), digest).use { dis ->
+                while (dis.read(buffer) != -1) {
+                    // Streaming digest update only
+                }
+            }
+            return digest.digest().joinToString("") { "%02x".format(it) }
+        }
     }
 
     private val lock = Any()
@@ -110,6 +142,13 @@ class VaultCacheManager(
 
     // Keyed by vaultRelativePath (e.g. "a1b2...f0.hdr" or "bundleSha/subSha.bin")
     private val entries = LinkedHashMap<String, VaultCacheEntry>()
+    @Volatile
+    private var indexDirty: Boolean = false
+    private var pendingFlushTask: ScheduledFuture<*>? = null
+    private val indexWriteCount = AtomicLong(0L)
+
+    val totalIndexWritesForTesting: Long
+        get() = indexWriteCount.get()
 
     init {
         vaultDir.mkdirs()
@@ -353,7 +392,7 @@ class VaultCacheManager(
             return null
         }
 
-        val actualSha256 = DomainAllowlist.sha256Hex(safeFile.readBytes())
+        val actualSha256 = runCatching { computeStreamingSha256(safeFile) }.getOrNull() ?: return null
         val requiredSha = expectedContentSha256?.trim()?.lowercase()?.takeIf { it.isNotBlank() }
             ?: entry?.contentSha256
 
@@ -366,9 +405,20 @@ class VaultCacheManager(
 
         if (entry != null) {
             entries[vaultRelativePath] = entry.copy(lastAccessedEpochMs = clockMs)
-            persistIndexLocked()
+            scheduleDebouncedIndexFlushLocked()
         }
         safeFile
+    }
+
+    /**
+     * Immediately flushes any pending debounced `vault_index.json` updates to disk.
+     */
+    fun flushIndexNow(): Unit = synchronized(lock) {
+        pendingFlushTask?.cancel(false)
+        pendingFlushTask = null
+        if (indexDirty) {
+            persistIndexLocked()
+        }
     }
 
     /**
@@ -559,8 +609,7 @@ class VaultCacheManager(
             if (!fileCanonical.startsWith(baseCanonical)) return@forEach
             val relPath = baseCanonical.relativize(fileCanonical).toString().replace('\\', '/')
             val ext = file.extension.lowercase()
-            val bytes = runCatching { file.readBytes() }.getOrNull() ?: return@forEach
-            val contentSha = DomainAllowlist.sha256Hex(bytes)
+            val contentSha = runCatching { computeStreamingSha256(file) }.getOrNull() ?: return@forEach
             val urlSha = file.nameWithoutExtension.lowercase().takeIf { it.length == 64 } ?: contentSha
 
             entries[relPath] = VaultCacheEntry(
@@ -570,7 +619,7 @@ class VaultCacheManager(
                 contentSha256 = contentSha,
                 validatedExtension = ext,
                 mimeType = WebViewSandboxPolicy.guessVaultMimeType(file.name),
-                sizeBytes = bytes.size.toLong(),
+                sizeBytes = file.length(),
                 provider = "recovered",
                 licenseInfo = "CC0",
                 createdAtEpochMs = file.lastModified().takeIf { it > 0L } ?: now,
@@ -591,24 +640,52 @@ class VaultCacheManager(
         return deleted
     }
 
+    private fun scheduleDebouncedIndexFlushLocked() {
+        indexDirty = true
+        if (indexFlushDebounceMs <= 0L) {
+            persistIndexLocked()
+            return
+        }
+        pendingFlushTask?.cancel(false)
+        pendingFlushTask = indexFlushExecutor.schedule({
+            synchronized(lock) {
+                if (indexDirty) {
+                    persistIndexLocked()
+                }
+            }
+        }, indexFlushDebounceMs, TimeUnit.MILLISECONDS)
+    }
+
     private fun persistIndexLocked() {
         runCatching {
             vaultDir.mkdirs()
             val root = JSONObject().apply {
-                put("version", 90)
+                put("version", 115)
                 put("entries", JSONArray().apply {
                     entries.values.forEach { put(it.toJson()) }
                 })
             }
-            val tmp = File(vaultDir, "$INDEX_FILE_NAME.part")
+            val tmp = File(vaultDir, "$INDEX_FILE_NAME.part.${UUID.randomUUID()}")
             FileOutputStream(tmp).use { out ->
                 out.write(root.toString().toByteArray(Charsets.UTF_8))
                 out.fd.sync()
             }
-            if (!tmp.renameTo(indexFile)) {
-                tmp.copyTo(indexFile, overwrite = true)
-                tmp.delete()
+            try {
+                Files.move(
+                    tmp.toPath(),
+                    indexFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE
+                )
+            } catch (_: AtomicMoveNotSupportedException) {
+                Files.move(
+                    tmp.toPath(),
+                    indexFile.toPath(),
+                    StandardCopyOption.REPLACE_EXISTING
+                )
             }
+            indexDirty = false
+            indexWriteCount.incrementAndGet()
         }
     }
 }

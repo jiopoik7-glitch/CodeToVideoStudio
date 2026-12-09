@@ -3,7 +3,6 @@ package app.codetovideo.studio.render
 import android.content.Context
 import android.graphics.Color
 import android.net.Uri
-import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.webkit.GeolocationPermissions
@@ -36,6 +35,9 @@ import app.codetovideo.studio.security.NetworkModeController
 import app.codetovideo.studio.security.NetworkModeManager
 import app.codetovideo.studio.security.SecureKeyVault
 import app.codetovideo.studio.storage.MediaAssetRepository
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayInputStream
@@ -83,6 +85,28 @@ data class RuntimeExecutionState(
 ) {
     val isFailed: Boolean get() = phase == RuntimeExecutionPhase.ERROR || activeError != null
 }
+
+/**
+ * Event-driven runtime telemetry snapshot emitted immediately on WebView bridge events,
+ * replacing UI polling loops (`delay(280)`).
+ */
+data class RuntimeTelemetryEvent(
+    val ready: Boolean = false,
+    val engineInitializing: Boolean = true,
+    val initStageMessage: String = "Menyiapkan Engine 3D…",
+    val exportSupported: Boolean = false,
+    val fontsPreloaded: Boolean = false,
+    val threeLoaded: Boolean = false,
+    val isSoftwareGpu: Boolean = false,
+    val lastRenderMs: Double = 0.0,
+    val lastPreviewWidth: Int = 0,
+    val lastPreviewHeight: Int = 0,
+    val lastUses3d: Boolean = false,
+    val blankFrameWarning: String? = null,
+    val lastError: RuntimeErrorInfo? = null,
+    val activePreviewProfile: PreviewProfile = PreviewProfile.REFERENCE,
+    val sequence: Long = 0L
+)
 
 /**
  * Pure, testable monotonic generation coordinator ensuring stale WebView JS callbacks
@@ -167,7 +191,7 @@ object AiDebugBundleBuilder {
         sourceCode: String,
         projectName: String,
         networkModeLabel: String,
-        runtimeVersion: String = "v11.0"
+        runtimeVersion: String = "v11.5"
     ): String {
         val lines = sourceCode.lines()
         val lineNum = error.lineNumber
@@ -215,7 +239,7 @@ object AiDebugBundleBuilder {
             appendLine("7. NOMOR FRAME:")
             appendLine("   Frame ${error.frame ?: 0}")
             appendLine()
-            appendLine("8. SIGNATURE API v11.0 TERVERIFIKASI YANG RELEVAN:")
+            appendLine("8. SIGNATURE API v11.5 TERVERIFIKASI YANG RELEVAN:")
             appendLine(relevantApis)
             appendLine()
             appendLine("9. PERILAKU DIHARAPKAN VS AKTUAL:")
@@ -228,7 +252,7 @@ object AiDebugBundleBuilder {
             appendLine(reproSteps)
             appendLine()
             appendLine("INSTRUKSI UNTUK AI:")
-            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v11.0 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
+            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v11.5 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
         }
         return SecureKeyVault.redactSecrets(rawBundle)
     }
@@ -474,8 +498,30 @@ data class PreFlightDiagnosticReport(
     val sampledFrames: List<Int> = emptyList(),
     val errors: List<String> = emptyList(),
     val warnings: List<String> = emptyList(),
-    val durationMs: Double = 0.0
-)
+    val durationMs: Double = 0.0,
+    val blockingErrors: List<String> = errors,
+    val compatibilityWarnings: List<String> = emptyList(),
+    val performanceEstimateMsPerFrame: Double = 0.0,
+    val recoverableDiagnostics: List<String> = warnings
+) {
+    companion object {
+        fun blocked(
+            summaryLabelId: String,
+            errors: List<String>,
+            summaryLabel: String = "Pre-Flight Blocked • Critical Errors Detected"
+        ): PreFlightDiagnosticReport {
+            val safeErrors = errors.ifEmpty { listOf("[E_PREFLIGHT_BLOCKED] Pre-Flight diblokir (fail-closed).") }
+            return PreFlightDiagnosticReport(
+                status = "BLOCKED BY ERRORS",
+                allowExport = false,
+                summaryLabel = summaryLabel,
+                summaryLabelId = summaryLabelId,
+                errors = safeErrors,
+                blockingErrors = safeErrors
+            )
+        }
+    }
+}
 
 /** Local, Zero-Trust Sandboxed Main WebView hardware Canvas + WebGL2 Three.js runtime. */
 class WebCanvasRuntime(private val context: Context) {
@@ -509,6 +555,38 @@ class WebCanvasRuntime(private val context: Context) {
         private set
     @Volatile var lastError: RuntimeErrorInfo? = null
         private set
+    @Volatile var activePreviewProfile: PreviewProfile = PreviewProfile.REFERENCE
+        private set
+    @Volatile var onWebViewRecreated: ((WebView) -> Unit)? = null
+
+    val lifecycleManager: WebViewLifecycleManager = WebViewLifecycleManager()
+    val runtimeSnapshot: StateFlow<RuntimeSnapshot>
+        get() = lifecycleManager.snapshot
+
+    private val telemetrySeq = AtomicLong(0L)
+    private val _runtimeTelemetryFlow = MutableStateFlow(RuntimeTelemetryEvent())
+    val runtimeTelemetryFlow: StateFlow<RuntimeTelemetryEvent> = _runtimeTelemetryFlow.asStateFlow()
+
+    private fun emitTelemetry() {
+        _runtimeTelemetryFlow.value = RuntimeTelemetryEvent(
+            ready = ready,
+            engineInitializing = engineInitializing,
+            initStageMessage = initStageMessage,
+            exportSupported = exportSupported,
+            fontsPreloaded = fontsPreloaded,
+            threeLoaded = threeLoaded,
+            isSoftwareGpu = isSoftwareGpu,
+            lastRenderMs = lastRenderMs,
+            lastPreviewWidth = lastPreviewWidth,
+            lastPreviewHeight = lastPreviewHeight,
+            lastUses3d = lastUses3d,
+            blankFrameWarning = blankFrameWarning,
+            lastError = lastError,
+            activePreviewProfile = activePreviewProfile,
+            sequence = telemetrySeq.incrementAndGet()
+        )
+    }
+
     val executionCoordinator: RuntimeExecutionCoordinator = RuntimeExecutionCoordinator()
     val executionState: RuntimeExecutionState
         get() = executionCoordinator.state
@@ -520,6 +598,11 @@ class WebCanvasRuntime(private val context: Context) {
     @Volatile private var lastProjectTitle: String = ""
     @Volatile private var lastPreviewProject: StudioProject? = null
     @Volatile private var lastPreviewFrame: Int = 0
+    @Volatile private var pendingCrashRecoveryRestore: Boolean = false
+
+    private val bridgeSequence = AtomicLong(0L)
+    @Volatile private var activeProjectSessionId: String = lifecycleManager.snapshot.value.projectSessionId
+    @Volatile private var syncedSessionKey: String? = null
 
     val vaultCacheManager: VaultCacheManager by lazy {
         VaultCacheManager(File(context.cacheDir, WebViewSandboxPolicy.VAULT_DIR_NAME).apply { mkdirs() })
@@ -552,6 +635,7 @@ class WebCanvasRuntime(private val context: Context) {
 
     private data class PendingPreFlight(
         val token: String,
+        val sessionId: String,
         val future: CompletableFuture<PreFlightDiagnosticReport>
     )
     @Volatile private var pendingPreFlight: PendingPreFlight? = null
@@ -559,19 +643,34 @@ class WebCanvasRuntime(private val context: Context) {
     private data class PendingFrame(
         val frame: Int,
         val token: String,
+        val sessionId: String,
         val future: CompletableFuture<ByteArray>,
         var metadataReceived: Boolean = false
     )
     @Volatile private var pending: PendingFrame? = null
 
+    fun setPreviewProfile(profile: PreviewProfile) {
+        activePreviewProfile = profile
+        lifecycleManager.updateMetadata(previewProfile = profile)
+        emitTelemetry()
+    }
+
     fun clearError() {
         lastError = null
         blankFrameWarning = null
         executionCoordinator.clearErrorForCurrentGeneration()
+        lifecycleManager.updateMetadata(clearError = true)
+        emitTelemetry()
     }
 
     fun invalidatePayloadCache() {
         cachedPayload = null
+        syncedSessionKey = null
+        activeProjectSessionId = BridgeRequestTracker.newSessionId()
+        lifecycleManager.updateMetadata(projectSessionId = activeProjectSessionId)
+        main.post {
+            webView?.evaluateJavascript("window.invalidateProjectSession && window.invalidateProjectSession()", null)
+        }
     }
 
     /**
@@ -663,9 +762,7 @@ class WebCanvasRuntime(private val context: Context) {
             settings.blockNetworkLoads = true
             settings.cacheMode = WebSettings.LOAD_NO_CACHE
             settings.mixedContentMode = WebSettings.MIXED_CONTENT_NEVER_ALLOW
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-                settings.safeBrowsingEnabled = false
-            }
+            settings.safeBrowsingEnabled = false
 
             webChromeClient = ZeroTrustWebChromeClient()
             webViewClient = object : WebViewClient() {
@@ -685,10 +782,16 @@ class WebCanvasRuntime(private val context: Context) {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     ready = true
+                    syncedSessionKey = null
                     webViewSandboxLocked = settings.blockNetworkLoads && !settings.allowFileAccess && !settings.allowContentAccess
                     val bridgeSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
                         WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_ARRAY_BUFFER)
                     exportSupported = bridgeSupported
+                    lifecycleManager.updateMetadata(
+                        exportSupported = bridgeSupported,
+                        webViewSandboxLocked = webViewSandboxLocked,
+                        projectSessionId = activeProjectSessionId
+                    )
                     evaluateJavascript("window.studioRuntimeStatus ? JSON.stringify(window.studioRuntimeStatus()) : '{}' ") { raw ->
                         val normalized = raw?.trim('"')?.replace("\\\"", "\"") ?: "{}"
                         val obj = runCatching { JSONObject(normalized) }.getOrNull()
@@ -698,19 +801,25 @@ class WebCanvasRuntime(private val context: Context) {
                         threeLoaded = obj?.optBoolean("threeLoaded", false) ?: false
                         isSoftwareGpu = obj?.optBoolean("softwareGpu", false) ?: false
                         exportSupported = bridgeSupported && (obj?.optBoolean("exportSupported", true) ?: true)
-                        lastPreviewProject?.let { proj ->
-                            preview(proj, lastPreviewFrame)
+                        lifecycleManager.updateMetadata(
+                            exportSupported = exportSupported,
+                            engineInitializing = engineInitializing
+                        )
+                        emitTelemetry()
+                        if (engineReady) {
+                            completePostRecoveryOrResumePreview()
                         }
                     }
                 }
 
                 override fun onRenderProcessGone(view: WebView?, detail: android.webkit.RenderProcessGoneDetail?): Boolean {
-                    ready = false
-                    engineInitializing = true
-                    initStageMessage = "Menyiapkan ulang Engine…"
-                    exportSupported = false
-                    pending?.future?.completeExceptionally(IllegalStateException("WebView renderer berhenti. Buka ulang tab Render."))
-                    pending = null
+                    val crashed = detail?.didCrash() == true
+                    val crashReason = if (crashed) {
+                        "WebView renderer crash terdeteksi. Memulihkan runtime secara otomatis…"
+                    } else {
+                        "WebView renderer dihentikan oleh sistem. Memulihkan runtime secara otomatis…"
+                    }
+                    handleRendererCrashRecovery(crashReason, view)
                     return true
                 }
             }
@@ -733,12 +842,120 @@ class WebCanvasRuntime(private val context: Context) {
                 }
             }
             webViewSandboxLocked = settings.blockNetworkLoads && !settings.allowFileAccess && !settings.allowContentAccess
+            lifecycleManager.updateMetadata(
+                webViewSandboxLocked = webViewSandboxLocked,
+                projectSessionId = activeProjectSessionId
+            )
             webView = this
             loadUrl("${WebViewSandboxPolicy.ALLOWED_ORIGIN}/assets/index.html")
         }
     }
 
-    fun preview(project: StudioProject, frame: Int = 0) {
+    private fun handleRendererCrashRecovery(reason: String, deadView: WebView?) {
+        // Steps 1-7 execute immediately; Steps 8-10 complete once the recreated WebView reports ready.
+        ready = false
+        engineInitializing = true
+        initStageMessage = "Memulihkan WebView Renderer…"
+        exportSupported = false
+        pendingCrashRecoveryRestore = true
+
+        lifecycleManager.transitionTo(
+            RuntimeLifecycleState.Recovering,
+            stageMessage = initStageMessage,
+            errorMessage = reason
+        )
+        emitTelemetry()
+
+        // Step 2: Cancel pending frame/bridge requests
+        clearPending(IllegalStateException(reason))
+
+        // Step 3: Fail/terminate pendingPreFlight fail-closed
+        val pf = synchronized(this) { pendingPreFlight.also { pendingPreFlight = null } }
+        if (pf != null && !pf.future.isDone) {
+            val blocked = PreFlightDiagnosticReport.blocked(
+                summaryLabelId = "Pre-Flight Diblokir • Renderer WebView Terhenti",
+                errors = listOf("[E_RENDER_PROCESS_GONE] $reason")
+            )
+            lastPreFlightValidationReport = blocked
+            pf.future.complete(blocked)
+        }
+
+        // Step 4: Invalidate stale projectSessionId and cached refs
+        cachedPayload = null
+        syncedSessionKey = null
+        activeProjectSessionId = BridgeRequestTracker.newSessionId()
+        lifecycleManager.updateMetadata(projectSessionId = activeProjectSessionId)
+
+        // Steps 5-7 on main thread: release dead WebView, recreate, reload trusted local runtime
+        main.post {
+            val target = deadView ?: webView
+            if (target != null) {
+                runCatching { (target.parent as? android.view.ViewGroup)?.removeView(target) }
+                runCatching { target.stopLoading() }
+                runCatching { target.destroy() }
+            }
+            if (webView === target) {
+                webView = null
+            }
+            val recreated = runCatching { createWebView() }.getOrNull()
+            if (recreated != null) {
+                onWebViewRecreated?.invoke(recreated)
+            } else {
+                pendingCrashRecoveryRestore = false
+                lifecycleManager.transitionTo(
+                    RuntimeLifecycleState.Failed,
+                    stageMessage = "Gagal memulihkan WebView.",
+                    errorMessage = reason
+                )
+            }
+        }
+    }
+
+    private fun completePostRecoveryOrResumePreview() {
+        val proj = lastPreviewProject
+        if (pendingCrashRecoveryRestore) {
+            pendingCrashRecoveryRestore = false
+            if (proj != null) {
+                // Step 8: Restore project session & Step 9: Re-run fail-closed preflight before resuming
+                runPreFlight(proj).whenComplete { report, err ->
+                    main.post {
+                        if (err != null || report == null || !report.allowExport) {
+                            lifecycleManager.transitionTo(
+                                RuntimeLifecycleState.Ready,
+                                stageMessage = "Engine dipulihkan (periksa diagnostik Pre-Flight).",
+                                sessionId = activeProjectSessionId
+                            )
+                        } else {
+                            // Step 10: Resume preview ONLY after state transitions to Ready
+                            lifecycleManager.transitionTo(
+                                RuntimeLifecycleState.Ready,
+                                stageMessage = "Engine dipulihkan.",
+                                sessionId = activeProjectSessionId
+                            )
+                            preview(proj, lastPreviewFrame, activePreviewProfile)
+                        }
+                    }
+                }
+                return
+            }
+        }
+        lifecycleManager.transitionTo(
+            RuntimeLifecycleState.Ready,
+            stageMessage = "Engine siap.",
+            sessionId = activeProjectSessionId
+        )
+        if (proj != null) {
+            preview(proj, lastPreviewFrame, activePreviewProfile)
+        }
+    }
+
+    fun preview(
+        project: StudioProject,
+        frame: Int = 0,
+        profile: PreviewProfile = activePreviewProfile
+    ) {
+        activePreviewProfile = profile
+        lifecycleManager.updateMetadata(previewProfile = profile)
         lastPreviewProject = project
         lastPreviewFrame = frame
         lastSourceBody = project.sourceBody
@@ -747,29 +964,46 @@ class WebCanvasRuntime(private val context: Context) {
         val view = webView ?: return
         val settings = project.renderSettings
         val (fullWidth, fullHeight) = settings.dimensions()
-        val (pw, ph) = computePreviewDimensions(fullWidth, fullHeight)
+        val (pw, ph) = computePreviewDimensions(fullWidth, fullHeight, profile)
         lastPreviewWidth = pw
         lastPreviewHeight = ph
         lastPreviewScale = (pw.toFloat() / fullWidth.coerceAtLeast(1).toFloat()).coerceIn(0.1f, 1f)
-        val payload = runCatching { framePayload(project, frame, pw, ph, "preview", "preview", false, gen) }
-            .getOrElse { error ->
-                val msg = error.message ?: "Metadata proyek tidak valid."
-                val smartErr = buildSmartError(
-                    rawMessage = msg,
-                    line = null,
-                    col = null,
-                    sourceBody = project.sourceBody,
-                    frame = frame,
-                    runtimeMode = project.renderSettings.runtimeMode,
-                    templateName = project.name,
-                    networkMode = NetworkModeManager.currentController.mode.value.name,
-                    generation = gen
-                )
-                lastError = smartErr
-                executionCoordinator.markError(gen, smartErr)
-                return
-            }
-        val script = "window.renderPreview && window.renderPreview(${payload})"
+        val deltaJson = runCatching {
+            val sessionId = ensureProjectSessionSynced(view, project, "preview")
+            val seq = bridgeSequence.incrementAndGet()
+            CompactPreviewDelta(
+                projectSessionId = sessionId,
+                requestId = "prev_$seq",
+                sequence = seq,
+                generation = gen,
+                frame = frame,
+                width = pw,
+                height = ph,
+                previewProfile = profile,
+                mode = "preview",
+                token = "preview",
+                livePreview = false,
+                motionBlurSamples = if (profile == PreviewProfile.REFERENCE) project.renderSettings.motionBlurSamples else 1
+            ).toJsonString()
+        }.getOrElse { error ->
+            val msg = error.message ?: "Metadata proyek tidak valid."
+            val smartErr = buildSmartError(
+                rawMessage = msg,
+                line = null,
+                col = null,
+                sourceBody = project.sourceBody,
+                frame = frame,
+                runtimeMode = project.renderSettings.runtimeMode,
+                templateName = project.name,
+                networkMode = NetworkModeManager.currentController.mode.value.name,
+                generation = gen
+            )
+            lastError = smartErr
+            executionCoordinator.markError(gen, smartErr)
+            emitTelemetry()
+            return
+        }
+        val script = "window.renderPreview && window.renderPreview($deltaJson)"
         main.post { if (ready) view.evaluateJavascript(script, null) }
     }
 
@@ -780,20 +1014,36 @@ class WebCanvasRuntime(private val context: Context) {
             result.completeExceptionally(IllegalStateException("WebView ArrayBuffer bridge belum didukung pada perangkat ini."))
             return result
         }
+        lifecycleManager.transitionTo(RuntimeLifecycleState.Rendering, stageMessage = "Merender frame #$frame")
         lastSourceBody = project.sourceBody
         lastProjectTitle = project.name
         val gen = executionCoordinator.beginRun(project.sourceBody.hashCode(), frame, exporting = true)
         val settings = project.renderSettings
         val (width, height) = settings.dimensions()
         val token = UUID.randomUUID().toString()
+        val sessionId = ensureProjectSessionSynced(view, project, "export")
         synchronized(this) {
             if (pending != null) {
                 result.completeExceptionally(IllegalStateException("Masih ada frame yang belum selesai."))
                 return result
             }
-            pending = PendingFrame(frame, token, result)
+            pending = PendingFrame(frame, token, sessionId, result)
         }
-        val payload = framePayload(project, frame, width, height, "export", token, livePreview, gen)
+        val seq = bridgeSequence.incrementAndGet()
+        val payload = CompactPreviewDelta(
+            projectSessionId = sessionId,
+            requestId = token,
+            sequence = seq,
+            generation = gen,
+            frame = frame,
+            width = width,
+            height = height,
+            previewProfile = PreviewProfile.REFERENCE,
+            mode = "export",
+            token = token,
+            livePreview = livePreview,
+            motionBlurSamples = project.renderSettings.motionBlurSamples
+        ).toJsonString()
         val watchdogRunnable = Runnable {
             val timedOut = synchronized(this) {
                 if (pending?.token == token && !result.isDone) {
@@ -828,7 +1078,7 @@ class WebCanvasRuntime(private val context: Context) {
                 main.removeCallbacks(watchdogRunnable)
                 clearPending(IllegalStateException("Web runtime belum siap."))
             } else {
-                view.evaluateJavascript("window.renderExportFrame && window.renderExportFrame(${payload})", null)
+                view.evaluateJavascript("window.renderExportFrame && window.renderExportFrame($payload)", null)
             }
         }
         result.whenComplete { _, _ ->
@@ -839,45 +1089,84 @@ class WebCanvasRuntime(private val context: Context) {
     }
 
     /**
-     * v11.0 6-stage isolated Pre-Flight gate (Stage A–F) executed inside the local WebView runtime
+     * v11.5 6-stage isolated Pre-Flight gate (Stage A–F) executed inside the local WebView runtime
      * on an isolated offscreen canvas with side effects suppressed.
+     * STRICTLY FAIL-CLOSED: if runtime is not ready, crashes, or times out, export is BLOCKED.
      */
     fun runPreFlight(project: StudioProject): CompletableFuture<PreFlightDiagnosticReport> {
         val result = CompletableFuture<PreFlightDiagnosticReport>()
         val view = webView
         if (!ready || view == null) {
-            val fallback = PreFlightDiagnosticReport(
-                status = "READY",
-                allowExport = true
-            )
-            result.complete(fallback)
-            return result
-        }
-        val settings = project.renderSettings
-        val (fullW, fullH) = settings.dimensions()
-        val (pw, ph) = computePreviewDimensions(fullW, fullH)
-        val token = UUID.randomUUID().toString()
-        val payload = runCatching {
-            framePayload(project, 0, pw.coerceAtMost(360), ph.coerceAtMost(640), "preflight", token, false, 0L)
-        }.getOrElse { err ->
-            val blocked = PreFlightDiagnosticReport(
-                status = "BLOCKED BY ERRORS",
-                allowExport = false,
-                summaryLabel = "Pre-Flight Blocked • Critical Errors Detected",
-                summaryLabelId = "Pre-Flight Diblokir • Metadata Proyek Tidak Valid",
-                errors = listOf(err.message ?: "Metadata proyek tidak valid.")
+            val blocked = PreFlightDiagnosticReport.blocked(
+                summaryLabelId = "Pre-Flight Diblokir • Runtime WebView Belum Siap",
+                errors = listOf("[E_PREFLIGHT_RUNTIME_NOT_READY] Runtime WebView belum siap; ekspor diblokir secara fail-closed.")
             )
             lastPreFlightValidationReport = blocked
             result.complete(blocked)
             return result
         }
+        lifecycleManager.transitionTo(RuntimeLifecycleState.Preflighting, stageMessage = "Menjalankan Pre-Flight…")
+        val settings = project.renderSettings
+        val (fullW, fullH) = settings.dimensions()
+        val (pw, ph) = computePreviewDimensions(fullW, fullH, PreviewProfile.FAST_PLAYBACK)
+        val token = UUID.randomUUID().toString()
+        val sessionId = runCatching { ensureProjectSessionSynced(view, project, "preflight") }
+            .getOrElse { err ->
+                val blocked = PreFlightDiagnosticReport.blocked(
+                    summaryLabelId = "Pre-Flight Diblokir • Metadata Proyek Tidak Valid",
+                    errors = listOf(err.message ?: "Metadata proyek tidak valid.")
+                )
+                lastPreFlightValidationReport = blocked
+                result.complete(blocked)
+                return result
+            }
+        val seq = bridgeSequence.incrementAndGet()
+        val payload = CompactPreviewDelta(
+            projectSessionId = sessionId,
+            requestId = token,
+            sequence = seq,
+            generation = 0L,
+            frame = 0,
+            width = pw.coerceAtMost(360),
+            height = ph.coerceAtMost(640),
+            previewProfile = PreviewProfile.FAST_PLAYBACK,
+            mode = "preflight",
+            token = token,
+            livePreview = false,
+            motionBlurSamples = 1
+        ).toJsonString()
         synchronized(this) {
             pendingPreFlight?.future?.cancel(false)
-            pendingPreFlight = PendingPreFlight(token, result)
+            pendingPreFlight = PendingPreFlight(token, sessionId, result)
         }
+        val pfWatchdog = Runnable {
+            val expired = synchronized(this) {
+                if (pendingPreFlight?.token == token && !result.isDone) {
+                    pendingPreFlight = null
+                    true
+                } else {
+                    false
+                }
+            }
+            if (expired) {
+                val blocked = PreFlightDiagnosticReport.blocked(
+                    summaryLabelId = "Pre-Flight Diblokir • Timeout Watchdog",
+                    errors = listOf("[E_PREFLIGHT_TIMEOUT] Pre-Flight melebihi batas waktu watchdog; ekspor diblokir (fail-closed).")
+                )
+                lastPreFlightValidationReport = blocked
+                result.complete(blocked)
+            }
+        }
+        main.postDelayed(pfWatchdog, 10_000L)
+        result.whenComplete { _, _ -> main.removeCallbacks(pfWatchdog) }
         main.post {
             if (!ready) {
-                result.complete(PreFlightDiagnosticReport())
+                val blocked = PreFlightDiagnosticReport.blocked(
+                    summaryLabelId = "Pre-Flight Diblokir • Runtime Tidak Aktif",
+                    errors = listOf("[E_PREFLIGHT_RUNTIME_UNAVAILABLE] Runtime WebView menjadi tidak aktif saat Pre-Flight.")
+                )
+                lastPreFlightValidationReport = blocked
+                result.complete(blocked)
             } else {
                 view.evaluateJavascript("window.runPreFlight && window.runPreFlight($payload)", null)
             }
@@ -886,11 +1175,22 @@ class WebCanvasRuntime(private val context: Context) {
     }
 
     fun cancelPending() {
+        lifecycleManager.transitionTo(RuntimeLifecycleState.Cancelling, stageMessage = "Membatalkan render…")
         val current = synchronized(this) { pending.also { pending = null } }
         current?.future?.completeExceptionally(InterruptedException("Render dibatalkan."))
         val pf = synchronized(this) { pendingPreFlight.also { pendingPreFlight = null } }
-        pf?.future?.cancel(false)
+        if (pf != null && !pf.future.isDone) {
+            pf.future.complete(
+                PreFlightDiagnosticReport.blocked(
+                    summaryLabelId = "Pre-Flight Dibatalkan",
+                    errors = listOf("[E_PREFLIGHT_CANCELLED] Pre-Flight dibatalkan oleh pengguna.")
+                )
+            )
+        }
         main.post { webView?.evaluateJavascript("window.cancelStudioRender && window.cancelStudioRender()", null) }
+        if (ready) {
+            lifecycleManager.transitionTo(RuntimeLifecycleState.Ready, stageMessage = "Engine siap.")
+        }
     }
 
     fun destroy() {
@@ -898,7 +1198,9 @@ class WebCanvasRuntime(private val context: Context) {
         engineInitializing = true
         exportSupported = false
         webViewSandboxLocked = false
+        syncedSessionKey = null
         cancelPending()
+        lifecycleManager.transitionTo(RuntimeLifecycleState.Destroyed, stageMessage = "Engine dihentikan.")
         main.post {
             webView?.stopLoading()
             webView?.destroy()
@@ -925,15 +1227,15 @@ class WebCanvasRuntime(private val context: Context) {
                         engineInitializing = true
                         val stage = json.optString("stage", "").trim().take(120)
                         if (stage.isNotEmpty()) initStageMessage = stage
+                        emitTelemetry()
                     }
                     "ready", "status" -> {
                         engineInitializing = false
                         fontsPreloaded = json.optBoolean("fontsLoaded", fontsPreloaded)
                         threeLoaded = json.optBoolean("threeLoaded", threeLoaded)
                         isSoftwareGpu = json.optBoolean("softwareGpu", isSoftwareGpu)
-                        lastPreviewProject?.let { proj ->
-                            preview(proj, lastPreviewFrame)
-                        }
+                        completePostRecoveryOrResumePreview()
+                        emitTelemetry()
                     }
                     "previewOk" -> {
                         val cbGen = json.optLong("generation", 0L)
@@ -961,6 +1263,7 @@ class WebCanvasRuntime(private val context: Context) {
                             }
                             blankFrameWarning = warning
                             lastError = null
+                            emitTelemetry()
                         }
                     }
                     "frame" -> {
@@ -974,6 +1277,7 @@ class WebCanvasRuntime(private val context: Context) {
                             if (executionCoordinator.markHealthy(cbGen, current.frame, "export", null)) {
                                 lastError = null
                             }
+                            emitTelemetry()
                         }
                     }
                     "preFlightResult" -> {
@@ -1022,8 +1326,18 @@ class WebCanvasRuntime(private val context: Context) {
                             blankFrameWarning = warnList.first()
                         }
                         val pfPending = synchronized(this) {
-                            if (pendingPreFlight?.token == tok) pendingPreFlight.also { pendingPreFlight = null } else null
+                            val cur = pendingPreFlight
+                            if (cur != null && cur.token == tok) {
+                                pendingPreFlight = null
+                                cur
+                            } else {
+                                null
+                            }
                         }
+                        if (ready && lifecycleManager.currentState == RuntimeLifecycleState.Preflighting) {
+                            lifecycleManager.transitionTo(RuntimeLifecycleState.Ready, stageMessage = "Engine siap.")
+                        }
+                        emitTelemetry()
                         pfPending?.future?.complete(report)
                     }
                     "userError", "error" -> {
@@ -1050,6 +1364,7 @@ class WebCanvasRuntime(private val context: Context) {
                         if (executionCoordinator.markError(cbGen, smartErr)) {
                             lastError = smartErr
                         }
+                        emitTelemetry()
                         val current = synchronized(this) { pending }
                         if (current != null) {
                             clearPending(IllegalStateException(errMsg))
@@ -1134,50 +1449,69 @@ class WebCanvasRuntime(private val context: Context) {
         ).also { cachedPayload = it }
     }
 
-    private fun framePayload(
+    private fun ensureProjectSessionSynced(
+        view: WebView,
         project: StudioProject,
-        frame: Int,
-        width: Int,
-        height: Int,
-        mode: String,
-        token: String,
-        livePreview: Boolean,
-        generation: Long = 0L
+        mode: String
     ): String {
         val session = resolveCachedProjectPayload(project, mode)
-        return JSONObject().apply {
-            put("generation", generation)
+        val fullKey = "${session.cacheKey}:${project.renderSettings.hashCode()}:${project.seed}"
+        if (syncedSessionKey == fullKey && activeProjectSessionId.isNotEmpty()) {
+            return activeProjectSessionId
+        }
+        val nextSessionId = BridgeRequestTracker.newSessionId()
+        activeProjectSessionId = nextSessionId
+        syncedSessionKey = fullKey
+        lifecycleManager.updateMetadata(projectSessionId = nextSessionId)
+
+        val sessionPayload = JSONObject().apply {
+            put("projectSessionId", nextSessionId)
             put("sourceBody", project.sourceBody)
-            put("W", width)
-            put("H", height)
-            put("frame", frame)
             put("fps", project.renderSettings.fps)
             put("D", project.renderSettings.durationSeconds)
             put("totalFrames", project.renderSettings.totalFrames())
             put("seed", project.seed)
             put("props", session.props)
-            put("mode", mode)
             put("runtimeMode", project.renderSettings.runtimeMode)
-            put("token", token)
-            put("livePreview", livePreview)
-            put("motionBlurSamples", if (mode == "export") project.renderSettings.motionBlurSamples else 1)
             put("mediaAssets", session.mediaArr)
             put("subtitles", session.subtitlesJson)
             put("colorGradePreset", session.effectiveGrade)
             put("overlayExportMode", project.renderSettings.overlayExportMode)
             put("audioReact", session.audioReactJson)
             put("onlineAssetMap", session.onlineAssetMapJson)
-        }.toString()
+        }
+        val envelope = BridgeProtocolV2.buildSessionEnvelope(
+            projectSessionId = nextSessionId,
+            sequence = bridgeSequence.incrementAndGet(),
+            sessionPayload = sessionPayload
+        ).toJsonString()
+        main.post {
+            if (ready) {
+                view.evaluateJavascript("window.setProjectSession && window.setProjectSession($envelope)", null)
+            }
+        }
+        return nextSessionId
     }
 
     companion object {
         /**
-         * Adaptive Live Preview sizing: renders at <= 0.5x resolution (capped at 540px width),
-         * rounded to even integers >= 64 while preserving aspect ratio. Final MP4 Export always uses 100% Full HD.
+         * Official Preview Profile sizing (v11.5 Q3):
+         * - [PreviewProfile.FAST_PLAYBACK]: renders at <= 0.5x resolution (capped at 540px width),
+         *   rounded to even integers >= 64 while preserving aspect ratio for fluid 24-30 FPS playback.
+         * - [PreviewProfile.REFERENCE]: renders at exact final export resolution (100% pipeline parity).
          */
-        fun computePreviewDimensions(fullWidth: Int, fullHeight: Int): Pair<Int, Int> {
+        fun computePreviewDimensions(
+            fullWidth: Int,
+            fullHeight: Int,
+            profile: PreviewProfile = PreviewProfile.FAST_PLAYBACK
+        ): Pair<Int, Int> {
             val safeW = fullWidth.coerceAtLeast(2)
             val safeH = fullHeight.coerceAtLeast(2)
+            if (profile == PreviewProfile.REFERENCE) {
+                val evenW = (safeW / 2) * 2
+                val evenH = (safeH / 2) * 2
+                return evenW.coerceAtLeast(2) to evenH.coerceAtLeast(2)
+            }
             val scale = minOf(0.5f, 540f / safeW.toFloat()).coerceAtMost(1f)
             val evenW = (((safeW * scale) / 2f).roundToInt() * 2).coerceIn(64, 540)
             val evenH = (((safeH * scale) / 2f).roundToInt() * 2).coerceAtLeast(64)
@@ -1199,8 +1533,8 @@ class WebCanvasRuntime(private val context: Context) {
             val lower = rawMessage.lowercase()
             val explanation = when {
                 "zerotrustsandboxerror" in lower -> "Panggilan jaringan langsung (fetch/XHR/WebSocket) diblokir oleh Zero-Trust Sandbox (Invarian I1). Gunakan API deklaratif online.* atau studio3D.online.*."
-                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v11.0 seperti sc, sc.ik, sc.rig, sc.scatter, sc.mesh, sc.fx, sc.cam, sc.post, sc.hud, online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
-                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v11.0 atau runtime-api-contract.json."
+                "is not defined" in lower -> "Variabel atau fungsi belum dideklarasikan (periksa ejaan API v11.5 seperti sc, sc.ik, sc.rig, sc.scatter, sc.mesh, sc.fx, sc.cam, sc.post, sc.hud, online, studio3D.online, dkv.art, dkv.type, dkv.motion, sc.product, sc.art, ui.affiliate, ui.glassCard, rm, rm.fx, ui.safeRect, cam2D, studio3D, rig2D, world2D, phys2D, phys3D, audio, sfx, music, fx.grade, fx.glass, atau assets)."
+                "is not a function" in lower -> "Anda memanggil properti yang bukan fungsi. Periksa ejaan method pada dokumentasi SKILL.md v11.5 atau runtime-api-contract.json."
                 "unexpected token" in lower || "syntaxerror" in lower -> "Kesalahan penulisan sintaks JavaScript/TSX (kurung kurawal {}, tanda kurung (), tag JSX, atau koma yang tidak lengkap)."
                 "cannot read propert" in lower || "cannot set propert" in lower || "null" in lower || "undefined" in lower -> "Ada objek bernilai kosong (null/undefined) yang diakses propertinya."
                 "radius" in lower || "indexsizeerror" in lower || "negative" in lower -> "Nilai radius lingkaran/gradien negatif atau NaN. Pastikan menggunakan Math.max(0.1, ...)."

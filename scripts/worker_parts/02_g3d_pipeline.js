@@ -683,13 +683,31 @@ function ensureGl(W, H, shadowRes) {
     resetG3dContext();
   }
   if (!glCanvas) {
+    if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      const lease = __webglContextArbiter.acquire("legacy_g3d", {
+        owner: "legacy_g3d",
+        priority: 40,
+        onSuspend: () => resetG3dContext()
+      });
+      if (!lease.granted) return null;
+    }
     glCanvas = createWorkCanvas(W, H);
     if (typeof glCanvas.addEventListener === "function") {
-      glCanvas.addEventListener("webglcontextlost", (e) => { e.preventDefault(); resetG3dContext(); }, false);
+      glCanvas.addEventListener("webglcontextlost", (e) => {
+        e.preventDefault();
+        if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+          __webglContextArbiter.notifyContextLost("legacy_g3d");
+        } else {
+          resetG3dContext();
+        }
+      }, false);
     }
     const opts = { alpha: true, antialias: true, depth: true, premultipliedAlpha: true, preserveDrawingBuffer: true, powerPreference: "high-performance" };
     gl = glCanvas.getContext("webgl2", opts) || glCanvas.getContext("webgl", opts);
     if (!gl) return null;
+    if (typeof __webglContextArbiter !== "undefined" && __webglContextArbiter) {
+      __webglContextArbiter.attachContext("legacy_g3d", glCanvas, gl);
+    }
     detectGpuProfile(gl);
     glBufPos = gl.createBuffer();
     glBufNorm = gl.createBuffer();

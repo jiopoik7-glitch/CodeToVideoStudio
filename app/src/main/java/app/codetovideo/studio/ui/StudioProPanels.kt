@@ -525,26 +525,57 @@ fun MediaAssetManagerDialog(
     var extractedPalette by remember { mutableStateOf<DkvColorPalette?>(null) }
     var isProcessingCutout by remember { mutableStateOf(false) }
 
+    var pendingMediaQuarantine by remember { mutableStateOf<app.codetovideo.studio.storage.QuarantinedImportPreview?>(null) }
+
     fun importUri(uri: Uri?) {
         if (uri == null) return
         val desiredAlias = aliasInput.trim().ifBlank { null }
         scope.launch {
             val res = withContext(Dispatchers.IO) {
-                runCatching { MediaAssetRepository.importFromUri(activity, uri, desiredAlias) }
+                runCatching { activity.quarantineManager.stageMediaFromUri(activity, uri, desiredAlias) }
             }
-            res.onSuccess { imported ->
-                aliasInput = ""
-                refreshTick++
-                onAssetsChanged()
-                Toast.makeText(activity, "Aset '${imported.alias}' siap dipakai", Toast.LENGTH_SHORT).show()
+            res.onSuccess { staged ->
+                pendingMediaQuarantine = staged
             }.onFailure { err ->
-                Toast.makeText(activity, err.message ?: "Gagal impor gambar", Toast.LENGTH_LONG).show()
+                Toast.makeText(activity, err.message ?: "Gagal memvalidasi media", Toast.LENGTH_LONG).show()
             }
         }
     }
 
     val photoPicker = rememberLauncherForActivityResult(PickVisualMedia()) { uri -> importUri(uri) }
     val svgPicker = rememberLauncherForActivityResult(OpenDocument()) { uri -> importUri(uri) }
+
+    pendingMediaQuarantine?.let { staged ->
+        ImportQuarantineBottomSheet(
+            preview = staged,
+            onConfirm = {
+                scope.launch {
+                    val commitRes = withContext(Dispatchers.IO) {
+                        runCatching {
+                            activity.quarantineManager.confirmMediaImport(
+                                token = staged.token,
+                                targetMediaDir = MediaAssetRepository.dir(activity)
+                            )
+                        }
+                    }
+                    pendingMediaQuarantine = null
+                    commitRes.onSuccess { committed ->
+                        aliasInput = ""
+                        refreshTick++
+                        onAssetsChanged()
+                        Toast.makeText(activity, "Aset '${committed.asset.alias}' terverifikasi & siap dipakai", Toast.LENGTH_SHORT).show()
+                    }.onFailure { err ->
+                        Toast.makeText(activity, err.message ?: "Gagal menyimpan media", Toast.LENGTH_LONG).show()
+                    }
+                }
+            },
+            onCancel = {
+                activity.quarantineManager.cancelImport(staged.token)
+                pendingMediaQuarantine = null
+                Toast.makeText(activity, "Impor media dibatalkan", Toast.LENGTH_SHORT).show()
+            }
+        )
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
