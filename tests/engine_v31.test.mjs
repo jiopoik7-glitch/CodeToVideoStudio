@@ -191,14 +191,15 @@ function createEngineSandbox() {
   vm.createContext(sandbox);
   vm.runInContext(THREE_JS, sandbox, { filename: "three.min.js" });
 
-  // Stub WebGLRenderer and PMREMGenerator on real THREE r149 so all scene/geometry/material/camera math executes natively
+  // Stub WebGLRenderer and PMREMGenerator on real THREE r172 so all scene/geometry/material/camera math executes natively
   const THREE = sandbox.THREE;
-  assert.equal(THREE.REVISION, "149", "Expected bundled Three.js r149");
+  assert.ok(Number(THREE.REVISION) >= 170, `Expected bundled Three.js r170+, got r${THREE.REVISION}`);
 
   THREE.WebGLRenderer = class MockWebGLRenderer {
     constructor(opts = {}) {
       this.domElement = opts.canvas || createMockCanvas(540, 960);
       this.shadowMap = { enabled: false, type: 0 };
+      this.outputColorSpace = THREE.SRGBColorSpace;
       this.outputEncoding = THREE.LinearEncoding;
       this.toneMapping = THREE.NoToneMapping;
       this.toneMappingExposure = 1.0;

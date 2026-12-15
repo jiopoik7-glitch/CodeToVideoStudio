@@ -6,8 +6,10 @@
     @android.webkit.JavascriptInterface <methods>;
 }
 
-# Keep Studio data models and security/network state classes from aggressive field renaming
+# Keep Studio data models, v12.0 WebView bridge/render contracts, and security/network state classes from aggressive field renaming
 -keep class app.codetovideo.studio.core.** { *; }
+-keep class app.codetovideo.studio.render.** { *; }
+-keep class app.codetovideo.studio.ai.** { *; }
 -keep class app.codetovideo.studio.security.** { *; }
 -keep class app.codetovideo.studio.net.** { *; }
 

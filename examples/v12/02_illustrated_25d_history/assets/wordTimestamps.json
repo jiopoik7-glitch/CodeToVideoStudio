@@ -1,0 +1,17 @@
+{
+  "format": "codetovideo-word-timestamps",
+  "schemaVersion": 120,
+  "durationSec": 6.0,
+  "alignmentMethod": "AUTHORED_TIMECODE_IMPORT",
+  "alignmentStatus": "READY",
+  "words": [
+    { "word": "In", "startSec": 0.20, "endSec": 0.42, "confidence": 0.98 },
+    { "word": "the", "startSec": 0.45, "endSec": 0.65, "confidence": 0.98 },
+    { "word": "quiet", "startSec": 0.68, "endSec": 1.15, "confidence": 0.96 },
+    { "word": "library", "startSec": 1.20, "endSec": 1.85, "confidence": 0.97 },
+    { "word": "sunlight", "startSec": 2.10, "endSec": 2.85, "confidence": 0.95 },
+    { "word": "awakens", "startSec": 2.95, "endSec": 3.70, "confidence": 0.96 },
+    { "word": "ancient", "startSec": 3.85, "endSec": 4.50, "confidence": 0.97 },
+    { "word": "chronicles", "startSec": 4.60, "endSec": 5.55, "confidence": 0.98 }
+  ]
+}

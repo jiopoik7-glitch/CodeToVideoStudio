@@ -1,17 +1,35 @@
 {
-  "contractVersion": "11.5.0",
+  "contractVersion": "12.0.0",
+  "runtimeSchemaVersion": 120,
+  "supportedLegacySchemaVersions": {
+    "minimum": 1,
+    "maximum": 115
+  },
   "engineName": "CodeToVideo Studio",
+  "runtime": {
+    "name": "CodeToVideo Studio",
+    "edition": "Aether Cinema Edition",
+    "version": "12.0.0",
+    "threeRevision": "172",
+    "renderer": "WebGL2",
+    "deterministic": true,
+    "offlineFirst": true,
+    "platform": "Android APK (WebView WebGL2 + Native Kotlin MediaCodec/Audio)",
+    "renderingModel": "Mobile rasterized cinema pipeline (not desktop path tracing)"
+  },
   "runtimeCompatibility": {
     "minRuntimeVersion": "10.0.0",
-    "targetRuntimeVersion": "11.5.0",
-    "threeRevision": "149",
+    "targetRuntimeVersion": "12.0.0",
+    "threeRevision": "172",
     "offlineFirstParity": true,
     "mediaCodecIsolation": true
   },
   "exposureModel": {
     "topLevelSc": true,
     "sceneInstanceSc": true,
-    "collisionPolicy": "additive_preserve_v10",
+    "v12StudioContext": true,
+    "modularSceneRunner": true,
+    "collisionPolicy": "additive_preserve_v10_v115",
     "proxyUsage": "forbidden"
   },
   "legacyVerifiedApis": {
@@ -323,12 +341,12 @@
         "configure": {
           "signature": "sc.post.configure(options)",
           "parameters": {
-            "toneMapping": "'none' | 'aces' (default 'none')",
+            "toneMapping": "'none' | 'aces' (default 'none' in v11.5; 'AGX' in v12.0)",
             "exposure": "finite number in (0, 8] (default 1.0)",
             "dither": "boolean (default false; Bayer 4x4 RGB-only)",
             "bloom": "boolean | { enabled, threshold, strength, radius }"
           },
-          "returns": "Frozen normalized config snapshot { enabled, toneMapping, exposure, dither, bloom }",
+          "returns": "Frozen normalized config snapshot",
           "errorCodes": ["E_POST_INVALID_CONFIG"]
         },
         "getConfig": {
@@ -545,9 +563,1139 @@
       }
     }
   },
+  "v12Namespaces": {
+    "studio": {
+      "requiredSchemaVersion": 120,
+      "lifecycle": "setup_and_onFrame",
+      "exposedOn": ["v12StudioContext", "modularSceneContext"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "setup": {
+          "signature": "studio.setup(fn)",
+          "parameters": { "fn": "(studio) => void — invoked exactly once per context generation" },
+          "returns": "void",
+          "lifecycle": "script_top_level",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/03_persistent_living_world/scenes/scene_01.js"
+        },
+        "onFrame": {
+          "signature": "studio.onFrame(fn)",
+          "parameters": { "fn": "(state) => void — pure deterministic per-frame evaluation" },
+          "returns": "void",
+          "lifecycle": "script_top_level",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/03_persistent_living_world/scenes/scene_01.js"
+        },
+        "lint": {
+          "signature": "studio.lint(options)",
+          "parameters": {
+            "options": "{ autoFix?: boolean (default false), safeZoneMargin?: number, checkAudio?: boolean, checkPlacements?: boolean }"
+          },
+          "returns": "{ ok, passed, protocolVersion, counts: { error, warning, info }, issues: Array<{ id, code, severity, message, targetId, autoFixable }>, appliedFixes: Array<{ id, targetId, previous, next }> }",
+          "errorCodes": [],
+          "lifecycle": "setup_or_post_setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/05_modular_affiliate_video/scenes/scene_03.js"
+        },
+        "revertLintFixes": {
+          "signature": "studio.revertLintFixes(fixes)",
+          "parameters": { "fixes": "Array of appliedFixes returned by studio.lint({ autoFix: true })" },
+          "returns": "{ ok, revertedCount, revertedIds }",
+          "lifecycle": "post_lint",
+          "previewExportParity": true
+        },
+        "registerAudioLintProvider": {
+          "signature": "studio.registerAudioLintProvider(providerFn)",
+          "parameters": { "providerFn": "() => { lufs?, truePeakDbtp?, duckingConsistent?, wordCount? }" },
+          "returns": "{ ok }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "track": {
+          "signature": "studio.track(resource, kind)",
+          "parameters": {
+            "resource": "Disposable Three.js GPU object (geometry/material/texture/renderTarget)",
+            "kind": "optional string ('geometry' | 'material' | 'texture' | 'renderTarget')"
+          },
+          "returns": "resource (registered in V12ResourceRegistry for automatic disposal)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "getCapabilities": {
+          "signature": "studio.getCapabilities()",
+          "parameters": {},
+          "returns": "CapabilityReport { webglVersion, qualityTier, agxAvailable, halfFloatFbo, trueSceneRefractionAvailable, compositor, lookdev }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "setEnvironment": {
+          "signature": "studio.setEnvironment(presetName, opts)",
+          "parameters": {
+            "presetName": "'clean_cyclorama' | 'warm_atelier' | 'dark_luxury' | 'botanical_conservatory' | 'golden_outdoor'",
+            "opts": "{ resolution?: number, background?: boolean, exposure?: number, toneMapping?: string, intensity?: number }"
+          },
+          "returns": "IblSoftboxResult { ok, preset, environment, background, dispose, metadata }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "setToneMapping": {
+          "signature": "studio.setToneMapping(modeName, exposure)",
+          "parameters": {
+            "modeName": "'AGX' | 'ACES' | 'LINEAR' | 'NONE' (default 'AGX')",
+            "exposure": "finite positive number (default 1.0)"
+          },
+          "returns": "void",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        }
+      }
+    },
+    "ibl": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createStudioSoftbox": {
+          "signature": "sc.ibl.createStudioSoftbox(preset, options)",
+          "parameters": {
+            "preset": "'clean_cyclorama' | 'warm_atelier' | 'dark_luxury' | 'botanical_conservatory' | 'golden_outdoor'",
+            "options": "{ resolution?: number (default 256), backgroundIntensity?: number (default 0.35), environmentIntensity?: number (default 1.0), rotationY?: number (default 0), applyToScene?: boolean, applyBackground?: boolean }"
+          },
+          "returns": "{ ok, preset, environment, background, dispose, metadata: { resolution, source: 'PROCEDURAL_LOCAL', cacheHit, fallback } }",
+          "gpuRequirements": "WebGL2 PMREMGenerator (falls back cleanly to hemisphere/ambient studio rig when headless or no renderer)",
+          "fallback": "Deterministic procedural studio light fallback when PMREM renderer unavailable; reported in metadata.fallback",
+          "errorCodes": ["E_IBL_UNKNOWN_PRESET"],
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/lookdev.js"
+        },
+        "getCacheStats": {
+          "signature": "sc.ibl.getCacheStats()",
+          "parameters": {},
+          "returns": "{ entries, maxEntries, hits, misses }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        }
+      }
+    },
+    "mat": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "legacyAlias": "Merges preserved v11 sc.mat.createProceduralPBR / getCacheStats / invalidateCache",
+      "methods": {
+        "physical": {
+          "signature": "sc.mat.physical(options)",
+          "parameters": {
+            "options": "{ baseColor?: '#ffffff', color?: string, roughness?: 0.25, metalness?: 0.0, transmission?: 0.0, thickness?: 0.5, ior?: 1.45, clearcoat?: 0.0, clearcoatRoughness?: 0.1, sheen?: 0.0, sheenColor?: string, sheenRoughness?: 0.5, attenuationColor?: string, attenuationDistance?: number }"
+          },
+          "returns": "THREE.MeshPhysicalMaterial registered in V12ResourceRegistry with userData.v12MaterialMeta",
+          "fallback": "Scales transmission according to mobile transmission quality profile (OFF / LOW / BALANCED / HIGH)",
+          "errorCodes": ["E_MAT_INVALID_PARAM"],
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "glass": {
+          "signature": "sc.mat.glass(options)",
+          "parameters": { "options": "{ baseColor?: '#eef7ff', roughness?: 0.06, ior?: 1.5, transmission?: 0.92, thickness?: 0.6, attenuationColor?: '#d8f0ff', attenuationDistance?: 1.8 }" },
+          "returns": "THREE.MeshPhysicalMaterial configured for mobile-safe glass",
+          "fallback": "Degrades transmission to Fresnel specular transparency when transmission profile is OFF",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "liquidGlass": {
+          "signature": "sc.mat.liquidGlass(options)",
+          "parameters": { "options": "{ baseColor?: '#f4fbff', ior?: 1.46, thickness?: 0.85, roughness?: 0.04, clearcoat?: 1.0, refractionStrength?: 0.35, chromaticDispersion?: 0.015 }" },
+          "returns": "THREE.MeshPhysicalMaterial with userData.isLiquidGlass = true and userData.trueSceneRefractionAvailable",
+          "gpuRequirements": "Phase 2 compositor scene-texture refraction pass for true refraction; falls back to MeshPhysicalMaterial transmission/Fresnel",
+          "fallback": "Reports userData.refractionFallbackMode when compositor scene-texture pass is unavailable",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "ceramic": {
+          "signature": "sc.mat.ceramic(options)",
+          "parameters": { "options": "{ baseColor?: '#f6f3ee', roughness?: 0.22, clearcoat?: 0.92, clearcoatRoughness?: 0.08 }" },
+          "returns": "THREE.MeshPhysicalMaterial (clear-coated ceramic)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "wetFoliage": {
+          "signature": "sc.mat.wetFoliage(options)",
+          "parameters": { "options": "{ baseColor?: '#2f5d3a', roughness?: 0.28, clearcoat?: 0.65, clearcoatRoughness?: 0.16, sheen?: 0.25 }" },
+          "returns": "THREE.MeshPhysicalMaterial (double-sided wet foliage)",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "velvet": {
+          "signature": "sc.mat.velvet(options)",
+          "parameters": { "options": "{ baseColor?: '#3b1d2e', sheen?: 0.9, sheenColor?: '#d9a4c2', sheenRoughness?: 0.65, roughness?: 0.82 }" },
+          "returns": "THREE.MeshPhysicalMaterial with fabric sheen",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "fabric": {
+          "signature": "sc.mat.fabric(options)",
+          "parameters": { "options": "{ baseColor?: '#d8cfc4', sheen?: 0.55, sheenRoughness?: 0.72, roughness?: 0.85 }" },
+          "returns": "THREE.MeshPhysicalMaterial (woven fabric)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "sss": {
+          "signature": "sc.mat.sss(options)",
+          "parameters": { "options": "{ baseColor?: '#f2c9b6', scatterColor?: '#ff8c6b', thickness?: 0.45, roughness?: 0.42 }" },
+          "returns": "THREE.MeshPhysicalMaterial (mobile-safe subsurface approximation)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "waterCaustics": {
+          "signature": "sc.mat.waterCaustics(options)",
+          "parameters": { "options": "{ baseColor?: '#5bb2c7', roughness?: 0.08, ior?: 1.333, causticStrength?: 0.35 }" },
+          "returns": "THREE.MeshPhysicalMaterial with restrained caustic metadata",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "toon": {
+          "signature": "sc.mat.toon(options)",
+          "parameters": { "options": "{ baseColor?: '#ffffff', bands?: 3 }" },
+          "returns": "THREE.MeshToonMaterial",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "getTransmissionProfile": {
+          "signature": "sc.mat.getTransmissionProfile()",
+          "parameters": {},
+          "returns": "{ tier: 'OFF'|'LOW'|'BALANCED'|'HIGH', resolutionScale, maxObjects, samples }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        }
+      }
+    },
+    "geo": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "beveledBox": {
+          "signature": "sc.geo.beveledBox(options) | sc.geo.beveledBox(width, height, depth, bevelSize, bevelSegments)",
+          "parameters": {
+            "options": "{ width?: 1.0, height?: 1.0, depth?: 1.0, bevelSize?: number, radius?: number, bevelSegments?: integer [1..8] }"
+          },
+          "returns": "THREE.BufferGeometry (cached & tracked, smooth chamfered normals)",
+          "errorCodes": ["E_V12_INVALID_GEOMETRY", "E_V12_NON_FINITE"],
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "beveledCylinder": {
+          "signature": "sc.geo.beveledCylinder(options) | sc.geo.beveledCylinder(radius, height, bevelSize, radialSegments)",
+          "parameters": {
+            "options": "{ radiusTop?: 0.5, radiusBottom?: 0.5, radius?: 0.5, height?: 1.0, bevelSize?: number, radialSegments?: integer [8..96], bevelSegments?: integer [1..8] }"
+          },
+          "returns": "THREE.BufferGeometry",
+          "errorCodes": ["E_V12_INVALID_GEOMETRY", "E_V12_NON_FINITE"],
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "chamferCylinder": {
+          "signature": "sc.geo.chamferCylinder(radius, height, bevelSize, radialSegments)",
+          "parameters": { "radius": "number", "height": "number", "bevelSize": "number", "radialSegments": "integer [8..96]" },
+          "returns": "THREE.BufferGeometry (canonical alias of beveledCylinder)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "latheBottle": {
+          "signature": "sc.geo.latheBottle(options)",
+          "parameters": { "options": "{ height?: 1.8, bodyRadius?: 0.42, neckRadius?: 0.14, shoulderHeight?: 0.72, radialSegments?: 48 }" },
+          "returns": "THREE.BufferGeometry (closed, watertight lathe bottle seated at y=0)",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "sculptedPedestal": {
+          "signature": "sc.geo.sculptedPedestal(options)",
+          "parameters": { "options": "{ height?: 0.9, topRadius?: 0.65, baseRadius?: 0.78, flutes?: 16, radialSegments?: 48 }" },
+          "returns": "THREE.BufferGeometry (sculpted chamfered plinth seated at y=0)",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "pedestal": {
+          "signature": "sc.geo.pedestal(options)",
+          "parameters": { "options": "same as sculptedPedestal" },
+          "returns": "THREE.BufferGeometry (canonical alias of sculptedPedestal)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "organicLeaf": {
+          "signature": "sc.geo.organicLeaf(options)",
+          "parameters": { "options": "{ length?: 0.75, width?: 0.28, curl?: 0.22, arch?: 0.18, segments?: 16 }" },
+          "returns": "THREE.BufferGeometry (curved botanical leaf with central midrib)",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "latheProfile": {
+          "signature": "sc.geo.latheProfile(points, options)",
+          "parameters": { "points": "Array<[radius, y]>", "options": "{ segments?: 40 }" },
+          "returns": "THREE.BufferGeometry",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "extrudedShape": {
+          "signature": "sc.geo.extrudedShape(points, options)",
+          "parameters": { "points": "Array<[x, y]>", "options": "{ depth?: 0.2, bevelEnabled?: true, bevelThickness?: 0.02, bevelSize?: 0.02, bevelSegments?: 3 }" },
+          "returns": "THREE.BufferGeometry",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "tubeSpline": {
+          "signature": "sc.geo.tubeSpline(controlPoints, options)",
+          "parameters": { "controlPoints": "Array<[x, y, z]>", "options": "{ radius?: 0.04, tubularSegments?: 40, radialSegments?: 12, closed?: false }" },
+          "returns": "THREE.BufferGeometry",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "studioCyclorama": {
+          "signature": "sc.geo.studioCyclorama(options)",
+          "parameters": { "options": "{ width?: 16, height?: 9, depth?: 12, curveRadius?: 2.6, segments?: 24 }" },
+          "returns": "THREE.BufferGeometry (seamless infinity studio backdrop seated at y=0)",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "getCacheStats": {
+          "signature": "sc.geo.getCacheStats()",
+          "parameters": {},
+          "returns": "{ entries, maxEntries, hits, misses }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "disposeCache": {
+          "signature": "sc.geo.disposeCache()",
+          "parameters": {},
+          "returns": "number of disposed cached geometries",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        }
+      }
+    },
+    "post": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "configure": {
+          "signature": "sc.post.configure(config)",
+          "parameters": {
+            "config": "{ gtao?: { enabled, radius, intensity }, bokehDof?: { enabled, focusDistance, aperture, maxBlur, excludeHud }, bloom?: { enabled, threshold, strength, radius }, halation?: { enabled, threshold, strength }, godRays?: { enabled, intensity, decay, lightScreenPos }, chromaticAberration?: { enabled, strength }, filmGrain?: { enabled, intensity, deterministicSeed }, refraction?: { enabled, strength, ior } }"
+          },
+          "returns": "Normalized compositor config snapshot with active fallback flags",
+          "gpuRequirements": "WebGL2 FBO; RGBA16F optional (falls back to RGBA8 on constrained mobile GPUs)",
+          "fallback": "Each pass independently disables or degrades on low-tier GPUs and reports status in sc.post.getStatus()",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/04_swiss_archival_editorial/lookdev.js"
+        },
+        "getStatus": {
+          "signature": "sc.post.getStatus()",
+          "parameters": {},
+          "returns": "{ available, activePasses, fboFormat, halfFloatSupported, trueSceneRefractionAvailable, fallbacks, config }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "getConfig": {
+          "signature": "sc.post.getConfig()",
+          "parameters": {},
+          "returns": "Frozen active compositor config",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        }
+      }
+    },
+    "place": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "callable": {
+        "signature": "sc.place(subject)",
+        "parameters": { "subject": "THREE.Object3D (must have non-empty world bounding box)" },
+        "returns": "Fluent placement builder { onTopOf(target, opts), standingOn(surface, opts), clingingTo(target, opts), nextTo(target, opts) }",
+        "errorCodes": ["E_PLACE_INVALID_SUBJECT", "E_PLACE_INVALID_TARGET", "E_PLACE_EMPTY_BOUNDS"],
+        "lifecycle": "setup",
+        "previewExportParity": true,
+        "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+      },
+      "methods": {
+        "onTopOf": {
+          "signature": "sc.place(subject).onTopOf(target, opts)",
+          "parameters": { "target": "THREE.Object3D", "opts": "{ offset?: [x,y,z], contactEpsilon?: 0.001, alignCenter?: true }" },
+          "returns": "{ ok, relation: 'onTopOf', subjectId, targetId, contactY, residualGap, position }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "standingOn": {
+          "signature": "sc.place(subject).standingOn(surface, opts)",
+          "parameters": { "surface": "THREE.Object3D | GroundSurface | number", "opts": "{ x?: number, z?: number, alignNormal?: false, contactOffset?: 0 }" },
+          "returns": "{ ok, relation: 'standingOn', subjectId, groundY, residualGap, position }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "clingingTo": {
+          "signature": "sc.place(subject).clingingTo(target, opts)",
+          "parameters": { "target": "THREE.Object3D", "opts": "{ side?: 'front'|'back'|'left'|'right'|'top', inset?: 0, offsetY?: 0 }" },
+          "returns": "{ ok, relation: 'clingingTo', subjectId, targetId, side, position }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "nextTo": {
+          "signature": "sc.place(subject).nextTo(target, opts)",
+          "parameters": { "target": "THREE.Object3D", "opts": "{ side?: 'left'|'right'|'front'|'back', gap?: 0.25, alignBottom?: true }" },
+          "returns": "{ ok, relation: 'nextTo', subjectId, targetId, side, gap, position }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "getLedger": {
+          "signature": "sc.place.getLedger()",
+          "parameters": {},
+          "returns": "Array of deterministic placement records audited by studio.lint()",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "clearLedger": {
+          "signature": "sc.place.clearLedger()",
+          "parameters": {},
+          "returns": "void",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "measureWorldBox": {
+          "signature": "sc.place.measureWorldBox(object3d)",
+          "parameters": { "object3d": "THREE.Object3D" },
+          "returns": "{ box: THREE.Box3, min, max, size, center, empty }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        }
+      }
+    },
+    "lookdev": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "callable": {
+        "signature": "sc.lookdev(preset, overrides)",
+        "parameters": {
+          "preset": "'blender_macro_botanical' | 'atelier_product_glass' | 'chiaroscuro_cinema' | 'golden_hour_story' | 'midnight_neon_editorial' | 'illustrated_25d_history'",
+          "overrides": "optional { exposure?: number, toneMapping?: 'AGX'|'ACES'|'LINEAR', keyLightIntensity?: number, fog?: object, postProcessing?: object }"
+        },
+        "returns": "{ ok, preset, toneMapping, exposure, iblPreset, lights, fog, postProcessing, dispose }",
+        "errorCodes": ["E_LOOKDEV_UNKNOWN_PRESET"],
+        "lifecycle": "setup",
+        "previewExportParity": true,
+        "exampleRef": "examples/v12/01_macro_botanical/lookdev.js"
+      },
+      "methods": {
+        "listPresets": {
+          "signature": "sc.lookdev.listPresets()",
+          "parameters": {},
+          "returns": "string[] of 6 calibrated v12.0 LookDev preset IDs",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "getActivePreset": {
+          "signature": "sc.lookdev.getActivePreset()",
+          "parameters": {},
+          "returns": "string | null",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "configure": {
+          "signature": "sc.lookdev.configure(partialConfig)",
+          "parameters": { "partialConfig": "Authoritative LookDev configuration patch" },
+          "returns": "Frozen authoritative LookDev config",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "getConfig": {
+          "signature": "sc.lookdev.getConfig()",
+          "parameters": {},
+          "returns": "Frozen authoritative LookDev config",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "setHeightFog": {
+          "signature": "sc.lookdev.setHeightFog(options)",
+          "parameters": { "options": "{ enabled?: boolean, color?: string, near?: number, far?: number, density?: number, heightBase?: number, heightFalloff?: number }" },
+          "returns": "{ enabled, color, near, far, density }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "dispose": {
+          "signature": "sc.lookdev.dispose()",
+          "parameters": {},
+          "returns": "void",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        }
+      }
+    },
+    "cam": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "legacyAlias": "Merges preserved v11 sc.cam.applyShot / createSplineTrack / applySpline",
+      "methods": {
+        "direct": {
+          "signature": "sc.cam.direct(shotType, options)",
+          "parameters": {
+            "shotType": "'macro_orbit_reveal' | 'dolly_push' | 'crane_rise' | 'handheld_intimate' | 'whip_pan_cut' | 'multiplane_drift' | 'rack_focus_dialogue'",
+            "options": "{ target?: THREE.Object3D | [x,y,z], lensMM?: number [12..200] (35mm full-frame), fStop?: number [1..22], distance?: number, angleStart?: number, angleEnd?: number, elevation?: number, duration?: number, seed?: number, focusTarget?: THREE.Object3D | [x,y,z] }"
+          },
+          "returns": "{ ok, shotType, active, lensMM, fovDeg, fStop, evaluateAt(frameState), stop() }",
+          "errorCodes": ["E_CAM_UNKNOWN_SHOT_TYPE", "E_CAM_INVALID_LENS"],
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/01_macro_botanical/scenes/scene_01.js"
+        },
+        "getActiveController": {
+          "signature": "sc.cam.getActiveController()",
+          "parameters": {},
+          "returns": "Active CameraDirectController | null",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        }
+      }
+    },
+    "model": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext.sc", "v12StudioContext", "modularSceneContext.sc"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "loadVaultGLB": {
+          "signature": "sc.model.loadVaultGLB(assetId, options)",
+          "parameters": {
+            "assetId": "Registered local Vault GLB asset ID",
+            "options": "{ normalizeScale?: number, centerGround?: boolean, castShadow?: boolean, receiveShadow?: boolean }"
+          },
+          "returns": "Promise<{ ok, root, clips, hasAnimation, evaluateAnimationAt(timeSec, clipName), dispose, error? }>",
+          "errorCodes": ["E_VAULT_ASSET_NOT_FOUND", "E_GLB_PARSE_FAILED", "E_GLB_NO_ANIMATION"],
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "parseGlbBinary": {
+          "signature": "sc.model.parseGlbBinary(arrayBuffer, options)",
+          "parameters": { "arrayBuffer": "ArrayBuffer of local binary glTF 2.0 (.glb)", "options": "same as loadVaultGLB" },
+          "returns": "Promise<{ ok, root, clips, hasAnimation, evaluateAnimationAt(timeSec, clipName), dispose }>",
+          "errorCodes": ["E_GLB_PARSE_FAILED"],
+          "lifecycle": "setup",
+          "previewExportParity": true
+        }
+      }
+    },
+    "stage25d": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext", "v12StudioContext.sc", "modularSceneContext"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createStage": {
+          "signature": "stage25d.createStage(options)",
+          "parameters": { "options": "{ id?: string, baseCameraZ?: 6.0, referencePlaneZ?: 0, focalPlaneZ?: 0, autoPerspectiveScale?: true, dustMotes?: object }" },
+          "returns": "Stage handle { id, root, camera, layers: Map, config }",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/02_illustrated_25d_history/scenes/scene_01.js"
+        },
+        "addLayer": {
+          "signature": "stage25d.addLayer(stage, layerOptions)",
+          "parameters": {
+            "stage": "Stage handle returned by stage25d.createStage()",
+            "layerOptions": "{ id: string, z: number, width?: 2.0, height?: 2.0, x?: 0, y?: 0, texture?: THREE.Texture, svgText?: string, color?: string, opacity?: 1.0, lit?: true, rimColor?: string, rimIntensity?: number, isHud?: false, excludeFromPost?: false, participateInDoF?: true }"
+          },
+          "returns": "Layer handle { id, stageId, mesh, effectiveZ, participateInDoF, excludeFromPost, transform }",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/02_illustrated_25d_history/scenes/scene_01.js"
+        },
+        "setLayerTransform": {
+          "signature": "stage25d.setLayerTransform(stage, layerId, transform)",
+          "parameters": { "transform": "{ x?, y?, z?, rotation?, rotationX?, rotationY?, scale?, scaleX?, scaleY?, opacity?, visible? }" },
+          "returns": "Updated Layer handle",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "setLayerDepth": {
+          "signature": "stage25d.setLayerDepth(stage, layerId, z)",
+          "parameters": { "z": "finite world-space Z depth" },
+          "returns": "Updated Layer handle",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "setLayerVisibility": {
+          "signature": "stage25d.setLayerVisibility(stage, layerId, visible)",
+          "parameters": { "visible": "boolean" },
+          "returns": "Updated Layer handle",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "projectLayerToScreen": {
+          "signature": "stage25d.projectLayerToScreen(stage, layerId, cameraOverride, viewportW, viewportH)",
+          "parameters": { "cameraOverride": "optional THREE.Camera" },
+          "returns": "{ layerId, worldZ, ndcX, ndcY, ndcZ, screenX, screenY, cameraDistance, perspectiveCompensation, visible, participateInDoF, excludeFromPost }",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "removeLayer": {
+          "signature": "stage25d.removeLayer(stage, layerId)",
+          "parameters": {},
+          "returns": "boolean",
+          "lifecycle": "setup_and_dispose",
+          "previewExportParity": true
+        },
+        "disposeStage": {
+          "signature": "stage25d.disposeStage(stage)",
+          "parameters": {},
+          "returns": "{ alreadyDisposed, disposedLayers }",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        },
+        "disposeAllStages": {
+          "signature": "stage25d.disposeAllStages()",
+          "parameters": {},
+          "returns": "number of disposed stages",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        }
+      }
+    },
+    "rig2d": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext", "v12StudioContext.sc", "modularSceneContext"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "createRig": {
+          "signature": "rig2d.createRig(options)",
+          "parameters": { "options": "{ id?: string, defaultExpression?: 'neutral', sway?: { enabled, amplitudeRad, frequencyHz, phasePerDepth } }" },
+          "returns": "Rig handle { id, root, bones: Map, sprites: Map, deformMeshes: Map, expressions: Map }",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/02_illustrated_25d_history/scenes/scene_01.js"
+        },
+        "addBone": {
+          "signature": "rig2d.addBone(rig, boneOptions)",
+          "parameters": { "boneOptions": "{ id: string, parentId?: string|null, x?: 0, y?: 0, z?: 0, rotation?: 0, length?: 0.5, swayWeight?: number }" },
+          "returns": "Bone record { id, parentId, depth, group, worldX, worldY, worldRotation }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "reparentBone": {
+          "signature": "rig2d.reparentBone(rig, boneId, newParentId)",
+          "parameters": {},
+          "returns": "Updated Bone record",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "attachSprite": {
+          "signature": "rig2d.attachSprite(rig, boneId, assetRef, spriteOptions)",
+          "parameters": { "assetRef": "THREE.Texture | null", "spriteOptions": "{ slot?: string, width?: 1.0, height?: 1.0, color?: '#ffffff', offsetX?: 0, offsetY?: 0, offsetZ?: 0, deformable?: false, segmentsX?: 4, segmentsY?: 6, influenceBones?: string[] }" },
+          "returns": "Sprite record { slot, boneId, mesh, geometry, material, deformable }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "registerExpression": {
+          "signature": "rig2d.registerExpression(rig, expressionId, slotAssetMap)",
+          "parameters": { "expressionId": "string", "slotAssetMap": "Record<slotName, assetRef>" },
+          "returns": "Frozen sanitized slotAssetMap",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "setExpression": {
+          "signature": "rig2d.setExpression(rig, expressionId, localAssetMap)",
+          "parameters": {},
+          "returns": "{ ok, expressionId, activeExpression, appliedSlots, fallbackApplied, missingAssets }",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "setPose": {
+          "signature": "rig2d.setPose(rig, poseMap)",
+          "parameters": { "poseMap": "Record<boneId, { rotation?: number, x?: number, y?: number, z?: number, scaleX?: number, scaleY?: number }>" },
+          "returns": "World pose map",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "poseAt": {
+          "signature": "rig2d.poseAt(rig, timeSec, options)",
+          "parameters": { "timeSec": "absolute finite time >= 0", "options": "{ basePose?: Record<boneId, { rotation?, x?, y?, z?, scaleX?, scaleY? }>, sway?: object }" },
+          "returns": "World pose map (pure absolute-time evaluation)",
+          "lifecycle": "onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/02_illustrated_25d_history/scenes/scene_01.js"
+        },
+        "getWorldPose": {
+          "signature": "rig2d.getWorldPose(rig)",
+          "parameters": {},
+          "returns": "Record<boneId, { x, y, z, rotation, scaleX, scaleY }>",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "getDeformStats": {
+          "signature": "rig2d.getDeformStats(rig)",
+          "parameters": {},
+          "returns": "{ vertexBufferAllocations, meshes: Record<slot, { vertexCount, inPlaceUpdates, sameBufferReused, firstVertex }> }",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "disposeRig": {
+          "signature": "rig2d.disposeRig(rig)",
+          "parameters": {},
+          "returns": "{ alreadyDisposed, disposedSprites }",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        },
+        "disposeAllRigs": {
+          "signature": "rig2d.disposeAllRigs()",
+          "parameters": {},
+          "returns": "number of disposed rigs",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        }
+      }
+    },
+    "vault": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext", "v12StudioContext.sc", "modularSceneContext"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "syncManifest": {
+          "signature": "vault.syncManifest(manifest)",
+          "parameters": { "manifest": "{ schemaVersion: 120, assets: Array<{ id, type, path, sha256?, width?, height?, hasAlpha?, cutout? }> }" },
+          "returns": "{ ok, count, ids }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "registerLocalPayload": {
+          "signature": "vault.registerLocalPayload(assetId, payload)",
+          "parameters": { "assetId": "string", "payload": "{ dataUrl?, arrayBuffer?, texture?, width?, height?, hasAlpha? }" },
+          "returns": "{ ok, id }",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "img": {
+          "signature": "vault.img(alias)",
+          "parameters": { "alias": "Registered local image or cutout asset alias" },
+          "returns": "{ ok, id, alias, type: 'image'|'cutout', mimeType, relativePath, localUrl, sha256, sizeBytes, width, height, sourceType, payload }",
+          "errorCodes": ["E_VAULT_ASSET_NOT_FOUND", "E_VAULT_TYPE_MISMATCH", "E_VAULT_UNSAFE_PATH"],
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/05_modular_affiliate_video/scenes/scene_01.js"
+        },
+        "svg": {
+          "signature": "vault.svg(alias)",
+          "parameters": { "alias": "Registered local SVG asset alias" },
+          "returns": "{ ok, id, alias, type: 'svg', mimeType, relativePath, localUrl, sha256, payload }",
+          "errorCodes": ["E_VAULT_ASSET_NOT_FOUND", "E_VAULT_TYPE_MISMATCH"],
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "glb": {
+          "signature": "vault.glb(alias)",
+          "parameters": { "alias": "Registered local GLB asset alias" },
+          "returns": "{ ok, id, alias, type: 'glb', mimeType, relativePath, localUrl, sha256, payload }",
+          "errorCodes": ["E_VAULT_ASSET_NOT_FOUND", "E_VAULT_TYPE_MISMATCH"],
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "video": {
+          "signature": "vault.video(alias)",
+          "parameters": { "alias": "Registered local video asset alias" },
+          "returns": "{ ok, id, alias, type: 'video', mimeType, relativePath, localUrl, sha256, payload }",
+          "errorCodes": ["E_VAULT_ASSET_NOT_FOUND", "E_VAULT_TYPE_MISMATCH"],
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "has": {
+          "signature": "vault.has(assetId)",
+          "parameters": {},
+          "returns": "boolean",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "list": {
+          "signature": "vault.list(kindFilter)",
+          "parameters": { "kindFilter": "optional 'image'|'svg'|'glb'|'video'|'audio'" },
+          "returns": "Array<VaultAssetRecord>",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "getManifest": {
+          "signature": "vault.getManifest()",
+          "parameters": {},
+          "returns": "Frozen manifest snapshot",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "clear": {
+          "signature": "vault.clear()",
+          "parameters": {},
+          "returns": "void",
+          "lifecycle": "dispose",
+          "previewExportParity": true
+        }
+      }
+    },
+    "audio": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext", "v12FrameState", "modularSceneContext"],
+      "offline": true,
+      "deterministic": true,
+      "legacyAlias": "Preserves audio.react.{vo,bgm,energy,beatPump} SoA v2 alongside v12 word-level helpers",
+      "methods": {
+        "atWord": {
+          "signature": "audio.atWord(wordQuery, occurrenceIndex, overrideTimeSec)",
+          "parameters": { "wordQuery": "string (case-insensitive normalized word match)", "occurrenceIndex": "optional 0-based index (default 0)", "overrideTimeSec": "optional explicit timeSec" },
+          "returns": "{ hit, localT, progress, startSec, endSec, word, normalized, index, occurrenceIndex, confidence, uncertain } (index === -1 when word absent)",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/04_swiss_archival_editorial/scenes/scene_01.js"
+        },
+        "betweenWords": {
+          "signature": "audio.betweenWords(startWord, endWord, optionsOrTimeSec)",
+          "parameters": { "startWord": "string", "endWord": "string", "optionsOrTimeSec": "optional number timeSec or { startOccurrence?, endOccurrence?, timeSec? }" },
+          "returns": "{ active, progress, localT, startSec, endSec, startIndex, endIndex }",
+          "lifecycle": "onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/05_modular_affiliate_video/scenes/scene_02.js"
+        },
+        "words": {
+          "signature": "audio.words.{ count, all(), atTime(timeSec), find(keyword), alignmentMethod, alignmentStatus, metadata }",
+          "parameters": { "timeSec": "finite seconds for atTime()", "keyword": "string for find()" },
+          "returns": "Frozen word-index namespace backed by validated wordTimestamps.json",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "ducking": {
+          "signature": "audio.ducking.{ hasCurve, evaluateGainDbAt(timeSec), evaluateGainLinearAt(timeSec), sampleForTimelineDisplay(n), getPoints() }",
+          "parameters": { "timeSec": "finite seconds" },
+          "returns": "Piecewise-linear dB / linear gain identical in preview and Kotlin offline master export",
+          "lifecycle": "onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/05_modular_affiliate_video/scenes/scene_02.js"
+        },
+        "subtitles": {
+          "signature": "audio.subtitles.{ enabled, excludeFromPost, evaluateAt(timeSec), computeSafeLayout(W, H), render(ctx, timeSec, W, H), getHudLintDescriptor(W, H) }",
+          "parameters": { "timeSec": "finite seconds" },
+          "returns": "Active Auto-Karaoke line & per-word state snapshot (rendered post-FBO with excludeFromPost: true)",
+          "lifecycle": "onFrame",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/05_modular_affiliate_video/scenes/scene_01.js"
+        }
+      }
+    },
+    "timeline": {
+      "requiredSchemaVersion": 120,
+      "exposedOn": ["v12StudioContext", "v12FrameState", "modularSceneContext"],
+      "offline": true,
+      "deterministic": true,
+      "methods": {
+        "atWord": {
+          "signature": "timeline.atWord(wordQuery, actionOrOptions)",
+          "parameters": {
+            "wordQuery": "string matching word in wordTimestamps.json",
+            "actionOrOptions": "{ type?: 'camPulse'|'highlight'|'sfx'|'custom', intensity?: number, durationSec?: number, sfxId?: string, occurrence?: number, onTrigger?: function }"
+          },
+          "returns": "{ ok, ruleId, word, startSec, endSec, type }",
+          "lifecycle": "setup",
+          "previewExportParity": true,
+          "exampleRef": "examples/v12/02_illustrated_25d_history/scenes/scene_01.js"
+        },
+        "evaluateCamPulseAt": {
+          "signature": "timeline.evaluateCamPulseAt(timeSec)",
+          "parameters": { "timeSec": "finite seconds" },
+          "returns": "{ active, intensity, progress, word }",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "evaluateHighlightAt": {
+          "signature": "timeline.evaluateHighlightAt(timeSec)",
+          "parameters": { "timeSec": "finite seconds" },
+          "returns": "{ active, intensity, word, targetId }",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "getScheduledSfxCues": {
+          "signature": "timeline.getScheduledSfxCues()",
+          "parameters": {},
+          "returns": "Array<{ sfxId, timeSec, word, gainDb }>",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        },
+        "evaluateTriggersAt": {
+          "signature": "timeline.evaluateTriggersAt(timeSec)",
+          "parameters": { "timeSec": "finite seconds" },
+          "returns": "Array of deterministic active trigger snapshots at timeSec",
+          "lifecycle": "onFrame",
+          "previewExportParity": true
+        },
+        "resetPlaybackTriggers": {
+          "signature": "timeline.resetPlaybackTriggers()",
+          "parameters": {},
+          "returns": "void",
+          "lifecycle": "setup",
+          "previewExportParity": true
+        },
+        "getRules": {
+          "signature": "timeline.getRules()",
+          "parameters": {},
+          "returns": "Frozen Array of registered timeline.atWord rules",
+          "lifecycle": "setup_and_onFrame",
+          "previewExportParity": true
+        }
+      }
+    }
+  },
+  "lifecycle": {
+    "v12Persistent": {
+      "schemaVersion": 120,
+      "states": ["UNINITIALIZED", "INITIALIZING", "READY", "CONTEXT_LOST", "RESTORING", "DISPOSED", "FAILED"],
+      "setupContract": "setup(studio) executes exactly once per project/context generation; all geometries, materials, PMREM IBL, rigs, and FBOs are created here.",
+      "onFrameContract": "onFrame(state) is pure and deterministic from absolute (frameIndex, timeSec, sampleTimeSec, seed). Must support arbitrary out-of-order frame seeking.",
+      "renderModes": {
+        "VIEWPORT_PREVIEW": { "resolutionScale": "0.5..1.0 adaptive", "temporalSamples": 1, "purpose": "Interactive low-latency scrubbing" },
+        "CINEMA_EXPORT": { "resolutionScale": 1.0, "temporalSamples": "1..8 configurable shutter accumulation", "purpose": "Deterministic final MP4 export" }
+      },
+      "contextLossRecovery": "Listens to webglcontextlost / webglcontextrestored, increments contextGeneration, disposes stale FBO/PMREM caches, re-runs setup(studio) cleanly."
+    },
+    "v12ModularProject": {
+      "manifestFile": "project.json",
+      "sharedLookdevFile": "lookdev.js",
+      "overridesFile": "overrides.json",
+      "assetManifestFile": "assets/manifest.json",
+      "sceneModulesDir": "scenes/*.js",
+      "timelineModel": "OVERLAP_START",
+      "transitionTypes": ["crossfade", "whip_pan", "match_cut_zoom", "iris_wipe", "light_leak_flash"],
+      "sceneIsolation": "Each scene owns a private THREE.Scene, THREE.PerspectiveCamera, and V12ResourceRegistry; a failing scene disposes cleanly without corrupting sibling scenes."
+    },
+    "legacyStateless": {
+      "schemaVersions": "1..115",
+      "dispatch": "Automatic dispatch via script metadata/schemaVersion without forced migration; preserves legacy render(ctx, W, H, t, ...) and studio3D.createScene() semantics."
+    }
+  },
+  "bridge": {
+    "protocolVersion": 120,
+    "envelope": {
+      "requiredFields": ["protocolVersion", "type", "requestId", "projectId", "projectRevision", "payload", "error", "timestampMs"],
+      "revisionRule": "Stale requests with projectRevision < activeRevision are rejected deterministically without mutating state.",
+      "threadBoundary": "Kotlin Compose UI/Main thread -> WebView JS bridge (Main Looper) -> WebGL2 Canvas/Worker -> Native Kotlin Export/Audio/Vault I/O Dispatchers.IO"
+    },
+    "domains": {
+      "runtime": {
+        "events": ["runtime.contextLost", "runtime.contextRestored", "runtime.contextRestoreFailed"],
+        "notes": "Lifecycle and WebGL context generation sync."
+      },
+      "renderer": {
+        "events": ["render.telemetry"],
+        "notes": "Reports frameTimeMs, jsEvalMs, gpuSubmitMs, readbackMs, drawCalls, triangles, trackedGpuResources, activeSampleCount, fallbackReason."
+      },
+      "export": {
+        "events": ["export.started", "export.progress", "export.frame.completed", "export.warning", "export.failed", "export.completed"],
+        "notes": "Deterministic frame-by-frame export pipeline; MediaCodec isolation preserved."
+      },
+      "vault": {
+        "events": ["vault.import.request", "vault.import.progress", "vault.import.completed", "vault.import.failed", "vault.asset.deleted", "vault.asset.resolve"],
+        "notes": "Offline-first local project asset storage with canonical path containment inside project root."
+      },
+      "cutout": {
+        "events": ["cutout.start", "cutout.progress", "cutout.completed", "cutout.failed"],
+        "notes": "Local deterministic foreground/background cutout with alpha matte feathering."
+      },
+      "project": {
+        "events": ["project.load.request", "project.load.started", "project.load.progress", "project.load.completed", "project.load.failed", "project.scene.changed", "project.unload.completed"],
+        "notes": "Modular multi-scene project loading, revisioning, and resource disposal."
+      },
+      "audio": {
+        "events": ["audio.analysis.started", "audio.analysis.progress", "audio.analysis.completed", "audio.analysis.failed", "audio.alignment.started", "audio.alignment.progress", "audio.alignment.completed", "audio.alignment.failed", "audio.mastering.started", "audio.mastering.progress", "audio.mastering.completed", "audio.mastering.failed"],
+        "notes": "Word alignment, SoA v2 envelope analysis, canonical ducking, and -14 LUFS offline PCM mastering."
+      },
+      "linter": {
+        "events": ["studio.lint.completed"],
+        "notes": "Pre-flight visual, placement, safe-zone, and audio loudness lint reports."
+      },
+      "stage": {
+        "events": ["stage.select.request", "stage.select.result", "gizmo.interaction.started", "gizmo.interaction.updated", "gizmo.interaction.committed", "gizmo.interaction.cancelled"],
+        "notes": "3D viewport selection and non-destructive transform gizmo writing to overrides.json."
+      },
+      "timeline": {
+        "events": ["timeline.seek.request", "timeline.seek.result", "timeline.edit.request", "timeline.edit.completed", "timeline.edit.failed"],
+        "notes": "Multi-track NLE scrubbing, scene trimming/reordering, and word-marker navigation."
+      },
+      "contactSheet": {
+        "events": ["audit.contactSheet.start", "audit.contactSheet.progress", "audit.contactSheet.completed", "audit.contactSheet.failed"],
+        "notes": "Deterministic 3x3 (9-frame) visual audit grid with optional safe-zone and linter overlays."
+      },
+      "patchApplier": {
+        "events": ["patch.preview.request", "patch.preview.completed", "patch.apply.request", "patch.apply.completed", "patch.apply.failed", "patch.undo.request", "patch.redo.request"],
+        "notes": "Atomic diff/file patch preview, validation, revision-safe application, and undo/redo history."
+      },
+      "inspector": {
+        "events": ["inspector.value.request", "inspector.value.updated", "inspector.value.failed"],
+        "notes": "Live Visual Inspector property bindings synced to overrides.json."
+      }
+    }
+  },
+  "capabilities": {
+    "matrix": [
+      {
+        "feature": "AgX Tone Mapping",
+        "runtimeAvailable": true,
+        "deviceDependent": false,
+        "implementation": "THREE.AgXToneMapping (r172 value 6) + SRGBColorSpace",
+        "actualFallback": "ACESFilmicToneMapping if renderer lacks AgX",
+        "tested": true
+      },
+      {
+        "feature": "Procedural Studio IBL (PMREM)",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "5 offline deterministic softbox presets via THREE.PMREMGenerator",
+        "actualFallback": "Procedural hemisphere/directional studio light rig when headless or PMREM unavailable",
+        "tested": true
+      },
+      {
+        "feature": "Half-Float HDR FBO (RGBA16F)",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "WebGL2 EXT_color_buffer_float / HalfFloatType FBO",
+        "actualFallback": "RGBA8 FBO with reduced HDR headroom when half-float render target fails completeness check",
+        "tested": true
+      },
+      {
+        "feature": "GTAO (Ground-Truth Ambient Occlusion)",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "Half-res mobile WebGL2 FBO pass in Phase 2 compositor",
+        "actualFallback": "Disabled on MOBILE_LOW / software GPU; reported in sc.post.getStatus()",
+        "tested": true
+      },
+      {
+        "feature": "True Scene-Texture Liquid Glass Refraction",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "Multi-pass WebGL2 compositor background texture capture + IOR/dispersion shader",
+        "actualFallback": "MeshPhysicalMaterial transmission / Fresnel specular transparency; reports trueSceneRefractionAvailable: false",
+        "tested": true
+      },
+      {
+        "feature": "Inter-Layer Volumetric God Rays",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "Screen-space radial light scattering FBO pass + lightweight additive cones",
+        "actualFallback": "Lightweight translucent light shaft cone or disabled on MOBILE_LOW",
+        "tested": true
+      },
+      {
+        "feature": "GLB Model & Animation Evaluation",
+        "runtimeAvailable": true,
+        "deviceDependent": false,
+        "implementation": "Offline bundled GLTFLoader (r172) + deterministic AnimationMixer evaluation",
+        "actualFallback": "Explicit E_GLB_NO_ANIMATION / E_GLB_PARSE_FAILED error codes",
+        "tested": true
+      },
+      {
+        "feature": "Local Background Cutout",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "Native Android local segmentation + border-chroma/luminance matte & alpha feathering",
+        "actualFallback": "Deterministic local flood-fill/edge-matte cutout when ML delegate unavailable",
+        "tested": true
+      },
+      {
+        "feature": "Temporal Sub-Frame Accumulation (Motion Blur / AA)",
+        "runtimeAvailable": true,
+        "deviceDependent": true,
+        "implementation": "Deterministic Halton jitter + 1..8 sub-sample shutter accumulation cleared every frame",
+        "actualFallback": "CPU Uint8/Float32 accumulation fallback or sampleCount=1 on memory-constrained GPU",
+        "tested": true
+      },
+      {
+        "feature": "Direct MediaCodec Pipe",
+        "runtimeAvailable": false,
+        "deviceDependent": true,
+        "implementation": "Not active as zero-copy GL-to-Surface direct pipe; uses verified deterministic RGBA readback -> MediaCodec/MediaMuxer MP4 pipeline",
+        "actualFallback": "Verified CPU RGBA readback into Android MediaCodec H.264 + AAC MediaMuxer",
+        "tested": true
+      }
+    ]
+  },
+  "compatibility": {
+    "legacyPreservation": "Zero breaking removals of verified v10/v11.5 public APIs.",
+    "legacySchemaDispatch": "Scripts declaring schemaVersion 1..115 (or omitting schemaVersion) execute on legacy runtime path without auto-migration or forced AgX override.",
+    "preservedV115GoldenExamples": [
+      "GOLDEN_01_EDITORIAL_SWISS_KINETIC",
+      "GOLDEN_02_GOLDEN_HOUR_MEADOW",
+      "GOLDEN_03_CHIAROSCURO_STAIRS",
+      "GOLDEN_04_BOTANICAL_SPECIMEN",
+      "GOLDEN_05_REMOTION_TSX_COMPOSITION"
+    ]
+  },
+  "deprecations": [],
+  "examples": [
+    {
+      "id": "01_macro_botanical",
+      "generation": "v12.0",
+      "schemaVersion": 120,
+      "projectPath": "examples/v12/01_macro_botanical/project.json",
+      "title": "Blender-Grade Macro Botanical Product Commercial",
+      "keyApis": ["sc.lookdev", "sc.ibl.createStudioSoftbox", "sc.geo.latheBottle", "sc.geo.sculptedPedestal", "sc.geo.organicLeaf", "sc.mat.liquidGlass", "sc.mat.wetFoliage", "sc.place", "sc.cam.direct", "sc.post.configure"]
+    },
+    {
+      "id": "02_illustrated_25d_history",
+      "generation": "v12.0",
+      "schemaVersion": 120,
+      "projectPath": "examples/v12/02_illustrated_25d_history/project.json",
+      "title": "Volumetric 2.5D Illustrated Historical Storytelling Scene",
+      "keyApis": ["stage25d.createStage", "stage25d.addLayer", "rig2d.createRig", "rig2d.addBone", "rig2d.attachSprite", "rig2d.poseAt", "timeline.atWord", "sc.lookdev", "sc.cam.direct", "sc.post.configure"]
+    },
+    {
+      "id": "03_persistent_living_world",
+      "generation": "v12.0",
+      "schemaVersion": 120,
+      "projectPath": "examples/v12/03_persistent_living_world/project.json",
+      "title": "Persistent Living 3D Narrative World",
+      "keyApis": ["studio.setup", "studio.onFrame", "sc.rig.createSculptedMannequin", "sc.ground.createHeightfield", "sc.ground.createStairSurface", "sc.cloth.createDeterministicRibbon", "sc.foliage.createGroundedMeadow", "sc.post.configure", "sc.cam.direct"]
+    },
+    {
+      "id": "04_swiss_archival_editorial",
+      "generation": "v12.0",
+      "schemaVersion": 120,
+      "projectPath": "examples/v12/04_swiss_archival_editorial/project.json",
+      "title": "Swiss Archival Editorial + True Refractive Liquid Glass HUD",
+      "keyApis": ["layout.createGrid", "ktype.renderBlock", "sc.mat.liquidGlass", "sc.post.configure", "audio.atWord", "audio.betweenWords", "sc.hud.getSafeZone", "sc.lookdev"]
+    },
+    {
+      "id": "05_modular_affiliate_video",
+      "generation": "v12.0",
+      "schemaVersion": 120,
+      "projectPath": "examples/v12/05_modular_affiliate_video/project.json",
+      "title": "Modular Multi-Scene Affiliate Video",
+      "keyApis": ["vault.img", "sc.place", "sc.lookdev", "sc.cam.direct", "audio.atWord", "audio.betweenWords", "audio.ducking", "audio.subtitles", "timeline.atWord", "studio.lint"]
+    }
+  ],
   "editorial2dNamespaces": {
     "ktype": {
-      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "exposedOn": ["scriptGlobal", "StudioEngine", "modularSceneContext"],
       "offline": true,
       "deterministic": true,
       "methods": {
@@ -563,7 +1711,7 @@
       }
     },
     "layout": {
-      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "exposedOn": ["scriptGlobal", "StudioEngine", "modularSceneContext"],
       "offline": true,
       "deterministic": true,
       "methods": {
@@ -590,7 +1738,7 @@
       }
     },
     "vec2d": {
-      "exposedOn": ["scriptGlobal", "StudioEngine"],
+      "exposedOn": ["scriptGlobal", "StudioEngine", "modularSceneContext"],
       "offline": true,
       "deterministic": true,
       "methods": {

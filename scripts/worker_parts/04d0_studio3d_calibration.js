@@ -124,12 +124,13 @@ function clampAlbedoHex(colorInput, opts) {
   return rgbToHexString(rgb[0] * scale, rgb[1] * scale, rgb[2] * scale);
 }
 
-// Three.js r149 compatible color/linear texture encoding helpers (Iron Rule #8)
+// Three.js r172+ color/linear texture colorSpace helpers with legacy r149 `.encoding` mirror
 function applyColorTexEncoding(tex) {
   if (!tex || typeof THREE === "undefined") return tex;
-  if ("colorSpace" in tex && typeof THREE.SRGBColorSpace !== "undefined") {
+  if (typeof THREE.SRGBColorSpace !== "undefined") {
     tex.colorSpace = THREE.SRGBColorSpace;
-  } else if (typeof THREE.sRGBEncoding !== "undefined") {
+  }
+  if (typeof THREE.sRGBEncoding !== "undefined") {
     tex.encoding = THREE.sRGBEncoding;
   }
   return tex;
@@ -137,27 +138,30 @@ function applyColorTexEncoding(tex) {
 
 function applyLinearTexEncoding(tex) {
   if (!tex || typeof THREE === "undefined") return tex;
-  if ("colorSpace" in tex && typeof THREE.NoColorSpace !== "undefined") {
+  if (typeof THREE.NoColorSpace !== "undefined") {
     tex.colorSpace = THREE.NoColorSpace;
-  } else if (typeof THREE.LinearEncoding !== "undefined") {
+  }
+  if (typeof THREE.LinearEncoding !== "undefined") {
     tex.encoding = THREE.LinearEncoding;
   }
   return tex;
 }
 
-// Single authoritative setter for renderer tone mapping & exposure
+// Single authoritative setter for renderer colorSpace, tone mapping & exposure (Three.js r172+ & legacy safe)
 function configureRendererColorPipeline(renderer, opts) {
   if (!renderer || typeof THREE === "undefined") return;
   const o = opts || {};
   const mode = String(o.mode || "pbr").toLowerCase();
+  const tmOpt = o.toneMapping ? String(o.toneMapping).toLowerCase() : "";
 
   if ("outputColorSpace" in renderer && typeof THREE.SRGBColorSpace !== "undefined") {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-  } else if (typeof THREE.sRGBEncoding !== "undefined") {
+  }
+  if ("outputEncoding" in renderer && typeof THREE.sRGBEncoding !== "undefined") {
     renderer.outputEncoding = THREE.sRGBEncoding;
   }
 
-  if (mode === "toon" || o.toneMapping === "none") {
+  if (mode === "toon" || tmOpt === "none") {
     if (typeof THREE.NoToneMapping !== "undefined") {
       renderer.toneMapping = THREE.NoToneMapping;
     }
@@ -165,6 +169,28 @@ function configureRendererColorPipeline(renderer, opts) {
       o.exposure !== undefined ? Number(o.exposure) : STUDIO3D_CALIBRATION.TOON_DEFAULT_EXPOSURE,
       STUDIO3D_CALIBRATION.MIN_EXPOSURE,
       1.05
+    );
+    renderer.toneMappingExposure = exp;
+  } else if (mode === "cinema" || tmOpt === "agx") {
+    if (typeof THREE.AgXToneMapping !== "undefined") {
+      renderer.toneMapping = THREE.AgXToneMapping;
+    } else if (typeof THREE.ACESFilmicToneMapping !== "undefined") {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    const exp = clampNum(
+      o.exposure !== undefined ? Number(o.exposure) : 1.0,
+      STUDIO3D_CALIBRATION.MIN_EXPOSURE,
+      1.35
+    );
+    renderer.toneMappingExposure = exp;
+  } else if (tmOpt === "aces" || tmOpt === "acesfilmic") {
+    if (typeof THREE.ACESFilmicToneMapping !== "undefined") {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    const exp = clampNum(
+      o.exposure !== undefined ? Number(o.exposure) : STUDIO3D_CALIBRATION.PBR_DEFAULT_EXPOSURE,
+      STUDIO3D_CALIBRATION.MIN_EXPOSURE,
+      STUDIO3D_CALIBRATION.MAX_EXPOSURE
     );
     renderer.toneMappingExposure = exp;
   } else {
@@ -181,6 +207,36 @@ function configureRendererColorPipeline(renderer, opts) {
     renderer.toneMappingExposure = exp;
   }
 }
+
+// Centralized Three.js r149 -> r172+ Compatibility Adapter
+const STUDIO3D_R172_COMPAT = Object.freeze({
+  getRevision() {
+    return typeof THREE !== "undefined" && THREE && THREE.REVISION ? String(THREE.REVISION) : "0";
+  },
+  isR170Plus() {
+    const rev = parseInt(this.getRevision(), 10);
+    return Number.isFinite(rev) && rev >= 170;
+  },
+  applyColorTexEncoding,
+  applyLinearTexEncoding,
+  configureRendererColorPipeline,
+  // Calibrates legacy schemaVersion < 120 point/spot lights under r172 physical lighting units
+  calibrateLightForSchema(light, schemaVersion, opts) {
+    if (!light || typeof THREE === "undefined") return light;
+    const sv = Number(schemaVersion || 115);
+    const o = opts || {};
+    if (sv >= 120) {
+      return light;
+    }
+    if ((light.isPointLight || light.isSpotLight) && !o.physicalUnits && this.isR170Plus()) {
+      // Three.js r155+ removed useLegacyLights; legacy scripts authored for r149 expect decay=0 unless specified
+      if (o.decay === undefined && light.decay === 2) {
+        light.decay = 0;
+      }
+    }
+    return light;
+  }
+});
 
 // Scene albedo & emissive audit on scene render (warns [studio3D:W101], never throws)
 function auditSceneMaterials(scene) {

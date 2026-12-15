@@ -38,8 +38,8 @@ class Phase6AiAndContractV115Test {
         assertTrue("runtime-api-contract.json must exist at repo root", contractFile.isFile)
 
         val manifest = CapabilityManifestLoader.fromJson(contractFile.readText(Charsets.UTF_8))
-        assertEquals("11.5.0", manifest.contractVersion)
-        assertEquals("149", manifest.threeRevision)
+        assertEquals("12.0.0", manifest.contractVersion)
+        assertEquals("172", manifest.threeRevision)
         assertEquals(
             setOf("ik", "rig", "scatter", "mesh", "fx", "cam", "post", "hud", "ground", "mat", "light", "foliage", "cloth"),
             manifest.v11Namespaces.keys
@@ -161,7 +161,7 @@ class Phase6AiAndContractV115Test {
         )
         assertTrue(repairPrompt.userPrompt.contains("W_UNKNOWN_SC_METHOD"))
         assertTrue(repairPrompt.userPrompt.contains("sc.fx.createGlassFractureMaterial"))
-        assertTrue(repairPrompt.systemPrompt.contains("schemaVersion=115"))
+        assertTrue(repairPrompt.systemPrompt.contains("schemaVersion=120"))
     }
 
     @Test

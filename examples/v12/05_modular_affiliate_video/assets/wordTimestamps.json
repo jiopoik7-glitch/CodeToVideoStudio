@@ -1,0 +1,19 @@
+{
+  "format": "codetovideo-word-timestamps",
+  "schemaVersion": 120,
+  "durationSec": 8.0,
+  "alignmentMethod": "AUTHORED_TIMECODE_IMPORT",
+  "alignmentStatus": "READY",
+  "words": [
+    { "word": "Pure", "startSec": 0.20, "endSec": 0.65, "confidence": 0.99 },
+    { "word": "botanical", "startSec": 0.70, "endSec": 1.40, "confidence": 0.98 },
+    { "word": "radiance", "startSec": 1.50, "endSec": 2.35, "confidence": 0.99 },
+    { "word": "absorbs", "startSec": 2.80, "endSec": 3.45, "confidence": 0.98 },
+    { "word": "in", "startSec": 3.50, "endSec": 3.75, "confidence": 0.99 },
+    { "word": "three", "startSec": 3.80, "endSec": 4.25, "confidence": 0.99 },
+    { "word": "seconds", "startSec": 4.30, "endSec": 5.05, "confidence": 0.98 },
+    { "word": "Shop", "startSec": 5.45, "endSec": 5.95, "confidence": 0.99 },
+    { "word": "now", "startSec": 6.00, "endSec": 6.55, "confidence": 0.99 },
+    { "word": "today", "startSec": 6.65, "endSec": 7.45, "confidence": 0.99 }
+  ]
+}

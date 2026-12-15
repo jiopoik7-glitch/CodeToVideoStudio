@@ -40,6 +40,10 @@ enum class ExpectedAssetFormat(
     GLTF_BIN("bin", AssetPayloadValidator.MAX_3D_OR_HDR_ASSET_BYTES),
     HDR("hdr", AssetPayloadValidator.MAX_3D_OR_HDR_ASSET_BYTES),
     SVG("svg", AssetPayloadValidator.MAX_GENERAL_ASSET_BYTES),
+    MP4_VIDEO("mp4", AssetPayloadValidator.MAX_VIDEO_ASSET_BYTES),
+    WAV_AUDIO("wav", AssetPayloadValidator.MAX_VIDEO_ASSET_BYTES),
+    MP3_AUDIO("mp3", AssetPayloadValidator.MAX_VIDEO_ASSET_BYTES),
+    M4A_AUDIO("m4a", AssetPayloadValidator.MAX_VIDEO_ASSET_BYTES),
     LOTTIE_JSON("json", AssetPayloadValidator.MAX_LOTTIE_BYTES),
     API_JSON("json", AssetPayloadValidator.MAX_API_JSON_BYTES);
 
@@ -70,6 +74,10 @@ data class ValidatedPayloadResult(
             "gltf" -> "model/gltf+json"
             "bin" -> "application/octet-stream"
             "hdr" -> "image/vnd.radiance"
+            "mp4" -> "video/mp4"
+            "wav" -> "audio/wav"
+            "mp3" -> "audio/mpeg"
+            "m4a" -> "audio/mp4"
             "json" -> "application/json"
             else -> "application/octet-stream"
         }
@@ -133,6 +141,7 @@ class CountingInputStream(
 object AssetPayloadValidator {
     const val MAX_GENERAL_ASSET_BYTES = 15L * 1024L * 1024L // 15 MB
     const val MAX_3D_OR_HDR_ASSET_BYTES = 25L * 1024L * 1024L // 25 MB
+    const val MAX_VIDEO_ASSET_BYTES = 50L * 1024L * 1024L // 50 MB
     const val MAX_LOTTIE_BYTES = 5L * 1024L * 1024L // 5 MB
     const val MAX_API_JSON_BYTES = 5L * 1024L * 1024L // 5 MB
 
@@ -218,6 +227,10 @@ object AssetPayloadValidator {
                 val sanitized = SvgSanitizer.sanitize(String(bytes, StandardCharsets.UTF_8))
                 ValidatedPayloadResult("svg", sanitized.toByteArray(StandardCharsets.UTF_8).size.toLong())
             }
+            ExpectedAssetFormat.MP4_VIDEO -> validateMp4(bytes)
+            ExpectedAssetFormat.WAV_AUDIO -> validateWavAudio(bytes)
+            ExpectedAssetFormat.MP3_AUDIO -> validateMp3Audio(bytes)
+            ExpectedAssetFormat.M4A_AUDIO -> validateM4aAudio(bytes)
             ExpectedAssetFormat.LOTTIE_JSON -> {
                 LottieSanitizer.validateAndSanitize(String(bytes, StandardCharsets.UTF_8))
                 ValidatedPayloadResult("json", bytes.size.toLong())
@@ -541,6 +554,76 @@ object AssetPayloadValidator {
             )
         }
         return ValidatedPayloadResult("hdr", bytes.size.toLong(), dimB, dimA)
+    }
+
+    private fun validateMp4(bytes: ByteArray): ValidatedPayloadResult {
+        // ISO Base Media File Format (MP4): [4-byte BE boxSize >= 12]['f','t','y','p'][4-byte majorBrand]...
+        if (bytes.size < 16) {
+            throw MaliciousPayloadException("Payload MP4 terlalu kecil (< 16 byte).")
+        }
+        val boxSize = ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+        if (boxSize < 12 || boxSize > bytes.size) {
+            throw MaliciousPayloadException("Header box size MP4 ftyp tidak valid ($boxSize).")
+        }
+        if (bytes[4] != 'f'.code.toByte() ||
+            bytes[5] != 't'.code.toByte() ||
+            bytes[6] != 'y'.code.toByte() ||
+            bytes[7] != 'p'.code.toByte()
+        ) {
+            throw MaliciousPayloadException("Magic bytes MP4 (ftyp box) tidak ditemukan.")
+        }
+        val majorBrand = String(bytes, 8, 4, StandardCharsets.US_ASCII)
+        val allowedBrands = setOf("isom", "iso2", "mp41", "mp42", "avc1", "M4V ", "qt  ", "dash", "msnv")
+        if (majorBrand !in allowedBrands) {
+            throw MaliciousPayloadException("Major brand MP4 '$majorBrand' tidak dikenali atau tidak didukung.")
+        }
+        return ValidatedPayloadResult("mp4", bytes.size.toLong())
+    }
+
+    private fun validateWavAudio(bytes: ByteArray): ValidatedPayloadResult {
+        if (bytes.size < 44) {
+            throw MaliciousPayloadException("Payload WAV terlalu kecil (< 44 byte).")
+        }
+        val riff = String(bytes, 0, 4, StandardCharsets.US_ASCII)
+        val wave = String(bytes, 8, 4, StandardCharsets.US_ASCII)
+        if (riff != "RIFF" || wave != "WAVE") {
+            throw MaliciousPayloadException("Magic bytes WAV (RIFF...WAVE) tidak valid.")
+        }
+        return ValidatedPayloadResult("wav", bytes.size.toLong())
+    }
+
+    private fun validateMp3Audio(bytes: ByteArray): ValidatedPayloadResult {
+        if (bytes.size < 4) {
+            throw MaliciousPayloadException("Payload MP3 terlalu kecil.")
+        }
+        val isId3 = bytes[0] == 'I'.code.toByte() && bytes[1] == 'D'.code.toByte() && bytes[2] == '3'.code.toByte()
+        val b0 = bytes[0].toInt() and 0xFF
+        val b1 = bytes[1].toInt() and 0xFF
+        val isMpegSync = b0 == 0xFF && (b1 and 0xE0) == 0xE0
+        if (!isId3 && !isMpegSync) {
+            throw MaliciousPayloadException("Magic bytes MP3 (ID3 atau MPEG frame sync) tidak ditemukan.")
+        }
+        return ValidatedPayloadResult("mp3", bytes.size.toLong())
+    }
+
+    private fun validateM4aAudio(bytes: ByteArray): ValidatedPayloadResult {
+        if (bytes.size < 16) {
+            throw MaliciousPayloadException("Payload M4A terlalu kecil (< 16 byte).")
+        }
+        val boxSize = ByteBuffer.wrap(bytes, 0, 4).order(ByteOrder.BIG_ENDIAN).int
+        if (boxSize < 12 || boxSize > bytes.size) {
+            throw MaliciousPayloadException("Header box size M4A ftyp tidak valid ($boxSize).")
+        }
+        val boxType = String(bytes, 4, 4, StandardCharsets.US_ASCII)
+        if (boxType != "ftyp") {
+            throw MaliciousPayloadException("Magic bytes M4A (ftyp box) tidak ditemukan.")
+        }
+        val majorBrand = String(bytes, 8, 4, StandardCharsets.US_ASCII)
+        val allowed = setOf("M4A ", "M4B ", "mp42", "isom", "iso2", "qt  ", "dash")
+        if (majorBrand !in allowed) {
+            throw MaliciousPayloadException("Major brand M4A '$majorBrand' tidak dikenali atau tidak didukung.")
+        }
+        return ValidatedPayloadResult("m4a", bytes.size.toLong())
     }
 
     private fun hasPrefix(bytes: ByteArray, vararg expected: Int): Boolean {

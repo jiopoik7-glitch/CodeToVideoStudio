@@ -69,6 +69,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
         project: StudioProject,
         onProgress: (Int, Int) -> Unit,
         onLiveFrame: (Bitmap) -> Unit = {},
+        onExportEvent: (ExportEventV12) -> Unit = {},
         onComplete: (Result<Uri>) -> Unit
     ) {
         if (running) return
@@ -78,7 +79,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
         executor.execute {
             val wakeLock = acquireRenderWakeLock()
             try {
-                val outputUri = executeSingleProjectRender(project, onProgress, onLiveFrame)
+                val outputUri = executeSingleProjectRender(project, onProgress, onLiveFrame, onExportEvent)
                 main.post { onComplete(Result.success(outputUri)) }
             } catch (error: Throwable) {
                 runtime.cancelPending()
@@ -201,15 +202,23 @@ class RenderController(private val context: Context, private val runtime: WebCan
     private fun executeSingleProjectRender(
         project: StudioProject,
         onProgress: (Int, Int) -> Unit,
-        onLiveFrame: (Bitmap) -> Unit
+        onLiveFrame: (Bitmap) -> Unit,
+        onExportEvent: (ExportEventV12) -> Unit = {}
     ): Uri {
         var uri: Uri? = null
         var encoder: MediaCodecSurfaceEncoder? = null
         var fileDescriptor: android.os.ParcelFileDescriptor? = null
+        val jobId = "export_${System.currentTimeMillis()}"
+        val exportStartedAtMs = System.currentTimeMillis()
         try {
             check(runtime.exportSupported) { "Export frame belum tersedia pada Android System WebView ini." }
             val settings = project.renderSettings
             val (width, height) = settings.dimensions()
+            val frameClock = RationalFrameClock.fromFps(
+                fps = settings.fps,
+                numeratorOverride = settings.fpsNumerator,
+                denominatorOverride = settings.fpsDenominator
+            )
             val meta = ProjectMetadataParser.parse(project.sourceBody)
             val effectiveAudio = project.effectiveAudioConfig(meta)
             val effBgmPreset = if (settings.bgmPreset != "none" && settings.bgmPreset.isNotBlank()) settings.bgmPreset else effectiveAudio.bgmPreset
@@ -267,8 +276,9 @@ class RenderController(private val context: Context, private val runtime: WebCan
                     ?: "Ditemukan kesalahan kritis saat pemeriksaan Pre-Flight."
                 throw IllegalStateException("${pfReport.summaryLabelId}: $firstErr")
             }
-
-            val preflightCache = mutableMapOf<Int, ByteArray>()
+            pfReport.warnings.forEach { warningMsg ->
+                main.post { onExportEvent(ExportEventV12.Warning(jobId, "W_PREFLIGHT", warningMsg)) }
+            }
 
             val aspectTag = settings.aspect.replace(":", "x")
             val displayName = "CodeToVideo_${aspectTag}_${System.currentTimeMillis()}.mp4"
@@ -290,24 +300,70 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 height = height,
                 fps = settings.fps,
                 quality = settings.quality,
-                audioTrack = encodedAudio
+                audioTrack = encodedAudio,
+                fpsNumerator = frameClock.fpsNumerator,
+                fpsDenominator = frameClock.fpsDenominator
             )
             encoder = activeEncoder
 
+            val requestedSamples = maxOf(settings.temporalSampleCount, settings.motionBlurSamples)
+            main.post {
+                onExportEvent(
+                    ExportEventV12.Started(
+                        jobId = jobId,
+                        width = width,
+                        height = height,
+                        fpsNumerator = frameClock.fpsNumerator,
+                        fpsDenominator = frameClock.fpsDenominator,
+                        totalFrames = total,
+                        requestedTemporalSamples = requestedSamples
+                    )
+                )
+            }
+
+            // Bounded 1-frame render/encode pipeline overlap:
+            // While MediaCodec hardware encodes frame N, WebView renders frame N+1 concurrently
+            // (max in-flight depth = 1, strict FIFO order, zero silent drops, explicit backpressure).
             val previewStep = if (settings.fps >= 60) 6 else 4
+            var inflightFuture = if (total > 0) runtime.requestExportFrame(project, 0, false) else null
             for (frame in 0 until total) {
                 check(!cancelled.get()) { "Render dibatalkan." }
-                val rgba = preflightCache.remove(frame)
-                    ?: runtime.requestExportFrame(project, frame, false).get(35, TimeUnit.SECONDS)
-                check(rgba.size == width * height * 4) { "Ukuran payload frame $frame tidak valid." }
-                activeEncoder.writeFrame(frame, rgba)
+                val currentFuture = inflightFuture
+                    ?: throw IllegalStateException("In-flight future untuk frame $frame tidak tersedia.")
+                val tWaitStartNs = System.nanoTime()
+                val rgba = currentFuture.get(35, TimeUnit.SECONDS)
+                val renderWaitMs = (System.nanoTime() - tWaitStartNs) / 1_000_000.0
+                val verticalFlipped = runtime.lastExportFrameVerticalFlipped
+
+                // Dispatch frame N+1 immediately while encoder processes frame N (bounded depth = 1)
+                inflightFuture = if (frame + 1 < total && !cancelled.get()) {
+                    runtime.requestExportFrame(project, frame + 1, false)
+                } else {
+                    null
+                }
+
+                FramePixelBufferValidator.validateRgbaFrame(
+                    width = width,
+                    height = height,
+                    actualByteLength = rgba.size,
+                    verticalFlipped = verticalFlipped
+                )
+                val tEncodeStartNs = System.nanoTime()
+                val ptsUs = activeEncoder.writeFrame(frame, rgba, verticalFlip = verticalFlipped)
+                val encodeMs = (System.nanoTime() - tEncodeStartNs) / 1_000_000.0
+
                 if (frame == 0 || frame == total - 1 || frame % previewStep == 0) {
                     makePreviewBitmap(rgba, width, height)?.let { bmp ->
                         main.post { onLiveFrame(bmp) }
                     }
                 }
                 val completed = frame + 1
-                main.post { onProgress(completed, total) }
+                val pct = (completed.toDouble() * 100.0) / total.coerceAtLeast(1)
+                main.post {
+                    onProgress(completed, total)
+                    onExportEvent(ExportEventV12.FrameCompleted(jobId, frame, ptsUs, renderWaitMs, encodeMs))
+                    onExportEvent(ExportEventV12.Progress(jobId, completed, total, pct))
+                }
             }
             activeEncoder.finish()
             encoder = null
@@ -316,8 +372,22 @@ class RenderController(private val context: Context, private val runtime: WebCan
             validateVideo(outputUri)
             val publish = ContentValues().apply { put(MediaStore.Video.Media.IS_PENDING, 0) }
             check(context.contentResolver.update(outputUri, publish, null, null) == 1) { "MP4 dibuat tetapi tidak bisa dipublikasikan ke Galeri." }
+            val totalDurationMs = (System.currentTimeMillis() - exportStartedAtMs).coerceAtLeast(0L)
+            main.post {
+                onExportEvent(ExportEventV12.Completed(jobId, outputUri.toString(), total, totalDurationMs))
+            }
             return outputUri
         } catch (error: Throwable) {
+            main.post {
+                onExportEvent(
+                    ExportEventV12.Failed(
+                        jobId = jobId,
+                        code = if (error is AudioRenderException) "E_EXPORT_AUDIO" else "E_EXPORT_FAILED",
+                        message = error.message ?: error.javaClass.simpleName,
+                        recoverable = true
+                    )
+                )
+            }
             runCatching { encoder?.release() }
             runCatching { fileDescriptor?.close() }
             uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }

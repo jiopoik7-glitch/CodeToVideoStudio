@@ -45,9 +45,9 @@ import app.codetovideo.studio.R
  * Script Health Validator, Visual Prompt Wizard, Studio Hub, Onboarding, and SKILL.md.
  */
 object AppVersion {
-    const val DISPLAY = "v11.5"
-    const val FULL = "v11.5.0"
-    const val EDITION = "Auteur Cinema & Editorial Masterpiece Edition"
+    const val DISPLAY = "v12.0"
+    const val FULL = "v12.0.0"
+    const val EDITION = "Aether Cinema Edition"
 }
 
 /**
@@ -318,12 +318,14 @@ fun StudioTheme(
     content: @Composable () -> Unit
 ) {
     val palette = if (darkTheme) DarkStudioPalette else LightStudioPalette
-    CompositionLocalProvider(LocalStudioPalette provides palette) {
-        MaterialTheme(
-            colorScheme = toMaterialScheme(palette),
-            typography = CraftTypography,
-            content = content
-        )
+    ProvideLiquidGlassTokens(darkTheme = darkTheme) {
+        CompositionLocalProvider(LocalStudioPalette provides palette) {
+            MaterialTheme(
+                colorScheme = toMaterialScheme(palette),
+                typography = CraftTypography,
+                content = content
+            )
+        }
     }
 }
 

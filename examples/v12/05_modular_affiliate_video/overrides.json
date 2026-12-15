@@ -1,0 +1,10 @@
+{
+  "schemaVersion": 120,
+  "projectId": "v12_golden_05_modular_affiliate_video",
+  "projectRevision": 1,
+  "objects": {
+    "hero_product_cutout": {
+      "scale": { "x": 1.04, "y": 1.04, "z": 1.04 }
+    }
+  }
+}

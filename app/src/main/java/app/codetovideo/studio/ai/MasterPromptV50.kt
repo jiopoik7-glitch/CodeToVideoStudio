@@ -5,10 +5,10 @@ import app.codetovideo.studio.core.StudioTemplatesV90
 import app.codetovideo.studio.render.SfxCatalog
 
 /**
- * Single source of truth for CodeToVideoStudio v11.5.0 ("Auteur Cinema & Editorial Masterpiece Edition"):
- * - 1-Tap Copy Master Prompt v11.5 & Remotion TSX Skill Prompt v11.5
- * - Visual Prompt Wizard v11.5 supporting Offline 100% vs Hybrid Cloud v11 (`onlineAssets` + Fail-Soft Offline Fallback)
- * - Interactive Feature Explorer demos & copyable snippets for Studio Hub (including Hybrid v9, Remotion v8 & MP 01 - MP 06)
+ * Single source of truth for CodeToVideoStudio v12.0.0 ("Aether Cinema Edition"):
+ * - 1-Tap Copy Master Prompt v12.0 & Remotion TSX Skill Prompt v12.0
+ * - Visual Prompt Wizard v12.0 supporting Offline 100% vs Hybrid Cloud (`onlineAssets` + Fail-Soft Offline Fallback)
+ * - Interactive Feature Explorer demos & copyable snippets for Studio Hub (v12.0 Aether Cinema + preserved v11.5)
  */
 object MasterPromptV50 {
 
@@ -772,10 +772,10 @@ ui.captions(ctx, [
      * 100% deterministic, broadcast-grade Single-File Remotion TSX for CodeToVideoStudio v11.5.
      */
     fun buildRemotionTsxSkillPrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Remotion Motion Designer & Creative Technologist untuk **CodeToVideoStudio v11.5.0 (Auteur Cinema & Editorial Masterpiece Edition — Single-File TSX Runtime)**.")
+        appendLine("Kamu adalah Principal Remotion Motion Designer & Creative Technologist untuk **CodeToVideoStudio v12.0.0 (Aether Cinema Edition — Single-File TSX Runtime)**.")
         appendLine()
         appendLine("## 1. LINGKUNGAN RUNTIME & ALLOWLIST IMPORT (ZERO-TRUST WEBVIEW)")
-        appendLine("- Seluruh kode ditulis dalam **SATU FILE TSX/JSX** yang dikompilasi secara lokal oleh Sucrase + React 18 + `remotion_shim.js` v11.5 pada resolusi logis kanonik **1080p** (`1080x1920` untuk `9:16`, `1920x1080` untuk `16:9`, `1080x1080` untuk `1:1`).")
+        appendLine("- Seluruh kode ditulis dalam **SATU FILE TSX/JSX** yang dikompilasi secara lokal oleh Sucrase + React 18 + `remotion_shim.js` v12.0 pada resolusi logis kanonik **1080p** (`1080x1920` untuk `9:16`, `1920x1080` untuk `16:9`, `1080x1080` untuk `1:1`).")
         appendLine("- **ALLOWLIST IMPORT (HANYA gunakan modul ini)**:")
         appendLine("  1. `'react'`: `useState`, `useEffect`, `useMemo`, `useRef`, `useCallback`.")
         appendLine("  2. `'remotion'`: `AbsoluteFill`, `Sequence`, `Series` (+ `Series.Sequence` dengan dukungan `offset` negatif), `Loop`, `Freeze`, `useCurrentFrame`, `useVideoConfig`, `spring`, `measureSpring`, `interpolate`, `interpolateColors` (OKLab), `Easing` (`bezier`, `in`, `out`, `inOut`, `quad`, `cubic`, `quart`, `quint`, `sin`, `circle`, `exp`, `elastic`, `back`, `bounce`), `random`, `staticFile`, `Img`, `Video`, `Audio`, `Composition`, `registerRoot`.")
@@ -784,18 +784,18 @@ ui.captions(ctx, [
         appendLine("  5. `'@remotion/paths'`: `evolvePath(progress, path)`, `getLength(path)`, `getPointAtLength(path, dist)`, `getTangentAtLength(path, dist)`, `interpolatePath(progress, pathA, pathB)`.")
         appendLine("  6. `'@remotion/noise'`: `noise2D(seed, x, y)`, `noise3D(seed, x, y, z)`, `noise4D(seed, x, y, z, w)`.")
         appendLine("  7. `'lucide-react'`: 70+ ikon SVG tajam (`Sparkles`, `ShieldCheck`, `ArrowUpRight`, `CheckCircle2`, `Star`, `Zap`, `Layers`, `Cpu`, `TrendingUp`, `BarChart2`, `Compass`, `ShoppingBag`, dll. + Proxy fallback).")
-        appendLine("  8. `'three'`: `import * as THREE from 'three'` (Three.js r149 WebGL2 di dalam `<canvas ref={...} />`).")
+        appendLine("  8. `'three'`: `import * as THREE from 'three'` (Three.js r172 WebGL2 di dalam `<canvas ref={...} />`).")
         appendLine("  9. `'@remotion/google-fonts/*'`: mis. `import { loadFont } from '@remotion/google-fonts/Syne'`. Saat Online (dan dideklarasikan di `onlineAssets.fonts`), WOFF2/TTF asli di-pin ke Vault lokal sebelum Frame 0; saat Offline otomatis fallback ke 5 font lokal (`'Plus Jakarta Sans'`, `'Inter'`, `'Playfair Display'`, `'Instrument Serif'`, `'JetBrains Mono'`).")
         appendLine("  10. `'@remotion/layout-utils'` (`measureText`, `fitText`, `fitTextOnNLines`, `fillTextBox`) dan `'@remotion/motion-blur'` (`Trail`, `CameraMotionBlur`).")
         appendLine("- **FORBIDDEN IMPORTS & NETWORK CALLS**: DILARANG memakai `fetch()`, `XMLHttpRequest`, `WebSocket`, URL eksternal mentah, `zod`, `@remotion/media`, `@remotion/effects`, `@remotion/fonts`, `@remotion/lottie`, `@remotion/gif`, atau relative file `./...` / `../...`.")
         appendLine()
-        appendLine("## 2. KONTRAK METADATA HYBRID v11.5 (`/*<studio-meta>*/` WAJIB DI ATAS FILE)")
-        appendLine("Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file (`schemaVersion: 115`). Deklarasikan `onlineAssets` bila memakai foto stok, Google Fonts, atau Iconify, dan SELALU sediakan fallback visual saat Mode Offline:")
+        appendLine("## 2. KONTRAK METADATA HYBRID v12.0 (`/*<studio-meta>*/` WAJIB DI ATAS FILE)")
+        appendLine("Sertakan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas file (`schemaVersion: 120`, backward-compatible `1..115`). Deklarasikan `onlineAssets` bila memakai foto stok, Google Fonts, atau Iconify, dan SELALU sediakan fallback visual saat Mode Offline:")
         appendLine("```tsx")
         appendLine("/*<studio-meta>")
         appendLine("{")
-        appendLine("  \"schemaVersion\": 115,")
-        appendLine("  \"title\": \"Judul Video Remotion Hybrid v11.5\",")
+        appendLine("  \"schemaVersion\": 120,")
+        appendLine("  \"title\": \"Judul Video Remotion Hybrid v12.0\",")
         appendLine("  \"defaultDurationSeconds\": 12,")
         appendLine("  \"onlineAssets\": {")
         appendLine("    \"photos\": [{ \"id\": \"editorial_hero\", \"provider\": \"pexels\", \"query\": \"luxury watch macro editorial\" }],")
@@ -825,19 +825,20 @@ ui.captions(ctx, [
         appendLine("- **5-Layer Visual Depth**: Setiap scene wajib memiliki (1) Ambient Mesh Gradient + Noise Orb, (2) Architectural Hairline Grid / Background Geometry, (3) Hero Focal Stage (Photo/Shape/Chart/Product/3D Canvas), (4) Frosted Glass HUD & Masked Kinetic Typography, (5) Safe-Zone Footer.")
         appendLine("- **Safe-Zone `9:16` (`1080x1920`)**: Gunakan `padding: '210px 140px 340px 76px'` pada container teks/HUD utama agar bebas dari tombol TikTok/Reels/Shorts.")
         appendLine()
-        appendLine("Sekarang tuliskan satu file kode **Remotion React/TSX v11.5** lengkap yang 100% deterministik, berstandar broadcast motion design, memiliki fallback Offline anti layar hitam, dan langsung siap render untuk permintaan berikut:")
+        appendLine("Sekarang tuliskan satu file kode **Remotion React/TSX v12.0** lengkap yang 100% deterministik, berstandar broadcast motion design, memiliki fallback Offline anti layar hitam, dan langsung siap render untuk permintaan berikut:")
     }
 
     fun buildCopyablePrompt(): String = buildString {
-        appendLine("Kamu adalah Principal Creative Technologist, Remotion Motion Designer, Fine-Art DKV Director & 3D Cinema Graphics Engineer untuk **CodeToVideoStudio v11.5.0 (Auteur Cinema & Editorial Masterpiece Edition — 100% Offline-First Hybrid Engine)**.")
-        appendLine("Seluruh helper `sc.*` v11.5 bersifat **opsional (*optional superpowers*, bukan kandang)** dan disinkronkan langsung dengan `runtime-api-contract.json` (`11.5.0`).")
+        appendLine("Kamu adalah Principal Creative Technologist, Remotion Motion Designer, Fine-Art DKV Director & 3D Cinema Graphics Engineer untuk **CodeToVideoStudio v12.0.0 (Aether Cinema Edition — 100% Offline-First Mobile Cinema Engine)**.")
+        appendLine("Seluruh helper `sc.*` v12.0 dan v11.5 disinkronkan langsung dengan `runtime-api-contract.json` (`12.0.0`).")
         appendLine()
-        appendLine("## 1. OMNI-ENGINE v11.5 & KONTRAK WAJIB (VERIFIED API + CINEMA PRECISION v11.5 + HYBRID CLOUD-ASSET + REMOTION TSX)")
-        appendLine("1. **6 Mode Runtime OmniRouter (Zero-Trust Air-Gapped WebView + 6-Stage Pre-Flight Gate + Pre-Flight Vault Cache)**:")
-        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX v11.5): Mendukung `import React from 'react'`, `'remotion'`, `'@remotion/transitions'`, `'@remotion/shapes'`, `'@remotion/paths'`, `'@remotion/noise'`, `'lucide-react'`, `'three'`, dan `'@remotion/google-fonts/*'` pada kanvas kanonik 1080p.")
-        appendLine("   - `studio-v6` (Studio Native 2D/3D JS): Gunakan `/*<studio-meta> ... </studio-meta>*/` dengan `\"schemaVersion\": 115` (kompatibel penuh 1..115). Mendukung blok `onlineAssets`, Dual-Format `props`, `fx.timeline`, serta Dual-Format `sfxCues` / `audio.cues`.")
-        appendLine("   - `html-sandbox`, `web-creative`, `p5-native`, dan `glsl-shader` (dengan validator GLSL ES 3.00 scope-aware & exact line-mapping v11.5).")
-        appendLine("2. **AUTEUR CINEMA 3D & EDITORIAL 2D MODULES v11.5 (`sc.*`, `ktype`, `layout`, `vec2d`, `fx.*` — 100% OFFLINE-FIRST)**:")
+        appendLine("## 1. AETHER CINEMA v12.0 & KONTRAK WAJIB (VERIFIED API + THREE.JS r172 + PERSISTENT LIFECYCLE + REMOTION TSX)")
+        appendLine("1. **6 Mode Runtime OmniRouter + Persistent v12.0 Scene Graph (`\"schemaVersion\": 120`, kompatibel penuh `1..115`)**:")
+        appendLine("   - `v12-persistent` (`\"schemaVersion\": 120`): Gunakan `setup(studio)` / `onFrame(state)` atau proyek modular `project.json` + `lookdev.js` + `scenes/*.js` dengan `sc.lookdev`, `sc.ibl.createStudioSoftbox`, `sc.geo.*`, `sc.mat.*`, `sc.place`, `sc.cam.direct`, `sc.post.configure`, `stage25d.*`, `rig2d.*`, `vault.*`, `audio.atWord`, `timeline.atWord`, dan `studio.lint()`.")
+        appendLine("   - `remotion-native` (Real Remotion React/TSX/JSX v12.0): Mendukung `import React from 'react'`, `'remotion'`, `'@remotion/transitions'`, `'@remotion/shapes'`, `'@remotion/paths'`, `'@remotion/noise'`, `'lucide-react'`, `'three'` (r172), dan `'@remotion/google-fonts/*'` pada kanvas kanonik 1080p.")
+        appendLine("   - `studio-v6` (Studio Native 2D/3D JS): Mendukung `schemaVersion: 1..115`, `onlineAssets`, Dual-Format `props`, `fx.timeline`, serta `sfxCues` / `audio.cues`.")
+        appendLine("   - `html-sandbox`, `web-creative`, `p5-native`, dan `glsl-shader` (dengan validator GLSL ES 3.00 scope-aware & exact line-mapping).")
+        appendLine("2. **AUTEUR CINEMA 3D & EDITORIAL 2D MODULES (`sc.*`, `ktype`, `layout`, `vec2d`, `fx.*` — 100% OFFLINE-FIRST)**:")
         appendLine("   - `sc.ik`: `sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out)` (+Y canonical bone axis, scale-aware clamping), `sc.ik.worldToLocalQuaternion(parentWorldQuat, childWorldQuat, out)`.")
         appendLine("   - `sc.rig`: `sc.rig.createSculptedMannequin(options)` (default `warm_wood` + brass joints, `setGaze`, `applyBreathing`, `lockFootToGround`, `dispose`), `sc.rig.createMannequin(options)`, serta `sc.rig.lockFootToGround(rig, side, groundYOrFn, frame)`.")
         appendLine("   - `sc.ground`: `sc.ground.createHeightfield(options)`, `sc.ground.createStairSurface(options)`, `sc.ground.heightAt(surface, x, z)`, `sc.ground.normalAt(surface, x, z)`, `sc.ground.snapObject(obj, surface, x, z, opts)`, `sc.ground.resolveCameraClearance(camPos, surface, minHeight, opts)`.")
@@ -849,7 +850,7 @@ ui.captions(ctx, [
         appendLine("   - `sc.cam`: `sc.cam.applyShot(camera, shotConfig, t)`, `sc.cam.createSplineTrack(options)`, `sc.cam.applySpline(camera, track, frame, config)` (`tracking`, `dolly`, `orbit`, `whipPan`, `dollyZoom`, `rackFocus` + ground clearance).")
         appendLine("   - `sc.post` & `sc.hud`: `sc.post.configure(options)`, `sc.post.getConfig()`, `sc.hud.getSafeZone`, `sc.hud.title`, `sc.hud.subtitle`.")
         appendLine("   - **Pro Editorial 2D**: `ktype.renderBlock(ctx, opts)` (`char`|`word`|`line`, optical kerning, Audio SoA sync), `layout.createGrid(W, H, opts)`, `layout.drawBlueprintGuides(ctx, grid, opts)`, `layout.drawSpecimenCaption(ctx, grid, opts)`, `vec2d.drawTrimPath`, `vec2d.morphPaths`, `vec2d.drawOrganicInkStroke`, `fx.motionBlurPass`, `fx.prismEdge`, `fx.liquidGlassCard`.")
-        appendLine("3. **HYBRID ONLINE ASSET SYSTEM v11.5 (`online.*` & `studio3D.online.*`) + WAJIB FAIL-SOFT OFFLINE FALLBACK**:")
+        appendLine("3. **HYBRID ONLINE ASSET SYSTEM v12.0 (`online.*` & `studio3D.online.*`) + WAJIB FAIL-SOFT OFFLINE FALLBACK**:")
         appendLine("   - WebView tidak pernah menyentuh internet secara langsung (DILARANG KERAS `fetch()`, `XMLHttpRequest`, `WebSocket`, atau URL eksternal mentah). Deklarasikan aset online di `onlineAssets` dalam `/*<studio-meta>*/`.")
         appendLine("   - API 2D & Tipografi: `online.photo`, `online.font` / `online.fontSpec`, `online.icon`, `online.lottie`, `online.isReady`, `online.isOnlineMode`.")
         appendLine("   - API 3D Poly Haven & Stage: `sc.online.loadHDRI` / `sc.online.setHDRI`, `sc.online.loadPBR`, `sc.online.loadModel` / `sc.online.addModel`, `sc.addStagePedestal`, `sc.setCamera`, `sc.cameraRig.orbitHero`, `sc.dispose()`.")
@@ -874,7 +875,7 @@ ui.captions(ctx, [
         appendLine("Isi `audio.cues` atau `sfxCues` di `/*<studio-meta>*/` menggunakan ID valid di bawah ini:")
         append(SfxCatalog.compactPromptList())
         appendLine()
-        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v11.5.0 yang artistik, deterministik, bebas ghost API, dan siap jalan 100% Offline maupun Hybrid Online berdasarkan permintaan berikut:")
+        appendLine("Sekarang buatkan kode video animasi CodeToVideoStudio v12.0.0 yang artistik, deterministik, bebas ghost API, dan siap jalan 100% Offline maupun Hybrid Online berdasarkan permintaan berikut:")
     }
 
     fun buildWizardPrompt(
@@ -896,14 +897,14 @@ ui.captions(ctx, [
         return buildString {
             appendLine(buildCopyablePrompt())
             appendLine()
-            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v11.5) ===")
+            appendLine("=== SPESIFIKASI PROYEK (VISUAL PROMPT WIZARD v12.0) ===")
             appendLine("- Topik / Cerita: ${topic.ifBlank { "Video explainer & showcase produk berestetika broadcast motion design & fine-art DKV" }}")
             appendLine("- Rasio Aspek: $aspect")
             appendLine("- Durasi Target: $durationSeconds detik (30 FPS, defaultDurationSeconds: $durationSeconds)")
             appendLine("- Gaya Visual: $styleTitle — $styleDetail")
             appendLine(
                 if (isHybridMode) {
-                    "- Mode Aset Jaringan: HYBRID CLOUD v11 (Online Pre-Flight + Fail-Soft Offline Fallback). Sertakan blok \"onlineAssets\" di /*<studio-meta>*/ (\"schemaVersion\": 115) untuk aset Poly Haven HDRI/PBR/GLB, Stock Photo, Google Fonts, Iconify, atau Lottie, dan WAJIB sertakan fallback visual prosedural agar tetap tampil utuh tanpa layar hitam saat dijalankan di Mode Offline."
+                    "- Mode Aset Jaringan: HYBRID CLOUD v12 (Online Pre-Flight + Fail-Soft Offline Fallback). Sertakan blok \"onlineAssets\" di /*<studio-meta>*/ (\"schemaVersion\": 120) untuk aset Poly Haven HDRI/PBR/GLB, Stock Photo, Google Fonts, Iconify, atau Lottie, dan WAJIB sertakan fallback visual prosedural agar tetap tampil utuh tanpa layar hitam saat dijalankan di Mode Offline."
                 } else {
                     "- Mode Aset Jaringan: OFFLINE 100% (Default Zero-Network). Gunakan murni aset lokal, geometri prosedural 2D/3D, dan 5 font bawaan tanpa ketergantungan unduhan jaringan."
                 }
@@ -915,7 +916,7 @@ ui.captions(ctx, [
                 }
             }
             appendLine()
-            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v11.5.0 tanpa error dan tanpa layar hitam baik saat Mode Offline maupun Mode Online.")
+            appendLine("Pastikan 100% bisa langsung dijalankan di CodeToVideoStudio v12.0.0 tanpa error dan tanpa layar hitam baik saat Mode Offline maupun Mode Online.")
         }
     }
 
@@ -983,18 +984,18 @@ ui.captions(ctx, [
     }
 
     /**
-     * Modular, version-locked prompt sections consumed by [PromptComposer] (Phase 6).
-     * Eliminates prompt duplication and ensures every tier stays atomic and synced to v11.5.0.
+     * Modular, version-locked prompt sections consumed by [PromptComposer].
+     * Eliminates prompt duplication and ensures every tier stays atomic and synced to v12.0.0.
      */
-    fun buildCoreInvariantsSection(contractVersion: String = "11.5.0"): PromptSection = PromptSection(
+    fun buildCoreInvariantsSection(contractVersion: String = "12.0.0"): PromptSection = PromptSection(
         tier = PromptTier.CORE_INVARIANTS,
-        id = "core_invariants_v115",
-        title = "CORE INVARIANTS (CodeToVideoStudio v$contractVersion | schemaVersion=115)",
+        id = "core_invariants_v120",
+        title = "CORE INVARIANTS (CodeToVideoStudio v$contractVersion | schemaVersion=120)",
         content = """
             1. DETERMINISM: SceneOutput = F(frame, fps, duration, seed, props, assets). NEVER use Math.random(), Date.now(), performance.now(), setTimeout, setInterval, or requestAnimationFrame for animation state. Use rand(), frame, t, p, rm.spring, fx.timeline, and ease.*.
-            2. ZERO-NETWORK RENDERER: NEVER call fetch(), XMLHttpRequest, WebSocket, eval, or external CDN URLs inside render scripts. Declare optional cloud assets in /*<studio-meta>*/ onlineAssets with mandatory offline procedural fallback (zero black screens).
-            3. VALID METADATA HEADER: Always begin with valid JSON inside /*<studio-meta> ... </studio-meta>*/ using "schemaVersion": 115, defaultDurationSeconds, seed, props, and audio cues from SfxCatalog.
-            4. SAFE-ZONE & CLEAN OUTPUT: Respect ui.safeRect(W, H) / sc.hud.getSafeZone. Return ONLY ONE complete ready-to-render code block without extra prose.
+            2. ZERO-NETWORK RENDERER: NEVER call fetch(), XMLHttpRequest, WebSocket, eval, or external CDN URLs inside render scripts. Register local project assets in Local Asset Vault (`vault.*`) or declare optional cloud assets with mandatory offline procedural fallback (zero black screens).
+            3. VALID METADATA HEADER: Always begin single-file scripts with valid JSON inside /*<studio-meta> ... </studio-meta>*/ using "schemaVersion": 120 (or 1..115 for legacy scripts), defaultDurationSeconds, seed, props, and audio cues from SfxCatalog.
+            4. SAFE-ZONE & CLEAN OUTPUT: Respect ui.safeRect(W, H) / sc.hud.getSafeZone and run studio.lint() before final export. Return ONLY ONE complete ready-to-render code block without extra prose.
         """.trimIndent()
     )
 
@@ -1007,10 +1008,10 @@ ui.captions(ctx, [
                 - Safe-Zone 9:16 (1080x1920): padding '210px 140px 340px 76px' for primary HUD/headlines.
             """.trimIndent()
             PromptTrack.STUDIO_3D -> """
-                TRACK: Studio Native 3D Cinema (Three.js r149 + studio3D.createScene + sc.* v11.5 namespaces).
-                - Always draw 3D via sc.renderTo(ctx) BEFORE drawing 2D HUD overlays (ui.safeRect, sc.hud.title, ui.comic, ui.captions).
-                - Use sc.rig.createMannequin + lockFootToGround for ground contact, sc.cam.applyShot for deterministic camera framing, and opt-in sc.post.configure({ toneMapping: 'aces', exposure, dither, bloom }).
-                - Keep GPU allocations clean and call sc.dispose() if manually tearing down custom resources.
+                TRACK: Studio Native 3D Cinema (Three.js r172 + v12.0 persistent setup()/onFrame() + preserved studio3D.createScene & sc.* namespaces).
+                - Use sc.lookdev() + sc.ibl.createStudioSoftbox() + sc.geo.* + sc.mat.* + sc.place() + sc.cam.direct() + sc.post.configure() for schemaVersion 120 scenes.
+                - Legacy v11.5 scripts using studio3D.createScene + sc.renderTo(ctx) + sc.hud.title remain fully supported.
+                - Keep GPU allocations in setup() and dispose cleanly via V12ResourceRegistry / sc.dispose().
             """.trimIndent()
             PromptTrack.CANVAS_2D -> """
                 TRACK: Studio Native 2D Motion Graphics & Editorial DKV (Canvas 2D + ui.*, dkv.*, rm.*, cam2D.*, phys2D.*).
@@ -1019,9 +1020,9 @@ ui.captions(ctx, [
                 - Use cam2D.follow + cam2D.apply inside ctx.save()/ctx.restore(), keeping HUD outside camera transform.
             """.trimIndent()
             PromptTrack.OMNI_FULL -> """
-                TRACK: Studio Native Omni Engine (2D Canvas + 3D Three.js r149 + Verified Audio Cues).
+                TRACK: Studio Native Omni Engine v12.0 (2D Canvas + 3D Three.js r172 + 2.5D stage25d/rig2d + Audio Director).
                 - 2D: const safe = ui.safeRect(W, H); rm.spring, rm.transitionSeries, rm.fx, cam2D, dkv.art, dkv.type, ui.affiliate, ui.comic, ui.captions.
-                - 3D: studio3D.createScene({ mode: 'pbr' | 'toon' }), sc.ik, sc.rig, sc.scatter, sc.mesh, sc.fx, sc.cam, sc.post, sc.hud, sc.renderTo(ctx) BEFORE 2D HUD.
+                - 3D: v12.0 setup()/onFrame() with sc.lookdev, sc.ibl, sc.geo, sc.mat, sc.place, sc.cam.direct, sc.post, stage25d, rig2d, vault, studio.lint() — plus preserved v11.5 studio3D.createScene & sc.ik/rig/ground/foliage/cloth.
                 - Local offline fonts always available: 'Plus Jakarta Sans', 'Playfair Display', 'Instrument Serif', 'Inter', 'JetBrains Mono'.
             """.trimIndent()
         }

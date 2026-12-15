@@ -1,0 +1,1522 @@
+# PHASE 6 — AETHER CINEMA FINAL CONTRACT & RELEASE LOCK
+# SINGLE SOURCE OF TRUTH
+# RUNTIME API CONTRACT 12.0.0
+# AI DIRECTOR BRAIN
+# FIVE VERIFIED GOLDEN EXAMPLES
+# V11.5 BACKWARD COMPATIBILITY REGRESSION
+# FINAL ANDROID APK RELEASE AUDIT
+
+PROJECT: CodeToVideo Studio v12.0.0
+EDITION: Aether Cinema Edition
+
+DEPENDENCIES:
+- Phase 1: Persistent Scene Graph and Core Renderer.
+- Phase 2: Physical LookDev, Compositor, 2.5D, Rig2D, Vault, GLB.
+- Phase 3: Semantic Director, Camera Grammar, Multi-Scene Runner, Linter.
+- Phase 4: Audio-First Director and Offline Mastering.
+- Phase 5: Liquid Glass UI, NLE, Contact Sheet, Patch Applier.
+
+TARGET:
+Android APK only.
+
+EXECUTION MODE:
+FINAL REPOSITORY AUDIT + DOCUMENTATION GENERATION + REGRESSION VERIFICATION.
+
+POLICY:
+NO HALLUCINATED APIs.
+NO DOCUMENTATION-ONLY FEATURES.
+NO BROKEN LEGACY CONTRACTS.
+ZERO-TODO.
+ZERO-STUB.
+BUILDABLE RELEASE.
+
+<ROLE>
+
+Act as a Principal Runtime API Architect, Software Documentation Engineer, AI Prompt Architect, Golden Example Validation Engineer, Android Release Engineer, and Backward Compatibility Auditor.
+
+Your responsibility is to synchronize every public runtime API, project schema, Skill document, example, and regression test with the actual implemented CodeToVideo Studio v12.0 repository.
+
+The executable implementation is the single source of truth.
+
+Documentation must describe the actual implementation, not the original feature wishlist.
+
+</ROLE>
+
+# 0. FINAL PRE-IMPLEMENTATION AUDIT
+
+Before changing any documentation:
+
+1. Read docs/V12_ARCHITECTURE_BLUEPRINT.md.
+2. Read the implementation reports for Phases 1–5.
+3. Inspect actual JavaScript runtime source.
+4. Inspect actual Kotlin bridge implementation.
+5. Inspect actual renderer implementation.
+6. Inspect actual Three.js bundle/version.
+7. Inspect actual GPU capability system.
+8. Inspect actual material and post-processing implementations.
+9. Inspect actual semantic DSL implementations.
+10. Inspect actual project runner.
+11. Inspect actual audio implementation.
+12. Inspect actual timeline/UI implementation.
+13. Inspect overrides.json handling.
+14. Inspect local Asset Vault.
+15. Inspect tests and sample projects.
+16. Inspect current runtime-api-contract.json.
+17. Inspect current SKILL.md.
+18. Inspect all existing v11.5 Golden Examples.
+19. Inspect GitHub Actions.
+20. Run the actual project tests and build before documentation changes.
+
+Do not blindly trust completion reports.
+
+Verify every claimed API against the implementation.
+
+If a previous phase exposed a feature that does not actually work:
+- Identify the mismatch.
+- Determine whether it can be corrected without destabilizing the application.
+- Fix the implementation if feasible.
+- Otherwise mark it unsupported.
+- Do not document the unsupported API as verified.
+
+Never conceal failed acceptance criteria.
+
+# 1. API REVERSE-ENGINEERING AUDIT
+
+Build a complete inventory of all public runtime APIs.
+
+Inspect actual runtime registration points, exports, namespace construction, wrapper functions, and public signatures.
+
+Include:
+
+## 1.1 Phase 1 APIs
+
+Audit:
+- setup.
+- onFrame.
+- studio.setup().
+- studio.onFrame().
+- Runtime schema dispatch.
+- Render mode selection.
+- Capability query.
+- Persistent scene lifecycle.
+- Resource ownership.
+- Temporal accumulation.
+- Telemetry.
+- Export bridge.
+- Context-loss recovery.
+
+## 1.2 Phase 2 APIs
+
+Audit:
+- sc.ibl.*.
+- sc.mat.*.
+- sc.geo.*.
+- sc.post.*.
+- stage25d.*.
+- rig2d.*.
+- vault.*.
+- sc.model.*.
+- GLB animation evaluation.
+- Cutout integration.
+
+## 1.3 Phase 3 APIs
+
+Audit:
+- sc.place().
+- onTopOf().
+- standingOn().
+- clingingTo().
+- nextTo().
+- sc.lookdev().
+- sc.cam.direct().
+- Modular scene runner.
+- Project loading.
+- Scene transitions.
+- studio.lint().
+
+## 1.4 Phase 4 APIs
+
+Audit:
+- word timestamp import.
+- Word alignment methods.
+- Subtitle/karaoke APIs.
+- audio.atWord().
+- audio.betweenWords().
+- timeline.atWord().
+- Ducking curve.
+- Audio-reactive SoA v2.
+- Offline PCM mastering interfaces.
+- Loudness measurement.
+
+## 1.5 Phase 5 Interfaces
+
+Audit:
+- Stage selection.
+- Transform Gizmo.
+- Timeline interaction.
+- Project revision handling.
+- Contact sheet generation.
+- Patch validation.
+- Patch preview.
+- Patch application.
+- Atomic file replacement.
+- Undo/redo.
+- Visual Inspector.
+- Native-to-WebView events.
+
+## 1.6 Legacy APIs
+
+Audit all existing v11.5 namespaces, including:
+- sc.*.
+- ktype.
+- layout.
+- vec2d.
+- fx.*.
+- audio.react.vo.
+- audio.react.bgm.
+- audio.react.energy.
+- audio.react.beatPump.
+- Existing model/geometry/camera APIs.
+- Existing compatibility adapters.
+
+Preserve every public signature that remains part of the existing v11.5 contract.
+
+Do not remove an old API simply because a new API replaces its internal implementation.
+
+# 2. UPDATE runtime-api-contract.json TO 12.0.0
+
+Update the existing runtime-api-contract.json.
+
+Do not assume its existing root structure.
+
+Inspect and preserve useful established metadata.
+
+The resulting contract must have:
+
+- Explicit contract version.
+- Supported schema versions.
+- Namespaces.
+- Function signatures.
+- Argument types.
+- Optional argument defaults.
+- Return types.
+- Error behavior.
+- Deterministic behavior.
+- Lifecycle requirements.
+- Runtime capability requirements.
+- Legacy compatibility metadata.
+
+Target version:
+
+12.0.0
+
+New runtime schema:
+
+120
+
+Supported legacy schemas:
+
+1..115
+
+## 2.1 Contract Structure
+
+Use the existing repository structure where possible.
+
+A logical contract model should include:
+
+{
+  "contractVersion": "12.0.0",
+  "runtimeSchemaVersion": 120,
+  "supportedLegacySchemaVersions": {
+    "minimum": 1,
+    "maximum": 115
+  },
+  "runtime": {
+    "name": "CodeToVideo Studio",
+    "edition": "Aether Cinema Edition",
+    "renderer": "WebGL2",
+    "deterministic": true,
+    "offlineFirst": true
+  },
+  "namespaces": {},
+  "lifecycle": {},
+  "bridge": {},
+  "capabilities": {},
+  "compatibility": {},
+  "deprecations": [],
+  "examples": []
+}
+
+This is a logical target shape.
+
+Adapt it to the actual existing contract format without deleting required established fields.
+
+## 2.2 Function Documentation Requirements
+
+Every API entry must contain, where applicable:
+
+- Exact namespace.
+- Exact method.
+- Exact public signature.
+- Parameter types.
+- Parameter defaults.
+- Return type.
+- Return object shape.
+- Error behavior.
+- Required schemaVersion.
+- Required lifecycle.
+- Preview/export compatibility.
+- Determinism notes.
+- GPU capability requirements.
+- Fallback behavior.
+- Legacy alias information.
+- Example reference.
+
+Do not use vague function descriptions.
+
+## 2.3 Required v12 Namespace Inventory
+
+Verify and document these namespaces when genuinely implemented:
+
+### Persistent Lifecycle
+- setup.
+- onFrame.
+- studio.setup.
+- studio.onFrame.
+
+### LookDev and Materials
+- sc.ibl.
+- sc.mat.
+- sc.geo.
+
+### Rendering
+- sc.post.
+
+### Semantic Director
+- sc.place.
+- sc.lookdev.
+- sc.cam.direct.
+
+### 3D Models
+- sc.model.
+
+### 2.5D
+- stage25d.
+- rig2d.
+
+### Asset Management
+- vault.
+
+### Audio Director
+- audio.atWord.
+- audio.betweenWords.
+- timeline.atWord.
+
+### Validation
+- studio.lint.
+
+The list must be checked against actual source.
+
+If a namespace exists but only some functions are implemented:
+- Document only the implemented members.
+- Do not represent the entire namespace as complete.
+
+## 2.4 Return Shape Validation
+
+For every return object:
+- Verify actual field names.
+- Verify optional fields.
+- Verify null behavior.
+- Verify error fields.
+- Verify asynchronous/synchronous behavior.
+
+Do not copy return schemas from the original specification without validating their implementation.
+
+## 2.5 Native Bridge Contract
+
+Document all real bridge messages.
+
+Include:
+- protocolVersion.
+- Message type.
+- Request shape.
+- Response shape.
+- Error codes.
+- Request ID.
+- Project ID.
+- Revision behavior.
+- Thread boundary.
+- Message timing.
+
+Group events by domain:
+- Runtime.
+- Renderer.
+- Export.
+- Vault.
+- Cutout.
+- Project.
+- Audio.
+- Linter.
+- Stage.
+- Timeline.
+- Contact Sheet.
+- Patch Applier.
+- Inspector.
+
+Never expose undocumented private native implementation details as public APIs.
+
+## 2.6 Capability Matrix
+
+Create a capability matrix.
+
+Example:
+
+| Feature | Runtime Available | Device Dependent | Actual Fallback | Tested |
+|---|---|---|---|---|
+| AgX | Verified status | Renderer dependent | Actual fallback | Yes/No |
+| Half-float FBO | Verified status | GPU dependent | RGBA8 or reduced pass | Yes/No |
+| GTAO | Verified status | GPU dependent | SSAO/basic | Yes/No |
+| True Refraction | Verified status | GPU dependent | Physical transmission/basic | Yes/No |
+| God Rays | Verified status | GPU dependent | Disabled/lower-quality path | Yes/No |
+| GLB Animation | Verified status | Asset dependent | Explicit unsupported error | Yes/No |
+| Background Cutout | Verified status | Model/device dependent | Actual local fallback | Yes/No |
+| Temporal Accumulation | Verified status | GPU dependent | Lower sample count | Yes/No |
+| Direct MediaCodec Pipe | Verified status | Architecture/device dependent | Verified CPU readback path | Yes/No |
+
+Never infer capability availability from the intended feature list.
+
+Use actual tests.
+
+## 2.7 Automated Contract Consistency
+
+Create or extend validation so the runtime and API contract cannot silently diverge.
+
+Where the architecture permits, use:
+- A namespace registration manifest.
+- Generated API metadata.
+- Signature tests.
+- Schema validation.
+- Example compilation tests.
+
+The validator must check:
+- Every documented public function exists.
+- Function names match.
+- Namespace names match.
+- Declared return shapes match where machine-readable verification is possible.
+- Required schema versions match.
+- Documentation examples use valid API signatures.
+
+Do not create an overly invasive reflection system that breaks the runtime.
+
+Use the safest approach compatible with the existing architecture.
+
+# 3. CREATE render-video-code-skill-v12.0.md
+
+Create:
+
+render-video-code-skill-v12.0.md
+
+Also update the existing in-app exportable Skill document using the repository's real export mechanism.
+
+The final document must be an AI Director Brain.
+
+Its purpose:
+
+A general-purpose LLM should be able to create structured, high-quality, technically valid, deterministic cinema projects using semantic direction rather than manually reconstructing low-level engine internals.
+
+Supported models may include:
+- Gemini.
+- Claude.
+- GPT.
+- DeepSeek.
+- Other LLMs that follow the document's instructions.
+
+Do not make claims that a specific LLM is guaranteed to generate perfect code.
+
+The Skill document must reduce ambiguity and provide verified executable patterns.
+
+# 4. AI DIRECTOR BRAIN — REQUIRED DOCUMENT STRUCTURE
+
+Use this structure.
+
+## PART I — SYSTEM IDENTITY
+
+Explain:
+- The application architecture.
+- Offline-first behavior.
+- Mobile WebGL2 constraints.
+- Android platform.
+- Version 12.0.0.
+- SchemaVersion 120.
+- Legacy compatibility.
+- Deterministic rendering requirements.
+
+Explicitly state that this is a mobile rasterized rendering pipeline.
+
+Do not imply desktop Blender rendering equivalence.
+
+## PART II — MANDATORY THREE-STAGE AI WORKFLOW
+
+Every AI-generated video project must follow exactly these three creative engineering stages.
+
+### STAGE 1 — LOOKDEV & STORY BLUEPRINT
+
+Before writing code, establish:
+
+- Narrative objective.
+- Target platform/aspect ratio.
+- Visual genre.
+- Main subject.
+- Supporting objects.
+- Scene hierarchy.
+- Color palette.
+- Lighting direction.
+- LookDev preset.
+- Lens language.
+- Intended depth hierarchy.
+- Audio direction.
+- Runtime duration.
+- Scene list.
+
+No scene code should be generated before the visual blueprint is internally consistent.
+
+The output must be structured.
+
+Use a clearly defined blueprint schema.
+
+Do not allow the model to jump directly to random object coordinates.
+
+### STAGE 2 — SHOT BLOCKING & WORD-SYNC MAP
+
+Define:
+
+- Scene sequence.
+- Camera shot per scene.
+- Lens.
+- fStop.
+- Focus target.
+- Object placement relationships.
+- Camera movement.
+- Scene transitions.
+- Audio word cues.
+- SFX positions.
+- Karaoke timing.
+- BGM ducking.
+- Key visual events.
+
+Use:
+- sc.place.
+- sc.cam.direct.
+- audio.atWord.
+- audio.betweenWords.
+- timeline.atWord.
+
+Only include audio-based calls when actual word timestamps exist.
+
+Do not invent word timestamps.
+
+### STAGE 3 — MODULAR SCENE CODE
+
+Generate:
+
+project.json
+lookdev.js
+overrides.json
+scenes/scene_01.js
+scenes/scene_02.js
+...
+assets/manifest.json
+
+Use verified API signatures from the runtime-api-contract.json.
+
+Every scene must use the correct lifecycle.
+
+Every asset must resolve locally.
+
+All frame evaluation must be deterministic.
+
+Every project must pass the pre-flight linter.
+
+Keep legacy single-file projects supported when modular structure is not required.
+
+## PART III — STRICT ANTI-SLOP LAWS
+
+Include these rules:
+
+1. NEVER guess raw Y heights for relational placement.
+   Use sc.place() when supported by the actual scene geometry.
+
+2. NEVER use raw generic primitives as prominent hero assets without an intentional geometry treatment.
+   Use the actual sc.geo.* factories where available.
+
+3. ALWAYS select a calibrated sc.lookdev() preset for new schemaVersion 120 scenes.
+
+4. ALWAYS use sc.cam.direct() for supported cinematic camera grammar.
+
+5. ALWAYS derive animation from absolute frame/time state.
+
+6. NEVER use Math.random() in deterministic rendering.
+
+7. NEVER use Date.now() or performance.now() as visual inputs.
+
+8. NEVER use fetch/XHR for runtime rendering assets.
+
+9. NEVER build frame-dependent state using accumulated deltaTime when frames can be evaluated out of order.
+
+10. NEVER create disposable geometry/material/FBO objects every frame without an explicit reason.
+
+11. ALWAYS use vault.* for registered local project assets.
+
+12. ALWAYS validate scene transitions and project timeline boundaries.
+
+13. ALWAYS use wordTimestamps.json as the authoritative word timing source.
+
+14. ALWAYS use the same canonical ducking curve for preview and export.
+
+15. ALWAYS run studio.lint() before final export.
+
+16. NEVER document a fallback as a full-quality feature.
+
+17. NEVER reference a namespace or method absent from the verified runtime contract.
+
+18. ALWAYS ensure old schemaVersion 1..115 projects preserve their original execution behavior.
+
+## PART IV — SEMANTIC DSL CHEAT SHEET
+
+Generate a concise but technically exact API reference.
+
+Include actual verified signatures for:
+
+A. Scene lifecycle.
+B. Geometry.
+C. Materials.
+D. Studio IBL.
+E. Post-processing.
+F. Placement.
+G. LookDev.
+H. Camera.
+I. GLB animation.
+J. 2.5D staging.
+K. Rig2D.
+L. Vault.
+M. Word-level audio.
+N. Ducking.
+O. Linter.
+P. Project runner.
+
+For each API include:
+- One verified usage pattern.
+- Parameters.
+- Return behavior.
+- Important restrictions.
+
+Do not add signatures just because they appear in this prompt.
+
+## PART V — MODULAR PROJECT ARCHITECTURE
+
+Explain:
+- project.json.
+- lookdev.js.
+- scenes/*.js.
+- overrides.json.
+- assets/manifest.json.
+- Local asset organization.
+- Scene lifecycle.
+- Global/local timeline.
+- Transitions.
+- Asset ownership.
+- Revision handling.
+- Failure recovery.
+
+Explain when to use modular projects and when legacy single-file scripts remain sufficient.
+
+## PART VI — 2.5D MULTIPLANE & CUTOUT PUPPET GUIDE
+
+Provide verified implementation guidance for:
+
+- stage creation.
+- Depth layering.
+- Parallax.
+- Camera movement.
+- DoF participation.
+- Volumetric layer interaction.
+- Rim light.
+- Rig bone hierarchy.
+- Sprite attachments.
+- Pose evaluation.
+- Expression swaps.
+- Deterministic deformation.
+
+Do not invent unsupported rig constraints.
+
+## PART VII — MOBILE GPU AND WEBGL2 GLSL ES 3.00 LAWS
+
+Document:
+- WebGL2 requirements.
+- GLSL ES 3.00 syntax.
+- Capability detection.
+- Framebuffer completeness.
+- Texture limits.
+- Half-float/float support.
+- Adreno/Mali compatibility.
+- Shader precision.
+- Varying limits.
+- Texture units.
+- FBO ownership.
+- Context loss.
+- Resource disposal.
+- Quality fallback.
+- Mobile memory budgets.
+
+Explicitly prohibit:
+- Full real-time path tracing.
+- Full real-time ray tracing.
+- Unbounded ray marching.
+- Unbounded texture allocation.
+- Excessively large shader loops.
+- Runtime shader compilation on every frame.
+- Network asset dependencies.
+
+Use actual runtime constraints rather than universal invented numerical limits.
+
+## PART VIII — AUDIO-FIRST DIRECTOR GUIDE
+
+Explain:
+- wordTimestamps.json.
+- Transcript sources.
+- Alignment confidence.
+- Approximate versus actual forced alignment.
+- Karaoke evaluation.
+- audio.atWord.
+- audio.betweenWords.
+- timeline.atWord.
+- Deterministic SFX.
+- Auto-Ducking.
+- -14 LUFS target.
+- True peak.
+- Audio/video timing.
+
+Never describe energy-based estimated timing as exact phoneme-level alignment.
+
+# 5. FIVE VERIFIED EXECUTABLE V12.0 GOLDEN EXAMPLES
+
+Create exactly five Golden Examples in the authoritative v12.0 Skill.
+
+Each must be:
+- A complete project.
+- Executable by the actual runtime.
+- Offline.
+- SchemaVersion 120.
+- Deterministic.
+- Verified through the real project loader.
+- Tested at representative frames.
+- Free from undocumented APIs.
+- Free from TODO/stubs.
+- Compatible with actual device capability fallbacks.
+
+The examples must demonstrate the following.
+
+## GOLDEN EXAMPLE 01
+BLENDER-GRADE MACRO BOTANICAL PRODUCT COMMERCIAL
+
+Required content:
+- AgX.
+- Procedural Studio IBL.
+- Refractive Liquid Glass Bottle.
+- Auto-Bevel.
+- sc.geo.
+- sc.place.
+- sc.lookdev.
+- sc.cam.direct.
+- 85mm lens.
+- f/1.8.
+- Cinematic product reveal.
+- Controlled botanical foliage.
+- Local assets where needed.
+- Deterministic camera movement.
+
+The example must demonstrate actual Phase 2 scene-texture refraction where supported.
+
+If unavailable on a particular device:
+- Use the documented material fallback.
+- Report reduced capability.
+- Do not falsely claim the true refraction pass executed.
+
+Suggested project:
+
+examples/v12/01_macro_botanical/
+
+Include:
+- project.json.
+- lookdev.js.
+- scenes/scene_01.js.
+- assets/manifest.json if required.
+- Example metadata.
+
+## GOLDEN EXAMPLE 02
+VOLUMETRIC 2.5D ILLUSTRATED HISTORICAL / STORYTELLING SCENE
+
+Required:
+- stage25d Z-layers.
+- Foreground.
+- Midground.
+- Background.
+- rig2d puppet.
+- Inter-layer volumetric god rays where supported.
+- Rim light.
+- Deterministic dust motes.
+- timeline.atWord.
+- 2.5D camera parallax.
+- Depth-of-field.
+- Illustrated LookDev preset.
+
+Suggested project:
+
+examples/v12/02_illustrated_25d_history/
+
+The example must demonstrate:
+- Real layer depth.
+- Actual perspective parallax.
+- Stable camera movement.
+- Selective HUD/scene DoF.
+- Word-synchronized narrative event.
+
+Do not use fake 2D screen translation as a substitute for camera-space depth.
+
+## GOLDEN EXAMPLE 03
+PERSISTENT LIVING 3D NARRATIVE WORLD
+
+Required:
+- setup().
+- onFrame().
+- Sculpted Mannequin.
+- Heightfield.
+- Stairs.
+- Cloth.
+- Foliage.
+- GTAO.
+- Bokeh DoF.
+- Persistent scene resources.
+- Deterministic movement.
+
+Suggested project:
+
+examples/v12/03_persistent_living_world/
+
+Demonstrate:
+- One-time scene construction.
+- Absolute-time object animation.
+- Deterministic character pose.
+- Reusable foliage/cloth resources.
+- Correct ground/stair placement.
+- Context restoration compatibility.
+- Arbitrary-order frame evaluation.
+
+## GOLDEN EXAMPLE 04
+SWISS ARCHIVAL EDITORIAL + TRUE REFRACTIVE LIQUID GLASS HUD
+
+Required:
+- Swiss editorial graphic language.
+- Grid-based composition.
+- Typography hierarchy.
+- True refractive Liquid Glass HUD where supported.
+- Halation.
+- Film Grain.
+- Audio-synchronized kinetic typography.
+- Word timing.
+- Safe-zone awareness.
+- Controlled negative space.
+
+Suggested project:
+
+examples/v12/04_swiss_archival_editorial/
+
+Demonstrate:
+- Real background scene sampling by glass elements.
+- Editorial text layer isolation.
+- Correct HUD exclusion from inappropriate depth blur.
+- Deterministic word-synced typography.
+- Graceful refraction fallback.
+
+Do not claim true scene refraction when only alpha blending is used.
+
+## GOLDEN EXAMPLE 05
+MODULAR MULTI-SCENE AFFILIATE VIDEO
+
+Required:
+- project.json.
+- Three separate scene modules.
+- lookdev.js.
+- overrides.json.
+- vault.img product cutout.
+- Auto-Karaoke.
+- Auto-Ducking.
+- Scene transitions.
+- Local asset manifest.
+- Linter validation.
+
+Suggested project:
+
+examples/v12/05_modular_affiliate_video/
+
+Demonstrate:
+- Three independently addressable scenes.
+- Correct global/local timeline mapping.
+- Transition overlap handling.
+- Local imported product image.
+- Actual transparent cutout asset.
+- Product placement with sc.place.
+- Word-level subtitle timing.
+- Canonical BGM ducking curve.
+- studio.lint().
+- Final render path.
+
+Do not use a fake remote image URL.
+
+# 6. GOLDEN EXAMPLE EXECUTABILITY REQUIREMENTS
+
+Every example must include a complete real project structure.
+
+Where appropriate, include:
+
+project.json
+lookdev.js
+overrides.json
+assets/manifest.json
+scenes/*.js
+README.md
+
+Each README must contain:
+- Purpose.
+- Required APIs.
+- Project structure.
+- How to load.
+- How to preview.
+- How to export.
+- Capability-dependent effects.
+- Known limitations.
+
+## 6.1 Automated Golden Example Test Runner
+
+Create or extend an automated test runner compatible with the repository architecture.
+
+For every example:
+
+1. Validate project JSON.
+2. Validate all referenced local files.
+3. Parse/load every scene.
+4. Initialize setup.
+5. Evaluate representative frames.
+6. Validate runtime errors.
+7. Verify deterministic frame evaluation.
+8. Verify transitions where applicable.
+9. Verify asset loading.
+10. Verify that the relevant API calls exist.
+11. Run the linter.
+12. Generate or verify render artifacts when the environment permits.
+
+Use representative frames such as:
+
+- Frame 0.
+- Approximately 25%.
+- Approximately 50%.
+- Approximately 75%.
+- Last valid frame.
+
+Additionally test critical camera/animation/audio event frames where needed.
+
+Do not validate a project by merely checking that its JavaScript parses.
+
+The example must actually enter the runtime execution path.
+
+## 6.2 Golden Example Result Contract
+
+Generate a machine-readable verification report.
+
+Logical structure:
+
+{
+  "format": "codetovideo-golden-test-report",
+  "schemaVersion": 120,
+  "examples": [
+    {
+      "id": "01_macro_botanical",
+      "projectPath": "examples/v12/01_macro_botanical/project.json",
+      "projectValid": true,
+      "assetsValid": true,
+      "scenesLoaded": true,
+      "runtimeSetupPassed": true,
+      "framesTested": 5,
+      "determinismPassed": true,
+      "linterPassed": true,
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}
+
+Report all five examples.
+
+Do not fill result fields with predetermined values.
+
+Generate them from the actual test runner.
+
+# 7. UPDATE IN-APP EXPORTABLE SKILL DOCUMENT
+
+Synchronize the authoritative render-video-code-skill-v12.0.md into the in-app Skill documentation/export system.
+
+Determine whether the repository uses:
+- An Android assets file.
+- A generated document.
+- A bundled Markdown file.
+- An export conversion pipeline.
+- Another existing mechanism.
+
+Use the actual implementation.
+
+Avoid maintaining two manually divergent Skill documents.
+
+Prefer one authoritative Markdown source and a verified synchronization/generation step.
+
+If PDF export is supported:
+- Preserve correct page layout.
+- Preserve code block readability.
+- Preserve Markdown headings.
+- Preserve API examples.
+- Test the generated document.
+
+If Markdown is the authoritative format:
+- Keep the original Markdown export available.
+- Do not introduce a PDF-only workflow.
+
+The final in-app document must contain the actual v12.0 APIs.
+
+# 8. V11.5 BACKWARD COMPATIBILITY REGRESSION AUDIT
+
+This is mandatory.
+
+Locate the five existing v11.5 Golden Examples.
+
+Do not replace them with the five v12.0 examples.
+
+Preserve both generations.
+
+Required test set:
+
+A. All five existing v11.5 Golden Examples.
+
+B. All five new v12.0 Golden Examples.
+
+## 8.1 Legacy Script Tests
+
+For every v11.5 example:
+
+1. Load using its original schemaVersion.
+2. Use the original runtime dispatch.
+3. Execute the original lifecycle.
+4. Validate existing API namespaces.
+5. Validate geometry/material helpers.
+6. Validate camera functionality.
+7. Validate animation.
+8. Validate relevant audio APIs.
+9. Render representative frames.
+10. Verify no JavaScript runtime exception.
+11. Compare output with the available v11.5 reference or baseline where possible.
+
+Do not migrate the source automatically.
+
+Do not force legacy projects to use setup()/onFrame().
+
+Do not replace existing implementation semantics with an incompatible v12 default.
+
+## 8.2 API Signature Regression
+
+Compare the original v11.5 runtime contract against the v12.0 contract.
+
+Identify:
+- Removed APIs.
+- Renamed APIs.
+- Changed signatures.
+- Changed default parameters.
+- Changed return shapes.
+- Changed behavior.
+- Changed error semantics.
+
+Every intentional breaking change must be treated as a release blocker unless the original compatibility requirements explicitly permit it.
+
+The target is zero breaking changes for the established v11.5 public API.
+
+## 8.3 Golden Output Comparison
+
+Where reference renders exist:
+- Use the correct original runtime/environment.
+- Compare the representative frame set.
+- Separate expected rendering changes caused by intentional internal bug fixes from unintended visual regressions.
+- Report image-difference metrics.
+
+Where no visual reference exists:
+- Report execution compatibility.
+- Do not invent a baseline.
+- Clearly distinguish runtime PASS from pixel-regression PASS.
+
+## 8.4 Regression Summary
+
+Produce:
+
+v11.5:
+- Total examples.
+- Successfully loaded.
+- Successfully executed.
+- Runtime failures.
+- Visual regressions.
+- Unsupported hardware cases.
+
+v12.0:
+- Total examples.
+- Successfully loaded.
+- Successfully executed.
+- Determinism failures.
+- Capability fallbacks.
+- Linter failures.
+
+Never claim backward compatibility from syntax tests alone.
+
+# 9. DETERMINISTIC RELEASE AUDIT
+
+Audit the whole repository for prohibited rendering behavior.
+
+Search actual production code for:
+
+- Math.random().
+- Date.now().
+- performance.now().
+- fetch().
+- XMLHttpRequest.
+- WebSocket.
+- Uncontrolled timers.
+- Order-dependent deltaTime animation.
+- Mutable previous-frame dependence.
+- GPU resources created every frame.
+- Undisposed render targets.
+- Duplicate Three.js bundles.
+- Unvalidated native bridge requests.
+- Missing project-root checks.
+- Undocumented public APIs.
+
+For every occurrence:
+1. Trace whether it affects deterministic rendering.
+2. Identify its execution context.
+3. Determine whether it is UI/telemetry/network code or output-affecting code.
+4. Fix actual violations.
+5. Preserve legitimate use cases outside the deterministic render pipeline.
+6. Add regression tests.
+
+Do not apply a blind repository-wide replacement.
+
+A use of Date.now() for non-rendering log metadata is not automatically a violation.
+
+A use of Math.random() in a deterministic scene evaluation path is a violation.
+
+# 10. THREE.JS AND ASSET PACKAGING AUDIT
+
+Verify the exact selected Three.js revision.
+
+Inspect:
+- Core bundle.
+- Required addons.
+- GLTFLoader.
+- PMREMGenerator.
+- BufferGeometryUtils.
+- Any custom shader chunks.
+- Any vendored dependencies.
+
+Verify:
+- No unexpected duplicate core version.
+- No CDN dependency.
+- No missing module import.
+- No unbundled runtime asset.
+- License/copyright notices are preserved.
+- Android APK assets contain all required files.
+- Offline project loading works after network access is disabled.
+
+Do not include unused duplicate bundles merely for convenience.
+
+# 11. ANDROID GRADLE / PROGUARD / R8 RELEASE AUDIT
+
+Inspect the actual build configuration.
+
+Verify:
+- Gradle wrapper compatibility.
+- Android Gradle Plugin.
+- Kotlin plugin.
+- JDK.
+- compileSdk.
+- minSdk.
+- targetSdk.
+- Compose dependencies.
+- WebView/runtime assets.
+- MediaCodec classes.
+- Optional native libraries.
+- R8/ProGuard configuration.
+- Resource shrinking.
+- Asset shrinking behavior, if applicable.
+
+If R8 is enabled:
+- Verify required reflective classes survive.
+- Verify WebView bridge methods are preserved where necessary.
+- Verify dynamically referenced Kotlin/Java classes survive.
+- Verify JSON serialization classes are correctly handled.
+- Verify runtime assets are not accidentally removed.
+
+Do not add overly broad keep rules without evidence.
+
+Prefer targeted rules based on actual reflection and bridge usage.
+
+If native libraries are included:
+- Verify ABI packaging.
+- Verify required architecture support.
+- Verify no missing library at runtime.
+
+# 12. GITHUB ACTIONS APK BUILD VERIFICATION
+
+Inspect the real GitHub Actions workflow.
+
+Do not assume the workflow name.
+
+Execute or validate the actual equivalent build task.
+
+At minimum, verify:
+- Workflow YAML syntax.
+- JDK compatibility.
+- Android SDK availability.
+- Gradle dependency resolution.
+- Tests.
+- Release/debug task as appropriate.
+- APK packaging.
+- Artifact output.
+
+Run the actual local Gradle build where possible.
+
+Use the repository's real Gradle wrapper.
+
+Do not claim GitHub Actions passed merely because the local Gradle build passed.
+
+Distinguish:
+
+LOCAL BUILD:
+Actual local execution result.
+
+GITHUB ACTIONS:
+Actual workflow execution result, if available.
+
+If the environment cannot trigger GitHub Actions:
+- Validate workflow structure.
+- Verify local build.
+- Report REMOTE CI EXECUTION NOT VERIFIED.
+
+Never fabricate CI status.
+
+# 13. RELEASE METADATA
+
+Verify the actual release identifiers:
+
+Application version:
+12.0.0
+
+Application versionCode:
+120, subject to the approved architecture's versioning convention and the actual existing Android versionCode history.
+
+Runtime schemaVersion:
+120
+
+Contract version:
+12.0.0
+
+Skill version:
+v12.0
+
+Do not blindly overwrite versionCode if it conflicts with existing release history.
+
+Inspect the repository's existing versioning strategy.
+
+If a higher code is required to preserve monotonic upgrade behavior, keep the correct higher value while maintaining the requested versionName 12.0.0.
+
+Ensure every version declaration agrees across:
+- Android manifest/build configuration.
+- Runtime metadata.
+- Contract.
+- Skill.
+- Golden Examples.
+- Release documentation.
+
+# 14. FINAL RELEASE NOTES
+
+Create:
+
+docs/RELEASE_NOTES_v12.0.0.md
+
+Include:
+- Release identity.
+- New rendering architecture.
+- Persistent lifecycle.
+- Three.js revision.
+- Dual-Speed pipeline.
+- MediaCodec path/fallback.
+- Physical LookDev.
+- Multi-pass compositor.
+- 2.5D/Puppet system.
+- Asset Vault.
+- Semantic AI Director.
+- Multi-scene projects.
+- Linter.
+- Word-level audio.
+- Auto-Karaoke.
+- Ducking.
+- -14 LUFS mastering.
+- Three-mode UI.
+- Visual NLE.
+- Contact sheet.
+- AI Smart Patch.
+- Backward compatibility.
+- Known limitations.
+- GPU capability matrix.
+- Build verification.
+- Regression verification.
+
+Separate:
+- Implemented.
+- Implemented with fallback.
+- Device dependent.
+- Not available.
+
+Do not list an unimplemented feature as a release feature.
+
+# 15. FINAL RELEASE ACCEPTANCE CRITERIA
+
+The v12.0 release must pass all applicable checks.
+
+## 15.1 Contract
+
+[ ] runtime-api-contract.json reports version 12.0.0.
+[ ] schemaVersion 120 is documented.
+[ ] Legacy schemaVersion 1..115 remains supported.
+[ ] All documented APIs exist in actual source.
+[ ] All public signatures match.
+[ ] All return shapes match.
+[ ] Error behavior is documented.
+[ ] Capability-dependent features are labeled.
+[ ] No documentation-only API exists.
+[ ] Contract validation tests pass.
+
+## 15.2 Skill
+
+[ ] render-video-code-skill-v12.0.md exists.
+[ ] AI Director Brain structure is complete.
+[ ] Three-stage AI workflow is documented.
+[ ] Anti-Slop Laws are present.
+[ ] Semantic DSL Cheat Sheet is verified.
+[ ] Modular project guide exists.
+[ ] 2.5D/Puppet guide exists.
+[ ] WebGL2 mobile laws exist.
+[ ] Audio-First Director guide exists.
+[ ] Five v12.0 Golden Examples are included.
+[ ] In-app Skill export is synchronized.
+[ ] No unsupported API is taught.
+
+## 15.3 Golden Examples
+
+[ ] All five v12.0 projects exist.
+[ ] All five validate against schemaVersion 120.
+[ ] All scene modules load.
+[ ] All local assets resolve.
+[ ] Runtime setup passes.
+[ ] Representative frames execute.
+[ ] Deterministic tests pass.
+[ ] Linter results are recorded.
+[ ] Capability fallbacks are recorded.
+[ ] Example reports are generated from actual tests.
+
+## 15.4 Legacy Regression
+
+[ ] Five v11.5 Golden Examples are preserved.
+[ ] All five execute through legacy dispatch.
+[ ] Original public APIs remain available.
+[ ] No required legacy schema conversion is introduced.
+[ ] Existing audio SoA v2 works.
+[ ] Existing v11.5 helper namespaces work.
+[ ] Regression report is complete.
+
+## 15.5 Rendering and Assets
+
+[ ] Three.js bundle revision is correct.
+[ ] Required addons are local.
+[ ] No mandatory network access is needed.
+[ ] Context-loss handling remains valid.
+[ ] GPU resources are disposed.
+[ ] All project assets package correctly.
+[ ] Unsupported GPU features degrade gracefully.
+
+## 15.6 Audio and Media
+
+[ ] Word timestamps validate.
+[ ] Ducking curve is consistent.
+[ ] Offline PCM mastering works.
+[ ] Final loudness is actually measured.
+[ ] True peak is measured.
+[ ] Audio/video drift test passes.
+[ ] MP4 finalization works.
+
+## 15.7 Android Build
+
+[ ] Kotlin compilation passes.
+[ ] Compose compilation passes.
+[ ] JavaScript syntax checks pass.
+[ ] Runtime unit tests pass.
+[ ] Relevant Android tests pass.
+[ ] Gradle APK build passes.
+[ ] R8/ProGuard behavior is checked if enabled.
+[ ] APK includes runtime assets.
+[ ] APK artifact exists and is valid.
+[ ] GitHub Actions status is reported honestly.
+
+## 15.8 Engineering Quality
+
+[ ] No new TODO placeholders.
+[ ] No fake return values.
+[ ] No documentation-only functionality.
+[ ] No silently removed old features.
+[ ] No unresolved critical regression.
+[ ] No untracked generated production artifact.
+[ ] No accidental unrelated file modifications.
+
+# 16. FINAL RELEASE REPORT
+
+Generate the final report:
+
+# CODETOVIDEO STUDIO v12.0.0
+# AETHER CINEMA EDITION
+# FINAL ENGINEERING RELEASE REPORT
+
+## 1. Release Summary
+
+Describe the actual implemented release.
+
+## 2. Version Audit
+
+Report:
+- Android versionName.
+- Android versionCode.
+- Runtime schemaVersion.
+- Contract version.
+- Skill version.
+- Three.js revision.
+
+## 3. Modified Files
+
+List exact repository paths.
+
+Group by:
+- Runtime.
+- Android.
+- Documentation.
+- Tests.
+- Golden Examples.
+- CI/build.
+
+## 4. API Contract Audit
+
+Report:
+- Total verified public APIs.
+- New v12 APIs.
+- Preserved legacy APIs.
+- Unavailable APIs.
+- Contract mismatches fixed.
+- Remaining mismatches.
+
+Do not invent counts.
+
+## 5. Five v12 Golden Examples
+
+Report each example separately.
+
+Include actual verification results.
+
+## 6. Five v11.5 Regression Examples
+
+Report each example separately.
+
+Distinguish:
+- Parse.
+- Load.
+- Execute.
+- Determinism.
+- Pixel regression.
+
+## 7. GPU Capability Report
+
+Report:
+- Float/half-float support.
+- Framebuffer completeness.
+- Active post-processing paths.
+- Refraction availability.
+- Temporal accumulation.
+- Quality degradation.
+- Device verification coverage.
+
+## 8. Audio/Media Report
+
+Report:
+- Word alignment implementation.
+- Ducking.
+- Final measured LUFS.
+- True peak.
+- Audio/video drift.
+- MP4 export results.
+
+## 9. Android Build
+
+Include:
+- Exact Gradle command.
+- Actual exit status.
+- Relevant build output.
+- APK path.
+- APK size where available.
+- Packaging verification.
+
+## 10. GitHub Actions
+
+Include:
+- Actual workflow.
+- Actual workflow status if executed.
+- JDK/SDK.
+- Artifact availability.
+- Remote verification limitations.
+
+## 11. Known Limitations
+
+List every unresolved limitation.
+
+Distinguish:
+- Software limitations.
+- Device/GPU limitations.
+- Optional feature limitations.
+- Unverified physical-device behavior.
+- CI limitations.
+
+## 12. Release Recommendation
+
+Use exactly one:
+
+- READY FOR RELEASE.
+- READY FOR DEVICE VERIFICATION.
+- BLOCKED.
+
+READY FOR RELEASE requires all mandatory software/build/regression acceptance criteria to pass.
+
+READY FOR DEVICE VERIFICATION means software/build checks pass but one or more mandatory physical-device checks remain outstanding.
+
+BLOCKED means a critical contract, build, runtime, or compatibility requirement is failing.
+
+Do not call the release READY merely because the code changes are complete.
+
+</ROLE>

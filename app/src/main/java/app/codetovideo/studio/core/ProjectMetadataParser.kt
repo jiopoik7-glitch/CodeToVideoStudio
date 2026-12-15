@@ -440,7 +440,8 @@ data class StudioMetadata(
     val subtitles: StudioSubtitleConfig = StudioSubtitleConfig(),
     val scenes: List<StudioSceneMarker> = emptyList(),
     val colorGrade: String = "none",
-    val onlineAssets: StudioOnlineAssetsConfig = StudioOnlineAssetsConfig.EMPTY
+    val onlineAssets: StudioOnlineAssetsConfig = StudioOnlineAssetsConfig.EMPTY,
+    val schemaVersion: Int = 115
 )
 
 object SrtSubtitleParser {
@@ -810,7 +811,7 @@ object ProjectMetadataParser {
     private fun parseWithOrgJson(jsonText: String, source: String): StudioMetadata {
         val json = JSONObject(jsonText)
         val version = json.optInt("schemaVersion", 115)
-        require(version in 1..115) { "Schema metadata tidak didukung (versi $version)." }
+        require(version in 1..120) { "Schema metadata tidak didukung (versi $version)." }
 
         val props = mutableListOf<StudioProp>()
         val keys = mutableSetOf<String>()
@@ -930,7 +931,8 @@ object ProjectMetadataParser {
             subtitles = subtitles,
             scenes = scenes,
             colorGrade = colorGrade,
-            onlineAssets = onlineAssets
+            onlineAssets = onlineAssets,
+            schemaVersion = version
         )
     }
 
@@ -984,7 +986,7 @@ object ProjectMetadataParser {
         }
 
         val version = numField(jsonText, "schemaVersion")?.toInt() ?: 115
-        require(version in 1..115) { "Schema metadata tidak didukung (versi $version)." }
+        require(version in 1..120) { "Schema metadata tidak didukung (versi $version)." }
 
         val title = strField(jsonText, "title", "Untitled Motion").take(80)
         val durSec = (numField(jsonText, "defaultDurationSeconds") ?: numField(jsonText, "durationSeconds") ?: 5.0)
@@ -1135,7 +1137,8 @@ object ProjectMetadataParser {
             props = props,
             audio = fallbackAudio,
             scenes = scenes,
-            colorGrade = colorGrade
+            colorGrade = colorGrade,
+            schemaVersion = version
         )
     }
 

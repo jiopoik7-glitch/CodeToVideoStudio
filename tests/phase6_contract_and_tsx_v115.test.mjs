@@ -250,8 +250,8 @@ test("Phase 6 Contract Parity: runtime-api-contract.json v11.5.0 matches built s
   const contract = JSON.parse(fs.readFileSync(CONTRACT_PATH, "utf8"));
   const engineCode = fs.readFileSync(ENGINE_PATH, "utf8");
 
-  assert.equal(contract.contractVersion, "11.5.0");
-  assert.equal(contract.runtimeCompatibility.targetRuntimeVersion, "11.5.0");
+  assert.equal(contract.contractVersion, "12.0.0");
+  assert.equal(contract.runtimeCompatibility.targetRuntimeVersion, "12.0.0");
   assert.equal(contract.exposureModel.proxyUsage, "forbidden");
 
   for (const [nsName, nsDef] of Object.entries(contract.v11Namespaces)) {

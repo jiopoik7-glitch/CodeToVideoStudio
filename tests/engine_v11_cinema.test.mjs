@@ -1031,7 +1031,7 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
   assert.equal(h1, h2, "Root and assets runtime-api-contract.json must be SHA-256 identical");
 
   const contract = JSON.parse(rootBuf.toString("utf8"));
-  assert.equal(contract.contractVersion, "11.5.0");
+  assert.equal(contract.contractVersion, "12.0.0");
 
   const rootSkillBuf = fs.readFileSync(path.join(ROOT, "SKILL.md"));
   const assetsSkillBuf = fs.readFileSync(SKILL_PATH);
@@ -1043,8 +1043,8 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
 
   const { sandbox, getNetworkCalls } = createV11Sandbox({ blockNetwork: true });
   const engine = sandbox.window.StudioEngine;
-  assert.equal(engine.VERSION, "11.5.0");
-  assert.equal(engine.CONTRACT_VERSION, "11.5.0");
+  assert.equal(engine.VERSION, "12.0.0");
+  assert.equal(engine.CONTRACT_VERSION, "12.0.0");
 
   // Verify every v11 namespace & method exists on top-level sc AND inside studio3D.createScene()
   const topSc = engine.getTopLevelSc();
@@ -1085,15 +1085,20 @@ test("v11 Contract Sync + Offline Network-Blocked: runtime-api-contract.json par
     W: 360, H: 640, frame: 0, fps: 30, totalFrames: 30, D: 1, seed: 1, props: {}
   });
 
-  // Execute all 3 JS Golden Examples from SKILL.md with network completely blocked
-  const section = skillMd.split("## 8. Canonical Golden Examples")[1] || "";
-  const jsRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```js\n([\s\S]*?)```/g;
+  // Execute all 4 preserved v11.5 JS Golden Examples from StudioTemplatesV115.kt with network completely blocked
+  const tplSrc = fs.readFileSync(
+    path.join(ROOT, "app/src/main/java/app/codetovideo/studio/core/StudioTemplatesV115.kt"),
+    "utf8"
+  );
+  const tplRe = /val\s+(GOLDEN_0\d_[A-Z0-9_]+):\s*String\s*=\s*"""([\s\S]*?)"""\.trimIndent\(\)/g;
   const jsExamples = [];
   let m;
-  while ((m = jsRe.exec(section)) !== null) {
-    jsExamples.push({ name: m[1].trim(), code: m[2].trim() });
+  while ((m = tplRe.exec(tplSrc)) !== null) {
+    if (!m[1].includes("REMOTION_TSX")) {
+      jsExamples.push({ name: m[1].trim(), code: m[2].replace(/\$\{'\$'\}/g, "$").trim() });
+    }
   }
-  assert.equal(jsExamples.length, 4, `Expected 4 JS Golden Examples in SKILL.md (plus 1 Remotion TSX = 5 total), found ${jsExamples.length}`);
+  assert.equal(jsExamples.length, 4, `Expected 4 preserved v11.5 JS Golden Examples in StudioTemplatesV115.kt, found ${jsExamples.length}`);
 
   for (const ex of jsExamples) {
     const canvas = createSmartMockCanvas(540, 960);

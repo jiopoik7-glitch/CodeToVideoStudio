@@ -41,6 +41,12 @@ enum class ApiKeyProvider(
         displayName = "Pixabay Stock",
         authHeaderName = "X-Pixabay-Key",
         allowedHosts = setOf("pixabay.com")
+    ),
+    WHISPER(
+        slotId = "whisper_speech_api_key",
+        displayName = "Whisper-Compatible Speech BYOK",
+        authHeaderName = "Authorization",
+        allowedHosts = setOf("api.openai.com", "api.groq.com")
     );
 
     companion object {

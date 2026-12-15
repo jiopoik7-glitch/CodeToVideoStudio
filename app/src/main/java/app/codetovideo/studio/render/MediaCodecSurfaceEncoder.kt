@@ -221,8 +221,11 @@ class MediaCodecSurfaceEncoder(
     private val height: Int,
     private val fps: Int,
     private val quality: String,
-    private val audioTrack: EncodedAudioTrack? = null
+    private val audioTrack: EncodedAudioTrack? = null,
+    fpsNumerator: Long = fps.toLong(),
+    fpsDenominator: Long = 1L
 ) {
+    private val frameClock = RationalFrameClock.fromFps(fps, fpsNumerator, fpsDenominator)
     private val codecInfo: MediaCodecInfo
     private val resolvedConfig: ResolvedVideoConfig
     private val codec: MediaCodec
@@ -277,13 +280,20 @@ class MediaCodecSurfaceEncoder(
         gl = EncoderEglRenderer(inputSurface, width, height)
     }
 
-    fun writeFrame(frameIndex: Int, rgba: ByteArray) {
+    fun writeFrame(frameIndex: Int, rgba: ByteArray, verticalFlip: Boolean = false): Long {
         check(!coordinator.released) { "Encoder sudah ditutup." }
-        require(rgba.size == width * height * 4) { "Ukuran frame RGBA tidak sesuai." }
-        val ptsNs = frameIndex.toLong() * 1_000_000_000L / fps
-        gl.draw(rgba, ptsNs)
+        FramePixelBufferValidator.validateRgbaFrame(
+            width = width,
+            height = height,
+            actualByteLength = rgba.size,
+            verticalFlipped = verticalFlip
+        )
+        val ptsNs = frameClock.ptsNs(frameIndex)
+        val ptsUs = frameClock.ptsUs(frameIndex)
+        gl.draw(rgba, ptsNs, verticalFlip)
         drainEncoder(waitForEnd = false)
-        writeAudioUpTo(ptsNs / 1_000L)
+        writeAudioUpTo(ptsUs)
+        return ptsUs
     }
 
     /**
@@ -440,6 +450,7 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
     private val positionLocation: Int
     private val texCoordLocation: Int
     private val samplerLocation: Int
+    private val flipYLocation: Int
     private val positions: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
     private val pixelBuffer: ByteBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
     private val texCoords: FloatBuffer = floatBuffer(floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f))
@@ -472,8 +483,12 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         val vertex = compileShader(GLES20.GL_VERTEX_SHADER, """
             attribute vec2 aPosition;
             attribute vec2 aTexCoord;
+            uniform float uFlipY;
             varying vec2 vTexCoord;
-            void main() { gl_Position = vec4(aPosition, 0.0, 1.0); vTexCoord = aTexCoord; }
+            void main() {
+                gl_Position = vec4(aPosition, 0.0, 1.0);
+                vTexCoord = vec2(aTexCoord.x, mix(aTexCoord.y, 1.0 - aTexCoord.y, uFlipY));
+            }
         """.trimIndent())
         val fragment = compileShader(GLES20.GL_FRAGMENT_SHADER, """
             precision mediump float;
@@ -494,6 +509,7 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         positionLocation = GLES20.glGetAttribLocation(program, "aPosition")
         texCoordLocation = GLES20.glGetAttribLocation(program, "aTexCoord")
         samplerLocation = GLES20.glGetUniformLocation(program, "uTexture")
+        flipYLocation = GLES20.glGetUniformLocation(program, "uFlipY")
         val textures = IntArray(1)
         GLES20.glGenTextures(1, textures, 0)
         textureId = textures[0]
@@ -506,7 +522,7 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         GLES20.glViewport(0, 0, width, height)
     }
 
-    fun draw(rgba: ByteArray, presentationTimeNs: Long) {
+    fun draw(rgba: ByteArray, presentationTimeNs: Long, verticalFlip: Boolean = false) {
         makeCurrent()
         pixelBuffer.clear()
         pixelBuffer.put(rgba)
@@ -524,6 +540,7 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
         GLES20.glUniform1i(samplerLocation, 0)
+        GLES20.glUniform1f(flipYLocation, if (verticalFlip) 1.0f else 0.0f)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
         GLES20.glDisableVertexAttribArray(positionLocation)
         GLES20.glDisableVertexAttribArray(texCoordLocation)

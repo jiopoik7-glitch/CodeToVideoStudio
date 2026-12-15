@@ -230,6 +230,7 @@ class StreamingAudioMixer(
         bgmSource: StreamingPcmSource? = null,
         bedGenerators: List<StreamingBedGenerator> = emptyList(),
         sfxWindowProvider: (chunkStartFrame: Int, chunkEndExclusive: Int) -> List<StreamingSfxWindow> = { _, _ -> emptyList() },
+        canonicalDuckingCurve: DuckingCurveDocument? = null,
         isCancelled: () -> Boolean = { false },
         onPcmChunk: (pcmBytes: ByteArray, byteLength: Int, chunkStartFrame: Int, framesInChunk: Int) -> Unit
     ): StreamingMixerMemoryAccounting {
@@ -299,23 +300,38 @@ class StreamingAudioMixer(
 
             // 5. Sidechain auto-ducking on BGM & Ambience before adding dry SFX
             if (autoDucking && hasBed) {
-                for (i in 0 until n) {
-                    val gFrame = globalStart + i
-                    val base = i * 2
-                    val voTrig = if (voiceover != null) {
-                        voiceover.sampleStereoAt(gFrame, scratchVo)
-                        (abs(scratchVo[0]) + abs(scratchVo[1])) * 0.5f
-                    } else 0f
-                    val impTrig = chunkImpact[i] * 0.35f
-                    val trig = max(voTrig, impTrig)
-                    if (voiceover != null || impTrig > 0.001f || duckEnv > 0.001f) {
-                        val coeff = if (trig > duckEnv) 0.008f else 0.00022f
-                        duckEnv += coeff * (trig - duckEnv)
-                        val duckMult = 1f - (duckEnv * 4.2f).coerceIn(0f, 0.74f)
+                if (canonicalDuckingCurve != null) {
+                    val invSr = 1.0 / sampleRate.toDouble()
+                    for (i in 0 until n) {
+                        val gFrame = globalStart + i
+                        val base = i * 2
+                        val curveGain = canonicalDuckingCurve.evaluateGainLinearAt(gFrame * invSr).toFloat()
+                        val impDuck = 1f - (chunkImpact[i] * 0.35f).coerceIn(0f, 0.5f)
+                        val duckMult = min(curveGain, impDuck).coerceIn(0f, 1f)
                         chunkDry[base] *= duckMult
                         chunkDry[base + 1] *= duckMult
                         chunkRev[base] *= duckMult
                         chunkRev[base + 1] *= duckMult
+                    }
+                } else {
+                    for (i in 0 until n) {
+                        val gFrame = globalStart + i
+                        val base = i * 2
+                        val voTrig = if (voiceover != null) {
+                            voiceover.sampleStereoAt(gFrame, scratchVo)
+                            (abs(scratchVo[0]) + abs(scratchVo[1])) * 0.5f
+                        } else 0f
+                        val impTrig = chunkImpact[i] * 0.35f
+                        val trig = max(voTrig, impTrig)
+                        if (voiceover != null || impTrig > 0.001f || duckEnv > 0.001f) {
+                            val coeff = if (trig > duckEnv) 0.008f else 0.00022f
+                            duckEnv += coeff * (trig - duckEnv)
+                            val duckMult = 1f - (duckEnv * 4.2f).coerceIn(0f, 0.74f)
+                            chunkDry[base] *= duckMult
+                            chunkDry[base + 1] *= duckMult
+                            chunkRev[base] *= duckMult
+                            chunkRev[base + 1] *= duckMult
+                        }
                     }
                 }
             }
@@ -415,6 +431,7 @@ class StreamingAudioMixer(
         bgmSource: StreamingPcmSource? = null,
         bedGenerators: List<StreamingBedGenerator> = emptyList(),
         sfxWindowProvider: (chunkStartFrame: Int, chunkEndExclusive: Int) -> List<StreamingSfxWindow> = { _, _ -> emptyList() },
+        canonicalDuckingCurve: DuckingCurveDocument? = null,
         isCancelled: () -> Boolean = { false }
     ): EncodedAudioTrack {
         val format = MediaFormat.createAudioFormat(MediaFormat.MIMETYPE_AUDIO_AAC, sampleRate, 2).apply {
@@ -470,6 +487,7 @@ class StreamingAudioMixer(
                 bgmSource = bgmSource,
                 bedGenerators = bedGenerators,
                 sfxWindowProvider = sfxWindowProvider,
+                canonicalDuckingCurve = canonicalDuckingCurve,
                 isCancelled = isCancelled
             ) { pcmBytes, byteLength, _, _ ->
                 var offset = 0

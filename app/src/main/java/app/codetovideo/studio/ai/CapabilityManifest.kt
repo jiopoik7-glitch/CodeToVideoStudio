@@ -29,14 +29,16 @@ data class CapabilityIssue(
 )
 
 /**
- * Schema-driven runtime capability manifest parsed directly from `runtime-api-contract.json` (v11.5.0).
+ * Schema-driven runtime capability manifest parsed directly from `runtime-api-contract.json` (v12.0.0).
  * Acts as the single source of truth for AI prompt signatures and pre-execution ghost-API detection.
  */
 data class CapabilityManifest(
     val contractVersion: String,
     val targetRuntimeVersion: String,
     val threeRevision: String,
+    val runtimeSchemaVersion: Int = 120,
     val v11Namespaces: Map<String, List<CapabilityMethod>>,
+    val v12Namespaces: Map<String, List<CapabilityMethod>> = emptyMap(),
     val editorial2dNamespaces: Map<String, List<CapabilityMethod>> = emptyMap(),
     val legacyApis: Map<String, String>,
     val onlineMethods: List<String>,
@@ -49,7 +51,7 @@ data class CapabilityManifest(
      * Renders a compact, atomic, non-truncatable contract signature block scoped to [track].
      */
     fun renderCompactSignatureBlock(track: PromptTrack = PromptTrack.OMNI_FULL): String = buildString {
-        appendLine("=== VERIFIED RUNTIME CAPABILITY MANIFEST (contractVersion=$contractVersion | Three r$threeRevision | schemaVersion=115) ===")
+        appendLine("=== VERIFIED RUNTIME CAPABILITY MANIFEST (contractVersion=$contractVersion | Three r$threeRevision | schemaVersion=$runtimeSchemaVersion) ===")
         appendLine("RULE: Call ONLY verified APIs listed below or standard ES2020/Canvas2D/Three r$threeRevision primitives. Never invent unverified sc.* or rm.* methods.")
 
         if (track == PromptTrack.REMOTION_TSX_OFFLINE) {
@@ -68,7 +70,14 @@ data class CapabilityManifest(
         }
 
         if (track == PromptTrack.OMNI_FULL || track == PromptTrack.STUDIO_3D) {
-            appendLine("V11.5 CINEMA & AUTEUR 3D NAMESPACES (available on top-level `sc` and `studio3D.createScene()`):")
+            if (v12Namespaces.isNotEmpty()) {
+                appendLine("V12.0 AETHER CINEMA NAMESPACES (schemaVersion=120 persistent setup()/onFrame() & modular scenes):")
+                v12Namespaces.forEach { (ns, methods) ->
+                    val sigs = methods.joinToString("; ") { it.signature }
+                    appendLine("  - $ns: $sigs")
+                }
+            }
+            appendLine("PRESERVED V11.5 CINEMA & AUTEUR 3D NAMESPACES (available on top-level `sc` and `studio3D.createScene()`):")
             v11Namespaces.forEach { (ns, methods) ->
                 val sigs = methods.joinToString("; ") { it.signature }
                 appendLine("  - sc.$ns: $sigs")
@@ -76,7 +85,7 @@ data class CapabilityManifest(
         } else if (track == PromptTrack.CANVAS_2D) {
             val hudMethods = v11Namespaces["hud"].orEmpty()
             if (hudMethods.isNotEmpty()) {
-                appendLine("V11.5 HUD NAMESPACE:")
+                appendLine("HUD NAMESPACE:")
                 appendLine("  - sc.hud: ${hudMethods.joinToString("; ") { it.signature }}")
             }
         }
@@ -128,15 +137,21 @@ data class CapabilityManifest(
         val issues = mutableListOf<CapabilityIssue>()
         val lines = code.split("\n")
 
-        // Build allowed method sets per v11 namespace (including preserved legacy sc.post methods)
-        val allowedByNs = mutableMapOf<String, Set<String>>()
+        // Build allowed method sets per v11 + v12 sc.* namespace (including preserved legacy sc.post methods)
+        val allowedByNs = mutableMapOf<String, MutableSet<String>>()
         v11Namespaces.forEach { (ns, methods) ->
-            val names = methods.map { it.name }.toMutableSet()
+            val names = allowedByNs.getOrPut(ns) { mutableSetOf() }
+            methods.forEach { names.add(it.name) }
             if (ns == "post") {
                 names.add("preset")
                 names.add("getActive")
             }
-            allowedByNs[ns] = names
+        }
+        v12Namespaces.forEach { (ns, methods) ->
+            if (ns in setOf("ibl", "mat", "geo", "post", "place", "lookdev", "cam", "model")) {
+                val names = allowedByNs.getOrPut(ns) { mutableSetOf() }
+                methods.forEach { names.add(it.name) }
+            }
         }
 
         val scCallRegex = Regex("""\bsc\.([a-zA-Z_][a-zA-Z0-9_]*)\.([a-zA-Z_][a-zA-Z0-9_]*)\s*\(""")
@@ -256,10 +271,11 @@ object CapabilityManifestLoader {
 
     fun fromJson(rawJson: String): CapabilityManifest {
         val root = JSONObject(rawJson)
-        val contractVersion = root.optString("contractVersion", "11.5.0")
+        val contractVersion = root.optString("contractVersion", "12.0.0")
+        val runtimeSchemaVersion = root.optInt("runtimeSchemaVersion", 120)
         val compat = root.optJSONObject("runtimeCompatibility")
         val targetRuntimeVersion = compat?.optString("targetRuntimeVersion", contractVersion) ?: contractVersion
-        val threeRevision = compat?.optString("threeRevision", "149") ?: "149"
+        val threeRevision = compat?.optString("threeRevision", "172") ?: "172"
 
         val legacyMap = linkedMapOf<String, String>()
         val onlineMethods = mutableListOf<String>()
@@ -372,11 +388,50 @@ object CapabilityManifestLoader {
             }
         }
 
+        val v12Map = linkedMapOf<String, List<CapabilityMethod>>()
+        val v12Obj = root.optJSONObject("v12Namespaces")
+        if (v12Obj != null) {
+            val nsKeys = v12Obj.keys()
+            while (nsKeys.hasNext()) {
+                val ns = nsKeys.next()
+                val nsObj = v12Obj.optJSONObject(ns) ?: continue
+                val offline = nsObj.optBoolean("offline", true)
+                val deterministic = nsObj.optBoolean("deterministic", true)
+                val methodsObj = nsObj.optJSONObject("methods") ?: continue
+                val list = mutableListOf<CapabilityMethod>()
+                val mKeys = methodsObj.keys()
+                while (mKeys.hasNext()) {
+                    val mName = mKeys.next()
+                    val mObj = methodsObj.optJSONObject(mName) ?: continue
+                    val errArr = mObj.optJSONArray("errorCodes")
+                    val errs = buildList {
+                        if (errArr != null) {
+                            for (i in 0 until errArr.length()) add(errArr.optString(i))
+                        }
+                    }
+                    list.add(
+                        CapabilityMethod(
+                            namespace = ns,
+                            name = mName,
+                            signature = mObj.optString("signature", "$ns.$mName()"),
+                            returns = mObj.optString("returns", "any"),
+                            offline = offline,
+                            deterministic = deterministic,
+                            errorCodes = errs
+                        )
+                    )
+                }
+                v12Map[ns] = list
+            }
+        }
+
         return CapabilityManifest(
             contractVersion = contractVersion,
             targetRuntimeVersion = targetRuntimeVersion,
             threeRevision = threeRevision,
+            runtimeSchemaVersion = runtimeSchemaVersion,
             v11Namespaces = v11Map,
+            v12Namespaces = v12Map,
             editorial2dNamespaces = editorialMap,
             legacyApis = legacyMap,
             onlineMethods = onlineMethods,
@@ -386,9 +441,10 @@ object CapabilityManifestLoader {
     }
 
     fun defaultFallback(): CapabilityManifest = CapabilityManifest(
-        contractVersion = "11.5.0",
-        targetRuntimeVersion = "11.5.0",
-        threeRevision = "149",
+        contractVersion = "12.0.0",
+        targetRuntimeVersion = "12.0.0",
+        threeRevision = "172",
+        runtimeSchemaVersion = 120,
         v11Namespaces = linkedMapOf(
             "ik" to listOf(
                 CapabilityMethod("ik", "solve2Bone", "sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out)", "IKResult"),

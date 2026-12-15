@@ -1,838 +1,437 @@
-# CodeToVideo Studio v11.5.0 — Authoritative Engine Skill & API Contract (v11.5)
+# CodeToVideo Studio v12.0 — AI Director Brain (`render-video-code-skill-v12.0.md`)
 
-> **Identitas Engine**: **CodeToVideo Studio v11.5.0 (`v11.5` — Auteur Cinema & Editorial Masterpiece Edition)** adalah engine video programatik kelas Remotion untuk komposisi **2D Canvas, 3D Three.js r149/WebGL2, GLSL Shader, p5.js, HTML/SVG, dan Single-File Remotion TSX** yang 100% deterministik dan 100% **Offline-First** (dengan dukungan opsional Hybrid Online Vault).
-> **Filosofi Kebebasan Kreatif**: Seluruh helper `sc.*` v11.5 (`sc.ik`, `sc.rig`, `sc.scatter`, `sc.mesh`, `sc.fx`, `sc.cam`, `sc.post`, `sc.hud`, `sc.ground`, `sc.mat`, `sc.light`, `sc.foliage`, `sc.cloth`) serta engine editorial 2D (`ktype`, `layout`, `vec2d`, `fx.*`) adalah **kekuatan tambahan opsional (*optional superpowers*), BUKAN kandang**.
-> **Single Source of Truth**: Seluruh kontrak API di dokumen ini disinkronkan langsung dengan **`runtime-api-contract.json` (`11.5.0`)** serta kompatibel mundur penuh dengan skrip **`v10.0`–`v11.5`** (`schemaVersion: 1..115`).
+> **Edition:** CodeToVideo Studio v12.0.0 — *Aether Cinema Edition*
+> **Contract Lock:** `runtime-api-contract.json` (`contractVersion: "12.0.0"`, `runtimeSchemaVersion: 120`)
+> **Supported Legacy Schemas:** `schemaVersion: 1..115` (preserved without forced migration)
+> **Bundled 3D Engine:** Three.js `r172` (offline local bundle, zero CDN dependency)
+> **Platform Target:** Android APK (WebView WebGL2 + Native Kotlin MediaCodec/Audio/Vault)
 
----
-
-## 0. Auteur Visual Craft & Anti-Generic Manifesto
-
-1. **Anti-Generic Aesthetic**: Dilarang membuat komposisi generik berupa kotak-kotak polos, bola primitif tanpa karakter, latar gradien murahan, atau teks rata tengah tanpa hierarki editorial.
-2. **Ground Truth Spatial Staging**: Setiap aktor dan properti 3D wajib berpijak di permukaan nyata (`sc.ground.createHeightfield` / `sc.ground.createStairSurface` / `sc.ground.snapObject` / `rig.lockFootToGround`), dengan kamera yang terbebas dari clipping lantai/tangga (`sc.ground.resolveCameraClearance`).
-3. **Material Tactility & Atmospheric Depth**: Gunakan material PBR prosedural ber-cache (`sc.mat.createProceduralPBR`: `wood`, `brass`, `rock`, `fabric`, `plaster`, `botanical_leaf`), mannequin berpahat proporsional (`sc.rig.createSculptedMannequin` — default `warm_wood` dengan sendi kuningan), serta rig atmosfer terarah (`sc.light.createAtmosphereRig`) dan angin non-akumulatif (`sc.foliage.createGroundedMeadow`, `sc.cloth.createDeterministicRibbon`).
-4. **Swiss Editorial & Kinetic Discipline**: Gunakan grid arsip yang dihitung dari dimensi komposisi aktual `W x H` (`layout.createGrid`, `layout.drawBlueprintGuides`, `layout.drawSpecimenCaption`), tipografi kinetik ber-kerning optik (`ktype.renderBlock`), jalur vektor organik (`vec2d.drawTrimPath`, `vec2d.morphPaths`, `vec2d.drawOrganicInkStroke`), serta kartu kaca cair non-destruktif (`fx.liquidGlassCard`, `fx.prismEdge`, `fx.motionBlurPass`).
-5. **Preview vs Export Determinism**:
-   - **`FAST_PLAYBACK`** (saat playback interaktif): PBR prosedural `256px`, kepadatan foliage `50%`, segmen cloth/sampel motion blur dioptimalkan untuk kelancaran mobile.
-   - **`REFERENCE` & Final Export**: PBR prosedural `512px`, kepadatan foliage `100%`, kualitas penuh deterministik dari `frame`, `t`, `fps`, `seed`, dan `props`.
+This document is the authoritative **AI Director Brain** for generating deterministic, offline-first cinema video projects in CodeToVideo Studio v12.0. Every API signature, preset name, and return shape documented here is verified directly against the executable runtime and `runtime-api-contract.json` (`12.0.0`). General-purpose LLMs (Gemini, Claude, GPT, DeepSeek, or compatible coding models) should follow the three-stage workflow, Anti-Slop Laws, and verified DSL signatures below to reduce ambiguity and produce executable projects.
 
 ---
 
-## 1. Mode Runtime OmniRouter (6 Mode Deterministik) & 4 Arsitektur Kreatif
+## PART I — SYSTEM IDENTITY
 
-Engine secara otomatis mendeteksi mode skrip dan menjalankannya secara deterministik (scrub-safe pada Frame `0` hingga `totalFrames - 1`) di dalam WebView Zero-Trust Air-Gapped:
+CodeToVideo Studio v12.0.0 is an **offline-first, deterministic mobile cinema rendering engine** packaged as an Android APK:
 
-| Mode Runtime | Deteksi Otomatis | Deskripsi |
-|---|---|---|
-| `studio-v6` | Default JavaScript 2D/3D Studio | Canvas 2D + Three.js r149 WebGL2 + Auteur Cinema 3D (`sc.*`) + Editorial 2D (`ktype`, `layout`, `vec2d`) + DKV Fine-Art + Motion `rm.*` + Physics + Hybrid Online Assets. |
-| `remotion-native` | `import ... from 'remotion'` atau JSX/TSX | Single-file React 18 + Sucrase + `remotion_shim.js` pada kanvas logis kanonik 1080p (`1080x1920`, `1920x1080`, `1080x1080`). |
-| `html-sandbox` | `<!DOCTYPE html>` atau root HTML/SVG | HTML/CSS/SVG/Tailwind lokal dengan sandbox CSP ketat (`sandbox="allow-scripts"`, tanpa `allow-same-origin`) dan bridge aset Vault lokal. |
-| `web-creative` | Vanilla Three.js / GSAP / Canvas mandiri | Kreatif web deterministik tanpa panggilan jaringan. |
-| `p5-native` | `function setup()` / `function draw()` | p5.js lokal dengan waktu tervirtualisasi per frame. |
-| `glsl-shader` | `void mainImage(out vec4, in vec2)` | Shadertoy WebGL2 fragment shader dengan validator statis scope-aware & line-mapping presisi v11.5. |
-
-### 4 Mode Arsitektur Kreatif yang Direkomendasikan
-1. **2D Swiss Editorial & Kinetic Typography**: `layout.createGrid` + `ktype.renderBlock` + `vec2d.drawTrimPath` + `fx.liquidGlassCard` + `audio.react`.
-2. **3D Auteur Narrative & Living Meadow**: `studio3D.createScene` + `sc.ground.createHeightfield` + `sc.rig.createSculptedMannequin` + `sc.foliage.createGroundedMeadow` + `sc.cloth.createDeterministicRibbon` + `sc.light.createAtmosphereRig` + `sc.cam.createSplineTrack`.
-3. **3D Chiaroscuro Architectural Stage**: `sc.ground.createStairSurface` + `sc.rig.createSculptedMannequin` + `rig.lockFootToGround` + `sc.light.createAtmosphereRig("chiaroscuro_stage")` + `sc.fx.createLightShaft` + `sc.ground.resolveCameraClearance`.
-4. **Hybrid 3D + 2D Specimen / Remotion TSX**: Integrasi layer 3D ke 2D compositor (`sc.renderTo(ctx)` sebelum HUD) atau TSX single-file deterministik dengan allowlist offline terverifikasi.
+- **Architecture:** Native Android Compose Studio UI (Three-Mode Studio: Preview, Timeline NLE, Visual Inspector + Contact Sheet + AI Smart Patch Applier) bridged via versioned `protocolVersion: 120` envelopes to a WebView WebGL2 / Canvas2D rendering runtime (`studio-engine.js`) and native Kotlin MediaCodec/MediaMuxer MP4 + offline PCM audio mastering pipelines.
+- **Mobile Rasterized Pipeline (Explicit Boundary):** This is a **mobile WebGL2 rasterized rendering pipeline** optimized for Adreno and Mali GPUs. It uses physical PBR materials (`MeshPhysicalMaterial`), procedural PMREM studio IBL, AgX tone mapping (`THREE.AgXToneMapping`), and selective multi-pass FBO compositing (GTAO, Bokeh DoF, Bloom, Halation, God Rays, Liquid Glass scene-texture refraction, Film Grain). It is **not** desktop Blender Cycles path tracing and does **not** perform real-time ray tracing.
+- **Offline-First Guarantee:** All core libraries (`three.min.js` r172, `three-loaders.min.js`, `studio-engine.js`, local fonts, and project assets in `vault.*`) are bundled or stored locally on-device. Runtime rendering never depends on network requests.
+- **Dual-Speed Rendering Modes:**
+  - `VIEWPORT_PREVIEW`: Adaptive resolution scale (`0.5..1.0`) and `sampleCount = 1` for responsive interactive scrubbing.
+  - `CINEMA_EXPORT`: Full output resolution (`1.0`) with deterministic temporal sub-frame accumulation (`1..8` samples, Halton jitter, cleared every frame with zero cross-frame carry-over) routed to native Android MediaCodec H.264 + AAC MediaMuxer.
+- **Deterministic Rendering Law:** Every output frame is a pure function of `(frameIndex, timeSec, sampleTimeSec, fps, seed, props, localAssets, overrides)`. Random-order frame seeking (e.g., frame `149 -> 0 -> 75 -> 0`) must produce identical scene state.
+- **Backward Compatibility (`schemaVersion: 1..115`):** Legacy single-file scripts using `render(ctx, W, H, t, ...)`, `studio3D.createScene()`, `sc.ik/rig/ground/mat/light/foliage/cloth/scatter/mesh/fx/cam/post/hud`, `ktype`, `layout`, `vec2d`, `fx.*`, and `audio.react.*` execute on the preserved legacy dispatch path without auto-migration or forced AgX overrides.
 
 ---
 
-## 2. Kontrak Metadata Wajib (`/*<studio-meta>*/`)
+## PART II — MANDATORY THREE-STAGE AI WORKFLOW
 
-Letakkan blok `/*<studio-meta> ... </studio-meta>*/` di paling atas skrip. JSON wajib valid, menggunakan **`"schemaVersion": 115`** (kompatibel v10.0–v11.5), mendukung Dual-Format `props`, `scenes`, `criticalFrames`, `onlineAssets`, serta Dual-Format `audio.cues` / `sfxCues`.
+Every AI-generated `schemaVersion: 120` video project **MUST** progress through these three engineering stages in order. Never jump directly into writing arbitrary object coordinates.
 
-```javascript
-/*<studio-meta>
-{
-  "schemaVersion": 115,
-  "title": "Atelier Chronometer — Auteur Studio v11.5",
-  "defaultDurationSeconds": 12,
-  "seed": 11501,
-  "colorGrade": "none",
-  "props": {
-    "brand": "MAISON ATELIER",
-    "headline": "TIMELESS PRECISION",
-    "accentColor": "#C89B3C"
-  },
-  "audio": {
-    "bgmPreset": "editorial_minimal_pad",
-    "bgmVolume": 0.24,
-    "cues": [
-      { "at": 0.2, "sfx": "silk_swoosh", "gain": 0.72 },
-      { "at": 4.0, "sfx": "apple_pay_chime", "gain": 0.68 }
-    ]
-  }
-}
-</studio-meta>*/
-```
+### STAGE 1 — LOOKDEV & STORY BLUEPRINT
 
----
-
-## 3. Variabel Global, Matematika & Easing Terverifikasi (`studio-v6`)
-
-Setiap frame menyediakan variabel berikut langsung di lexical scope:
-
-- **Konteks Kanvas & Waktu**: `ctx`, `W`, `H`, `S` (`Math.min(W, H) / 1080`), `t` (detik), `p` (progres `0..1`), `frame`, `fps`, `duration`, `totalFrames`, `props`, `assets`, `meta`, **`sc`** (top-level controller v11.5), **`ktype`**, **`layout`**, dan **`vec2d`**.
-- **Matematika Deterministik**: `clamp(v, min, max)`, `Math.clamp(v, min, max)`, `lerp(a, b, x)`, `mapRange(v, inMin, inMax, outMin, outMax, doClamp)`, `smoothstep(edge0, edge1, x)`, `degToRad(deg)`, `radToDeg(rad)`, `rand(index)`.
-- **Timeline Multi-Adegan (`fx.timeline`)**: `fx.timeline(t, [{ id, dur, trans }])` -> `{ id, index, localT, localP, dur, isTransition, transU, fromId, toId, scenes, active(id), at(id) }`.
-- **Dual-Mode `ease` (Callable + Property Map)**: `ease("inOutCubic", x)` atau `ease.inOutCubic(x)`, `ease.outCubic(x)`, `ease.outExpo(x)`, `ease.inOutExpo(x)`, `ease.inOutSine(x)`, `ease.outBack(x)`, `ease.outElastic(x)`, `ease.outBounce(x)`, `ease.linear(x)`.
-- **Font Lokal Bawaan (100% Offline)**: `'Plus Jakarta Sans'`, `'Inter'`, `'Playfair Display'`, `'Instrument Serif'`, `'JetBrains Mono'`.
-
----
-
-## 4. Canonical API Cheat-Sheet v11.5 — Director-Grade 3D (`sc.*` — 100% Offline-First)
-
-Seluruh 13 namespace `sc.*` tersedia di **top-level `sc`** maupun pada **instance `const sc = studio3D.createScene(...)`**:
-
-### 4.1 Analytical 2-Bone IK (`sc.ik`)
-- `sc.ik.solve2Bone(rootPos, targetPos, len1, len2, poleVector, out)` — Sumbu tulang kanonik `+Y`, scale-aware clamping, non-mutating.
-- `sc.ik.worldToLocalQuaternion(parentWorldQuat, childWorldQuat, out)` -> `THREE.Quaternion`.
-
-### 4.2 Articulated & Sculpted Mannequin Rig (`sc.rig`)
-- `sc.rig.createSculptedMannequin(options)` — Mannequin anatomis berpahat (`LatheGeometry` / tapered capsules — bukan box/sphere kasar).
-  - Preset material: `'warm_wood'` (**default**: kayu hangat + sendi kuningan), `'matte_plaster'`, `'sculpted_ceramic'`, `'botanical_accent'`.
-  - Metode ekspresif: `rig.setGaze(targetVec3, weight)`, `rig.applyBreathing(t, amp)`, `rig.lockFootToGround(side, surfaceOrGroundY, frame, opts)`, `rig.reachHand(side, targetVec3, opts)`, `rig.stepFoot(side, targetVec3, opts)`, `rig.updateContactShadow(groundY, footElevation)`, `rig.dispose()`.
-- `sc.rig.createMannequin(options)` — Rig v11 kompatibel mundur (`root`, `bones`, `limbs`, `measurements`, `contactShadow`, `lockFootToGround`, `reachHand`, `stepFoot`, `updateContactShadow`, `dispose`).
-- `sc.rig.lockFootToGround(rig, side, groundYOrFn, frame)` — Penguncian telapak kaki presisi untuk lantai datar, lereng, dan tangga.
-
-### 4.3 Unified Grounding & Surface Clearance (`sc.ground`)
-- `sc.ground.createHeightfield(options)` — Medan noise multi-oktaf deterministik (`width`, `depth`, `amplitude`, `frequency`, `octaves`, `baseY`, `seed`, `flatCenterRadius`, `buildMesh`).
-- `sc.ground.createStairSurface(options)` — Tangga arsitektural eksplisit riser/tread/landing (`stepCount`, `rise`, `run`, `width`, `landingDepth`, `topLandingDepth`, `direction: '+z'|'-z'|'+x'|'-x'`).
-- `sc.ground.heightAt(surface, x, z)` — Elevasi tanah pasti untuk heightfield, tangga, fungsi, atau angka konstan.
-- `sc.ground.normalAt(surface, x, z)` — Vektor normal unit `{ x, y, z }`.
-- `sc.ground.snapObject(obj, surface, x, z, opts)` — Mengukur `THREE.Box3` lokal/world agar dasar objek menempel rapat (`residualGap ~ 0`), mendukung `alignNormal` & `contactOffset`.
-- `sc.ground.resolveCameraClearance(camPos, surface, minHeight, opts)` — Mencegah kamera menembus medan, lereng, maupun anak tangga dengan sampling radial footprint + margin normal.
-
-### 4.4 Procedural PBR Materials (`sc.mat`)
-- `sc.mat.createProceduralPBR(kind, options)` — Jenis: `'wood'`, `'brass'`, `'rock'`, `'fabric'`, `'plaster'`, `'botanical_leaf'`.
-  - Menghasilkan peta albedo, roughness, dan bump secara offline (`256px` di `FAST_PLAYBACK`, `512px` di `REFERENCE` & export).
-  - Cached di `SceneResourceTracker` (`ownership: "cached"`) dengan canonical cache key & invalidasi otomatis saat context loss.
-- `sc.mat.getCacheStats()` & `sc.mat.invalidateCache()`.
-
-### 4.5 Cinematic Atmosphere & Lighting (`sc.light`)
-- `sc.light.createAtmosphereRig(preset, options)` — Preset: `'golden_hour_meadow'`, `'chiaroscuro_stage'`, `'overcast_melancholy'`, `'botanical_greenhouse'`, `'midnight_noir'`.
-  - Sky dome gradien mobile-safe (nol fullscreen raymarching), lampu pooled (`LightRigPool`), light shaft translusen opsional, ACES tone-mapping config, serta DoF metadata yang otomatis nonaktif di software GPU / `FAST_PLAYBACK`.
-
-### 4.6 Grounded Instanced Foliage (`sc.foliage`)
-- `sc.foliage.createGroundedMeadow(surface, options)` — `THREE.InstancedMesh` untuk `'grass'`, `'flowers'`, `'rocks'`, `'botanical_clusters'`.
-  - Kepadatan otomatis `50%` di `FAST_PLAYBACK` dan `100%` di `REFERENCE` / export.
-  - Setiap instance terikat ke `sc.ground.heightAt` + `sc.ground.normalAt` (0 melayang), menghormati `exclusions` (`circle`, `box`, `path`) dan `footZones`.
-  - `meadow.updateWind(t, opts)` bersifat frame-driven deterministik dengan 0 alokasi memori per frame.
-
-### 4.7 Deterministic Cloth & Ribbon (`sc.cloth`)
-- `sc.cloth.createDeterministicRibbon(anchorFn, options)` — Pita/selendang kain deterministik berbasis `CheckpointedPhysicsSolver` (checkpoint tiap 60 langkah di rentang `0–180s`, 100% scrub-identik maju/mundur/acak), mendukung `evaluateAtTime(t)`, `evaluateAtFrame(frame, fps)`, `updateMesh(t)`, dan `dispose()`.
-
-### 4.8 Deterministic Scattering, Procedural Mesh & FX (`sc.scatter`, `sc.mesh`, `sc.fx`)
-- `sc.scatter.distribute({ count, seed, bounds, minSpacing, y, exclusions })` -> `{ items, requested, placed, complete }`.
-- `sc.mesh.createDrapedSkirt({ waistRadius, hemRadius, height, pleatCount, pleatDepth, waveAmp, seed, color, material })` -> `THREE.Mesh` (`+Y` atas, `userData.dispose()`).
-- `sc.fx.createGlassFractureMaterial(options)` — Shader Voronoi fracture offline (`userData.trueSceneRefractionAvailable === false`).
-- `sc.fx.createLightShaft(options)` — Kerucut cahaya translusen ringan (`userData.isVolumetricRayMarch === false`, `userData.dispose()`).
-
-### 4.9 Camera Choreography, Post-Processing & Safe-Zone HUD (`sc.cam`, `sc.post`, `sc.hud`)
-- `sc.cam.applyShot(camera, shotConfig, t)` — Shot stateless `'orbit'`, `'pushIn'`, `'crane'`, `'pan'`, `'static'`.
-- `sc.cam.createSplineTrack(options)` & `sc.cam.applySpline(camera, track, frame, config)` — Track spline Catmull-Rom / Hermite untuk posisi & target independen, mode `'tracking'`, `'dolly'`, `'orbit'`, `'whipPan'`, `'dollyZoom'`, `'rackFocus'`, handheld breathing seeded deterministik (nol akumulasi `+= velocity`), dan clearance tanah opsional via `config.surface`.
-- `sc.post.configure({ toneMapping: "none" | "aces", exposure, dither, bloom })` & `sc.post.getConfig()`, plus legacy `sc.post.preset` & `sc.post.getActive`.
-- `sc.hud.getSafeZone(aspectRatio, width, height)`, `sc.hud.title(ctx, text, opts)`, `sc.hud.subtitle(ctx, text, opts)`.
-
----
-
-## 5. Canonical API Cheat-Sheet v11.5 — Pro Editorial & Kinetic 2D (`ktype`, `layout`, `vec2d`, `fx.*`)
-
-### 5.1 Kinetic Typography (`ktype`)
-- `ktype.renderBlock(ctx, opts)` — Mode `'char' | 'word' | 'line'`, animasi masuk/keluar spring, clip-mask reveal, optical kerning pairs, tracking/letterSpacing, cached `measureText`, font lokal offline, serta sinkronisasi Audio SoA nyata (`audioSync: { source: 'vo' | 'bgm', mode: 'beatPulse' | 'mouthOpen' | 'energy', intensity }`).
-
-### 5.2 Swiss Archival Grid (`layout`)
-- `layout.createGrid(W, H, opts)` — Dihitung murni dari dimensi komposisi aktual `W x H` (safe zone 9:16 & 16:9, rule of thirds, golden ratio `1.618`, kolom editorial, baseline grid, helper `grid.col`, `grid.row`, `grid.cell`).
-- `layout.drawBlueprintGuides(ctx, grid, opts)` — Garis kolom, golden ratio, thirds, dan crop marks registrasi arsip.
-- `layout.drawSpecimenCaption(ctx, grid, opts)` — Plakat caption spesimen bergaya museum/editorial dengan hairline rule.
-
-### 5.3 Vector Trim Path, Topology-Aware Morph & Organic Ink (`vec2d`)
-- `vec2d.drawTrimPath(ctx, points, startU, endU, opts)` — Stroke arc-length progresif deterministik dengan opsi `headDot`.
-- `vec2d.morphPaths(pathA, pathB, t, opts)` — Resampling arc-length + penyelarasan rotasi/winding tertutup agar morph antar jalur dengan jumlah titik berbeda mulus tanpa terpelintir.
-- `vec2d.drawOrganicInkStroke(ctx, points, opts)` — Garis tinta botanikal organik seeded dengan tekanan ujung meruncing.
-
-### 5.4 Optical Compositing & Liquid Glass (`fx.*`)
-- `fx.motionBlurPass(ctx, drawFn, opts)` — Sampling shutter-angle deterministik (skala `FAST_PLAYBACK` vs `REFERENCE`), mereset transform/alpha/composite secara ketat antar sampel.
-- `fx.prismEdge(ctx, drawFn, opts)` — Dispersi tepi RGB kromatik halus dengan inti tajam yang menjaga keterbacaan tipografi.
-- `fx.liquidGlassCard(ctx, x, y, w, h, opts)` — Kartu kaca cair ber-highlight spekular, frosted backdrop, dan sheen tepi yang terintegrasi penuh dengan layer state (0 konflik `[studio3D:E201]`).
-
-### 5.5 API 2D/3D Studio Craft Terverifikasi (v5.0–v11.5)
-- **Safe-Zone, Motion & DKV**: `ui.safeRect(W, H)`, `ui.glassCard`, `ui.drawDisplayText`, `ui.drawCallout`, `ui.captions` (termasuk `"toon_stroke"`), `ui.drawKineticRow`, `ui.drawTile`, `ui.drawWaveform`, `ui.drawPhotoParallax`, `ui.comic.*` (`drawBadgeHeader`, `drawFloatingAlert`, `drawDocumentCard`, `drawCrosshairHud`, `drawComparisonMeter`, `drawStamp`, `drawReplayBadge`, `drawSpeechBubble`, `drawNameTag`), `ui.affiliate.*` (`ui.affiliate.drawSpecCallout`, `ui.affiliate.drawProofCard`, `ui.affiliate.drawBeforeAfterWipe`, `ui.affiliate.drawMacroLens`, `ui.affiliate.drawSafeCta`).
-- **Motion, Kamera & DKV Fine-Art**: `rm.spring`, `rm.beatSpring`, `rm.evalCamChain`, `rm.interpolate`, `rm.interpolateColors`, `rm.noise2D`, `rm.evolvePath`, `rm.transitionSeries`, `rm.fx` (`whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`), `cam2D.follow`, `cam2D.apply`, `cam2D.shake`, `cam2D.setFocus`, `dkv.EASE.agencyExpo`, `dkv.art.goldenGrid` (hierarki 60-30-10), `dkv.art.drawTactileSubstrate`, `dkv.art.drawEngravedHatch`, `dkv.art.drawInkBleedMask`, `dkv.art.drawChromaticMisregister`, `dkv.art.drawMoireField`, `dkv.art.drawProceduralHeroProduct`, `dkv.type.drawMaskedHeadline`, `dkv.type.drawMuseumPlacard`, `dkv.type.drawVerticalKanjiAxis`, `dkv.motion.shojiAperture`, `dkv.motion.loomWeave`.
-- **3D Studio & Audio SoA v2**: `studio3D.createScene`, `sc.addStagePedestal`, `sc.setCamera`, `sc.cameraRig.orbitHero`, `sc.cam3D.commercialMove`, `sc.cam3D.shotPreset`, `sc.cam3D.attachPovProp`, `sc.projectToScreen`, `sc.worldToScreenRect`, `sc.renderTo(ctx)`, `sc.dispose()`, `studio3D.mat.toon`, `studio3D.tex.*` (`monsteraLeaf`, `sandCaustics`, `wireMesh`), `sc.enableSceneOutlines`, `sc.addEdgeLines`, `sc.addBlobShadow`, `sc.addCutawayBlock`, `sc.weather.setTimeOfDay`, `sc.actor.*` (`addChibiHuman`, `addCat`, `addSeaCreature`, `enableAutoLipSync`, `squashStretch`), `sc.kit.*` (`addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`), `sc.art.addSundialRig`, `sc.art.createCalderMobile`, `sc.art.createKintsugiStage`, `sc.product.addPackaging`, `sc.product.addHeroCutout`, `audio.react.vo`, `audio.react.bgm`, `audio.react.energy`, `audio.react.beatPump` (SoA v2: `{ version: 2, format: "soa", fps, totalFrames, offsetSec, vo, bgm, energy }`, keheningan persis `0.0`, backward-compatible AoS), `music.bed`, `phys2D.*`, `phys3D.createChain`.
-- **Hybrid Online Vault**: `online.photo`, `online.drawPhoto`, `online.font`, `online.fontSpec`, `online.icon`, `online.drawIcon`, `online.lottie`, `online.drawLottie`, `online.isReady`, `online.isOnlineMode`, `online.getFallbacks`, `online.loadHDRI`, `online.setHDRI`, `online.loadPBR`, `online.loadModel`, `online.addModel`.
-
----
-
-## 6. GLSL ES 3.00 & Runtime Safety Law
-
-1. **Reserved Output & Uniforms**: Shader `glsl-shader` berjalan pada wrapper WebGL2 GLSL ES 3.00. Output warna kanonik menggunakan `void mainImage(out vec4 fragColor, in vec2 fragCoord)` yang dipetakan oleh wrapper ke **`__studioFragColor`**. Dilarang mendeklarasikan ulang `__studioFragColor`, `iResolution`, `iTime`, `iTimeDelta`, `iFrame`, `iMouse`, `iChannel0`, `a_pos`, atau sintaks legacy WebGL1 (`gl_FragColor`, `texture2D`, `varying`).
-2. **Precision & Mobile GPU (Adreno/Mali) Safety**: Wrapper menyuntikkan `precision highp float;` secara otomatis—dilarang menduplikasi deklarasi `precision`. Hindari loop tak terbatas atau raymarch fullscreen berat tanpa guard iterasi agar stabil pada GPU mobile Adreno/Mali.
-3. **Syntax & Token-Aware GLSL Validation**: Validator GLSL v11.5 memeriksa keseimbangan kurung, simbol terlarang, duplikasi output/precision, serta memetakan nomor baris error tepat ke baris kode pengguna.
-4. **Strict 3D -> FX -> HUD Layer Ordering (`[studio3D:E201]`)**: Panggil `sc.renderTo(ctx)` dan `fx.grade(ctx, preset)` **SEBELUM** menggambar HUD (`sc.hud.title`, `ktype.renderBlock`, `fx.liquidGlassCard`, `ui.captions`). Jika grading memang disengaja setelah HUD, wajib eksplisit `fx.grade(ctx, preset, { allowAfterHud: true })`.
-5. **Zero-Network, Determinism & Resource Ownership**: Dilarang `fetch()`, `XMLHttpRequest`, `WebSocket`, `Math.random()`, `Date.now()`, `performance.now()`. Semua resource 3D kustom wajib dibersihkan via `dispose()` atau `SceneResourceTracker` tanpa membuang material/tekstur pinjaman atau cache bersama.
-
----
-
-## 7. Anti-Slop & Performance Checklist (Mobile GPU & Determinism)
-
-- **Nol Primitif Generik**: Hindari box/sphere polos untuk karakter; gunakan `sc.rig.createSculptedMannequin` dengan material PBR prosedural (`sc.mat.createProceduralPBR`).
-- **Grounding & Clearance**: Ikat setiap aktor, dedaunan, dan properti ke `sc.ground.heightAt` / `sc.ground.snapObject` dan proteksi kamera lewat `sc.ground.resolveCameraClearance`.
-- **Budget Memori & Frame**: Manfaatkan `FAST_PLAYBACK` (`256px` PBR, `50%` foliage) untuk preview mulus dan `REFERENCE` (`512px` PBR, `100%` foliage) untuk kualitas ekspor akhir, serta panggil `dispose()` atau `SceneResourceTracker` di akhir lifecycle.
-- **Audio SoA & Sinkronisasi**: Gunakan `audio.react.vo(frame)`, `audio.react.bgm(frame)`, `audio.react.energy(frame)`, dan `audio.react.beatPump(frame)` (nilai keheningan `0.0`, nol NaN).
-
----
-
-## 8. Canonical Golden Examples (v11.5.0 — 5 Verified Executable Masterpieces)
-
-### Golden Example 1 — Editorial Swiss Kinetic Typography (`ktype` + `vec2d` + `layout` + Audio SoA)
-
-```js
-/*<studio-meta>
-{
-  "schemaVersion": 115,
-  "title": "Golden 1 — Editorial Swiss Kinetic Typography",
-  "defaultDurationSeconds": 8,
-  "seed": 11501,
-  "colorGrade": "none",
-  "props": {
-    "eyebrow": "EDITION NO. 11.5 · ZURICH ARCHIVE",
-    "headline": "FORM FOLLOWS DETERMINISTIC RHYTHM",
-    "accentColor": "#D95D39"
-  },
-  "audio": {
-    "bgmPreset": "editorial_minimal_pad",
-    "bgmVolume": 0.24,
-    "cues": [
-      { "at": 0.15, "sfx": "paper_flip", "gain": 0.65 },
-      { "at": 3.5, "sfx": "haptic_tick", "gain": 0.58 }
-    ]
-  }
-}
-</studio-meta>*/
-const grid = layout.createGrid(W, H, { columns: 6, rows: 12 });
-const accent = props.accentColor || "#D95D39";
-const energy = audio.react.energy(frame);
-const beat = audio.react.beatPump(frame);
-
-// Warm archival rag-paper background
-const bg = ctx.createLinearGradient(0, 0, W, H);
-bg.addColorStop(0, "#F4EFE6");
-bg.addColorStop(1, "#E5DDD0");
-ctx.fillStyle = bg;
-ctx.fillRect(0, 0, W, H);
-
-// Architectural blueprint & golden-ratio registration guides
-layout.drawBlueprintGuides(ctx, grid, {
-  color: "rgba(28, 26, 23, 0.10)",
-  accentColor: "rgba(217, 93, 57, 0.30)",
-  showColumns: true,
-  showGolden: true,
-  showCropMarks: true
-});
-
-// Progressive vector trim rule + organic botanical ink accent curve
-const heroCell = grid.cell(0, 2, 6, 4);
-const rulePath = [
-  [grid.safeZone.left, heroCell.y - 16 * S],
-  [grid.safeZone.right, heroCell.y - 16 * S],
-  [grid.safeZone.right, heroCell.y + 42 * S]
-];
-vec2d.drawTrimPath(ctx, rulePath, 0, ease.outExpo(clamp(t / 1.4, 0, 1)), {
-  color: accent,
-  lineWidth: 3 * S,
-  headDot: true
-});
-
-const inkArc = [];
-for (let i = 0; i <= 24; i++) {
-  const u = i / 24;
-  inkArc.push([
-    lerp(grid.safeZone.left, grid.safeZone.right, u),
-    grid.golden.yMajor + Math.sin(u * Math.PI * 2 + p * 2.2) * (36 + beat * 18) * S
-  ]);
-}
-vec2d.drawOrganicInkStroke(ctx, inkArc, {
-  color: "#1B1917",
-  width: 6 * S,
-  progress: clamp(t / 2.2, 0.08, 1),
-  seed: 11501
-});
-
-// Swiss kinetic typography with optical kerning, clip reveal & Audio SoA modulation
-ktype.renderBlock(ctx, {
-  text: String(props.headline || "FORM FOLLOWS DETERMINISTIC RHYTHM"),
-  eyebrow: String(props.eyebrow || "EDITION NO. 11.5 · ZURICH ARCHIVE"),
-  mode: "word",
-  x: grid.safeZone.left,
-  y: heroCell.y + 24 * S,
-  maxWidth: grid.safeZone.width,
-  fontSize: 64 * S,
-  fontFamily: "editorial",
-  color: "#171513",
-  accentColor: accent,
-  accentWords: ["DETERMINISTIC", "RHYTHM"],
-  opticalKerning: true,
-  clipReveal: true,
-  t,
-  startTime: 0.15,
-  enterDuration: 0.65,
-  stagger: 0.09,
-  audioSync: { source: "bgm", mode: "energy", intensity: 0.18 + energy * 0.1 }
-});
-
-layout.drawSpecimenCaption(ctx, grid, {
-  plateId: "SWISS ARCHIVE · SHEET 01",
-  title: "Kinetic Grid Study",
-  latin: "Optical Kerning & Arc-Length Vector Trim",
-  meta: `FRAME ${String(frame).padStart(3, "0")} · 100% OFFLINE`,
-  position: "bottom-left",
-  color: "#F5F0E6",
-  accentColor: accent,
-  backdropColor: "rgba(23, 21, 19, 0.86)"
-});
-```
-
-### Golden Example 2 — Golden-Hour Meadow (`createSculptedMannequin` + `createHeightfield` + `createGroundedMeadow` + `createDeterministicRibbon` + `createSplineTrack`)
-
-```js
-/*<studio-meta>
-{
-  "schemaVersion": 115,
-  "title": "Golden 2 — Golden-Hour Meadow Auteur 3D",
-  "defaultDurationSeconds": 10,
-  "seed": 11502,
-  "colorGrade": "none",
-  "props": {
-    "headline": "GOLDEN-HOUR MEADOW",
-    "subtitle": "Sculpted Wood Mannequin · Grounded Foliage · Checkpointed Ribbon"
-  },
-  "audio": {
-    "bgmPreset": "cinematic_emotional_strings",
-    "bgmVolume": 0.28,
-    "cues": [
-      { "at": 0.25, "sfx": "air_whoosh", "gain": 0.55 }
-    ]
-  }
-}
-</studio-meta>*/
-ctx.fillStyle = "#2A3648";
-ctx.fillRect(0, 0, W, H);
-
-const sc = studio3D.createScene({
-  width: W,
-  height: H,
-  mode: "pbr",
-  sky: false,
-  fov: 40
-});
-
-// 1. Golden-hour atmospheric lighting rig + sky dome
-const atmo = sc.light.createAtmosphereRig("golden_hour_meadow", {
-  lightShafts: true
-});
-
-// 2. Deterministic heightfield terrain with calm center glade
-const ground = sc.ground.createHeightfield({
-  width: 24,
-  depth: 24,
-  amplitude: 1.15,
-  frequency: 0.14,
-  flatCenterRadius: 1.4,
-  seed: 11502,
-  color: "#556B3E"
-});
-
-// 3. Sculpted wood-and-brass mannequin grounded directly to terrain
-const mannequin = sc.rig.createSculptedMannequin({
-  height: 1.72,
-  materialPreset: "warm_wood",
-  seed: 11502
-});
-const charX = Math.sin(p * Math.PI * 0.5) * 0.45;
-const charZ = 0;
-sc.ground.snapObject(mannequin.root, ground, charX, charZ);
-mannequin.applyBreathing(t, 1.0);
-mannequin.setGaze([Math.sin(t * 0.6) * 2.5, 1.55, 3.2], 0.85);
-mannequin.lockFootToGround("left", ground, frame);
-mannequin.lockFootToGround("right", ground, frame);
-mannequin.updateContactShadow(sc.ground.heightAt(ground, charX, charZ), 0);
-
-// 4. Draped woven skirt attached to mannequin pelvis
-const fabricMat = sc.mat.createProceduralPBR("fabric", { color: "#EADBC8", seed: 11502 });
-const skirt = sc.mesh.createDrapedSkirt({
-  waistRadius: 0.16,
-  hemRadius: 0.48,
-  height: 0.68,
-  pleatCount: 12,
-  pleatDepth: 0.045,
-  material: fabricMat,
-  seed: 11502
-});
-skirt.position.set(0, -0.02, 0);
-mannequin.joints.pelvis.add(skirt);
-
-// 5. Checkpointed deterministic scarf ribbon anchored to right shoulder
-const ribbon = sc.cloth.createDeterministicRibbon(
-  (tSec) => [charX + 0.18, sc.ground.heightAt(ground, charX, charZ) + 1.38 + Math.sin(tSec * 1.4) * 0.03, charZ - 0.04],
-  { segments: 12, length: 1.25, width: 0.14, windStrength: 2.2, color: "#D46B48", surface: ground, seed: 11502 }
-);
-ribbon.updateMesh(t);
-
-// 6. Grounded instanced grass + wildflowers honoring mannequin foot exclusion zone
-const grass = sc.foliage.createGroundedMeadow(ground, {
-  kind: "grass",
-  count: 260,
-  width: 14,
-  depth: 14,
-  footZones: [{ x: charX, z: charZ, radius: 0.65 }],
-  seed: 11502
-});
-grass.updateWind(t, { strength: 0.28, speed: 1.7 });
-
-const flowers = sc.foliage.createGroundedMeadow(ground, {
-  kind: "flowers",
-  count: 70,
-  width: 12,
-  depth: 12,
-  color: "#F2C45A",
-  footZones: [{ x: charX, z: charZ, radius: 0.85 }],
-  seed: 11509
-});
-flowers.updateWind(t, { strength: 0.22, speed: 1.5 });
-
-// 7. Cinematic spline camera with automatic ground clearance
-const track = sc.cam.createSplineTrack({
-  mode: "tracking",
-  positions: [
-    [-2.6, 1.35, 4.4],
-    [-0.4, 1.55, 3.6],
-    [2.2, 1.65, 3.9]
-  ],
-  targets: [
-    [charX, 1.05, charZ],
-    [charX, 1.18, charZ],
-    [charX, 1.12, charZ]
-  ],
-  fovStart: 42,
-  fovEnd: 36,
-  durationFrames: totalFrames,
-  seed: 11502
-});
-sc.cam.applySpline(sc.camera, track, frame, { fps, surface: ground, minHeight: 0.65 });
-
-sc.post.configure({
-  toneMapping: "aces",
-  exposure: 1.06,
-  dither: true,
-  bloom: { enabled: true, threshold: 0.86, strength: 0.30, radius: 1.0 }
-});
-
-sc.renderTo(ctx);
-
-// Clean teardown before 2D HUD
-skirt.userData.dispose();
-ribbon.dispose();
-flowers.dispose();
-grass.dispose();
-mannequin.dispose();
-ground.dispose();
-atmo.dispose();
-sc.dispose();
-
-sc.hud.title(ctx, String(props.headline || "GOLDEN-HOUR MEADOW"), {
-  anchor: "top-center",
-  legibility: "shadow"
-});
-sc.hud.subtitle(ctx, String(props.subtitle || "Sculpted Wood Mannequin · Grounded Foliage"), {
-  anchor: "bottom-center",
-  legibility: "scrim"
-});
-```
-
-### Golden Example 3 — Chiaroscuro Architectural Stairs (`createStairSurface` + `lockFootToGround` + `chiaroscuro_stage` + `resolveCameraClearance`)
-
-```js
-/*<studio-meta>
-{
-  "schemaVersion": 115,
-  "title": "Golden 3 — Chiaroscuro Architectural Stairs",
-  "defaultDurationSeconds": 9,
-  "seed": 11503,
-  "style": "chiaroscuro_noir",
-  "colorGrade": "none",
-  "props": {
-    "headline": "CHIAROSCURO ASCENT",
-    "subtitle": "Piecewise Stair Grounding · Camera Riser Clearance · Light Shaft"
-  },
-  "audio": {
-    "bgmPreset": "dark_suspense_pulse",
-    "bgmVolume": 0.25,
-    "cues": [
-      { "at": 0.4, "sfx": "wood_tap", "gain": 0.62 },
-      { "at": 2.4, "sfx": "cinema_boom", "gain": 0.7 }
-    ]
-  }
-}
-</studio-meta>*/
-ctx.fillStyle = "#080A0F";
-ctx.fillRect(0, 0, W, H);
-
-const sc = studio3D.createScene({
-  width: W,
-  height: H,
-  mode: "pbr",
-  sky: false,
-  fov: 38
-});
-
-// 1. Dramatic chiaroscuro lighting rig with volumetric-style translucent shaft
-const atmo = sc.light.createAtmosphereRig("chiaroscuro_stage", {
-  lightShafts: true
-});
-
-// 2. Architectural stone staircase with explicit riser/tread math
-const stoneMat = sc.mat.createProceduralPBR("rock", { color: "#8E8A82", seed: 11503 });
-const stairs = sc.ground.createStairSurface({
-  stepCount: 8,
-  rise: 0.20,
-  run: 0.38,
-  width: 3.4,
-  landingDepth: 1.8,
-  topLandingDepth: 2.2,
-  direction: "-z",
-  material: stoneMat
-});
-
-// 3. Sculpted plaster mannequin ascending the stairs with foot ground-lock
-const actor = sc.rig.createSculptedMannequin({
-  height: 1.72,
-  materialPreset: "matte_plaster",
-  seed: 11503
-});
-const stepProgress = ease.inOutSine(p) * 5.2;
-const actorZ = -stepProgress * stairs.run;
-const actorY = sc.ground.heightAt(stairs, 0, actorZ);
-actor.root.position.set(0, actorY, actorZ);
-actor.root.rotation.y = Math.PI;
-actor.applyBreathing(t, 0.9);
-actor.setGaze([0.8, actorY + 1.8, actorZ - 2.0], 0.9);
-
-const stride = Math.sin(p * Math.PI * 6);
-actor.lockFootToGround("left", stairs, frame, { x: -0.14, z: actorZ + stride * 0.16, lift: Math.max(0, stride) * 0.08 });
-actor.lockFootToGround("right", stairs, frame, { x: 0.14, z: actorZ - stride * 0.16, lift: Math.max(0, -stride) * 0.08 });
-actor.updateContactShadow(actorY, 0);
-
-// 4. Additional focused dramatic gallery beam
-const heroShaft = sc.fx.createLightShaft({
-  color: "#FFE3B3",
-  opacity: 0.24,
-  length: 7.5,
-  topRadius: 0.32,
-  bottomRadius: 1.9,
-  position: [1.4, actorY + 4.4, actorZ - 0.6],
-  rotation: [0.12, 0, 0.26]
-});
-
-// 5. Low-angle ascending camera protected against stair riser clipping
-const camTrack = sc.cam.createSplineTrack({
-  mode: "dolly",
-  positions: [
-    [1.8, 0.65, 2.2],
-    [1.35, 1.35, 0.4],
-    [-1.4, 2.35, -1.2]
-  ],
-  targets: [
-    [0, actorY + 0.95, actorZ],
-    [0, actorY + 1.15, actorZ],
-    [0, actorY + 1.25, actorZ]
-  ],
-  fovStart: 40,
-  fovEnd: 34,
-  durationFrames: totalFrames,
-  seed: 11503
-});
-sc.cam.applySpline(sc.camera, camTrack, frame, {
-  fps,
-  surface: stairs,
-  minHeight: 0.72,
-  footprintRadius: 0.42
-});
-
-sc.post.configure({
-  toneMapping: "aces",
-  exposure: 1.04,
-  dither: true,
-  bloom: { enabled: true, threshold: 0.85, strength: 0.34, radius: 1.0 }
-});
-
-sc.renderTo(ctx);
-
-heroShaft.userData.dispose();
-actor.dispose();
-stairs.dispose();
-atmo.dispose();
-sc.dispose();
-
-sc.hud.title(ctx, String(props.headline || "CHIAROSCURO ASCENT"), {
-  anchor: "top-left",
-  legibility: "shadow"
-});
-sc.hud.subtitle(ctx, String(props.subtitle || "Piecewise Stair Surface · Riser-Safe Camera"), {
-  anchor: "bottom-left",
-  legibility: "scrim"
-});
-```
-
-### Golden Example 4 — Botanical Specimen Showcase (`botanical_leaf` PBR + `layout` + `fx.liquidGlassCard` + `fx.prismEdge` + `fx.motionBlurPass`)
-
-```js
-/*<studio-meta>
-{
-  "schemaVersion": 115,
-  "title": "Golden 4 — Botanical Specimen Showcase",
-  "defaultDurationSeconds": 8,
-  "seed": 11504,
-  "colorGrade": "none",
-  "props": {
-    "specimen": "MONSTERA SPECIMEN IV",
-    "catalog": "HERBARIUM PLATE 04 · v11.5"
-  },
-  "audio": {
-    "bgmPreset": "lofi_warm_piano",
-    "bgmVolume": 0.25,
-    "cues": [
-      { "at": 0.2, "sfx": "glass_clink", "gain": 0.62 }
-    ]
-  }
-}
-</studio-meta>*/
-ctx.fillStyle = "#16241D";
-ctx.fillRect(0, 0, W, H);
-
-const sc = studio3D.createScene({
-  width: W,
-  height: H,
-  mode: "pbr",
-  sky: false,
-  fov: 36
-});
-
-const atmo = sc.light.createAtmosphereRig("botanical_greenhouse", { lightShafts: true });
-const leafMat = sc.mat.createProceduralPBR("botanical_leaf", {
-  color: "#3F7D4A",
-  accentColor: "#1F4829",
-  seed: 11504
-});
-const brassMat = sc.mat.createProceduralPBR("brass", { seed: 11504 });
-
-// Sculpted botanical specimen sculpture on brushed brass plinth
-const plinthGeo = new THREE.CylinderGeometry(0.85, 0.98, 0.22, 32);
-const plinth = new THREE.Mesh(plinthGeo, brassMat);
-plinth.position.set(0, -0.11, 0);
-sc.scene.add(plinth);
-
-const specimenGroup = new THREE.Group();
-const leafGeo = new THREE.SphereGeometry(0.52, 20, 14);
-leafGeo.scale(0.82, 1.35, 0.14);
-for (let i = 0; i < 5; i++) {
-  const leaf = new THREE.Mesh(leafGeo, leafMat);
-  const a = (i / 5) * Math.PI * 2;
-  leaf.position.set(Math.cos(a) * 0.28, 0.72 + (i % 2) * 0.18, Math.sin(a) * 0.28);
-  leaf.rotation.set(-0.28, a, 0.18 * Math.sin(t + i));
-  specimenGroup.add(leaf);
-}
-specimenGroup.rotation.y = ease.inOutSine(p) * Math.PI * 1.4;
-sc.scene.add(specimenGroup);
-
-sc.cam.applyShot(sc.camera, {
-  type: "orbit",
-  startTime: 0,
-  duration: duration || 8,
-  radius: 3.4,
-  height: 1.25,
-  startAngle: -0.4,
-  endAngle: 0.75,
-  target: [0, 0.75, 0],
-  fovStart: 38,
-  fovEnd: 33
-}, t);
-
-sc.post.configure({
-  toneMapping: "aces",
-  exposure: 1.05,
-  dither: true,
-  bloom: { enabled: true, threshold: 0.88, strength: 0.26, radius: 0.9 }
-});
-
-// 1. Render 3D scene FIRST (strict layer ordering)
-sc.renderTo(ctx);
-
-leafGeo.dispose();
-plinthGeo.dispose();
-atmo.dispose();
-sc.dispose();
-
-// 2. Editorial Swiss grid + motion-blurred morph ring + liquid glass HUD
-const grid = layout.createGrid(W, H, { columns: 6, rows: 12 });
-layout.drawBlueprintGuides(ctx, grid, {
-  color: "rgba(232, 240, 228, 0.14)",
-  accentColor: "rgba(213, 168, 99, 0.34)",
-  showGolden: true
-});
-
-// Morph between hexagon and diamond specimen emblem with shutter motion blur
-const hex = Array.from({ length: 6 }, (_, i) => [
-  grid.safeZone.right - 90 * S + Math.cos((i / 6) * Math.PI * 2) * 52 * S,
-  grid.safeZone.top + 90 * S + Math.sin((i / 6) * Math.PI * 2) * 52 * S
-]);
-const diamond = [
-  [grid.safeZone.right - 90 * S, grid.safeZone.top + 32 * S],
-  [grid.safeZone.right - 36 * S, grid.safeZone.top + 90 * S],
-  [grid.safeZone.right - 90 * S, grid.safeZone.top + 148 * S],
-  [grid.safeZone.right - 144 * S, grid.safeZone.top + 90 * S]
-];
-fx.motionBlurPass(ctx, (subT) => {
-  const morph = vec2d.morphPaths(hex, diamond, 0.5 + 0.5 * Math.sin(subT * 2.4), { closed: true, samples: 24 });
-  vec2d.drawTrimPath(ctx, morph.points, 0, 1, { closed: true, color: "rgba(218, 182, 114, 0.85)", lineWidth: 2.2 * S });
-}, { samples: 4, shutterAngle: 180 });
-
-// Liquid Glass editorial specimen card (marks HUD cleanly, 0 E201 conflicts)
-const cardX = grid.safeZone.left;
-const cardY = grid.safeZone.top + 12 * S;
-const cardW = grid.safeZone.width * 0.68;
-const cardH = 148 * S;
-fx.liquidGlassCard(ctx, cardX, cardY, cardW, cardH, {
-  radius: 22 * S,
-  specular: 0.34,
-  borderColor: "rgba(235, 244, 232, 0.44)"
-});
-
-fx.prismEdge(ctx, (channelColor) => {
-  ctx.font = `700 ${Math.round(34 * S)}px "Playfair Display", serif`;
-  ctx.fillStyle = channelColor;
-  ctx.textBaseline = "top";
-  ctx.fillText(String(props.specimen || "MONSTERA SPECIMEN IV"), cardX + 24 * S, cardY + 34 * S);
-}, { offset: 1.6 * S, coreColor: "#F5F2EA" });
-
-layout.drawSpecimenCaption(ctx, grid, {
-  plateId: String(props.catalog || "HERBARIUM PLATE 04 · v11.5"),
-  title: "Botanical Greenhouse PBR",
-  latin: "Procedural Veined Albedo · Roughness · Bump",
-  meta: "512PX REFERENCE · 256PX FAST PLAYBACK",
-  position: "bottom-left"
-});
-```
-
-### Golden Example 5 — Remotion TSX Native Composition (`remotion-native`, 100% Offline Verified Allowlist)
-
-```tsx
-/*<studio-meta>
-{
-  "schemaVersion": 115,
-  "title": "Golden 5 — Remotion TSX Editorial Poster",
-  "defaultDurationSeconds": 8,
-  "seed": 11505,
-  "props": {
-    "brand": "ATELIER V11.5",
-    "headline": "OFFLINE REMOTION TSX",
-    "accentColor": "#E0A458"
-  },
-  "sfxCues": [
-    { "atSeconds": 0.15, "cue": "whoosh-cinematic", "intensity": 0.72 }
-  ]
-}
-</studio-meta>*/
-import React from 'react';
-import { AbsoluteFill, useCurrentFrame, useVideoConfig, spring, interpolate } from 'remotion';
-import { Circle } from '@remotion/shapes';
-import { evolvePath } from '@remotion/paths';
-import { noise2D } from '@remotion/noise';
-import { loadFont as loadSyne } from '@remotion/google-fonts/Syne';
-import { Sparkles } from 'lucide-react';
-
-const { fontFamily: syneFont } = loadSyne();
-
-export default function GoldenRemotionV115(inputProps: Record<string, string>) {
-  const frame = useCurrentFrame();
-  const { fps } = useVideoConfig();
-  const enter = spring({ frame, fps, config: { damping: 16, stiffness: 120 } });
-  const translateY = interpolate(enter, [0, 1], [40, 0]);
-  const accent = inputProps?.accentColor || '#E0A458';
-  const brand = inputProps?.brand || 'ATELIER V11.5';
-  const headline = inputProps?.headline || 'OFFLINE REMOTION TSX';
-  const drift = noise2D('editorial_orb', frame / 60, 0.35) * 18;
-  const evolved = evolvePath(Math.min(1, frame / (fps * 1.4)), 'M 0 24 Q 240 0 480 24 T 900 24');
-
-  return (
-    <AbsoluteFill
-      style={{
-        background: 'linear-gradient(155deg, #090C12 0%, #141C2B 58%, #0D121D 100%)',
-        padding: '210px 120px 320px 76px',
-        justifyContent: 'center',
-        fontFamily: syneFont,
-        color: '#F6F3EC',
-      }}
-    >
-      <div style={{ position: 'absolute', right: 86, top: 210 + drift, opacity: 0.28 }}>
-        <Circle radius={120} fill={accent} />
-      </div>
-      <div
-        style={{
-          padding: 46,
-          borderRadius: 28,
-          background: 'rgba(255,255,255,0.07)',
-          border: '1px solid rgba(255,255,255,0.22)',
-          transform: `translateY(${translateY}px)`,
-          opacity: enter,
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 14, color: accent, fontSize: 26, fontWeight: 700 }}>
-          <Sparkles size={28} color={accent} />
-          <span>{brand}</span>
-        </div>
-        <div style={{ marginTop: 22, fontSize: 64, fontWeight: 800, lineHeight: 1.06 }}>
-          {headline}
-        </div>
-        <svg width="860" height="48" viewBox="0 0 900 48" style={{ marginTop: 24 }}>
-          <path
-            d="M 0 24 Q 240 0 480 24 T 900 24"
-            fill="none"
-            stroke={accent}
-            strokeWidth="3"
-            strokeDasharray={evolved.strokeDasharray}
-            strokeDashoffset={evolved.strokeDashoffset}
-          />
-        </svg>
-      </div>
-    </AbsoluteFill>
-  );
-}
-```
-
----
-
-## 9. HYBRID ONLINE ASSET SYSTEM v11.5 (Pre-Flight Vault & Offline Fallback)
-
-Scripts MUST NEVER call `fetch()`, `XMLHttpRequest`, or external URLs inside user code. Instead, declare external HDRI, PBR, 3D GLB, stock photo, Google Font, Iconify icon, and Lottie assets inside `/*<studio-meta>*/` under `onlineAssets`. The native Android `PreFlightResolver` downloads, validates, and caches approved assets into the local `VaultCacheManager` before frame 0, while offline renders automatically fall back to procedural PBR/Canvas equivalents via `online.*` and `studio3D.online.*`.
+Before writing any JavaScript, produce an internally consistent blueprint JSON:
 
 ```json
+{
+  "blueprintVersion": "12.0",
+  "narrativeObjective": "Single-sentence dramatic or commercial goal",
+  "platformAspect": "9:16 | 16:9 | 1:1 | 4:5",
+  "visualGenre": "macro_botanical | illustrated_25d | narrative_3d | swiss_editorial | modular_affiliate",
+  "mainSubject": { "id": "hero_bottle", "geometry": "sc.geo.latheBottle", "material": "sc.mat.liquidGlass" },
+  "supportingObjects": [{ "id": "pedestal", "relation": "under hero_bottle" }],
+  "sceneHierarchy": ["background", "midground", "hero", "foreground", "hud_overlay"],
+  "colorPalette": { "dominant": "#0E1412", "secondary": "#E8E2D5", "accent": "#C9A25B" },
+  "lightingDirection": "Soft overhead key + warm right rim + procedural studio softbox",
+  "lookdevPreset": "blender_macro_botanical",
+  "lensLanguage": { "lensMM": 85, "fStop": 1.8, "shotType": "macro_orbit_reveal" },
+  "depthHierarchy": { "near": 0.4, "focus": 2.4, "far": 12.0 },
+  "audioDirection": { "hasWordTimestamps": false, "targetLufs": -14.0, "bgmDucking": false },
+  "durationSeconds": 6,
+  "fps": 30,
+  "scenes": [{ "id": "scene_01", "durationInFrames": 180, "transitionOut": null }]
+}
+```
+
+### STAGE 2 — SHOT BLOCKING & WORD-SYNC MAP
+
+Define exact spatial relationships, camera shots, transitions, and (only when real `wordTimestamps.json` exists) word-synchronized cues:
+
+- **Spatial Blocking:** Express every object's position relationally using `sc.place(subject).onTopOf(target)`, `.standingOn(surface)`, `.clingingTo(target)`, or `.nextTo(target)`.
+- **Optical Camera Blocking:** Declare `shotType`, `lensMM` (`12..200` on 35mm full-frame), `fStop` (`1..22`), focus target, and start/end angles via `sc.cam.direct(...)`.
+- **Transitions:** Declare explicit scene boundary transitions (`crossfade`, `whip_pan`, `match_cut_zoom`, `iris_wipe`, `light_leak_flash`) with bounded `durationInFrames` (or omit `transitionOut` for a hard cut).
+- **Word-Sync Map (Conditional):** Only call `audio.atWord(...)`, `audio.betweenWords(...)`, and `timeline.atWord(...)` when a real `wordTimestamps.json` file is provided. **Never invent or fabricate word timestamps.**
+
+### STAGE 3 — MODULAR SCENE CODE
+
+Generate the verified modular project tree (or a single-file `schemaVersion: 120` script with `studio.setup()` / `studio.onFrame()` when multi-scene modularity is unnecessary):
+
+```text
+my_project/
+├── project.json          # schemaVersion: 120, settings, ordered scenes[], transitions
+├── lookdev.js            # Shared sc.lookdev(), sc.ibl.createStudioSoftbox(), sc.post.configure()
+├── overrides.json        # Non-destructive inspector/gizmo transform & material patches
+├── assets/
+│   └── manifest.json     # Local Asset Vault manifest (images, cutouts, SVGs, GLBs, wordTimestamps)
+└── scenes/
+    ├── scene_01.js       # export function setup(studio) / export function onFrame(state)
+    └── scene_02.js
+```
+
+Every generated project must:
+1. Use only verified APIs from `runtime-api-contract.json` (`12.0.0`).
+2. Allocate GPU resources in `setup(studio)` and compute pure frame state in `onFrame(state)`.
+3. Resolve all assets locally via `vault.*`.
+4. Pass `studio.lint()` with zero hard errors.
+
+---
+
+## PART III — STRICT ANTI-SLOP LAWS
+
+1. **NEVER guess raw Y heights for relational placement.** Use `sc.place()` (`onTopOf`, `standingOn`, `clingingTo`, `nextTo`) whenever supported by scene geometry.
+2. **NEVER use raw generic primitives as prominent hero assets without intentional geometry treatment.** Use verified `sc.geo.*` factories (`latheBottle`, `sculptedPedestal`, `beveledBox`, `beveledCylinder`, `organicLeaf`, `studioCyclorama`, `extrudedShape`, `tubeSpline`).
+3. **ALWAYS select a calibrated `sc.lookdev()` preset** for new `schemaVersion: 120` scenes.
+4. **ALWAYS use `sc.cam.direct()`** for supported cinematic camera grammar (`macro_orbit_reveal`, `dolly_push`, `crane_rise`, `handheld_intimate`, `whip_pan_cut`, `multiplane_drift`, `rack_focus_dialogue`).
+5. **ALWAYS derive animation from absolute frame/time state** (`state.frameIndex`, `state.timeSec`, `state.sampleTimeSec`, `state.localProgress`).
+6. **NEVER use `Math.random()`** in deterministic rendering. Use `rand(index)` or seeded deterministic functions.
+7. **NEVER use `Date.now()` or `performance.now()`** as visual or animation inputs.
+8. **NEVER use `fetch`, `XMLHttpRequest`, or `WebSocket`** for runtime rendering assets.
+9. **NEVER build frame-dependent state using accumulated `deltaTime`** when frames can be evaluated out of order.
+10. **NEVER create disposable geometry, material, texture, or FBO objects every frame** inside `onFrame()` without an explicit reason.
+11. **ALWAYS use `vault.*`** (`vault.img`, `vault.svg`, `vault.glb`, `vault.video`) for registered local project assets.
+12. **ALWAYS validate scene transitions and project timeline boundaries** (transition overlap must not exceed adjacent scene durations).
+13. **ALWAYS use `wordTimestamps.json`** as the authoritative word timing source for karaoke and word triggers.
+14. **ALWAYS use the same canonical ducking curve** (`audio.ducking.evaluateGainDbAt(timeSec)` / `evaluateGainLinearAt(timeSec)`) for preview and export.
+15. **ALWAYS run `studio.lint()`** before final export.
+16. **NEVER document or report a fallback as a full-quality feature.** Check `studio.getCapabilities()` and `sc.post.getStatus()`.
+17. **NEVER reference a namespace or method absent from `runtime-api-contract.json` (`12.0.0`).**
+18. **ALWAYS ensure legacy `schemaVersion: 1..115` projects preserve their original execution behavior** without forced migration.
+
+---
+
+## PART IV — SEMANTIC DSL CHEAT SHEET (VERIFIED v12.0 + PRESERVED v11.5)
+
+Every signature below is verified in `app/src/main/assets/web/studio-engine.js` and `runtime-api-contract.json` (`12.0.0`).
+
+### A. Scene Lifecycle (`studio.*`)
+- `studio.setup(fn)` / `export function setup(studio)` — Runs once per context generation. Allocate meshes, materials, IBL, rigs, and placement here.
+- `studio.onFrame(fn)` / `export function onFrame(state)` — Pure deterministic frame evaluation (`state`: `{ frameIndex, sceneLocalFrame, globalFrame, timeSec, localTimeSec, globalTimeSec, sampleTimeSec, localProgress, fps, durationInFrames, scene, camera, sc, audio, timeline, subtitles, state }`).
+- `studio.track(resource, kind)` — Registers any manually created disposable GPU resource in `V12ResourceRegistry`.
+- `studio.getCapabilities()` — Returns active WebGL2 capability report (`webglVersion`, `qualityTier`, `agxAvailable`, `halfFloatFbo`, `trueSceneRefractionAvailable`, `compositor`, `lookdev`).
+- `studio.setEnvironment(presetName, opts)` — Applies procedural softbox IBL and optional LookDev exposure/intensity.
+- `studio.setToneMapping(modeName, exposure)` — Configures global tone mapping (`'AGX' | 'ACES' | 'LINEAR' | 'NONE'`) without double tone mapping.
+
+```js
+export function setup(studio) {
+  studio.state.caps = studio.getCapabilities();
+}
+export function onFrame(state) {
+  const angle = state.localProgress * Math.PI * 2;
+  if (state.state.hero) state.state.hero.rotation.y = angle;
+}
+```
+
+### B. Geometry (`sc.geo.*`)
+- `sc.geo.beveledBox({ width, height, depth, bevelSize, bevelSegments })` -> `THREE.BufferGeometry`
+- `sc.geo.beveledCylinder({ radiusTop, radiusBottom, height, bevelSize, radialSegments, bevelSegments })` -> `THREE.BufferGeometry` (alias: `sc.geo.chamferCylinder`)
+- `sc.geo.latheBottle({ height, bodyRadius, neckRadius, shoulderHeight, radialSegments })` -> `THREE.BufferGeometry` (watertight bottle seated at `y=0`)
+- `sc.geo.sculptedPedestal({ height, topRadius, baseRadius, flutes, radialSegments })` -> `THREE.BufferGeometry` (alias: `sc.geo.pedestal`)
+- `sc.geo.organicLeaf({ length, width, curl, arch, segments })` -> `THREE.BufferGeometry`
+- `sc.geo.latheProfile(points, { segments })` -> `THREE.BufferGeometry`
+- `sc.geo.extrudedShape(points, { depth, bevelEnabled, bevelThickness, bevelSize, bevelSegments })` -> `THREE.BufferGeometry`
+- `sc.geo.tubeSpline(controlPoints, { radius, tubularSegments, radialSegments, closed })` -> `THREE.BufferGeometry`
+- `sc.geo.studioCyclorama({ width, height, depth, curveRadius, segments })` -> `THREE.BufferGeometry`
+- `sc.geo.getCacheStats()` / `sc.geo.disposeCache()` — Cache telemetry and explicit cleanup.
+
+```js
+const bottleGeo = sc.geo.latheBottle({ height: 1.85, bodyRadius: 0.42, neckRadius: 0.13, radialSegments: 48 });
+```
+
+### C. Physical Materials (`sc.mat.*`)
+All v12 factories return tracked `THREE.MeshPhysicalMaterial` (or `MeshToonMaterial` for `toon`), clamp parameters, reject `NaN`/`Infinity`, and scale transmission via `sc.mat.getTransmissionProfile()`:
+- `sc.mat.physical({ baseColor, roughness, metalness, transmission, thickness, ior, clearcoat, clearcoatRoughness, sheen, sheenColor, sheenRoughness, attenuationColor, attenuationDistance })`
+- `sc.mat.glass({ baseColor, roughness, ior, transmission, thickness, attenuationColor, attenuationDistance })`
+- `sc.mat.liquidGlass({ baseColor, ior, thickness, roughness, clearcoat, refractionStrength, chromaticDispersion })` — Sets `userData.isLiquidGlass = true` and `userData.trueSceneRefractionAvailable` honestly.
+- `sc.mat.ceramic({ baseColor, roughness, clearcoat, clearcoatRoughness })`
+- `sc.mat.wetFoliage({ baseColor, roughness, clearcoat, clearcoatRoughness, sheen })`
+- `sc.mat.velvet({ baseColor, sheen, sheenColor, sheenRoughness, roughness })`
+- `sc.mat.fabric({ baseColor, sheen, sheenRoughness, roughness })`
+- `sc.mat.sss({ baseColor, scatterColor, thickness, roughness })`
+- `sc.mat.waterCaustics({ baseColor, roughness, ior, causticStrength })`
+- `sc.mat.toon({ baseColor, bands })`
+- `sc.mat.getTransmissionProfile()` -> `{ tier: 'OFF'|'LOW'|'BALANCED'|'HIGH', resolutionScale, maxObjects, samples }`
+- Preserved v11 procedural PBR helpers (merged on `sc.mat`): `sc.mat.createProceduralPBR(kind, options)`, `sc.mat.getCacheStats()`, `sc.mat.invalidateCache()`.
+
+```js
+const glassMat = sc.mat.liquidGlass({ baseColor: "#eef9f4", ior: 1.48, thickness: 0.85, roughness: 0.04 });
+```
+
+### D. Procedural Studio IBL (`sc.ibl.*`)
+- `sc.ibl.createStudioSoftbox(preset, { resolution, backgroundIntensity, environmentIntensity, rotationY, applyToScene, applyBackground })`
+  - Verified presets: `'clean_cyclorama'`, `'warm_atelier'`, `'dark_luxury'`, `'botanical_conservatory'`, `'golden_outdoor'`.
+  - Returns `{ ok, preset, environment, background, dispose, metadata: { resolution, source: 'PROCEDURAL_LOCAL', cacheHit, fallback } }`.
+  - Restriction: Call inside `setup(studio)` / `lookdev.js` only (never every frame). Never serialize `THREE.Texture` across the native bridge.
+- `sc.ibl.getCacheStats()` -> `{ entries, maxEntries, hits, misses }`.
+
+```js
+sc.ibl.createStudioSoftbox("botanical_conservatory", { resolution: 256, environmentIntensity: 1.05, applyToScene: true });
+```
+
+### E. Multi-Pass Post-Processing (`sc.post.*`)
+- `sc.post.configure({ gtao, bokehDof, bloom, halation, godRays, chromaticAberration, filmGrain, refraction })` -> Normalized config snapshot with fallback flags.
+- `sc.post.getStatus()` -> `{ available, activePasses, fboFormat, halfFloatSupported, trueSceneRefractionAvailable, fallbacks, config }`.
+- `sc.post.getConfig()` -> Frozen active post-processing config.
+- Preserved legacy v10/v11 aliases on legacy runtime: `sc.post.preset(name, postOpts)`, `sc.post.getActive()`.
+
+```js
+sc.post.configure({
+  gtao: { enabled: true, radius: 0.45, intensity: 0.6 },
+  bokehDof: { enabled: true, focusDistance: 2.6, aperture: 1.8, excludeHud: true },
+  bloom: { enabled: true, threshold: 0.92, strength: 0.22, radius: 0.5 },
+  refraction: { enabled: true, strength: 0.35, ior: 1.46 }
+});
+```
+
+### F. Spatial Placement (`sc.place`)
+- `sc.place(subject).onTopOf(target, { offset, contactEpsilon, alignCenter })`
+- `sc.place(subject).standingOn(surface, { x, z, alignNormal, contactOffset })`
+- `sc.place(subject).clingingTo(target, { side, inset, offsetY })`
+- `sc.place(subject).nextTo(target, { side, gap, alignBottom })`
+- Static inspection helpers: `sc.place.getLedger()`, `sc.place.clearLedger()`, `sc.place.measureWorldBox(object3d)`.
+- Restriction: Both `subject` and `target` must be valid `THREE.Object3D` instances with non-empty bounding boxes; placements are audited automatically by `studio.lint()`.
+
+```js
+sc.place(bottleMesh).onTopOf(pedestalMesh, { alignCenter: true });
+sc.place(leafLeft).nextTo(bottleMesh, { side: "left", gap: 0.14, alignBottom: true });
+```
+
+### G. Calibrated LookDev (`sc.lookdev`)
+- `sc.lookdev(preset, overrides)` — Applies unified AgX tone mapping, studio IBL, key/fill/rim light rig, fog, and post-processing defaults.
+  - Verified presets: `'blender_macro_botanical'`, `'atelier_product_glass'`, `'chiaroscuro_cinema'`, `'golden_hour_story'`, `'midnight_neon_editorial'`, `'illustrated_25d_history'`.
+- Static helpers: `sc.lookdev.listPresets()`, `sc.lookdev.getActivePreset()`, `sc.lookdev.configure(partialConfig)`, `sc.lookdev.getConfig()`, `sc.lookdev.setHeightFog(options)`, `sc.lookdev.dispose()`.
+
+```js
+sc.lookdev("blender_macro_botanical", { exposure: 1.05, toneMapping: "AGX" });
+```
+
+### H. Cinematic Camera Grammar (`sc.cam.*`)
+- `sc.cam.direct(shotType, { target, lensMM, fStop, distance, angleStart, angleEnd, elevation, duration, seed, focusTarget })`
+  - Verified shot types: `'macro_orbit_reveal'`, `'dolly_push'`, `'crane_rise'`, `'handheld_intimate'`, `'whip_pan_cut'`, `'multiplane_drift'`, `'rack_focus_dialogue'`.
+  - Optical contract: 35mm full-frame (`36x24mm`), `lensMM` clamped `[12..200]`, `fStop` clamped `[1..22]`.
+  - Returns `{ ok, shotType, active, lensMM, fovDeg, fStop, evaluateAt(frameState), stop() }`.
+- `sc.cam.getActiveController()` -> Active controller or `null`.
+- Preserved v11 camera helpers (merged on `sc.cam`): `sc.cam.applyShot(camera, shotConfig, t)`, `sc.cam.createSplineTrack(options)`, `sc.cam.applySpline(camera, track, frame, config)`.
+
+```js
+const camCtrl = sc.cam.direct("macro_orbit_reveal", {
+  target: bottleMesh, lensMM: 85, fStop: 1.8, distance: 2.6, angleStart: -0.45, angleEnd: 0.45, elevation: 0.35
+});
+```
+
+### I. Local GLB Models & Animation (`sc.model.*`)
+- `sc.model.loadVaultGLB(assetId, { normalizeScale, centerGround, castShadow, receiveShadow })` -> `Promise<{ ok, root, clips, hasAnimation, evaluateAnimationAt(timeSec, clipName), dispose }>`
+- `sc.model.parseGlbBinary(arrayBuffer, options)` -> Same result shape using offline bundled `GLTFLoader` (r172).
+- Restriction: Throws explicit `E_VAULT_ASSET_NOT_FOUND` / `E_GLB_PARSE_FAILED` / `E_GLB_NO_ANIMATION` rather than silently succeeding.
+
+### J. 2.5D Multiplane Staging (`stage25d.*`)
+- `stage25d.createStage({ id, baseCameraZ, referencePlaneZ, focalPlaneZ, autoPerspectiveScale, dustMotes })` -> `stage` handle
+- `stage25d.addLayer(stage, { id, z, width, height, x, y, texture, svgText, color, opacity, lit, rimColor, rimIntensity, isHud, excludeFromPost, participateInDoF })`
+- `stage25d.setLayerTransform(stage, layerId, { x, y, z, rotation, scaleX, scaleY, opacity, visible })`
+- `stage25d.setLayerDepth(stage, layerId, z)`
+- `stage25d.setLayerVisibility(stage, layerId, visible)`
+- `stage25d.projectLayerToScreen(stage, layerId, cameraOverride, viewportW, viewportH)` -> `{ layerId, worldZ, ndcX, ndcY, screenX, screenY, visible }`
+- `stage25d.removeLayer(stage, layerId)` / `stage25d.disposeStage(stage)` / `stage25d.disposeAllStages()`
+
+```js
+const stage = stage25d.createStage({ id: "chronicle", baseCameraZ: 6.0, referencePlaneZ: -2.4 });
+stage25d.addLayer(stage, { id: "bg_sky", z: -8.0, width: 18, height: 10, color: "#1d2433", lit: false });
+```
+
+### K. 2.5D Cutout Puppet Rigging (`rig2d.*`)
+- `rig2d.createRig({ id, defaultExpression, sway })` -> `rig` handle (`rig.root` is a `THREE.Group`)
+- `rig2d.addBone(rig, { id, parentId, x, y, z, rotation, length, swayWeight })`
+- `rig2d.reparentBone(rig, boneId, newParentId)`
+- `rig2d.attachSprite(rig, boneId, assetRef, { slot, width, height, color, offsetX, offsetY, offsetZ, deformable, segmentsX, segmentsY, influenceBones })`
+- `rig2d.registerExpression(rig, expressionId, slotAssetMap)`
+- `rig2d.setExpression(rig, expressionId, localAssetMap)`
+- `rig2d.setPose(rig, poseMap)`
+- `rig2d.poseAt(rig, timeSec, { basePose, sway })` — Pure deterministic absolute-time pose evaluation.
+- `rig2d.getWorldPose(rig)` / `rig2d.getDeformStats(rig)` / `rig2d.disposeRig(rig)` / `rig2d.disposeAllRigs()`.
+
+```js
+const rig = rig2d.createRig({ id: "scholar", defaultExpression: "calm" });
+rig.root.position.set(0, -0.4, -2.2);
+rig2d.addBone(rig, { id: "torso", x: 0, y: 0, length: 0.9 });
+rig2d.addBone(rig, { id: "head", parentId: "torso", x: 0, y: 0.9, length: 0.4 });
+```
+
+### L. Local Asset Vault (`vault.*`)
+- `vault.syncManifest(manifest)` / `vault.registerLocalPayload(alias, payload)`
+- `vault.img(alias)` -> `{ ok, id, alias, type: 'image'|'cutout', mimeType, relativePath, localUrl, sha256, width, height, sourceType, payload }`
+- `vault.svg(alias)` / `vault.glb(alias)` / `vault.video(alias)`
+- `vault.has(alias)` / `vault.list()` / `vault.getManifest()` / `vault.clear()`.
+
+```js
+const cutout = vault.img("serum_cutout");
+```
+
+### M. Word-Level Audio & Triggers (`audio.*`, `timeline.*`)
+- `audio.atWord(wordQuery, occurrenceIndex, overrideTimeSec)` -> `{ hit, localT, progress, startSec, endSec, word, normalized, index, occurrenceIndex, confidence, uncertain }` (`index === -1` when absent)
+- `audio.betweenWords(startWord, endWord, optionsOrTimeSec)` -> `{ active, progress, localT, startSec, endSec, startIndex, endIndex }`
+- `audio.words.{ count, all(), atTime(timeSec), find(keyword), alignmentMethod, alignmentStatus }` -> Frozen word-index namespace backed by `wordTimestamps.json`.
+- `audio.subtitles.{ enabled, excludeFromPost, evaluateAt(timeSec), computeSafeLayout(W, H), render(ctx, timeSec, W, H) }` -> Auto-Karaoke HUD drawn post-FBO with `excludeFromPost: true`.
+- `timeline.atWord(wordQuery, { type, intensity, durationSec, sfxId, occurrence, onTrigger })` -> `{ ok, ruleId, word, startSec, endSec, type }`
+- `timeline.evaluateCamPulseAt(timeSec)` / `timeline.evaluateHighlightAt(timeSec)` / `timeline.getScheduledSfxCues()` / `timeline.evaluateTriggersAt(timeSec)` / `timeline.resetPlaybackTriggers()` / `timeline.getRules()`.
+- Preserved v11 Audio SoA v2: `audio.react.vo(frame)`, `audio.react.bgm(frame)`, `audio.react.energy(frame)`, `audio.react.beatPump(frame)`.
+
+```js
+timeline.atWord("radiance", { type: "camPulse", intensity: 0.35, durationSec: 0.45 });
+```
+
+### N. Canonical BGM Auto-Ducking (`audio.ducking`)
+- `audio.ducking.evaluateGainDbAt(timeSec)` / `audio.ducking.evaluateGainLinearAt(timeSec)` -> Exact piecewise-linear ducking gain shared identically between interactive preview and offline Kotlin PCM mastering/export.
+
+### O. Pre-Flight Studio Linter (`studio.lint`)
+- `studio.lint({ autoFix, safeZoneMargin, checkAudio, checkPlacements })` -> `{ ok, passed, protocolVersion, counts: { error, warning, info }, issues, appliedFixes }`.
+- `studio.revertLintFixes(fixes)` -> `{ ok, revertedCount, revertedIds }`.
+- `studio.registerAudioLintProvider(providerFn)` -> `{ ok }`.
+
+### P. Modular Multi-Scene Runner & Preserved v11.5 / Editorial 2D APIs
+- Modular Runner (`createV12ModularProjectRunner`): `loadProject(bundle)`, `unloadProject(reason)`, `setOverrides(overridesJson)`, `evaluateGlobalFrame(globalFrame, opts)`, `lintProject(opts)`, `getActiveProject()`, `getRevision()`, `getSceneInstance(sceneId)`, `listSceneStatuses()`.
+- **Preserved v11.5 3D Namespaces (100% Backward Compatible):**
+  - `sc.ik`: `sc.ik.solve2Bone`, `sc.ik.worldToLocalQuaternion`
+  - `sc.rig`: `sc.rig.createMannequin`, `sc.rig.createSculptedMannequin`, `sc.rig.lockFootToGround`
+  - `sc.ground`: `sc.ground.createHeightfield`, `sc.ground.createStairSurface`, `sc.ground.heightAt`, `sc.ground.normalAt`, `sc.ground.snapObject`, `sc.ground.resolveCameraClearance`
+  - `sc.light`: `sc.light.createAtmosphereRig`
+  - `sc.foliage`: `sc.foliage.createGroundedMeadow`
+  - `sc.cloth`: `sc.cloth.createDeterministicRibbon`
+  - `sc.scatter`: `sc.scatter.distribute`
+  - `sc.mesh`: `sc.mesh.createDrapedSkirt`
+  - `sc.fx`: `sc.fx.createGlassFractureMaterial`, `sc.fx.createLightShaft`
+  - `sc.hud`: `sc.hud.getSafeZone`, `sc.hud.title`, `sc.hud.subtitle`
+- **Preserved Editorial 2D Namespaces:**
+  - `ktype.renderBlock(ctx, opts)`
+  - `layout.createGrid(W, H, opts)`, `layout.drawBlueprintGuides(ctx, grid, opts)`, `layout.drawSpecimenCaption(ctx, grid, opts)`
+  - `vec2d.drawTrimPath(ctx, points, startU, endU, opts)`, `vec2d.morphPaths(pathA, pathB, t, opts)`, `vec2d.drawOrganicInkStroke(ctx, points, opts)`
+  - `fx.motionBlurPass(ctx, drawFn, opts)`, `fx.prismEdge(ctx, drawFn, opts)`, `fx.liquidGlassCard(ctx, x, y, w, h, opts)`
+
+---
+
+## PART V — MODULAR PROJECT ARCHITECTURE
+
+A modular v12.0 project separates global configuration, LookDev, non-destructive overrides, local assets, and isolated scene modules:
+
+- **`project.json`:** Declares `"schemaVersion": 120`, `"projectId"`, `"revision"`, `"settings"` (`width`, `height`, `fps`, `qualityTier`, `renderMode`, `seed`), `"lookdev": "lookdev.js"`, `"overrides": "overrides.json"`, `"assetsManifest": "assets/manifest.json"`, and `"scenes": [...]` with `id`, `source`, `durationInFrames`, and optional `transitionOut: { type, durationInFrames }`.
+- **`lookdev.js`:** Executes before each scene's `setup(studio)` to apply shared `sc.lookdev()`, `sc.ibl.createStudioSoftbox()`, and `sc.post.configure()` consistently across all scenes.
+- **`scenes/*.js`:** Each scene owns a private `THREE.Scene`, private `THREE.PerspectiveCamera`, and private `V12ResourceRegistry`. A failure in one scene disposes its partial allocations cleanly without crashing sibling scenes.
+- **`overrides.json`:** Stores non-destructive Stage Gizmo & Visual Inspector transform/material overrides keyed by `projectId`, `projectRevision`, and `objects[objectId]`. Stale revisions (`overrides.projectRevision < activeRevision`) are rejected deterministically (`E_OVERRIDES_STALE_REVISION`).
+- **`assets/manifest.json`:** Registers all local images, transparent cutouts, SVGs, GLBs, and audio metadata contained strictly inside the project root directory (canonical path traversal outside project root is rejected).
+- **Timeline Model (`OVERLAP_START`):** `startFrame` is the absolute global frame where a scene begins. `transitionOut.durationInFrames` overlaps the final frames of Scene A with the initial frames of Scene B (`sceneB.startFrame === sceneA.endFrameExclusive - transitionOut.durationInFrames`), so transition frames are never double-counted. During an overlap window, both outgoing (`primary`) and incoming (`secondary`) scenes evaluate deterministically at their respective `sceneLocalFrame`, blended via `DUAL_FBO_GPU_SHADER` (or honest `SEQUENTIAL_FALLBACK` on constrained GPUs).
+- **When to Use Modular vs Single-File:** Use modular projects for multi-scene stories, affiliate commercials, and projects edited with NLE/Inspector/AI Smart Patch. Single-file `schemaVersion: 120` (or legacy `1..115`) scripts remain fully supported for quick single-shot compositions.
+
+---
+
+## PART VI — 2.5D MULTIPLANE & CUTOUT PUPPET GUIDE
+
+- **Real Camera-Space Depth:** Always place foreground, midground, and background layers at distinct world Z coordinates via `stage25d.addLayer(stageId, { role, z, ... })`. Never substitute fake 2D CSS/Canvas X-translation for true perspective parallax.
+- **Parallax & Multiplane Drift:** Drive camera motion with `sc.cam.direct("multiplane_drift", { target, lensMM, fStop, ... })` so perspective projection naturally generates depth parallax across Z-layers.
+- **DoF & Volumetric Layering:** Background and extreme foreground planes participate in `bokehDof` while HUD/title overlays set `excludeFromDof: true`. Place volumetric light shafts (`sc.fx.createLightShaft`) or screen-space `godRays` between midground and background layers.
+- **Rim Light:** Configure `rimLightColor` and `rimLightIntensity` on `stage25d.createStage()` and opt layers in with `receiveRimLight: true`.
+- **Cutout Puppet Hierarchy (`rig2d`):** Build clean parent-child chains (`root -> torso -> head`, `torso -> armL -> forearmL`) using `rig2d.addBone`, attach artwork with `rig2d.attachSprite`, register expressions (`rig2d.registerExpression`), and evaluate poses purely from absolute time using `rig2d.poseAt(rigId, timeSec, keyframes)` or `rig2d.setPose(rigId, poseMap)`. Do not invent unsupported IK/physics constraints on `rig2d` (use 3D `sc.ik` for 3D skeletal IK).
+
+---
+
+## PART VII — MOBILE GPU AND WEBGL2 GLSL ES 3.00 LAWS
+
+- **WebGL2 & GLSL ES 3.00 Only:** Custom shaders must use `#version 300 es`, `in`/`out` qualifiers, `texture()` (never legacy `texture2D` or `gl_FragColor`), and declare precision once (`precision highp float;` or `mediump float;`). Avoid reserved engine symbols (`__studioFragColor`, `iResolution`, `iTime`, `iTimeDelta`, `iFrame`, `iMouse`, `iChannel0`, `a_pos`).
+- **Capability Detection & FBO Completeness:** The runtime probes `EXT_color_buffer_float`, `MAX_TEXTURE_SIZE`, `MAX_VARYING_VECTORS`, and framebuffer completeness before enabling `RGBA16F` FBOs. When `RGBA16F` is unsupported on Adreno/Mali devices, the compositor falls back cleanly to `RGBA8` and reports the fallback in `sc.post.getStatus()`.
+- **Resource Ownership & Context Loss:** Every geometry, material, texture, PMREM target, and FBO belongs to `V12ResourceRegistry`. On `webglcontextlost`, rendering suspends safely; on `webglcontextrestored`, `contextGeneration` increments, stale caches are disposed, and `setup(studio)` runs cleanly once.
+- **Quality Tier Scaling:** `MOBILE_LOW`, `MOBILE_BALANCED`, and `MOBILE_HIGH` automatically scale shadow map resolution, transmission resolution (`OFF`/`LOW`/`BALANCED`/`HIGH`), and expensive FBO passes (GTAO, Bokeh DoF, God Rays).
+- **Explicit Prohibitions:**
+  - NO real-time path tracing or ray tracing.
+  - NO unbounded ray marching or high-iteration shader loops (`> 32` steps per fragment).
+  - NO per-frame shader compilation, PMREM generation, or unbounded texture/FBO allocation.
+  - NO network/CDN asset dependencies inside render loops.
+
+---
+
+## PART VIII — AUDIO-FIRST DIRECTOR GUIDE
+
+- **Authoritative Word Timestamps (`wordTimestamps.json`):** Contains `{ schemaVersion: 120, alignmentSource, words: [{ word, startSec, endSec, confidence }] }`.
+- **Honest Alignment Reporting:** Never claim energy-based estimated timing (`ESTIMATED_ENERGY_ALIGNMENT`) is exact phoneme-level forced alignment. Inspect `confidence` and `alignmentSource` returned by `audio.atWord()`.
+- **Word-Synchronized Direction:**
+  - `audio.atWord("keyword")` retrieves exact start/end timestamps.
+  - `audio.betweenWords("start", "end", timeSec)` returns normalized `[0..1]` progress across a spoken phrase.
+  - `timeline.atWord("keyword", { type: "camPulse" | "highlight" | "sfx", intensity, durationSec, sfxId })` schedules deterministic camera pulses, highlight cues, and SFX cues.
+- **Auto-Karaoke Subtitles:** Evaluated via `audio.subtitles.evaluateAt(timeSec)` and rendered in the post-FBO HUD layer (`excludeFromPost: true`) so text remains crisp and unaffected by Bokeh DoF or Bloom.
+- **Canonical Auto-Ducking & Offline PCM Mastering (`-14 LUFS`):**
+  - Both live preview and final export sample the exact same canonical ducking curve (`audio.ducking.evaluateGainDbAt(timeSec)` / `evaluateGainLinearAt(timeSec)`).
+  - Native Kotlin offline PCM mastering measures integrated loudness (ITU-R BS.1770-4 K-weighted LUFS targeting `-14.0 LUFS`) and true peak (`<= -1.0 dBTP` brickwall limiter) before muxing AAC audio with H.264 video into MP4.
+
+---
+
+## FIVE VERIFIED EXECUTABLE V12.0 GOLDEN EXAMPLES
+
+All five Golden Examples live under `examples/v12/` as complete, offline, deterministic `schemaVersion: 120` projects verified by `tests/phase6_v12_golden_and_regression.test.mjs` and recorded in `docs/verification/v12_golden_test_report.json`:
+
+1. **`examples/v12/01_macro_botanical/` — Blender-Grade Macro Botanical Product Commercial:** AgX tone mapping, `botanical_conservatory` procedural softbox IBL, `sc.geo.latheBottle` + `sc.geo.sculptedPedestal` + `sc.geo.beveledBox` + `sc.geo.organicLeaf`, `sc.mat.liquidGlass` + `sc.mat.ceramic` + `sc.mat.wetFoliage`, relational `sc.place()`, `sc.lookdev("blender_macro_botanical")`, `sc.cam.direct("macro_orbit_reveal", { lensMM: 85, fStop: 1.8 })`, and honest refraction fallback reporting.
+2. **`examples/v12/02_illustrated_25d_history/` — Volumetric 2.5D Illustrated Historical Storytelling Scene:** Real Z-depth `stage25d` FG/MG/BG layers, `rig2d` hierarchical cutout puppet with deterministic `poseAt()` & expression swap, inter-layer light shafts + `godRays` pass, rim light, deterministic dust motes, `timeline.atWord()`, `sc.cam.direct("multiplane_drift")`, DoF, and `sc.lookdev("illustrated_25d_history")`.
+3. **`examples/v12/03_persistent_living_world/` — Persistent Living 3D Narrative World:** One-time `setup()` / pure `onFrame()`, `sc.rig.createSculptedMannequin`, `sc.ground.createHeightfield`, `sc.ground.createStairSurface`, `sc.cloth.createDeterministicRibbon`, `sc.foliage.createGroundedMeadow`, GTAO + Bokeh DoF (`sc.post.configure`), persistent resource ownership, and arbitrary out-of-order frame determinism.
+4. **`examples/v12/04_swiss_archival_editorial/` — Swiss Archival Editorial + True Refractive Liquid Glass HUD:** Swiss grid (`layout.createGrid`) & safe-zone (`sc.hud.getSafeZone`), typographic hierarchy (`ktype.renderBlock`), refractive Liquid Glass HUD (`sc.mat.liquidGlass` + `sc.post.configure({ halation, filmGrain, refraction })` with honest fallback reporting), and word-synced timing (`audio.atWord`, `audio.betweenWords`).
+5. **`examples/v12/05_modular_affiliate_video/` — Modular Multi-Scene Affiliate Video:** Complete multi-scene `project.json` with **three separate scene modules** (`scenes/scene_01.js`, `scenes/scene_02.js`, `scenes/scene_03.js`), shared `lookdev.js`, non-destructive `overrides.json`, local `assets/manifest.json` + transparent cutout PNG loaded via `vault.img("serum_cutout")`, `sc.place()`, Auto-Karaoke (`audio.subtitles`), canonical Auto-Ducking (`audio.ducking`), crossfade/whip_pan transitions, and `studio.lint()`.
+
+---
+
+## APPENDIX — PRESERVED LEGACY COMPATIBILITY (SCHEMA VERSIONS 1..115)
+
+CodeToVideo Studio v12.0.0 preserves full backward compatibility for existing `schemaVersion: 1..115` scripts without auto-migration or forced tone-mapping changes.
+
+### Preserved v11.5 Cinema & Editorial 2D Surface
+
+- **`sc.ik`**: `sc.ik.solve2Bone`, `sc.ik.worldToLocalQuaternion`
+- **`sc.rig`**: `sc.rig.createMannequin`, `sc.rig.createSculptedMannequin`, `sc.rig.lockFootToGround`
+- **`sc.scatter`**: `sc.scatter.distribute`
+- **`sc.mesh`**: `sc.mesh.createDrapedSkirt`
+- **`sc.fx`**: `sc.fx.createGlassFractureMaterial`, `sc.fx.createLightShaft`
+- **`sc.cam`**: `sc.cam.applyShot`, `sc.cam.createSplineTrack`, `sc.cam.applySpline`
+- **`sc.post`**: `sc.post.configure`, `sc.post.getConfig`
+- **`sc.hud`**: `sc.hud.getSafeZone`, `sc.hud.title`, `sc.hud.subtitle`
+- **`sc.ground`**: `sc.ground.createHeightfield`, `sc.ground.createStairSurface`, `sc.ground.heightAt`, `sc.ground.normalAt`, `sc.ground.snapObject`, `sc.ground.resolveCameraClearance`
+- **`sc.mat`**: `sc.mat.createProceduralPBR`, `sc.mat.getCacheStats`, `sc.mat.invalidateCache`
+- **`sc.light`**: `sc.light.createAtmosphereRig`
+- **`sc.foliage`**: `sc.foliage.createGroundedMeadow`
+- **`sc.cloth`**: `sc.cloth.createDeterministicRibbon`
+- **Editorial 2D**: `ktype.renderBlock`, `layout.createGrid`, `layout.drawBlueprintGuides`, `layout.drawSpecimenCaption`, `vec2d.drawTrimPath`, `vec2d.morphPaths`, `vec2d.drawOrganicInkStroke`, `fx.motionBlurPass`, `fx.prismEdge`, `fx.liquidGlassCard`
+
+### Preserved Omni-Engine Runtime Modes & DKV/Affiliate Helpers
+
+- **Supported Runtime Modes:** `studio-v6`, `remotion-native`, `html-sandbox`, `web-creative`, `p5-native`, `glsl-shader` (plus v12.0 persistent `setup(studio)` / `onFrame(state)` & modular `project.json`).
+- **Color Discipline:** Preserve `60-30-10` visual balance across dominant backdrop, supporting structure, and accent highlights.
+- **DKV Fine-Art & Commercial Helpers:** `dkv.art.goldenGrid`, `dkv.art.drawTactileSubstrate`, `dkv.art.drawEngravedHatch`, `dkv.art.drawInkBleedMask`, `dkv.art.drawChromaticMisregister`, `dkv.art.drawMoireField`, `dkv.art.drawProceduralHeroProduct`, `dkv.type.drawMaskedHeadline`, `dkv.type.drawMuseumPlacard`, `dkv.type.drawVerticalKanjiAxis`, `dkv.motion.shojiAperture`, `dkv.motion.loomWeave`, `sc.art.addSundialRig`, `sc.art.createCalderMobile`, `sc.art.createKintsugiStage`, `sc.product.addPackaging`, `sc.product.addHeroCutout`, `sc.cam3D.commercialMove`, `ui.affiliate.drawSpecCallout`, `ui.affiliate.drawProofCard`, `ui.affiliate.drawBeforeAfterWipe`, `ui.affiliate.drawMacroLens`, `ui.affiliate.drawSafeCta`.
+- **Preserved Studio Craft v3.1–v5.0 Helpers:** `ui.safeRect`, `rm.fx` (`whipPan`, `matchCutZoom`, `irisReveal`, `shutterFlash`, `kineticSplit`), `cam2D` (`setFocus`), `mat.toon`, `enableSceneOutlines`, `addEdgeLines`, `addBlobShadow`, `monsteraLeaf`, `sandCaustics`, `wireMesh`, `addCutawayBlock`, `addChibiHuman`, `addCat`, `addSeaCreature`, `enableAutoLipSync`, `projectToScreen`, `worldToScreenRect`, `shotPreset`, `attachPovProp`, `drawBadgeHeader`, `drawFloatingAlert`, `drawDocumentCard`, `drawCrosshairHud`, `drawComparisonMeter`, `drawStamp`, `drawReplayBadge`, `drawSpeechBubble`, `drawNameTag`, `toon_stroke`, `evalCamChain`, `drawKineticRow`, `drawTile`, `drawWaveform`, `beatPump`, `beatSpring`, `createChain`, `squashStretch`, `setTimeOfDay`, `addDeviceMockup`, `addAnimatedBook`, `addChart3D`, `addRoomStage`, `addSoilCrossSection`, `drawPhotoParallax`.
+
+### HYBRID ONLINE ASSET SYSTEM v12.0 (Preserved Legacy Opt-In with Mandatory Offline Fallback)
+
+Legacy scripts using optional native pre-flight asset hydration remain supported via declarative metadata (zero direct `fetch()` in WebView, always paired with offline procedural fallbacks):
+
+- **2D Hybrid Helpers:** `online.photo`, `online.drawPhoto`, `online.font`, `online.fontSpec`, `online.icon`, `online.drawIcon`, `online.lottie`, `online.drawLottie`, `online.isReady`, `online.isOnlineMode`, `online.getFallbacks`, plus Remotion TSX `@remotion/google-fonts/*` local shim.
+- **3D Hybrid Helpers:** `studio3D.online.loadHDRI`, `studio3D.online.setHDRI`, `studio3D.online.loadModel`, `studio3D.online.addModel`, `studio3D.online.loadPBR` (prefer local procedural `sc.ibl.createStudioSoftbox` and `vault.*` for v12.0 offline-first projects).
+
+```js
 /*<studio-meta>
 {
   "schemaVersion": 115,
-  "title": "Hybrid v11.5 Studio Reference",
-  "defaultDurationSeconds": 10,
-  "seed": 11509,
+  "title": "Hybrid Offline-Safe Asset Example",
+  "defaultDurationSeconds": 6,
   "onlineAssets": {
-    "hdri": "studio_small_09:1k",
-    "pbr": [{ "id": "aerial_rocks_02", "resolution": "1k" }],
-    "models": [{ "alias": "hero_statue", "id": "marble_bust_01", "resolution": "1k" }],
-    "photos": [{ "alias": "hero_bg", "query": "minimal architectural studio", "orientation": "portrait" }],
-    "fonts": [{ "family": "Cinzel", "weights": [400, 700] }],
+    "hdri": "studio_small_09",
+    "pbr": [{ "alias": "rock_surface", "id": "aerial_rocks_02" }],
+    "models": [{ "alias": "hero_statue", "id": "marble_bust_01" }],
+    "photos": [{ "alias": "hero_bg", "query": "minimal architectural studio" }],
+    "fonts": [{ "family": "Cinzel", "weights": [600, 700] }],
     "icons": ["lucide:sparkles"],
-    "lotties": [{ "alias": "pulse_badge", "src": "pulse_badge" }]
+    "lotties": [{ "alias": "pulse_badge", "id": "minimal_pulse" }]
   }
 }
 </studio-meta>*/

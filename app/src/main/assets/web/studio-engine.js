@@ -3883,12 +3883,13 @@ function clampAlbedoHex(colorInput, opts) {
   return rgbToHexString(rgb[0] * scale, rgb[1] * scale, rgb[2] * scale);
 }
 
-// Three.js r149 compatible color/linear texture encoding helpers (Iron Rule #8)
+// Three.js r172+ color/linear texture colorSpace helpers with legacy r149 `.encoding` mirror
 function applyColorTexEncoding(tex) {
   if (!tex || typeof THREE === "undefined") return tex;
-  if ("colorSpace" in tex && typeof THREE.SRGBColorSpace !== "undefined") {
+  if (typeof THREE.SRGBColorSpace !== "undefined") {
     tex.colorSpace = THREE.SRGBColorSpace;
-  } else if (typeof THREE.sRGBEncoding !== "undefined") {
+  }
+  if (typeof THREE.sRGBEncoding !== "undefined") {
     tex.encoding = THREE.sRGBEncoding;
   }
   return tex;
@@ -3896,27 +3897,30 @@ function applyColorTexEncoding(tex) {
 
 function applyLinearTexEncoding(tex) {
   if (!tex || typeof THREE === "undefined") return tex;
-  if ("colorSpace" in tex && typeof THREE.NoColorSpace !== "undefined") {
+  if (typeof THREE.NoColorSpace !== "undefined") {
     tex.colorSpace = THREE.NoColorSpace;
-  } else if (typeof THREE.LinearEncoding !== "undefined") {
+  }
+  if (typeof THREE.LinearEncoding !== "undefined") {
     tex.encoding = THREE.LinearEncoding;
   }
   return tex;
 }
 
-// Single authoritative setter for renderer tone mapping & exposure
+// Single authoritative setter for renderer colorSpace, tone mapping & exposure (Three.js r172+ & legacy safe)
 function configureRendererColorPipeline(renderer, opts) {
   if (!renderer || typeof THREE === "undefined") return;
   const o = opts || {};
   const mode = String(o.mode || "pbr").toLowerCase();
+  const tmOpt = o.toneMapping ? String(o.toneMapping).toLowerCase() : "";
 
   if ("outputColorSpace" in renderer && typeof THREE.SRGBColorSpace !== "undefined") {
     renderer.outputColorSpace = THREE.SRGBColorSpace;
-  } else if (typeof THREE.sRGBEncoding !== "undefined") {
+  }
+  if ("outputEncoding" in renderer && typeof THREE.sRGBEncoding !== "undefined") {
     renderer.outputEncoding = THREE.sRGBEncoding;
   }
 
-  if (mode === "toon" || o.toneMapping === "none") {
+  if (mode === "toon" || tmOpt === "none") {
     if (typeof THREE.NoToneMapping !== "undefined") {
       renderer.toneMapping = THREE.NoToneMapping;
     }
@@ -3924,6 +3928,28 @@ function configureRendererColorPipeline(renderer, opts) {
       o.exposure !== undefined ? Number(o.exposure) : STUDIO3D_CALIBRATION.TOON_DEFAULT_EXPOSURE,
       STUDIO3D_CALIBRATION.MIN_EXPOSURE,
       1.05
+    );
+    renderer.toneMappingExposure = exp;
+  } else if (mode === "cinema" || tmOpt === "agx") {
+    if (typeof THREE.AgXToneMapping !== "undefined") {
+      renderer.toneMapping = THREE.AgXToneMapping;
+    } else if (typeof THREE.ACESFilmicToneMapping !== "undefined") {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    const exp = clampNum(
+      o.exposure !== undefined ? Number(o.exposure) : 1.0,
+      STUDIO3D_CALIBRATION.MIN_EXPOSURE,
+      1.35
+    );
+    renderer.toneMappingExposure = exp;
+  } else if (tmOpt === "aces" || tmOpt === "acesfilmic") {
+    if (typeof THREE.ACESFilmicToneMapping !== "undefined") {
+      renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    }
+    const exp = clampNum(
+      o.exposure !== undefined ? Number(o.exposure) : STUDIO3D_CALIBRATION.PBR_DEFAULT_EXPOSURE,
+      STUDIO3D_CALIBRATION.MIN_EXPOSURE,
+      STUDIO3D_CALIBRATION.MAX_EXPOSURE
     );
     renderer.toneMappingExposure = exp;
   } else {
@@ -3940,6 +3966,36 @@ function configureRendererColorPipeline(renderer, opts) {
     renderer.toneMappingExposure = exp;
   }
 }
+
+// Centralized Three.js r149 -> r172+ Compatibility Adapter
+const STUDIO3D_R172_COMPAT = Object.freeze({
+  getRevision() {
+    return typeof THREE !== "undefined" && THREE && THREE.REVISION ? String(THREE.REVISION) : "0";
+  },
+  isR170Plus() {
+    const rev = parseInt(this.getRevision(), 10);
+    return Number.isFinite(rev) && rev >= 170;
+  },
+  applyColorTexEncoding,
+  applyLinearTexEncoding,
+  configureRendererColorPipeline,
+  // Calibrates legacy schemaVersion < 120 point/spot lights under r172 physical lighting units
+  calibrateLightForSchema(light, schemaVersion, opts) {
+    if (!light || typeof THREE === "undefined") return light;
+    const sv = Number(schemaVersion || 115);
+    const o = opts || {};
+    if (sv >= 120) {
+      return light;
+    }
+    if ((light.isPointLight || light.isSpotLight) && !o.physicalUnits && this.isR170Plus()) {
+      // Three.js r155+ removed useLegacyLights; legacy scripts authored for r149 expect decay=0 unless specified
+      if (o.decay === undefined && light.decay === 2) {
+        light.decay = 0;
+      }
+    }
+    return light;
+  }
+});
 
 // Scene albedo & emissive audit on scene render (warns [studio3D:W101], never throws)
 function auditSceneMaterials(scene) {
@@ -20916,13 +20972,13 @@ function makeStudio3DOnlineApi(defaultSceneWrapper, defaultThreeScene, rendererO
 
 // ===== scripts/worker_parts/04m1_v11_runtime_core.js =====
 // =======================================================
-// CODETOVIDEO STUDIO v11.5.0 — CORE RUNTIME PROTECTION
+// CODETOVIDEO STUDIO v12.0.0 — CORE RUNTIME PROTECTION
 // Additive Registration, Cache State Machine, Ownership,
 // Isolated PRNG Streams, and WebGL2/Canvas 2D State Isolation
 // =======================================================
 
-const STUDIO_RUNTIME_VERSION = "11.5.0";
-const STUDIO_CONTRACT_VERSION = "11.5.0";
+const STUDIO_RUNTIME_VERSION = "12.0.0";
+const STUDIO_CONTRACT_VERSION = "12.0.0";
 
 const V11_CACHE_STATE = Object.freeze({
   UNREGISTERED: "UNREGISTERED",
@@ -29693,6 +29749,13091 @@ const V115_OPTICAL_FX_EXTENSIONS = Object.freeze({
   liquidGlassCard: fxLiquidGlassCard
 });
 
+// ===== scripts/worker_parts/04n1_v12_lifecycle_and_bridge.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 1) — PERSISTENT SCENE GRAPH
+// LIFECYCLE FSM, CAPABILITY PROBE, QUALITY TIERS & GPU OWNERSHIP
+// Schema Version 120 (Legacy schemaVersion 1..115 untouched)
+// =======================================================
+
+const V12_SCHEMA_VERSION = 120;
+const V12_BRIDGE_PROTOCOL_VERSION = 120;
+
+const V12_LIFECYCLE_STATES = Object.freeze({
+  UNINITIALIZED: "UNINITIALIZED",
+  INITIALIZING: "INITIALIZING",
+  READY: "READY",
+  CONTEXT_LOST: "CONTEXT_LOST",
+  RESTORING: "RESTORING",
+  FAILED: "FAILED",
+  DISPOSED: "DISPOSED"
+});
+
+const V12_VALID_TRANSITIONS = Object.freeze({
+  UNINITIALIZED: ["INITIALIZING", "FAILED", "DISPOSED"],
+  INITIALIZING: ["READY", "FAILED", "CONTEXT_LOST", "DISPOSED"],
+  READY: ["CONTEXT_LOST", "FAILED", "DISPOSED", "INITIALIZING"],
+  CONTEXT_LOST: ["RESTORING", "FAILED", "DISPOSED"],
+  RESTORING: ["READY", "FAILED", "CONTEXT_LOST", "DISPOSED"],
+  FAILED: ["INITIALIZING", "RESTORING", "DISPOSED"],
+  DISPOSED: ["INITIALIZING", "DISPOSED"]
+});
+
+const V12_RENDER_MODES = Object.freeze({
+  VIEWPORT_PREVIEW: "VIEWPORT_PREVIEW",
+  CINEMA_EXPORT: "CINEMA_EXPORT"
+});
+
+const V12_QUALITY_TIERS = Object.freeze({
+  MOBILE_LOW: Object.freeze({
+    id: "MOBILE_LOW",
+    previewResolutionScale: 0.5,
+    shadowMapSize: 512,
+    maxLights: 3,
+    maxTemporalSamples: 1,
+    secondaryPassScale: 0.5,
+    bloomEnabled: false,
+    anisotropy: 2
+  }),
+  MOBILE_BALANCED: Object.freeze({
+    id: "MOBILE_BALANCED",
+    previewResolutionScale: 0.6,
+    shadowMapSize: 1024,
+    maxLights: 5,
+    maxTemporalSamples: 4,
+    secondaryPassScale: 0.5,
+    bloomEnabled: true,
+    anisotropy: 4
+  }),
+  MOBILE_HIGH: Object.freeze({
+    id: "MOBILE_HIGH",
+    previewResolutionScale: 0.7,
+    shadowMapSize: 2048,
+    maxLights: 8,
+    maxTemporalSamples: 8,
+    secondaryPassScale: 0.75,
+    bloomEnabled: true,
+    anisotropy: 8
+  }),
+  CINEMA_ULTRA: Object.freeze({
+    id: "CINEMA_ULTRA",
+    previewResolutionScale: 0.75,
+    shadowMapSize: 2048,
+    maxLights: 12,
+    maxTemporalSamples: 8,
+    secondaryPassScale: 1.0,
+    bloomEnabled: true,
+    anisotropy: 16
+  })
+});
+
+function v12Throw(code, message) {
+  const err = new Error("[" + code + "] " + message);
+  err.code = code;
+  throw err;
+}
+
+// Probe real framebuffer completeness on a WebGL2 context for a given internalFormat/format/type
+function probeFboCompleteness(gl, internalFormat, format, type, attachment) {
+  if (!gl || typeof gl.createFramebuffer !== "function" || typeof gl.createTexture !== "function") {
+    return false;
+  }
+  let fbo = null;
+  let tex = null;
+  const prevFbo = typeof gl.getParameter === "function" && gl.FRAMEBUFFER_BINDING !== undefined
+    ? gl.getParameter(gl.FRAMEBUFFER_BINDING)
+    : null;
+  try {
+    const texTarget = gl.TEXTURE_2D || 0x0de1;
+    const fboTarget = gl.FRAMEBUFFER || 0x8d40;
+    const completeCode = gl.FRAMEBUFFER_COMPLETE || 0x8cd5;
+    tex = gl.createTexture();
+    fbo = gl.createFramebuffer();
+    if (!tex || !fbo) return false;
+
+    gl.bindTexture(texTarget, tex);
+    if (typeof gl.texParameteri === "function") {
+      gl.texParameteri(texTarget, gl.TEXTURE_MIN_FILTER || 0x2801, gl.NEAREST || 0x2600);
+      gl.texParameteri(texTarget, gl.TEXTURE_MAG_FILTER || 0x2800, gl.NEAREST || 0x2600);
+      gl.texParameteri(texTarget, gl.TEXTURE_WRAP_S || 0x2802, gl.CLAMP_TO_EDGE || 0x812f);
+      gl.texParameteri(texTarget, gl.TEXTURE_WRAP_T || 0x2803, gl.CLAMP_TO_EDGE || 0x812f);
+    }
+    gl.texImage2D(texTarget, 0, internalFormat, 4, 4, 0, format, type, null);
+    gl.bindFramebuffer(fboTarget, fbo);
+    gl.framebufferTexture2D(fboTarget, attachment, texTarget, tex, 0);
+    const status = typeof gl.checkFramebufferStatus === "function"
+      ? gl.checkFramebufferStatus(fboTarget)
+      : 0;
+    return status === completeCode;
+  } catch (_) {
+    return false;
+  } finally {
+    try {
+      if (typeof gl.bindFramebuffer === "function") {
+        gl.bindFramebuffer(gl.FRAMEBUFFER || 0x8d40, prevFbo || null);
+      }
+      if (fbo && typeof gl.deleteFramebuffer === "function") gl.deleteFramebuffer(fbo);
+      if (tex && typeof gl.deleteTexture === "function") gl.deleteTexture(tex);
+    } catch (_) {}
+  }
+}
+
+function detectV12RendererCapabilities(rendererOrGl) {
+  let gl = null;
+  if (rendererOrGl) {
+    if (typeof rendererOrGl.getContext === "function") {
+      try { gl = rendererOrGl.getContext(); } catch (_) { gl = null; }
+    } else if (typeof rendererOrGl.getParameter === "function") {
+      gl = rendererOrGl;
+    }
+  }
+
+  if (!gl) {
+    return {
+      webglVersion: 0,
+      extensions: {
+        extColorBufferFloat: false,
+        extColorBufferHalfFloat: false,
+        oesTextureFloatLinear: false,
+        oesTextureHalfFloatLinear: false,
+        anisotropy: false,
+        astc: false,
+        etc2: false
+      },
+      limits: {
+        maxTextureSize: 0,
+        maxRenderbufferSize: 0,
+        maxColorAttachments: 0,
+        maxDrawBuffers: 0,
+        maxSamples: 0
+      },
+      renderTargets: {
+        rgba16fComplete: false,
+        rgba32fComplete: false,
+        depthTextureComplete: false
+      },
+      qualityTier: "MOBILE_LOW",
+      rendererString: "Unavailable"
+    };
+  }
+
+  const safeParam = (code, fallback) => {
+    try {
+      if (code === undefined || typeof gl.getParameter !== "function") return fallback;
+      const v = gl.getParameter(code);
+      return v !== undefined && v !== null ? v : fallback;
+    } catch (_) {
+      return fallback;
+    }
+  };
+  const hasExt = (name) => {
+    try {
+      return typeof gl.getExtension === "function" && gl.getExtension(name) !== null;
+    } catch (_) {
+      return false;
+    }
+  };
+
+  const versionStr = String(safeParam(gl.VERSION || 0x1f02, ""));
+  const rendererStr = String(safeParam(gl.RENDERER || 0x1f01, "WebGL"));
+  const isWebGL2 =
+    versionStr.toLowerCase().includes("webgl 2") ||
+    typeof gl.texImage3D === "function" ||
+    (typeof WebGL2RenderingContext !== "undefined" && gl instanceof WebGL2RenderingContext);
+
+  const webglVersion = isWebGL2 ? 2 : 1;
+
+  const extColorBufferFloat = hasExt("EXT_color_buffer_float");
+  const extColorBufferHalfFloat = hasExt("EXT_color_buffer_half_float") || extColorBufferFloat;
+  const oesTextureFloatLinear = hasExt("OES_texture_float_linear");
+  const oesTextureHalfFloatLinear = hasExt("OES_texture_half_float_linear") || isWebGL2;
+  const anisotropy = hasExt("EXT_texture_filter_anisotropic") || hasExt("WEBKIT_EXT_texture_filter_anisotropic");
+  const astc = hasExt("WEBGL_compressed_texture_astc");
+  const etc2 = hasExt("WEBGL_compressed_texture_etc");
+
+  const maxTextureSize = Number(safeParam(gl.MAX_TEXTURE_SIZE || 0x0d33, 2048)) || 2048;
+  const maxRenderbufferSize = Number(safeParam(gl.MAX_RENDERBUFFER_SIZE || 0x84e8, maxTextureSize)) || maxTextureSize;
+  const maxColorAttachments = isWebGL2
+    ? (Number(safeParam(gl.MAX_COLOR_ATTACHMENTS || 0x8cdf, 4)) || 4)
+    : 1;
+  const maxDrawBuffers = isWebGL2
+    ? (Number(safeParam(gl.MAX_DRAW_BUFFERS || 0x8824, 4)) || 4)
+    : 1;
+  const maxSamples = isWebGL2
+    ? (Number(safeParam(gl.MAX_SAMPLES || 0x8d57, 4)) || 0)
+    : 0;
+
+  const RGBA = gl.RGBA || 0x1908;
+  const RGBA16F = gl.RGBA16F || 0x881a;
+  const RGBA32F = gl.RGBA32F || 0x8814;
+  const HALF_FLOAT = gl.HALF_FLOAT || 0x140b;
+  const FLOAT = gl.FLOAT || 0x1406;
+  const COLOR_ATTACHMENT0 = gl.COLOR_ATTACHMENT0 || 0x8ce0;
+  const DEPTH_COMPONENT24 = gl.DEPTH_COMPONENT24 || 0x81a6;
+  const DEPTH_COMPONENT = gl.DEPTH_COMPONENT || 0x1902;
+  const UNSIGNED_INT = gl.UNSIGNED_INT || 0x1405;
+  const DEPTH_ATTACHMENT = gl.DEPTH_ATTACHMENT || 0x8d00;
+
+  const rgba16fComplete = isWebGL2 && extColorBufferHalfFloat
+    ? probeFboCompleteness(gl, RGBA16F, RGBA, HALF_FLOAT, COLOR_ATTACHMENT0)
+    : false;
+  const rgba32fComplete = isWebGL2 && extColorBufferFloat
+    ? probeFboCompleteness(gl, RGBA32F, RGBA, FLOAT, COLOR_ATTACHMENT0)
+    : false;
+  const depthTextureComplete = isWebGL2
+    ? probeFboCompleteness(gl, DEPTH_COMPONENT24, DEPTH_COMPONENT, UNSIGNED_INT, DEPTH_ATTACHMENT)
+    : hasExt("WEBGL_depth_texture");
+
+  const isSoftware = /swiftshader|llvmpipe|software|angle.*basic/i.test(rendererStr);
+
+  // Capability-driven quality tier (no hardcoded vendor/device-model branching)
+  let qualityTier = "MOBILE_LOW";
+  if (isWebGL2 && !isSoftware) {
+    if (rgba32fComplete && maxTextureSize >= 8192 && maxColorAttachments >= 8 && maxSamples >= 4) {
+      qualityTier = "CINEMA_ULTRA";
+    } else if (rgba16fComplete && maxTextureSize >= 4096 && maxColorAttachments >= 4) {
+      qualityTier = "MOBILE_HIGH";
+    } else if (maxTextureSize >= 2048) {
+      qualityTier = "MOBILE_BALANCED";
+    }
+  } else if (isWebGL2 && isSoftware) {
+    qualityTier = rgba16fComplete ? "MOBILE_BALANCED" : "MOBILE_LOW";
+  }
+
+  return {
+    webglVersion,
+    extensions: {
+      extColorBufferFloat,
+      extColorBufferHalfFloat,
+      oesTextureFloatLinear,
+      oesTextureHalfFloatLinear,
+      anisotropy,
+      astc,
+      etc2
+    },
+    limits: {
+      maxTextureSize,
+      maxRenderbufferSize,
+      maxColorAttachments,
+      maxDrawBuffers,
+      maxSamples
+    },
+    renderTargets: {
+      rgba16fComplete,
+      rgba32fComplete,
+      depthTextureComplete
+    },
+    qualityTier,
+    rendererString: rendererStr
+  };
+}
+
+// Project-scoped GPU Resource Ownership Registry with explicit memory estimation & idempotent disposal
+function createV12ResourceRegistry(projectId, contextGeneration) {
+  const buckets = {
+    geometry: new Set(),
+    material: new Set(),
+    texture: new Set(),
+    renderTarget: new Set(),
+    depthTexture: new Set(),
+    shaderMaterial: new Set(),
+    pmrem: new Set(),
+    instancedBuffer: new Set(),
+    postResource: new Set(),
+    custom: new Set()
+  };
+  const disposedSet = new WeakSet();
+  let disposedFlag = false;
+  let totalDisposedCount = 0;
+
+  function inferKind(res, explicitKind) {
+    if (explicitKind && buckets[explicitKind]) return explicitKind;
+    if (!res || typeof res !== "object") return "custom";
+    if (res.isWebGLRenderTarget) return "renderTarget";
+    if (res.isDepthTexture) return "depthTexture";
+    if (res.isTexture) return "texture";
+    if (res.isBufferGeometry) return "geometry";
+    if (res.isShaderMaterial) return "shaderMaterial";
+    if (res.isMaterial) return "material";
+    if (res.isInstancedBufferAttribute || res.isInstancedMesh) return "instancedBuffer";
+    return "custom";
+  }
+
+  function track(resource, explicitKind) {
+    if (!resource || (typeof resource !== "object" && typeof resource !== "function")) return resource;
+    if (disposedFlag) return resource;
+    const kind = inferKind(resource, explicitKind);
+    buckets[kind].add(resource);
+    return resource;
+  }
+
+  function trackSceneTree(root) {
+    if (!root || typeof root.traverse !== "function") return;
+    root.traverse((obj) => {
+      if (!obj) return;
+      if (obj.geometry) track(obj.geometry, "geometry");
+      if (obj.isInstancedMesh && obj.instanceMatrix) track(obj.instanceMatrix, "instancedBuffer");
+      if (obj.material) {
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let i = 0; i < mats.length; i++) {
+          const m = mats[i];
+          if (!m) continue;
+          track(m, m.isShaderMaterial ? "shaderMaterial" : "material");
+          const texKeys = [
+            "map", "alphaMap", "aoMap", "bumpMap", "displacementMap",
+            "emissiveMap", "envMap", "lightMap", "metalnessMap", "normalMap",
+            "roughnessMap", "clearcoatMap", "clearcoatNormalMap", "clearcoatRoughnessMap",
+            "sheenColorMap", "sheenRoughnessMap", "specularMap", "transmissionMap", "thicknessMap"
+          ];
+          for (let k = 0; k < texKeys.length; k++) {
+            if (m[texKeys[k]] && m[texKeys[k]].isTexture) {
+              track(m[texKeys[k]], "texture");
+            }
+          }
+        }
+      }
+    });
+  }
+
+  function estimateGpuMemoryBytes() {
+    let bytes = 0;
+    buckets.geometry.forEach((g) => {
+      if (!g || !g.attributes) return;
+      const keys = Object.keys(g.attributes);
+      for (let i = 0; i < keys.length; i++) {
+        const attr = g.attributes[keys[i]];
+        if (attr && attr.array && attr.array.byteLength) bytes += attr.array.byteLength;
+      }
+      if (g.index && g.index.array && g.index.array.byteLength) bytes += g.index.array.byteLength;
+    });
+    buckets.texture.forEach((t) => {
+      if (!t || !t.image) return;
+      const w = Number(t.image.width || 0);
+      const h = Number(t.image.height || 0);
+      if (w > 0 && h > 0) bytes += w * h * 4;
+    });
+    buckets.renderTarget.forEach((rt) => {
+      if (!rt) return;
+      const w = Number(rt.width || 0);
+      const h = Number(rt.height || 0);
+      const bpp = (rt.texture && typeof THREE !== "undefined" && rt.texture.type === THREE.FloatType)
+        ? 16
+        : (rt.texture && typeof THREE !== "undefined" && rt.texture.type === THREE.HalfFloatType)
+          ? 8
+          : 4;
+      if (w > 0 && h > 0) bytes += w * h * bpp;
+    });
+    return bytes;
+  }
+
+  function getCounts() {
+    let totalActive = 0;
+    const byKind = {};
+    const keys = Object.keys(buckets);
+    for (let i = 0; i < keys.length; i++) {
+      const k = keys[i];
+      byKind[k] = buckets[k].size;
+      totalActive += buckets[k].size;
+    }
+    return {
+      projectId,
+      contextGeneration,
+      disposed: disposedFlag,
+      totalActive,
+      totalDisposed: totalDisposedCount,
+      byKind,
+      gpuMemoryEstimateBytes: estimateGpuMemoryBytes()
+    };
+  }
+
+  function disposeSingle(res) {
+    if (!res || typeof res !== "object") return false;
+    if (disposedSet.has(res)) return false;
+    disposedSet.add(res);
+    try {
+      if (typeof res.dispose === "function") {
+        res.dispose();
+        return true;
+      }
+    } catch (_) {}
+    return false;
+  }
+
+  function dispose() {
+    if (disposedFlag) return { alreadyDisposed: true, disposedNow: 0, totalDisposed: totalDisposedCount };
+    disposedFlag = true;
+    let disposedNow = 0;
+    // Dispose order: post/RTs -> PMREM -> textures -> materials/shaders -> geometries -> custom
+    const order = [
+      "postResource",
+      "renderTarget",
+      "depthTexture",
+      "pmrem",
+      "texture",
+      "shaderMaterial",
+      "material",
+      "geometry",
+      "instancedBuffer",
+      "custom"
+    ];
+    for (let o = 0; o < order.length; o++) {
+      const set = buckets[order[o]];
+      set.forEach((res) => {
+        if (disposeSingle(res)) {
+          disposedNow++;
+          totalDisposedCount++;
+        }
+      });
+      set.clear();
+    }
+    return { alreadyDisposed: false, disposedNow, totalDisposed: totalDisposedCount };
+  }
+
+  function isTracked(resource) {
+    if (!resource || typeof resource !== "object") return false;
+    const keys = Object.keys(buckets);
+    for (let i = 0; i < keys.length; i++) {
+      if (buckets[keys[i]].has(resource)) return true;
+    }
+    return false;
+  }
+
+  return Object.freeze({
+    projectId,
+    contextGeneration,
+    track,
+    trackSceneTree,
+    isTracked,
+    getCounts,
+    estimateGpuMemoryBytes,
+    dispose,
+    isDisposed: () => disposedFlag
+  });
+}
+
+// Validate canonical schemaVersion 120 frame state object (Section 1.3)
+function validateV12FrameState(state) {
+  if (!state || typeof state !== "object") {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "Frame state must be a non-null object.");
+  }
+  if (Number(state.schemaVersion) !== V12_SCHEMA_VERSION) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "schemaVersion must be 120.");
+  }
+  if (typeof state.projectId !== "string" || state.projectId.trim().length === 0) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "projectId must be a non-empty string.");
+  }
+  if (!Number.isInteger(state.durationInFrames) || state.durationInFrames < 1) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "durationInFrames must be a positive integer.");
+  }
+  if (!Number.isInteger(state.frameIndex) || state.frameIndex < 0 || state.frameIndex >= state.durationInFrames) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "frameIndex out of range: " + state.frameIndex);
+  }
+  if (!Number.isFinite(state.fps) || state.fps <= 0) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "fps must be a positive finite number.");
+  }
+  if (!Number.isFinite(state.timeSec) || state.timeSec < 0) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "timeSec must be a non-negative finite number.");
+  }
+  if (state.renderMode !== V12_RENDER_MODES.VIEWPORT_PREVIEW && state.renderMode !== V12_RENDER_MODES.CINEMA_EXPORT) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "Invalid renderMode: " + state.renderMode);
+  }
+  if (!Number.isInteger(state.sampleCount) || state.sampleCount < 1 || state.sampleCount > 16) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "sampleCount must be an integer between 1 and 16.");
+  }
+  if (!Number.isInteger(state.sampleIndex) || state.sampleIndex < 0 || state.sampleIndex >= state.sampleCount) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "sampleIndex out of range: " + state.sampleIndex);
+  }
+  if (!Number.isFinite(state.sampleTimeSec) || state.sampleTimeSec < 0) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "sampleTimeSec must be a non-negative finite number.");
+  }
+  if (!V12_QUALITY_TIERS[state.qualityTier]) {
+    v12Throw("E_V12_INVALID_FRAME_STATE", "Invalid qualityTier: " + state.qualityTier);
+  }
+  return state;
+}
+
+// Transform ES module export syntax (`export function setup`, `export function onFrame`, `export const ...`)
+// into sandbox-executable code while preserving line numbers cleanly.
+function transformV12ModuleSource(rawSource) {
+  let src = sanitizeUserSourceJS(rawSource);
+  // Strip `export default` into `__v12DefaultExport =`
+  src = src.replace(/\bexport\s+default\s+/g, "const __v12DefaultExport = ");
+  // Strip `export async function` / `export function`
+  src = src.replace(/\bexport\s+(async\s+)?function\s+/g, "$1function ");
+  // Strip `export const` / `export let` / `export var`
+  src = src.replace(/\bexport\s+(const|let|var)\s+/g, "$1 ");
+  // Strip trailing `export { setup, onFrame }` list safely
+  src = src.replace(/\bexport\s*\{[^}]*\}\s*;?/g, "");
+  return src;
+}
+
+// Compile schemaVersion 120 script into canonical { setupFn, onFrameFn } adapter with zero double-registration
+function compileV12PersistentScript(rawSourceBody) {
+  const transformed = transformV12ModuleSource(rawSourceBody);
+  const trailer =
+    "\n;return {\n" +
+    '  setup: (typeof setup === "function" ? setup : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.setup === "function" ? __v12DefaultExport.setup : null)),\n' +
+    '  onFrame: (typeof onFrame === "function" ? onFrame : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.onFrame === "function" ? __v12DefaultExport.onFrame : null))\n' +
+    "};";
+
+  const body = '"use strict";\nreturn (() => {\n' + transformed + trailer + "\n})();";
+
+  const moduleFactory = new Function(
+    "studio", "THREE", "sc", "stage25d", "rig2d", "vault",
+    "ease", "spring", "interpolate", "bezier",
+    "lerp", "clamp", "rand", "ktype", "layout", "vec2d", "ui", "fx", "audio",
+    "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
+    "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly",
+    "setTimeout", "setInterval", "requestAnimationFrame", "document", "window",
+    body
+  );
+
+  return function resolveLifecycleCallbacks(studioObj, helpers) {
+    let registeredSetup = null;
+    let registeredOnFrame = null;
+    let setupRegCount = 0;
+    let onFrameRegCount = 0;
+
+    studioObj.__bindRegistrars(
+      (fn) => {
+        if (typeof fn !== "function") {
+          v12Throw("E_V12_INVALID_CALLBACK", "studio.setup(fn) requires a function.");
+        }
+        setupRegCount++;
+        registeredSetup = fn;
+      },
+      (fn) => {
+        if (typeof fn !== "function") {
+          v12Throw("E_V12_INVALID_CALLBACK", "studio.onFrame(fn) requires a function.");
+        }
+        onFrameRegCount++;
+        registeredOnFrame = fn;
+      }
+    );
+
+    const exported = moduleFactory(
+      studioObj,
+      helpers.THREE,
+      helpers.sc,
+      helpers.stage25d,
+      helpers.rig2d,
+      helpers.vault,
+      helpers.ease,
+      helpers.spring,
+      helpers.interpolate,
+      helpers.bezier,
+      helpers.lerp,
+      helpers.clamp,
+      helpers.rand,
+      helpers.ktype,
+      helpers.layout,
+      helpers.vec2d,
+      helpers.ui,
+      helpers.fx,
+      helpers.audio,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined
+    ) || {};
+
+    // Canonical deduplication: never invoke both export and studio.setup/onFrame twice.
+    // Registration takes precedence only if exported wasn't defined; if both exist, prefer exported once.
+    const setupFn = typeof exported.setup === "function" ? exported.setup : registeredSetup;
+    const onFrameFn = typeof exported.onFrame === "function" ? exported.onFrame : registeredOnFrame;
+
+    if (typeof exported.setup === "function" && registeredSetup && exported.setup !== registeredSetup) {
+      studio3DWarn("W120_DUPLICATE_SETUP", "Both export setup() and studio.setup() were provided; using canonical export setup() once.");
+    }
+    if (typeof exported.onFrame === "function" && registeredOnFrame && exported.onFrame !== registeredOnFrame) {
+      studio3DWarn("W120_DUPLICATE_ONFRAME", "Both export onFrame() and studio.onFrame() were provided; using canonical export onFrame() once.");
+    }
+    if (setupRegCount > 1 || onFrameRegCount > 1) {
+      studio3DWarn("W120_MULTI_REGISTER", "Multiple studio.setup/onFrame registrations detected; keeping latest canonical handler once.");
+    }
+
+    if (typeof onFrameFn !== "function") {
+      v12Throw("E_V12_MISSING_ONFRAME", "schemaVersion 120 script must provide export function onFrame(state) or studio.onFrame(fn).");
+    }
+
+    return {
+      setupFn: typeof setupFn === "function" ? setupFn : null,
+      onFrameFn,
+      syntaxStyle: (typeof exported.onFrame === "function") ? "module-export" : "studio-register"
+    };
+  };
+}
+
+// Compute simple deterministic source hash for session change detection
+function v12HashString(str) {
+  let h = 2166136261 >>> 0;
+  const s = String(str || "");
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h.toString(16);
+}
+
+// Apply quality-tier degradation policy in exact budget order (never silently lowers final output resolution)
+function computeV12DegradationPlan(capabilities, requestedTier, requestedTemporalSamples) {
+  const capTierId = (capabilities && capabilities.qualityTier && V12_QUALITY_TIERS[capabilities.qualityTier])
+    ? capabilities.qualityTier
+    : "MOBILE_LOW";
+  const order = ["MOBILE_LOW", "MOBILE_BALANCED", "MOBILE_HIGH", "CINEMA_ULTRA"];
+  const capIdx = order.indexOf(capTierId);
+  const reqIdx = requestedTier && order.indexOf(requestedTier) >= 0 ? order.indexOf(requestedTier) : capIdx;
+  const effectiveTierId = order[Math.min(capIdx, reqIdx)];
+  const tier = V12_QUALITY_TIERS[effectiveTierId];
+
+  const degradationReasons = [];
+  if (reqIdx > capIdx) {
+    degradationReasons.push("tier_clamped_to_device_capability:" + capTierId);
+  }
+  const reqSamples = Math.max(1, Number(requestedTemporalSamples || 1) | 0);
+  const cappedSamples = Math.min(reqSamples, tier.maxTemporalSamples);
+  if (cappedSamples < reqSamples) {
+    degradationReasons.push("temporal_samples_clamped_by_tier:" + effectiveTierId);
+  }
+
+  return Object.freeze({
+    tierId: effectiveTierId,
+    previewResolutionScale: tier.previewResolutionScale,
+    shadowMapSize: tier.shadowMapSize,
+    maxLights: tier.maxLights,
+    secondaryPassScale: tier.secondaryPassScale,
+    bloomEnabled: tier.bloomEnabled,
+    anisotropy: tier.anisotropy,
+    maxTemporalSamples: tier.maxTemporalSamples,
+    effectiveTemporalSamples: cappedSamples,
+    degradationReasons: Object.freeze(degradationReasons)
+  });
+}
+
+// ===== scripts/worker_parts/04n2_v12_cinema_pbr_and_ibl.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 2) — MOBILE LOOKDEV CORE,
+// AgX TONE MAPPING, PROCEDURAL STUDIO IBL (5 PRESETS + CACHED PMREM),
+// PHYSICAL MATERIALS (sc.mat.*), HEIGHT FOG & AUTO-BEVEL GEOMETRY (sc.geo.*)
+// =======================================================
+
+// ---------------------------------------------------------------------------
+// 1. PROCEDURAL STUDIO IBL PRESETS (5 REQUIRED + PHASE 1 COMPAT ALIASES)
+// ---------------------------------------------------------------------------
+const V12_IBL_PRESETS = Object.freeze({
+  clean_cyclorama: Object.freeze({
+    id: "clean_cyclorama",
+    bg: "#161A22",
+    key: { color: "#FFFFFF", intensity: 4.8, pos: [4.2, 5.2, 4.0], size: [5.5, 3.5] },
+    fill: { color: "#D4E4FF", intensity: 2.2, pos: [-5.0, 2.8, 2.5], size: [6.5, 4.2] },
+    rim: { color: "#FFF2DC", intensity: 3.4, pos: [0.0, 4.2, -5.2], size: [6.8, 2.2] },
+    accent: { color: "#E8F0FF", intensity: 1.4, pos: [0.0, 6.2, 0.5], size: [7.0, 5.0] },
+    floor: { color: "#222733", intensity: 0.52 }
+  }),
+  warm_atelier: Object.freeze({
+    id: "warm_atelier",
+    bg: "#1F1B17",
+    key: { color: "#FFF0D8", intensity: 4.4, pos: [4.0, 4.2, 4.0], size: [6.0, 4.0] },
+    fill: { color: "#D6C5B2", intensity: 1.95, pos: [-4.2, 3.0, 2.2], size: [5.2, 4.0] },
+    rim: { color: "#FFDFB8", intensity: 2.8, pos: [1.0, 4.0, -5.0], size: [6.0, 2.5] },
+    accent: { color: "#FFE8C6", intensity: 1.2, pos: [-1.5, 5.8, -1.0], size: [5.0, 3.5] },
+    floor: { color: "#2A241E", intensity: 0.50 }
+  }),
+  dark_luxury: Object.freeze({
+    id: "dark_luxury",
+    bg: "#07090E",
+    key: { color: "#FFF6E8", intensity: 5.4, pos: [2.8, 5.5, 2.8], size: [2.6, 3.2] },
+    fill: { color: "#435370", intensity: 0.72, pos: [-4.5, 2.2, 3.0], size: [3.8, 2.8] },
+    rim: { color: "#FFD59A", intensity: 4.2, pos: [-0.8, 3.6, -5.0], size: [5.5, 1.2] },
+    accent: { color: "#9CC2FF", intensity: 1.6, pos: [4.2, 2.6, -3.2], size: [2.2, 4.0] },
+    floor: { color: "#0B0D14", intensity: 0.18 }
+  }),
+  botanical_conservatory: Object.freeze({
+    id: "botanical_conservatory",
+    bg: "#131D18",
+    key: { color: "#F4FFE8", intensity: 4.5, pos: [1.5, 6.2, 2.5], size: [7.5, 6.0] },
+    fill: { color: "#B8DEC4", intensity: 2.1, pos: [-5.0, 3.0, 1.5], size: [6.5, 4.5] },
+    rim: { color: "#FFF0B8", intensity: 3.1, pos: [3.5, 4.0, -4.5], size: [5.0, 3.0] },
+    accent: { color: "#8ED1A8", intensity: 1.3, pos: [-2.0, 5.5, -2.5], size: [5.5, 4.0] },
+    floor: { color: "#1C2920", intensity: 0.45 }
+  }),
+  golden_outdoor: Object.freeze({
+    id: "golden_outdoor",
+    bg: "#211610",
+    key: { color: "#FFC27A", intensity: 6.0, pos: [5.5, 3.0, 3.2], size: [4.0, 3.2] },
+    fill: { color: "#7CA8E0", intensity: 2.0, pos: [-5.2, 4.5, -1.0], size: [7.5, 5.0] },
+    rim: { color: "#FFE0A8", intensity: 4.0, pos: [2.0, 2.5, -5.5], size: [6.0, 2.4] },
+    accent: { color: "#9EC4F0", intensity: 1.8, pos: [0.0, 6.5, 0.0], size: [9.0, 9.0] },
+    floor: { color: "#302116", intensity: 0.48 }
+  }),
+  // Phase 1 backward-compatible aliases
+  studio_softbox: Object.freeze({
+    id: "studio_softbox",
+    aliasOf: "clean_cyclorama",
+    bg: "#12151C",
+    key: { color: "#FFFFFF", intensity: 4.5, pos: [4, 5, 4], size: [5, 3] },
+    fill: { color: "#C8DCFF", intensity: 2.0, pos: [-5, 2.5, 2], size: [6, 4] },
+    rim: { color: "#FFE8C8", intensity: 3.2, pos: [0, 4, -5], size: [6, 2] },
+    floor: { color: "#1A1E28", intensity: 0.4 }
+  }),
+  golden_cyclorama: Object.freeze({
+    id: "golden_cyclorama",
+    aliasOf: "golden_outdoor",
+    bg: "#1D140E",
+    key: { color: "#FFC88A", intensity: 5.2, pos: [5, 4.5, 3], size: [5, 4] },
+    fill: { color: "#7AA4D8", intensity: 1.6, pos: [-5, 3, -1], size: [6, 4] },
+    rim: { color: "#FFD9A0", intensity: 3.6, pos: [-1, 3.5, -5], size: [7, 2.5] },
+    floor: { color: "#281C14", intensity: 0.45 }
+  }),
+  dark_gallery: Object.freeze({
+    id: "dark_gallery",
+    aliasOf: "dark_luxury",
+    bg: "#090B10",
+    key: { color: "#F4F6FF", intensity: 4.2, pos: [2, 6, 2], size: [3, 3] },
+    fill: { color: "#4D5D7A", intensity: 0.8, pos: [-4, 2, 3], size: [4, 3] },
+    rim: { color: "#9CC2FF", intensity: 2.8, pos: [0, 3, -5], size: [5, 1.5] },
+    floor: { color: "#0B0D14", intensity: 0.2 }
+  }),
+  overcast_sky: Object.freeze({
+    id: "overcast_sky",
+    aliasOf: "clean_cyclorama",
+    bg: "#262C36",
+    key: { color: "#EEF3FA", intensity: 3.2, pos: [0, 6, 1], size: [9, 9] },
+    fill: { color: "#C9D6E6", intensity: 2.2, pos: [-5, 2, 0], size: [7, 5] },
+    rim: { color: "#DCE6F2", intensity: 2.0, pos: [5, 2, -2], size: [7, 5] },
+    floor: { color: "#2E333B", intensity: 0.6 }
+  }),
+  neon_cyber: Object.freeze({
+    id: "neon_cyber",
+    aliasOf: "dark_luxury",
+    bg: "#0B0718",
+    key: { color: "#22E8FF", intensity: 4.8, pos: [5, 3, 2], size: [4, 5] },
+    fill: { color: "#FF2E93", intensity: 4.0, pos: [-5, 2.5, 1], size: [4, 5] },
+    rim: { color: "#9E6BFF", intensity: 3.5, pos: [0, 5, -4], size: [6, 2] },
+    floor: { color: "#140D24", intensity: 0.35 }
+  })
+});
+
+const V12_REQUIRED_IBL_PRESETS = Object.freeze([
+  "clean_cyclorama",
+  "warm_atelier",
+  "dark_luxury",
+  "botanical_conservatory",
+  "golden_outdoor"
+]);
+
+const V12_TRANSMISSION_PROFILES = Object.freeze({
+  OFF: Object.freeze({ id: "OFF", enabled: false, resolutionScale: 0, maxObjects: 0, samples: 0, refractionQuality: "NONE" }),
+  LOW: Object.freeze({ id: "LOW", enabled: true, resolutionScale: 0.25, maxObjects: 2, samples: 1, refractionQuality: "APPROXIMATE" }),
+  BALANCED: Object.freeze({ id: "BALANCED", enabled: true, resolutionScale: 0.5, maxObjects: 4, samples: 2, refractionQuality: "SHARED_BUFFER" }),
+  HIGH: Object.freeze({ id: "HIGH", enabled: true, resolutionScale: 0.75, maxObjects: 8, samples: 4, refractionQuality: "SHARED_BUFFER_HQ" })
+});
+
+function v12AssertFinite(val, name) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) {
+    v12Throw("E_V12_INVALID_PARAM", "Parameter '" + name + "' must be a finite number (got " + String(val) + ").");
+  }
+  return n;
+}
+
+function v12OptFinite(val, fallback, name) {
+  if (val === undefined || val === null) return fallback;
+  return v12AssertFinite(val, name);
+}
+
+// ---------------------------------------------------------------------------
+// 2. BOUNDED PMREM CACHE & PROCEDURAL STUDIO SOFTBOX IBL (sc.ibl.*)
+// ---------------------------------------------------------------------------
+function createV12PmremCache(maxEntries) {
+  const cap = Math.max(2, Math.min(12, Number(maxEntries) || 6));
+  const map = new Map();
+  let hits = 0;
+  let misses = 0;
+  let evictions = 0;
+
+  function makeKey(contextGen, preset, resolution, rotationY) {
+    const rotQ = Math.round((Number(rotationY) || 0) * 1000) / 1000;
+    return String(contextGen | 0) + "|" + preset + "|" + (resolution | 0) + "|" + rotQ;
+  }
+
+  function get(key) {
+    if (!map.has(key)) return null;
+    const entry = map.get(key);
+    // Refresh LRU order
+    map.delete(key);
+    map.set(key, entry);
+    hits++;
+    return entry;
+  }
+
+  function put(key, entry) {
+    misses++;
+    if (map.has(key)) {
+      map.delete(key);
+    } else if (map.size >= cap) {
+      const oldestKey = map.keys().next().value;
+      const oldest = map.get(oldestKey);
+      map.delete(oldestKey);
+      evictions++;
+      if (oldest && oldest.renderTarget && typeof oldest.renderTarget.dispose === "function") {
+        try { oldest.renderTarget.dispose(); } catch (_) {}
+      }
+    }
+    map.set(key, entry);
+    return entry;
+  }
+
+  function disposeEntry(key) {
+    const entry = map.get(key);
+    if (!entry) return false;
+    map.delete(key);
+    if (entry.renderTarget && typeof entry.renderTarget.dispose === "function") {
+      try { entry.renderTarget.dispose(); } catch (_) {}
+    }
+    return true;
+  }
+
+  function disposeAll() {
+    let count = 0;
+    map.forEach((entry) => {
+      if (entry && entry.renderTarget && typeof entry.renderTarget.dispose === "function") {
+        try { entry.renderTarget.dispose(); count++; } catch (_) {}
+      }
+    });
+    map.clear();
+    return count;
+  }
+
+  function getStats() {
+    return Object.freeze({
+      size: map.size,
+      capacity: cap,
+      hits,
+      misses,
+      evictions
+    });
+  }
+
+  return Object.freeze({
+    makeKey,
+    get,
+    put,
+    disposeEntry,
+    disposeAll,
+    getStats
+  });
+}
+
+function resolveIblResolutionForTier(requestedRes, qualityTier) {
+  const req = v12OptFinite(requestedRes, 256, "resolution");
+  const maxByTier = qualityTier === "MOBILE_LOW"
+    ? 128
+    : qualityTier === "MOBILE_BALANCED"
+      ? 256
+      : 512;
+  const clamped = Math.min(maxByTier, Math.max(64, req));
+  // Snap to power-of-two (64, 128, 256, 512)
+  if (clamped <= 64) return 64;
+  if (clamped <= 128) return 128;
+  if (clamped <= 256) return 256;
+  return 512;
+}
+
+function createV12ProceduralIbl(renderer, presetName, tracker, opts) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const presetKey = V12_IBL_PRESETS[presetName] ? presetName : "clean_cyclorama";
+  const cfg = V12_IBL_PRESETS[presetKey];
+  const qualityTier = o.qualityTier || "MOBILE_BALANCED";
+  const resolution = resolveIblResolutionForTier(o.resolution, qualityTier);
+  const rotationY = v12OptFinite(o.rotationY, 0, "rotationY");
+  const environmentIntensity = clampNum(v12OptFinite(o.environmentIntensity, 1.0, "environmentIntensity"), 0.0, 4.0);
+  const backgroundIntensity = clampNum(v12OptFinite(o.backgroundIntensity, 0.35, "backgroundIntensity"), 0.0, 4.0);
+  const contextGen = Number(o.contextGeneration || 0) | 0;
+  const pmremCache = o.pmremCache || null;
+
+  if (typeof THREE === "undefined" || !renderer) {
+    return {
+      ok: false,
+      preset: presetKey,
+      environment: null,
+      texture: null,
+      renderTarget: null,
+      background: null,
+      dispose() {},
+      metadata: {
+        resolution,
+        source: "PROCEDURAL_LOCAL",
+        cacheHit: false,
+        fallbackReason: "THREE_OR_RENDERER_UNAVAILABLE"
+      }
+    };
+  }
+
+  const cacheKey = pmremCache ? pmremCache.makeKey(contextGen, presetKey, resolution, rotationY) : null;
+  if (pmremCache && cacheKey) {
+    const cached = pmremCache.get(cacheKey);
+    if (cached && cached.renderTarget && cached.texture) {
+      if (o.scene) {
+        o.scene.environment = cached.texture;
+        if ("environmentIntensity" in o.scene) o.scene.environmentIntensity = environmentIntensity;
+        if (o.applyBackground) {
+          o.scene.background = cached.texture;
+          if ("backgroundIntensity" in o.scene) o.scene.backgroundIntensity = backgroundIntensity;
+        }
+      }
+      return {
+        ok: true,
+        preset: presetKey,
+        environment: cached.texture,
+        texture: cached.texture,
+        renderTarget: cached.renderTarget,
+        background: o.applyBackground ? cached.texture : null,
+        dispose() {
+          if (pmremCache && cacheKey) pmremCache.disposeEntry(cacheKey);
+        },
+        metadata: {
+          resolution,
+          source: "PROCEDURAL_LOCAL",
+          cacheHit: true,
+          environmentIntensity,
+          backgroundIntensity,
+          rotationY,
+          fallbackReason: null
+        }
+      };
+    }
+  }
+
+  let pmrem = null;
+  let envScene = null;
+  try {
+    if (typeof THREE.PMREMGenerator !== "function") {
+      return {
+        ok: false,
+        preset: presetKey,
+        environment: null,
+        texture: null,
+        renderTarget: null,
+        background: null,
+        dispose() {},
+        metadata: {
+          resolution,
+          source: "PROCEDURAL_LOCAL",
+          cacheHit: false,
+          fallbackReason: "PMREM_GENERATOR_UNAVAILABLE"
+        }
+      };
+    }
+
+    pmrem = new THREE.PMREMGenerator(renderer);
+    if (typeof pmrem.compileEquirectangularShader === "function") {
+      pmrem.compileEquirectangularShader();
+    }
+
+    envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(cfg.bg);
+    const rigRoot = new THREE.Group();
+    rigRoot.rotation.y = rotationY;
+    envScene.add(rigRoot);
+
+    const addEmitterPanel = (spec) => {
+      if (!spec) return;
+      const geo = new THREE.PlaneGeometry(spec.size[0], spec.size[1]);
+      const col = new THREE.Color(spec.color);
+      col.multiplyScalar(spec.intensity);
+      const mat = new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, toneMapped: false });
+      const mesh = new THREE.Mesh(geo, mat);
+      mesh.position.set(spec.pos[0], spec.pos[1], spec.pos[2]);
+      mesh.lookAt(0, 0, 0);
+      rigRoot.add(mesh);
+    };
+
+    addEmitterPanel(cfg.key);
+    addEmitterPanel(cfg.fill);
+    addEmitterPanel(cfg.rim);
+    if (cfg.accent) addEmitterPanel(cfg.accent);
+
+    const floorGeo = new THREE.PlaneGeometry(14, 14);
+    const floorCol = new THREE.Color(cfg.floor.color).multiplyScalar(cfg.floor.intensity);
+    const floorMat = new THREE.MeshBasicMaterial({ color: floorCol, side: THREE.DoubleSide, toneMapped: false });
+    const floorMesh = new THREE.Mesh(floorGeo, floorMat);
+    floorMesh.position.set(0, -3.5, 0);
+    floorMesh.rotation.x = -Math.PI * 0.5;
+    rigRoot.add(floorMesh);
+
+    const envRT = pmrem.fromScene(envScene, 0.04, 0.1, 100);
+
+    // Dispose temporary emitter scene and PMREMGenerator only AFTER PMREM generation succeeds
+    envScene.traverse((obj) => {
+      if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+      if (obj.material && typeof obj.material.dispose === "function") obj.material.dispose();
+    });
+    if (typeof pmrem.dispose === "function") pmrem.dispose();
+
+    const envTex = envRT ? envRT.texture : null;
+    if (tracker && envRT) {
+      tracker.track(envRT, "pmrem");
+    }
+    if (pmremCache && cacheKey && envRT) {
+      pmremCache.put(cacheKey, { renderTarget: envRT, texture: envTex, preset: presetKey, resolution });
+    }
+    if (o.scene && envTex) {
+      o.scene.environment = envTex;
+      if ("environmentIntensity" in o.scene) o.scene.environmentIntensity = environmentIntensity;
+      if (o.applyBackground) {
+        o.scene.background = envTex;
+        if ("backgroundIntensity" in o.scene) o.scene.backgroundIntensity = backgroundIntensity;
+      }
+    }
+
+    let disposed = false;
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      if (pmremCache && cacheKey) {
+        pmremCache.disposeEntry(cacheKey);
+      } else if (envRT && typeof envRT.dispose === "function") {
+        try { envRT.dispose(); } catch (_) {}
+      }
+    };
+
+    return {
+      ok: !!envTex,
+      preset: presetKey,
+      environment: envTex,
+      texture: envTex,
+      renderTarget: envRT,
+      background: o.applyBackground ? envTex : null,
+      dispose,
+      metadata: {
+        resolution,
+        source: "PROCEDURAL_LOCAL",
+        cacheHit: false,
+        environmentIntensity,
+        backgroundIntensity,
+        rotationY,
+        fallbackReason: null
+      }
+    };
+  } catch (err) {
+    if (envScene) {
+      try {
+        envScene.traverse((obj) => {
+          if (obj.geometry && typeof obj.geometry.dispose === "function") obj.geometry.dispose();
+          if (obj.material && typeof obj.material.dispose === "function") obj.material.dispose();
+        });
+      } catch (_) {}
+    }
+    if (pmrem && typeof pmrem.dispose === "function") {
+      try { pmrem.dispose(); } catch (_) {}
+    }
+    return {
+      ok: false,
+      preset: presetKey,
+      environment: null,
+      texture: null,
+      renderTarget: null,
+      background: null,
+      dispose() {},
+      metadata: {
+        resolution,
+        source: "PROCEDURAL_LOCAL",
+        cacheHit: false,
+        fallbackReason: "PMREM_GENERATION_FAILED:" + String(err && err.message || err)
+      }
+    };
+  }
+}
+
+function createV12IblNamespace(getContextFn) {
+  return Object.freeze({
+    presets: V12_REQUIRED_IBL_PRESETS,
+    createStudioSoftbox(preset, options) {
+      const ctx = typeof getContextFn === "function" ? getContextFn() : {};
+      const merged = Object.assign({}, options || {}, {
+        qualityTier: ctx.qualityTier || "MOBILE_BALANCED",
+        contextGeneration: ctx.contextGeneration || 0,
+        pmremCache: ctx.pmremCache || null,
+        scene: (options && options.applyToScene === false) ? null : ctx.scene
+      });
+      return createV12ProceduralIbl(ctx.renderer, preset, ctx.tracker, merged);
+    },
+    getCacheStats() {
+      const ctx = typeof getContextFn === "function" ? getContextFn() : {};
+      return ctx.pmremCache ? ctx.pmremCache.getStats() : { size: 0, capacity: 0, hits: 0, misses: 0, evictions: 0 };
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 3. SHARED MOBILE LOOKDEV CORE (SINGLE AUTHORITATIVE COLOR & LIGHTING CONFIG)
+// ---------------------------------------------------------------------------
+function createV12LookDevController(sessionRef) {
+  const tier = (sessionRef && sessionRef.capabilities && sessionRef.capabilities.qualityTier) || "MOBILE_BALANCED";
+  const config = {
+    schemaVersion: 120,
+    toneMapping: "AGX",
+    exposure: 1.0,
+    colorManagement: {
+      linearWorkflow: true,
+      outputColorSpace: "srgb",
+      doubleToneMappingGuard: true,
+      doubleGammaGuard: true
+    },
+    environment: {
+      preset: "clean_cyclorama",
+      resolution: resolveIblResolutionForTier(256, tier),
+      intensity: 1.0,
+      backgroundIntensity: 0.35,
+      rotationY: 0
+    },
+    materialQuality: tier === "MOBILE_LOW" ? "LOW" : (tier === "CINEMA_ULTRA" ? "HIGH" : "BALANCED"),
+    transmissionProfile: tier === "MOBILE_LOW" ? "OFF" : (tier === "MOBILE_BALANCED" ? "LOW" : "BALANCED"),
+    fog: {
+      enabled: false,
+      color: "#161C26",
+      density: 0.035,
+      heightFalloff: 0.35,
+      baseHeight: 0.0,
+      maxOpacity: 0.85,
+      mode: "LAYERED_HEIGHT"
+    },
+    postProcessing: {
+      gtao: tier !== "MOBILE_LOW",
+      dof: tier !== "MOBILE_LOW",
+      godRays: false,
+      sceneRefraction: tier !== "MOBILE_LOW",
+      halation: true,
+      grain: true
+    },
+    qualityTier: tier
+  };
+
+  function applyColorPipeline() {
+    if (!sessionRef || !sessionRef.renderer || typeof THREE === "undefined") return { ok: false, agxActive: false };
+    const renderer = sessionRef.renderer;
+    const tmKey = String(config.toneMapping || "AGX").toUpperCase();
+    let mode = "cinema";
+    let tmName = "agx";
+    if (tmKey === "NONE") { mode = "toon"; tmName = "none"; }
+    else if (tmKey === "ACES" || tmKey === "ACES_FILMIC") { mode = "pbr"; tmName = "aces"; }
+    else if (tmKey === "NEUTRAL") { mode = "pbr"; tmName = "neutral"; }
+    configureRendererColorPipeline(renderer, {
+      mode,
+      toneMapping: tmName,
+      exposure: config.exposure
+    });
+    // Ensure Three.js ColorManagement is enabled once and never double-converted
+    if (THREE.ColorManagement && typeof THREE.ColorManagement.enabled === "boolean") {
+      THREE.ColorManagement.enabled = true;
+    }
+    const agxActive = tmKey === "AGX" &&
+      typeof THREE.AgXToneMapping !== "undefined" &&
+      renderer.toneMapping === THREE.AgXToneMapping &&
+      renderer.outputColorSpace === THREE.SRGBColorSpace;
+    return {
+      ok: true,
+      agxActive,
+      toneMapping: tmKey,
+      exposure: renderer.toneMappingExposure,
+      outputColorSpace: renderer.outputColorSpace
+    };
+  }
+
+  function applyHeightFogToScene() {
+    if (!sessionRef || !sessionRef.scene || typeof THREE === "undefined") return null;
+    if (!config.fog.enabled) {
+      sessionRef.scene.fog = null;
+      return { enabled: false, mode: "NONE" };
+    }
+    const fogColor = new THREE.Color(config.fog.color);
+    const density = clampNum(v12OptFinite(config.fog.density, 0.035, "fog.density"), 0.0, 2.0);
+    const heightFalloff = clampNum(v12OptFinite(config.fog.heightFalloff, 0.35, "fog.heightFalloff"), 0.01, 10.0);
+    const baseHeight = v12OptFinite(config.fog.baseHeight, 0.0, "fog.baseHeight");
+    const maxOpacity = clampNum(v12OptFinite(config.fog.maxOpacity, 0.85, "fog.maxOpacity"), 0.0, 1.0);
+
+    // Three.js FogExp2 provides exact color-space-managed base exponential fog + height metadata
+    // consumed by both standard PBR shaders and the v12 compositor height-fog resolve.
+    const fog = new THREE.FogExp2(fogColor, density);
+    const isLowTier = config.qualityTier === "MOBILE_LOW";
+    const activeMode = isLowTier ? "EXPONENTIAL_HEIGHT_FALLBACK" : "LAYERED_HEIGHT";
+    fog.userData = {
+      isV12HeightFog: true,
+      mode: activeMode,
+      density,
+      heightFalloff,
+      baseHeight,
+      maxOpacity,
+      linearColor: [fogColor.r, fogColor.g, fogColor.b],
+      deterministic: true
+    };
+    sessionRef.scene.fog = fog;
+    config.fog.mode = activeMode;
+    return {
+      enabled: true,
+      mode: activeMode,
+      density,
+      heightFalloff,
+      baseHeight,
+      maxOpacity,
+      colorHex: "#" + fogColor.getHexString()
+    };
+  }
+
+  function configure(partial) {
+    if (!partial || typeof partial !== "object") return getConfig();
+    if (partial.toneMapping !== undefined) {
+      const tm = String(partial.toneMapping).toUpperCase();
+      if (["AGX", "ACES", "ACES_FILMIC", "NEUTRAL", "NONE"].indexOf(tm) === -1) {
+        v12Throw("E_V12_INVALID_LOOKDEV", "Unsupported toneMapping: " + partial.toneMapping);
+      }
+      config.toneMapping = tm;
+    }
+    if (partial.exposure !== undefined) {
+      config.exposure = clampNum(v12AssertFinite(partial.exposure, "exposure"), 0.25, 3.0);
+    }
+    if (partial.materialQuality !== undefined) {
+      const mq = String(partial.materialQuality).toUpperCase();
+      if (["LOW", "BALANCED", "HIGH"].indexOf(mq) >= 0) config.materialQuality = mq;
+    }
+    if (partial.transmissionProfile !== undefined) {
+      const tp = String(partial.transmissionProfile).toUpperCase();
+      if (V12_TRANSMISSION_PROFILES[tp]) config.transmissionProfile = tp;
+    }
+    if (partial.qualityTier !== undefined && V12_QUALITY_TIERS[partial.qualityTier]) {
+      config.qualityTier = partial.qualityTier;
+    }
+    if (partial.environment && typeof partial.environment === "object") {
+      if (partial.environment.preset) config.environment.preset = String(partial.environment.preset);
+      if (partial.environment.resolution !== undefined) {
+        config.environment.resolution = resolveIblResolutionForTier(partial.environment.resolution, config.qualityTier);
+      }
+      if (partial.environment.intensity !== undefined) {
+        config.environment.intensity = clampNum(v12AssertFinite(partial.environment.intensity, "environment.intensity"), 0, 4);
+      }
+      if (partial.environment.backgroundIntensity !== undefined) {
+        config.environment.backgroundIntensity = clampNum(v12AssertFinite(partial.environment.backgroundIntensity, "environment.backgroundIntensity"), 0, 4);
+      }
+      if (partial.environment.rotationY !== undefined) {
+        config.environment.rotationY = v12AssertFinite(partial.environment.rotationY, "environment.rotationY");
+      }
+    }
+    if (partial.fog && typeof partial.fog === "object") {
+      Object.assign(config.fog, partial.fog);
+      applyHeightFogToScene();
+    }
+    if (partial.postProcessing && typeof partial.postProcessing === "object") {
+      Object.assign(config.postProcessing, partial.postProcessing);
+      if (sessionRef && sessionRef.compositor && typeof sessionRef.compositor.configure === "function") {
+        sessionRef.compositor.configure(partial.postProcessing);
+      }
+    }
+    applyColorPipeline();
+    return getConfig();
+  }
+
+  function setHeightFog(fogOpts) {
+    const o = fogOpts && typeof fogOpts === "object" ? fogOpts : {};
+    config.fog.enabled = o.enabled !== false;
+    if (o.color !== undefined) config.fog.color = String(o.color);
+    if (o.density !== undefined) config.fog.density = clampNum(v12AssertFinite(o.density, "density"), 0, 2);
+    if (o.heightFalloff !== undefined) config.fog.heightFalloff = clampNum(v12AssertFinite(o.heightFalloff, "heightFalloff"), 0.01, 10);
+    if (o.baseHeight !== undefined) config.fog.baseHeight = v12AssertFinite(o.baseHeight, "baseHeight");
+    if (o.maxOpacity !== undefined) config.fog.maxOpacity = clampNum(v12AssertFinite(o.maxOpacity, "maxOpacity"), 0, 1);
+    return applyHeightFogToScene();
+  }
+
+  function createKeyFillRimRig(opts) {
+    if (!sessionRef || !sessionRef.scene || typeof THREE === "undefined") return null;
+    const o = opts && typeof opts === "object" ? opts : {};
+    const group = new THREE.Group();
+    group.name = "v12_lookdev_light_rig";
+    const shadowSize = (V12_QUALITY_TIERS[config.qualityTier] || V12_QUALITY_TIERS.MOBILE_BALANCED).shadowMapSize;
+
+    const key = new THREE.DirectionalLight(o.keyColor || "#FFF7EC", clampNum(v12OptFinite(o.keyIntensity, 2.8, "keyIntensity"), 0, 12));
+    key.position.set(4, 6, 4);
+    key.castShadow = shadowSize >= 512 && o.castShadow !== false;
+    if (key.shadow && key.shadow.mapSize) {
+      key.shadow.mapSize.set(shadowSize, shadowSize);
+      key.shadow.bias = -0.0005;
+    }
+
+    const fill = new THREE.DirectionalLight(o.fillColor || "#C4D9FF", clampNum(v12OptFinite(o.fillIntensity, 1.1, "fillIntensity"), 0, 8));
+    fill.position.set(-5, 3, 2);
+
+    const rim = new THREE.DirectionalLight(o.rimColor || "#FFE0B2", clampNum(v12OptFinite(o.rimIntensity, 1.8, "rimIntensity"), 0, 10));
+    rim.position.set(0, 4, -5);
+
+    group.add(key, fill, rim);
+    if (o.attach !== false) sessionRef.scene.add(group);
+    return { group, key, fill, rim, shadowMapSize: shadowSize };
+  }
+
+  function getConfig() {
+    return JSON.parse(JSON.stringify(config));
+  }
+
+  // Apply authoritative AgX color pipeline immediately on construction
+  applyColorPipeline();
+
+  return Object.freeze({
+    configure,
+    applyColorPipeline,
+    setHeightFog,
+    createKeyFillRimRig,
+    getConfig,
+    getTransmissionProfile() {
+      return V12_TRANSMISSION_PROFILES[config.transmissionProfile] || V12_TRANSMISSION_PROFILES.LOW;
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 4. PHYSICAL MATERIAL SYSTEM (sc.mat.*) — PBR, GLASS, CERAMIC, FOLIAGE,
+//    VELVET, MOBILE SSS, DETERMINISTIC WATER CAUSTICS, HEIGHT FOG
+// ---------------------------------------------------------------------------
+function resolveTransmissionQuality(requestedProfile, capabilities, qualityTier) {
+  const tierId = qualityTier || (capabilities && capabilities.qualityTier) || "MOBILE_BALANCED";
+  const reqKey = String(requestedProfile || (tierId === "MOBILE_LOW" ? "OFF" : "BALANCED")).toUpperCase();
+  const order = ["OFF", "LOW", "BALANCED", "HIGH"];
+  const capMaxKey = (!capabilities || capabilities.webglVersion < 2)
+    ? "OFF"
+    : tierId === "MOBILE_LOW"
+      ? "OFF"
+      : tierId === "MOBILE_BALANCED"
+        ? "LOW"
+        : tierId === "MOBILE_HIGH"
+          ? "BALANCED"
+          : "HIGH";
+  const reqIdx = Math.max(0, order.indexOf(reqKey));
+  const capIdx = Math.max(0, order.indexOf(capMaxKey));
+  const effectiveKey = order[Math.min(reqIdx, capIdx)];
+  const profile = V12_TRANSMISSION_PROFILES[effectiveKey];
+  const fallbackReason = reqIdx > capIdx
+    ? ("TRANSMISSION_SCALED_FROM_" + reqKey + "_TO_" + effectiveKey)
+    : null;
+  return Object.freeze({
+    requestedProfile: reqKey,
+    activeProfile: effectiveKey,
+    enabled: profile.enabled,
+    resolutionScale: profile.resolutionScale,
+    maxObjects: profile.maxObjects,
+    refractionQuality: profile.refractionQuality,
+    fallbackReason
+  });
+}
+
+function createV12PhysicalMaterial(opts, tracker, runtimeCtx) {
+  if (typeof THREE === "undefined") return null;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const ctx = runtimeCtx || {};
+
+  // Strictly validate numeric parameters (reject NaN and Infinity)
+  const roughness = clampNum(v12OptFinite(o.roughness, 0.35, "roughness"), 0, 1);
+  const metalness = clampNum(v12OptFinite(o.metalness, 0.0, "metalness"), 0, 1);
+  const clearcoat = clampNum(v12OptFinite(o.clearcoat, 0.0, "clearcoat"), 0, 1);
+  const clearcoatRoughness = clampNum(v12OptFinite(o.clearcoatRoughness, 0.1, "clearcoatRoughness"), 0, 1);
+  const sheen = clampNum(v12OptFinite(o.sheen, 0.0, "sheen"), 0, 1);
+  const sheenRoughness = clampNum(v12OptFinite(o.sheenRoughness, 0.5, "sheenRoughness"), 0, 1);
+  const iridescence = clampNum(v12OptFinite(o.iridescence, 0.0, "iridescence"), 0, 1);
+  const iridescenceIOR = clampNum(v12OptFinite(o.iridescenceIOR, 1.3, "iridescenceIOR"), 1.0, 2.333);
+  const requestedTransmission = clampNum(v12OptFinite(o.transmission, 0.0, "transmission"), 0, 1);
+  const ior = clampNum(v12OptFinite(o.ior, 1.5, "ior"), 1.0, 2.333);
+  const thickness = clampNum(v12OptFinite(o.thickness, 0.0, "thickness"), 0, 20);
+  const attenuationDistance = clampNum(v12OptFinite(o.attenuationDistance, 1000, "attenuationDistance"), 0.001, 10000);
+  const reflectivity = clampNum(v12OptFinite(o.reflectivity, 0.5, "reflectivity"), 0, 1);
+  const envMapIntensity = clampNum(v12OptFinite(o.envMapIntensity, 1.0, "envMapIntensity"), 0, 4);
+  const opacity = clampNum(v12OptFinite(o.opacity, 1.0, "opacity"), 0, 1);
+
+  const effectiveTier = ctx.qualityTier || (ctx.capabilities && ctx.capabilities.qualityTier) || "MOBILE_BALANCED";
+  const transPlan = resolveTransmissionQuality(
+    o.transmissionQuality || (ctx.lookdev && ctx.lookdev.getConfig().transmissionProfile) || "BALANCED",
+    ctx.capabilities,
+    effectiveTier
+  );
+
+  // Quality-scale transmission cleanly; fall back to translucent glass if transmission is OFF
+  let effectiveTransmission = requestedTransmission;
+  let effectiveTransparent = !!o.transparent || opacity < 1.0;
+  let effectiveOpacity = opacity;
+  let transmissionFallbackReason = transPlan.fallbackReason;
+
+  if (requestedTransmission > 0.01 && !transPlan.enabled) {
+    effectiveTransmission = 0;
+    effectiveTransparent = true;
+    effectiveOpacity = clampNum(1.0 - requestedTransmission * 0.65, 0.2, 0.92);
+    transmissionFallbackReason = transmissionFallbackReason || "TRANSMISSION_OFF_TRANSLUCENT_FALLBACK";
+  }
+
+  const baseColorInput = o.baseColor !== undefined ? o.baseColor : (o.color !== undefined ? o.color : "#D8D4CC");
+  const params = {
+    color: new THREE.Color(baseColorInput),
+    roughness,
+    metalness,
+    clearcoat,
+    clearcoatRoughness,
+    sheen,
+    sheenRoughness,
+    iridescence,
+    iridescenceIOR,
+    transmission: effectiveTransmission,
+    thickness,
+    attenuationDistance,
+    envMapIntensity,
+    transparent: effectiveTransparent,
+    opacity: effectiveOpacity,
+    side: o.side !== undefined ? o.side : THREE.FrontSide
+  };
+  if (o.reflectivity !== undefined && o.ior === undefined) {
+    params.reflectivity = reflectivity;
+  } else {
+    params.ior = ior;
+  }
+  if (o.sheenColor !== undefined) params.sheenColor = new THREE.Color(o.sheenColor);
+  if (o.attenuationColor !== undefined) params.attenuationColor = new THREE.Color(o.attenuationColor);
+  if (o.emissive !== undefined) {
+    params.emissive = new THREE.Color(o.emissive);
+    params.emissiveIntensity = clampNum(v12OptFinite(o.emissiveIntensity, 1.0, "emissiveIntensity"), 0, 20);
+  }
+  if (o.map) { applyColorTexEncoding(o.map); params.map = o.map; }
+  if (o.normalMap) { applyLinearTexEncoding(o.normalMap); params.normalMap = o.normalMap; }
+  if (o.roughnessMap) { applyLinearTexEncoding(o.roughnessMap); params.roughnessMap = o.roughnessMap; }
+  if (o.metalnessMap) { applyLinearTexEncoding(o.metalnessMap); params.metalnessMap = o.metalnessMap; }
+  if (o.aoMap) { applyLinearTexEncoding(o.aoMap); params.aoMap = o.aoMap; }
+
+  const mat = new THREE.MeshPhysicalMaterial(params);
+  mat.userData = Object.assign({}, mat.userData || {}, {
+    v12MaterialType: o.__v12MaterialType || "physical",
+    transmission: {
+      requested: requestedTransmission,
+      active: effectiveTransmission,
+      profile: transPlan.activeProfile,
+      resolutionScale: transPlan.resolutionScale,
+      fallbackReason: transmissionFallbackReason
+    }
+  });
+  if (tracker) tracker.track(mat, "material");
+  return mat;
+}
+
+// Mobile-safe deterministic Subsurface Scattering approximation (Section 3.3)
+function createV12SssMaterial(opts, tracker, runtimeCtx) {
+  const o = opts && typeof opts === "object" ? opts : {};
+  const ctx = runtimeCtx || {};
+  const tierId = ctx.qualityTier || (ctx.capabilities && ctx.capabilities.qualityTier) || "MOBILE_BALANCED";
+  const sssStrength = clampNum(v12OptFinite(o.sssStrength, 0.55, "sssStrength"), 0, 2.0);
+  const thickness = clampNum(v12OptFinite(o.thickness, 0.65, "thickness"), 0.05, 5.0);
+  const sssColor = new THREE.Color(o.sssColor || o.subsurfaceColor || "#FF6B4A");
+  const isLowTier = tierId === "MOBILE_LOW";
+
+  const mat = createV12PhysicalMaterial(Object.assign({}, o, {
+    __v12MaterialType: "sss_approx",
+    roughness: o.roughness !== undefined ? o.roughness : 0.45,
+    metalness: 0.0,
+    sheen: o.sheen !== undefined ? o.sheen : 0.25,
+    sheenColor: o.sheenColor || ("#" + sssColor.getHexString()),
+    emissive: isLowTier ? ("#" + sssColor.getHexString()) : (o.emissive || "#000000"),
+    emissiveIntensity: isLowTier ? (sssStrength * 0.14) : (o.emissiveIntensity || 0.0)
+  }), tracker, ctx);
+
+  if (!isLowTier && mat && typeof mat.onBeforeCompile === "function") {
+    const sssUniforms = {
+      uSssColor: { value: sssColor },
+      uSssStrength: { value: sssStrength },
+      uSssThickness: { value: thickness },
+      uSssLightDir: { value: new THREE.Vector3(0.45, 0.75, -0.48).normalize() }
+    };
+    mat.onBeforeCompile = (shader) => {
+      Object.assign(shader.uniforms, sssUniforms);
+      shader.fragmentShader =
+        "uniform vec3 uSssColor;\nuniform float uSssStrength;\nuniform float uSssThickness;\nuniform vec3 uSssLightDir;\n" +
+        shader.fragmentShader.replace(
+          "#include <dithering_fragment>",
+          "vec3 vDirSss = normalize(vViewPosition);\n" +
+          "vec3 nDirSss = normalize(normal);\n" +
+          "float backScatter = pow(clamp(dot(vDirSss, -normalize(uSssLightDir + nDirSss * 0.45)), 0.0, 1.0), 3.0);\n" +
+          "float wrapDiff = clamp((dot(nDirSss, uSssLightDir) + 0.5) / 1.5, 0.0, 1.0);\n" +
+          "float atten = exp(-uSssThickness * 0.65);\n" +
+          "gl_FragColor.rgb += uSssColor * (backScatter * 0.75 + wrapDiff * 0.25) * uSssStrength * atten;\n" +
+          "#include <dithering_fragment>"
+        );
+    };
+    mat.userData.sssUniforms = sssUniforms;
+  }
+
+  mat.userData.sss = {
+    mode: isLowTier ? "SIMPLE_BACKLIGHT_FALLBACK" : "BACKLIGHT_THICKNESS_APPROX",
+    active: true,
+    isPhysicallyExactMultiScatter: false,
+    strength: sssStrength,
+    thickness,
+    fallbackReason: isLowTier ? "MOBILE_LOW_TIER_SIMPLIFIED_SSS" : null
+  };
+  return mat;
+}
+
+// Deterministic restrained procedural water & caustics approximation (Section 3.4)
+const V12_WATER_CAUSTICS_VERT = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "varying vec3 vWorldPos;",
+  "varying vec3 vNormalDir;",
+  "uniform float uTimeSec;",
+  "uniform float uWaveAmp;",
+  "uniform float uWaveFreq;",
+  "void main() {",
+  "  vUv = uv;",
+  "  vec3 pos = position;",
+  "  float w = sin(pos.x * uWaveFreq + uTimeSec * 1.6) * cos(pos.z * uWaveFreq * 0.85 - uTimeSec * 1.25);",
+  "  pos.y += w * uWaveAmp;",
+  "  vec4 wp = modelMatrix * vec4(pos, 1.0);",
+  "  vWorldPos = wp.xyz;",
+  "  vNormalDir = normalize(mat3(modelMatrix) * normal);",
+  "  gl_Position = projectionMatrix * viewMatrix * wp;",
+  "}"
+].join("\n");
+
+const V12_WATER_CAUSTICS_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "varying vec3 vWorldPos;",
+  "varying vec3 vNormalDir;",
+  "uniform float uTimeSec;",
+  "uniform vec3 uDeepColor;",
+  "uniform vec3 uShallowColor;",
+  "uniform vec3 uCausticColor;",
+  "uniform float uCausticIntensity;",
+  "uniform float uScale;",
+  "uniform float uOpacity;",
+  "float causticPattern(vec2 p, float t) {",
+  "  vec2 a = p * 3.2 + vec2(t * 0.42, -t * 0.31);",
+  "  vec2 b = p * 4.7 + vec2(-t * 0.36, t * 0.48);",
+  "  float c1 = abs(sin(a.x + sin(a.y * 1.3 + t * 0.5)));",
+  "  float c2 = abs(cos(b.y + cos(b.x * 1.4 - t * 0.45)));",
+  "  float ridge = 1.0 - min(c1, c2);",
+  "  return pow(clamp(ridge, 0.0, 1.0), 4.0);",
+  "}",
+  "void main() {",
+  "  vec2 p = vUv * uScale;",
+  "  float caustics = causticPattern(p, uTimeSec) * 0.65 + causticPattern(p * 1.45 + 1.7, uTimeSec * 0.85) * 0.35;",
+  "  vec3 baseCol = mix(uDeepColor, uShallowColor, clamp(vUv.y, 0.0, 1.0));",
+  "  vec3 finalCol = baseCol + uCausticColor * (caustics * uCausticIntensity);",
+  "  gl_FragColor = vec4(finalCol, uOpacity);",
+  "}"
+].join("\n");
+
+function createV12WaterCausticsMaterial(opts, tracker, runtimeCtx) {
+  if (typeof THREE === "undefined") return null;
+  const o = opts && typeof opts === "object" ? opts : {};
+  const ctx = runtimeCtx || {};
+  const tierId = ctx.qualityTier || (ctx.capabilities && ctx.capabilities.qualityTier) || "MOBILE_BALANCED";
+  const intensity = clampNum(v12OptFinite(o.intensity, 0.45, "intensity"), 0, 2.5);
+  const scale = clampNum(v12OptFinite(o.scale, 3.0, "scale"), 0.25, 24.0);
+  const waveAmp = clampNum(v12OptFinite(o.waveAmplitude, 0.025, "waveAmplitude"), 0, 0.5);
+  const waveFreq = clampNum(v12OptFinite(o.waveFrequency, 3.2, "waveFrequency"), 0.1, 20.0);
+  const opacity = clampNum(v12OptFinite(o.opacity, 0.88, "opacity"), 0.05, 1.0);
+  const useSimpleFallback = tierId === "MOBILE_LOW" && o.forceShader !== true;
+
+  if (useSimpleFallback) {
+    const fallbackMat = createV12PhysicalMaterial({
+      __v12MaterialType: "water_caustics_fallback",
+      baseColor: o.shallowColor || "#2A7A8C",
+      roughness: 0.12,
+      metalness: 0.05,
+      clearcoat: 0.8,
+      clearcoatRoughness: 0.08,
+      opacity,
+      transparent: opacity < 1.0
+    }, tracker, ctx);
+    fallbackMat.userData.waterCaustics = {
+      mode: "ANIMATED_PHYSICAL_FALLBACK",
+      deterministic: true,
+      intensity,
+      sampleTimeSec: 0,
+      fallbackReason: "MOBILE_LOW_TIER_WATER_FALLBACK"
+    };
+    fallbackMat.updateAt = function (sampleTimeSec) {
+      const t = v12AssertFinite(sampleTimeSec, "sampleTimeSec");
+      fallbackMat.userData.waterCaustics.sampleTimeSec = t;
+      fallbackMat.clearcoatRoughness = clampNum(0.08 + 0.03 * Math.sin(t * 2.0), 0.02, 0.25);
+      return t;
+    };
+    return fallbackMat;
+  }
+
+  const uniforms = {
+    uTimeSec: { value: 0.0 },
+    uWaveAmp: { value: waveAmp },
+    uWaveFreq: { value: waveFreq },
+    uDeepColor: { value: new THREE.Color(o.deepColor || "#0B3246") },
+    uShallowColor: { value: new THREE.Color(o.shallowColor || "#1E6F85") },
+    uCausticColor: { value: new THREE.Color(o.causticColor || "#B9F3FF") },
+    uCausticIntensity: { value: intensity },
+    uScale: { value: scale },
+    uOpacity: { value: opacity }
+  };
+
+  const mat = new THREE.ShaderMaterial({
+    uniforms,
+    vertexShader: V12_WATER_CAUSTICS_VERT,
+    fragmentShader: V12_WATER_CAUSTICS_FRAG,
+    transparent: opacity < 1.0,
+    side: o.side !== undefined ? o.side : THREE.DoubleSide
+  });
+
+  mat.userData.waterCaustics = {
+    mode: "PROCEDURAL_CAUSTICS_SHADER",
+    deterministic: true,
+    intensity,
+    scale,
+    sampleTimeSec: 0,
+    fallbackReason: null
+  };
+
+  // Pure absolute-time evaluation (zero delta accumulation!)
+  mat.updateAt = function (sampleTimeSec) {
+    const t = v12AssertFinite(sampleTimeSec, "sampleTimeSec");
+    uniforms.uTimeSec.value = t;
+    mat.userData.waterCaustics.sampleTimeSec = t;
+    return t;
+  };
+
+  if (tracker) tracker.track(mat, "shaderMaterial");
+  return mat;
+}
+
+// Unified sc.mat.* factory namespace (Section 3)
+function createV12MaterialNamespace(tracker, runtimeCtxProvider) {
+  const getCtx = () => (typeof runtimeCtxProvider === "function" ? runtimeCtxProvider() : (runtimeCtxProvider || {}));
+
+  return Object.freeze({
+    physical(opts) {
+      return createV12PhysicalMaterial(opts, tracker, getCtx());
+    },
+    glass(opts) {
+      const o = opts && typeof opts === "object" ? opts : {};
+      return createV12PhysicalMaterial(Object.assign({
+        baseColor: "#FFFFFF",
+        roughness: 0.05,
+        metalness: 0.0,
+        transmission: 0.94,
+        thickness: 0.6,
+        ior: 1.5,
+        clearcoat: 0.4,
+        clearcoatRoughness: 0.04,
+        __v12MaterialType: "physical_glass"
+      }, o), tracker, getCtx());
+    },
+    liquidGlass(opts) {
+      const o = opts && typeof opts === "object" ? opts : {};
+      const ctx = getCtx();
+      const trueRefraction = !!(ctx.compositor && ctx.compositor.isTrueSceneRefractionAvailable && ctx.compositor.isTrueSceneRefractionAvailable());
+      const ior = clampNum(v12OptFinite(o.ior, 1.48, "ior"), 1.0, 2.333);
+      const thickness = clampNum(v12OptFinite(o.thickness, 0.75, "thickness"), 0.02, 10.0);
+      const dispersion = clampNum(v12OptFinite(o.dispersion, 0.018, "dispersion"), 0.0, 0.08);
+      const mat = createV12PhysicalMaterial(Object.assign({
+        baseColor: "#F8FBFF",
+        roughness: 0.06,
+        metalness: 0.0,
+        transmission: 0.96,
+        thickness,
+        ior,
+        clearcoat: 0.85,
+        clearcoatRoughness: 0.04,
+        __v12MaterialType: "liquid_glass"
+      }, o), tracker, ctx);
+      mat.userData.isV12RefractiveLiquidGlass = true;
+      mat.userData.refractionParams = {
+        ior,
+        thickness,
+        roughness: mat.roughness,
+        dispersion,
+        trueSceneRefractionAvailable: trueRefraction,
+        activeMode: trueRefraction ? "TRUE_SCENE_TEXTURE_REFRACTION" : "PHYSICAL_TRANSMISSION_FALLBACK",
+        fallbackReason: trueRefraction ? null : "SCENE_COLOR_CAPTURE_TARGET_UNAVAILABLE"
+      };
+      return mat;
+    },
+    ceramic(opts) {
+      const o = opts && typeof opts === "object" ? opts : {};
+      return createV12PhysicalMaterial(Object.assign({
+        baseColor: "#EDEAE2",
+        roughness: 0.24,
+        metalness: 0.0,
+        clearcoat: 0.92,
+        clearcoatRoughness: 0.07,
+        reflectivity: 0.68,
+        __v12MaterialType: "clearcoat_ceramic"
+      }, o), tracker, getCtx());
+    },
+    wetFoliage(opts) {
+      const o = opts && typeof opts === "object" ? opts : {};
+      return createV12PhysicalMaterial(Object.assign({
+        baseColor: "#2C5E3B",
+        roughness: 0.28,
+        metalness: 0.0,
+        clearcoat: 0.78,
+        clearcoatRoughness: 0.12,
+        sheen: 0.22,
+        sheenColor: "#63A66F",
+        sheenRoughness: 0.45,
+        side: typeof THREE !== "undefined" ? THREE.DoubleSide : 2,
+        __v12MaterialType: "wet_foliage"
+      }, o), tracker, getCtx());
+    },
+    velvet(opts) {
+      const o = opts && typeof opts === "object" ? opts : {};
+      return createV12PhysicalMaterial(Object.assign({
+        baseColor: "#4A1C2F",
+        roughness: 0.86,
+        metalness: 0.0,
+        sheen: 1.0,
+        sheenColor: o.sheenColor || "#C97A9A",
+        sheenRoughness: 0.38,
+        __v12MaterialType: "velvet_fabric"
+      }, o), tracker, getCtx());
+    },
+    fabric(opts) {
+      const o = opts && typeof opts === "object" ? opts : {};
+      return createV12PhysicalMaterial(Object.assign({
+        baseColor: "#B8AEA0",
+        roughness: 0.90,
+        metalness: 0.0,
+        sheen: 0.65,
+        sheenColor: o.sheenColor || "#E4DDD2",
+        sheenRoughness: 0.65,
+        __v12MaterialType: "woven_fabric"
+      }, o), tracker, getCtx());
+    },
+    sss(opts) {
+      return createV12SssMaterial(opts, tracker, getCtx());
+    },
+    waterCaustics(opts) {
+      return createV12WaterCausticsMaterial(opts, tracker, getCtx());
+    },
+    toon(color, opts) {
+      const m = typeof createToonMaterial === "function"
+        ? createToonMaterial(color, opts)
+        : new THREE.MeshToonMaterial({ color });
+      if (tracker) tracker.track(m, "material");
+      return m;
+    },
+    getTransmissionProfile(requested) {
+      const ctx = getCtx();
+      return resolveTransmissionQuality(requested, ctx.capabilities, ctx.qualityTier);
+    }
+  });
+}
+
+// ---------------------------------------------------------------------------
+// 5. AUTO-BEVEL GEOMETRY FACTORY (sc.geo.*) — VALIDATED, BOUNDED CACHE,
+//    SAFE BEVEL CLAMPING, FINITE NORMALS & UVS
+// ---------------------------------------------------------------------------
+function validateAndTagGeometry(geo, geoType, meta) {
+  if (!geo || !geo.isBufferGeometry) {
+    v12Throw("E_V12_INVALID_GEOMETRY", "Factory '" + geoType + "' did not produce a valid BufferGeometry.");
+  }
+  const posAttr = geo.attributes && geo.attributes.position;
+  if (!posAttr || posAttr.count <= 0) {
+    v12Throw("E_V12_INVALID_GEOMETRY", "Geometry '" + geoType + "' has zero vertices.");
+  }
+  if (!geo.attributes.normal) {
+    geo.computeVertexNormals();
+  }
+  const normAttr = geo.attributes.normal;
+  const pArr = posAttr.array;
+  for (let i = 0; i < pArr.length; i++) {
+    if (!Number.isFinite(pArr[i])) {
+      v12Throw("E_V12_INVALID_GEOMETRY", "Non-finite position coordinate in '" + geoType + "'.");
+    }
+  }
+  if (normAttr && normAttr.array) {
+    const nArr = normAttr.array;
+    for (let i = 0; i < nArr.length; i++) {
+      if (!Number.isFinite(nArr[i])) nArr[i] = (i % 3 === 1 ? 1 : 0);
+    }
+  }
+  if (!geo.attributes.uv) {
+    // Generate deterministic planar/box UVs if absent
+    const uvArr = new Float32Array(posAttr.count * 2);
+    geo.computeBoundingBox();
+    const bb = geo.boundingBox;
+    const dx = Math.max(1e-5, bb.max.x - bb.min.x);
+    const dy = Math.max(1e-5, bb.max.y - bb.min.y);
+    for (let i = 0; i < posAttr.count; i++) {
+      uvArr[i * 2] = (pArr[i * 3] - bb.min.x) / dx;
+      uvArr[i * 2 + 1] = (pArr[i * 3 + 1] - bb.min.y) / dy;
+    }
+    geo.setAttribute("uv", new THREE.BufferAttribute(uvArr, 2));
+  }
+  geo.computeBoundingBox();
+  geo.computeBoundingSphere();
+
+  const triCount = geo.index ? Math.floor(geo.index.count / 3) : Math.floor(posAttr.count / 3);
+  geo.userData = Object.assign({}, geo.userData || {}, {
+    v12GeometryType: geoType,
+    vertexCount: posAttr.count,
+    triangleCount: triCount,
+    hasUV: !!geo.attributes.uv,
+    hasNormals: !!geo.attributes.normal
+  }, meta || {});
+  return geo;
+}
+
+function createV12GeoFactory(tracker, cacheMaxEntries) {
+  const maxCache = Math.max(4, Math.min(64, Number(cacheMaxEntries) || 32));
+  const geoCache = new Map();
+  let cacheHits = 0;
+  let cacheMisses = 0;
+
+  const getOrBuild = (cacheKey, builder) => {
+    if (geoCache.has(cacheKey)) {
+      const existing = geoCache.get(cacheKey);
+      // Refresh LRU order
+      geoCache.delete(cacheKey);
+      geoCache.set(cacheKey, existing);
+      cacheHits++;
+      return existing;
+    }
+    cacheMisses++;
+    const built = builder();
+    if (geoCache.size >= maxCache) {
+      const oldestKey = geoCache.keys().next().value;
+      const oldest = geoCache.get(oldestKey);
+      geoCache.delete(oldestKey);
+      if (oldest && typeof oldest.dispose === "function") {
+        try { oldest.dispose(); } catch (_) {}
+      }
+    }
+    geoCache.set(cacheKey, built);
+    if (tracker && built) tracker.track(built, "geometry");
+    return built;
+  };
+
+  function buildBeveledBox(optsOrW, h, d, radius, segments) {
+    const isObj = optsOrW && typeof optsOrW === "object";
+    const width = v12OptFinite(isObj ? optsOrW.width : optsOrW, 1.0, "width");
+    const height = v12OptFinite(isObj ? optsOrW.height : h, 1.0, "height");
+    const depth = v12OptFinite(isObj ? optsOrW.depth : d, 1.0, "depth");
+    if (width <= 0 || height <= 0 || depth <= 0) {
+      v12Throw("E_V12_INVALID_GEOMETRY", "beveledBox dimensions must be strictly positive.");
+    }
+    const minDim = Math.min(width, height, depth);
+    const reqBevel = v12OptFinite(
+      isObj ? (optsOrW.bevelSize !== undefined ? optsOrW.bevelSize : optsOrW.radius) : radius,
+      Math.min(0.05, minDim * 0.12),
+      "bevelSize"
+    );
+    const maxSafeBevel = minDim * 0.44;
+    const bevelSize = clampNum(reqBevel, 0.001, maxSafeBevel);
+    const bevelClamped = reqBevel > maxSafeBevel;
+    const bevelSegments = clampNum(
+      Math.round(v12OptFinite(isObj ? (optsOrW.bevelSegments !== undefined ? optsOrW.bevelSegments : optsOrW.segments) : segments, 3, "bevelSegments")),
+      1,
+      8
+    );
+
+    const key = "beveledBox|" + width.toFixed(4) + "|" + height.toFixed(4) + "|" + depth.toFixed(4) + "|" + bevelSize.toFixed(4) + "|" + bevelSegments;
+    return getOrBuild(key, () => {
+      // Construct an exact watertight beveled box via rounded-rectangle extrusion so bounding box
+      // matches requested width/height/depth cleanly and never produces inverted faces.
+      const hw = Math.max(0.001, width * 0.5 - bevelSize);
+      const hh = Math.max(0.001, height * 0.5 - bevelSize);
+      const coreDepth = Math.max(0.002, depth - bevelSize * 2);
+      const shape = new THREE.Shape();
+      shape.moveTo(-hw, -hh);
+      shape.lineTo(hw, -hh);
+      shape.lineTo(hw, hh);
+      shape.lineTo(-hw, hh);
+      shape.closePath();
+
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: coreDepth,
+        bevelEnabled: true,
+        bevelSegments,
+        steps: 1,
+        bevelSize,
+        bevelThickness: bevelSize
+      });
+      geo.center();
+      geo.computeVertexNormals();
+      return validateAndTagGeometry(geo, "beveledBox", {
+        width,
+        height,
+        depth,
+        bevelSize,
+        bevelSegments,
+        bevelClamped
+      });
+    });
+  }
+
+  function buildBeveledCylinder(optsOrR, h, bevel, segments) {
+    const isObj = optsOrR && typeof optsOrR === "object";
+    const radiusTop = v12OptFinite(isObj ? (optsOrR.radiusTop !== undefined ? optsOrR.radiusTop : optsOrR.radius) : optsOrR, 0.5, "radiusTop");
+    const radiusBottom = v12OptFinite(isObj ? (optsOrR.radiusBottom !== undefined ? optsOrR.radiusBottom : optsOrR.radius) : optsOrR, radiusTop, "radiusBottom");
+    const height = v12OptFinite(isObj ? optsOrR.height : h, 1.0, "height");
+    if (radiusTop <= 0 || radiusBottom <= 0 || height <= 0) {
+      v12Throw("E_V12_INVALID_GEOMETRY", "beveledCylinder dimensions must be strictly positive.");
+    }
+    const minRadius = Math.min(radiusTop, radiusBottom);
+    const maxSafeBevel = Math.min(minRadius * 0.42, height * 0.42);
+    const reqBevel = v12OptFinite(isObj ? (optsOrR.bevelSize !== undefined ? optsOrR.bevelSize : optsOrR.bevel) : bevel, Math.min(0.05, maxSafeBevel * 0.5), "bevelSize");
+    const bevelSize = clampNum(reqBevel, 0.001, maxSafeBevel);
+    const radialSegments = clampNum(Math.round(v12OptFinite(isObj ? (optsOrR.radialSegments !== undefined ? optsOrR.radialSegments : optsOrR.segments) : segments, 32, "radialSegments")), 8, 96);
+    const bevelSegments = clampNum(Math.round(v12OptFinite(isObj ? optsOrR.bevelSegments : 3, 3, "bevelSegments")), 1, 8);
+
+    const key = "beveledCylinder|" + radiusTop.toFixed(4) + "|" + radiusBottom.toFixed(4) + "|" + height.toFixed(4) + "|" + bevelSize.toFixed(4) + "|" + radialSegments + "|" + bevelSegments;
+    return getOrBuild(key, () => {
+      const hh = height * 0.5;
+      const pts = [];
+      pts.push(new THREE.Vector2(0.0005, -hh));
+      pts.push(new THREE.Vector2(Math.max(0.002, radiusBottom - bevelSize), -hh));
+      for (let i = 1; i <= bevelSegments; i++) {
+        const a = (i / bevelSegments) * (Math.PI * 0.5);
+        pts.push(new THREE.Vector2(
+          (radiusBottom - bevelSize) + Math.sin(a) * bevelSize,
+          -hh + bevelSize - Math.cos(a) * bevelSize
+        ));
+      }
+      for (let i = 0; i <= bevelSegments; i++) {
+        const a = (i / bevelSegments) * (Math.PI * 0.5);
+        pts.push(new THREE.Vector2(
+          (radiusTop - bevelSize) + Math.cos(a) * bevelSize,
+          hh - bevelSize + Math.sin(a) * bevelSize
+        ));
+      }
+      pts.push(new THREE.Vector2(0.0005, hh));
+      const geo = new THREE.LatheGeometry(pts, radialSegments);
+      geo.computeVertexNormals();
+      return validateAndTagGeometry(geo, "beveledCylinder", {
+        radiusTop,
+        radiusBottom,
+        height,
+        bevelSize,
+        radialSegments,
+        bevelClamped: reqBevel > maxSafeBevel
+      });
+    });
+  }
+
+  function buildLatheBottle(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const bodyRadius = v12OptFinite(o.bodyRadius !== undefined ? o.bodyRadius : o.radius, 0.42, "bodyRadius");
+    const neckRadius = v12OptFinite(o.neckRadius, bodyRadius * 0.36, "neckRadius");
+    const height = v12OptFinite(o.height, 1.85, "height");
+    const shoulderRatio = clampNum(v12OptFinite(o.shoulderRatio, 0.62, "shoulderRatio"), 0.25, 0.85);
+    const segments = clampNum(Math.round(v12OptFinite(o.segments, 36, "segments")), 12, 96);
+    if (bodyRadius <= 0 || neckRadius <= 0 || height <= 0) {
+      v12Throw("E_V12_INVALID_GEOMETRY", "latheBottle dimensions must be strictly positive.");
+    }
+    const safeNeck = Math.min(neckRadius, bodyRadius * 0.92);
+    const key = "latheBottle|" + bodyRadius.toFixed(4) + "|" + safeNeck.toFixed(4) + "|" + height.toFixed(4) + "|" + shoulderRatio.toFixed(3) + "|" + segments;
+    return getOrBuild(key, () => {
+      const hh = height * 0.5;
+      const shoulderY = -hh + height * shoulderRatio;
+      const neckStartY = -hh + height * Math.min(0.84, shoulderRatio + 0.16);
+      const lipY = hh - height * 0.03;
+      const pts = [
+        new THREE.Vector2(0.0005, -hh),
+        new THREE.Vector2(bodyRadius * 0.86, -hh),
+        new THREE.Vector2(bodyRadius * 0.98, -hh + height * 0.03),
+        new THREE.Vector2(bodyRadius, -hh + height * 0.10),
+        new THREE.Vector2(bodyRadius, shoulderY),
+        new THREE.Vector2(bodyRadius * 0.86, shoulderY + (neckStartY - shoulderY) * 0.42),
+        new THREE.Vector2(safeNeck * 1.12, shoulderY + (neckStartY - shoulderY) * 0.82),
+        new THREE.Vector2(safeNeck, neckStartY),
+        new THREE.Vector2(safeNeck, lipY),
+        new THREE.Vector2(safeNeck * 1.12, lipY + height * 0.012),
+        new THREE.Vector2(safeNeck * 1.08, hh),
+        new THREE.Vector2(safeNeck * 0.84, hh)
+      ];
+      const geo = new THREE.LatheGeometry(pts, segments);
+      geo.computeVertexNormals();
+      return validateAndTagGeometry(geo, "latheBottle", {
+        bodyRadius,
+        neckRadius: safeNeck,
+        height,
+        segments
+      });
+    });
+  }
+
+  function buildSculptedPedestal(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const radius = v12OptFinite(o.radius, 1.15, "radius");
+    const height = v12OptFinite(o.height, 0.55, "height");
+    const bevel = clampNum(v12OptFinite(o.bevelSize !== undefined ? o.bevelSize : o.bevel, 0.05, "bevelSize"), 0.005, Math.min(radius, height) * 0.3);
+    const tiers = clampNum(Math.round(v12OptFinite(o.tiers, 2, "tiers")), 1, 4);
+    const segments = clampNum(Math.round(v12OptFinite(o.segments, 48, "segments")), 12, 96);
+    if (radius <= 0 || height <= 0) {
+      v12Throw("E_V12_INVALID_GEOMETRY", "sculptedPedestal dimensions must be strictly positive.");
+    }
+    const key = "sculptedPedestal|" + radius.toFixed(4) + "|" + height.toFixed(4) + "|" + bevel.toFixed(4) + "|" + tiers + "|" + segments;
+    return getOrBuild(key, () => {
+      const hh = height * 0.5;
+      const pts = [
+        new THREE.Vector2(0.0005, -hh),
+        new THREE.Vector2(radius * 1.08, -hh),
+        new THREE.Vector2(radius * 1.08, -hh + height * 0.14),
+        new THREE.Vector2(radius * 1.02, -hh + height * 0.20)
+      ];
+      if (tiers >= 2) {
+        pts.push(new THREE.Vector2(radius * 0.96, -hh + height * 0.26));
+        pts.push(new THREE.Vector2(radius * 0.96, hh - height * 0.18));
+      }
+      pts.push(new THREE.Vector2(radius, hh - bevel));
+      pts.push(new THREE.Vector2(Math.max(0.02, radius - bevel), hh));
+      pts.push(new THREE.Vector2(0.0005, hh));
+
+      const geo = new THREE.LatheGeometry(pts, segments);
+      geo.computeVertexNormals();
+      return validateAndTagGeometry(geo, "sculptedPedestal", {
+        radius,
+        height,
+        bevelSize: bevel,
+        tiers,
+        segments
+      });
+    });
+  }
+
+  function buildOrganicLeaf(opts) {
+    const o = opts && typeof opts === "object" ? opts : {};
+    const length = v12OptFinite(o.length, 1.2, "length");
+    const width = v12OptFinite(o.width, 0.48, "width");
+    const arch = clampNum(v12OptFinite(o.arch, 0.18, "arch"), -1.0, 1.0);
+    const cup = clampNum(v12OptFinite(o.cup, 0.08, "cup"), -0.5, 0.5);
+    const lengthSegs = clampNum(Math.round(v12OptFinite(o.lengthSegments, 14, "lengthSegments")), 4, 48);
+    const widthSegs = clampNum(Math.round(v12OptFinite(o.widthSegments, 6, "widthSegments")), 2, 24);
+    if (length <= 0 || width <= 0) {
+      v12Throw("E_V12_INVALID_GEOMETRY", "organicLeaf length and width must be strictly positive.");
+    }
+    const key = "organicLeaf|" + length.toFixed(4) + "|" + width.toFixed(4) + "|" + arch.toFixed(3) + "|" + cup.toFixed(3) + "|" + lengthSegs + "|" + widthSegs;
+    return getOrBuild(key, () => {
+      const rows = lengthSegs + 1;
+      const cols = widthSegs + 1;
+      const positions = new Float32Array(rows * cols * 3);
+      const uvs = new Float32Array(rows * cols * 2);
+      const indices = [];
+
+      for (let r = 0; r < rows; r++) {
+        const v = r / lengthSegs; // 0 = stem base, 1 = tip
+        // Botanical profile: smooth taper at stem & pointed apex
+        const halfW = (width * 0.5) * Math.sin(Math.pow(v, 0.78) * Math.PI);
+        const yArch = Math.sin(v * Math.PI) * arch;
+        const z = v * length;
+        for (let c = 0; c < cols; c++) {
+          const u = c / widthSegs; // 0..1 across width
+          const s = (u - 0.5) * 2.0; // -1..+1
+          const x = s * halfW;
+          const yCup = (1.0 - Math.abs(s)) * -cup + (s * s) * cup * 0.5;
+          const idx = r * cols + c;
+          positions[idx * 3] = x;
+          positions[idx * 3 + 1] = yArch + yCup;
+          positions[idx * 3 + 2] = z;
+          uvs[idx * 2] = u;
+          uvs[idx * 2 + 1] = v;
+        }
+        if (r < lengthSegs) {
+          for (let c = 0; c < widthSegs; c++) {
+            const a = r * cols + c;
+            const b = a + 1;
+            const d = a + cols;
+            const e = d + 1;
+            indices.push(a, d, b, b, d, e);
+          }
+        }
+      }
+
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      return validateAndTagGeometry(geo, "organicLeaf", {
+        length,
+        width,
+        arch,
+        cup,
+        lengthSegments: lengthSegs,
+        widthSegments: widthSegs
+      });
+    });
+  }
+
+  return Object.freeze({
+    // Required Phase 2 sc.geo.* factories
+    beveledBox: buildBeveledBox,
+    beveledCylinder: buildBeveledCylinder,
+    latheBottle: buildLatheBottle,
+    sculptedPedestal: buildSculptedPedestal,
+    organicLeaf: buildOrganicLeaf,
+    // Phase 1 backward-compatible factories
+    chamferCylinder(radius, height, bevel, segments) {
+      return buildBeveledCylinder(radius, height, bevel, segments);
+    },
+    pedestal(radius, height, bevel) {
+      return buildSculptedPedestal({
+        radius: radius !== undefined ? radius : 1.2,
+        height: height !== undefined ? height : 0.5,
+        bevelSize: bevel !== undefined ? bevel : 0.06
+      });
+    },
+    latheProfile(points2D, segments) {
+      const pts = Array.isArray(points2D) && points2D.length >= 2
+        ? points2D.map((p) => new THREE.Vector2(v12OptFinite(p[0], 0.01, "pt.x"), v12OptFinite(p[1], 0, "pt.y")))
+        : [new THREE.Vector2(0.01, -0.5), new THREE.Vector2(0.45, -0.2), new THREE.Vector2(0.35, 0.5)];
+      const segs = clampNum(Math.round(v12OptFinite(segments, 32, "segments")), 8, 96);
+      const geo = new THREE.LatheGeometry(pts, segs);
+      geo.computeVertexNormals();
+      if (tracker) tracker.track(geo, "geometry");
+      return validateAndTagGeometry(geo, "latheProfile", { segments: segs });
+    },
+    extrudedShape(points2D, opts) {
+      const o = opts || {};
+      const shape = new THREE.Shape();
+      const pts = Array.isArray(points2D) && points2D.length >= 3
+        ? points2D
+        : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
+      shape.moveTo(v12OptFinite(pts[0][0], 0, "pt0.x"), v12OptFinite(pts[0][1], 0, "pt0.y"));
+      for (let i = 1; i < pts.length; i++) {
+        shape.lineTo(v12OptFinite(pts[i][0], 0, "pt.x"), v12OptFinite(pts[i][1], 0, "pt.y"));
+      }
+      shape.closePath();
+      const geo = new THREE.ExtrudeGeometry(shape, {
+        depth: Math.max(0.01, v12OptFinite(o.depth, 0.25, "depth")),
+        bevelEnabled: o.bevelEnabled !== false,
+        bevelThickness: clampNum(v12OptFinite(o.bevelThickness, 0.04, "bevelThickness"), 0.001, 0.5),
+        bevelSize: clampNum(v12OptFinite(o.bevelSize, 0.03, "bevelSize"), 0.001, 0.5),
+        bevelSegments: clampNum(Math.round(v12OptFinite(o.bevelSegments, 3, "bevelSegments")), 1, 8),
+        steps: 1
+      });
+      if (o.center !== false) geo.center();
+      geo.computeVertexNormals();
+      if (tracker) tracker.track(geo, "geometry");
+      return validateAndTagGeometry(geo, "extrudedShape", {});
+    },
+    tubeSpline(points3D, opts) {
+      const o = opts || {};
+      const pts = Array.isArray(points3D) && points3D.length >= 2
+        ? points3D.map((p) => new THREE.Vector3(v12OptFinite(p[0], 0, "p.x"), v12OptFinite(p[1], 0, "p.y"), v12OptFinite(p[2], 0, "p.z")))
+        : [new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(1, 0, 0)];
+      const curve = new THREE.CatmullRomCurve3(pts, !!o.closed);
+      const geo = new THREE.TubeGeometry(
+        curve,
+        clampNum(Math.round(v12OptFinite(o.tubularSegments, 48, "tubularSegments")), 8, 200),
+        Math.max(0.005, v12OptFinite(o.radius, 0.08, "radius")),
+        clampNum(Math.round(v12OptFinite(o.radialSegments, 12, "radialSegments")), 4, 32),
+        !!o.closed
+      );
+      geo.computeVertexNormals();
+      if (tracker) tracker.track(geo, "geometry");
+      return validateAndTagGeometry(geo, "tubeSpline", {});
+    },
+    studioCyclorama(opts) {
+      const o = opts || {};
+      const width = Math.max(2, v12OptFinite(o.width, 16, "width"));
+      const depth = Math.max(2, v12OptFinite(o.depth, 12, "depth"));
+      const height = Math.max(2, v12OptFinite(o.height, 10, "height"));
+      const curveR = clampNum(v12OptFinite(o.curveRadius, 3.2, "curveRadius"), 0.5, Math.min(depth, height) * 0.65);
+      const curveSegs = 16;
+      const profile = [];
+      profile.push([0, depth * 0.5]);
+      profile.push([0, -depth * 0.5 + curveR]);
+      for (let i = 1; i <= curveSegs; i++) {
+        const ang = (i / curveSegs) * (Math.PI * 0.5);
+        const y = curveR - Math.cos(ang) * curveR;
+        const z = -depth * 0.5 + curveR - Math.sin(ang) * curveR;
+        profile.push([y, z]);
+      }
+      profile.push([height, -depth * 0.5]);
+      const cols = 2;
+      const rows = profile.length;
+      const positions = new Float32Array(rows * cols * 3);
+      const uvs = new Float32Array(rows * cols * 2);
+      const indices = [];
+      for (let r = 0; r < rows; r++) {
+        const y = profile[r][0];
+        const z = profile[r][1];
+        const v = r / Math.max(1, rows - 1);
+        for (let c = 0; c < cols; c++) {
+          const x = (c === 0 ? -0.5 : 0.5) * width;
+          const idx = r * cols + c;
+          positions[idx * 3] = x;
+          positions[idx * 3 + 1] = y;
+          positions[idx * 3 + 2] = z;
+          uvs[idx * 2] = c;
+          uvs[idx * 2 + 1] = v;
+        }
+        if (r < rows - 1) {
+          const a = r * cols;
+          const b = a + 1;
+          const d = a + cols;
+          const e = d + 1;
+          indices.push(a, b, d, b, e, d);
+        }
+      }
+      const geo = new THREE.BufferGeometry();
+      geo.setAttribute("position", new THREE.BufferAttribute(positions, 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(uvs, 2));
+      geo.setIndex(indices);
+      geo.computeVertexNormals();
+      if (tracker) tracker.track(geo, "geometry");
+      return validateAndTagGeometry(geo, "studioCyclorama", { width, depth, height });
+    },
+    getCacheStats() {
+      return Object.freeze({ size: geoCache.size, capacity: maxCache, hits: cacheHits, misses: cacheMisses });
+    },
+    disposeCache() {
+      let count = 0;
+      geoCache.forEach((g) => {
+        if (g && typeof g.dispose === "function") {
+          try { g.dispose(); count++; } catch (_) {}
+        }
+      });
+      geoCache.clear();
+      return count;
+    }
+  });
+}
+
+// ===== scripts/worker_parts/04n2b_v12_compositor_graph.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 2) — MULTI-PASS WEBGL2
+// RENDER GRAPH COMPOSITOR (sc.post.*):
+//   1. Opaque Color + Depth Capture (Separate Source/Dest — Zero Feedback Loops)
+//   2. Half-Res GTAO / SSAO
+//   3. Real Depth-Buffer Bokeh Depth of Field (Camera Near/Far/Focus/fStop/FocalLength)
+//   4. Screen-Space Occlusion-Aware Volumetric God Rays (Preserving sc.fx.createLightShaft)
+//   5. True Scene-Texture Refractive Liquid Glass (trueSceneRefractionAvailable)
+//   6. Filmic Halation + Deterministic Micro Film Grain (Frame/Coord/Seed Hash)
+//   7. Capability-Gated Tiers (A/B/C/D) & Context-Loss FBO Disposal/Recreation
+// =======================================================
+
+const V12_COMPOSITOR_VERT = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "void main() {",
+  "  vUv = uv;",
+  "  gl_Position = vec4(position.xy, 0.0, 1.0);",
+  "}"
+].join("\n");
+
+// Half-resolution Horizon-Based GTAO / SSAO Fragment Shader (bounded mobile sample count)
+const V12_GTAO_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform sampler2D tColor;",
+  "uniform sampler2D tDepth;",
+  "uniform vec2 uResolution;",
+  "uniform float uNear;",
+  "uniform float uFar;",
+  "uniform float uRadius;",
+  "uniform float uBias;",
+  "uniform float uIntensity;",
+  "uniform float uDistanceFalloff;",
+  "uniform int uSampleCount;",
+  "float linearizeDepth(float d) {",
+  "  float z = d * 2.0 - 1.0;",
+  "  return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));",
+  "}",
+  "void main() {",
+  "  vec4 baseCol = texture2D(tColor, vUv);",
+  "  float centerD = linearizeDepth(texture2D(tDepth, vUv).r);",
+  "  if (centerD >= uFar * 0.995) { gl_FragColor = baseCol; return; }",
+  "  vec2 texel = 1.0 / max(vec2(1.0), uResolution);",
+  "  float occ = 0.0;",
+  "  int count = uSampleCount < 4 ? 4 : (uSampleCount > 12 ? 12 : uSampleCount);",
+  "  float angleStep = 6.2831853 / float(count);",
+  "  float hashRot = fract(sin(dot(floor(vUv * uResolution), vec2(12.9898, 78.233))) * 43758.5453) * 6.2831853;",
+  "  for (int i = 0; i < 12; i++) {",
+  "    if (i >= count) break;",
+  "    float ang = hashRot + float(i) * angleStep;",
+  "    float rScale = 0.35 + 0.65 * fract(float(i) * 0.6180339);",
+  "    vec2 off = vec2(cos(ang), sin(ang)) * (uRadius * rScale) * texel * 12.0;",
+  "    vec2 sUv = clamp(vUv + off, vec2(0.001), vec2(0.999));",
+  "    float sampleD = linearizeDepth(texture2D(tDepth, sUv).r);",
+  "    float diff = centerD - sampleD;",
+  "    float rangeCheck = smoothstep(0.0, 1.0, uRadius / max(0.0001, abs(diff)));",
+  "    occ += step(uBias, diff) * rangeCheck;",
+  "  }",
+  "  float ao = 1.0 - clamp((occ / float(count)) * uIntensity * exp(-centerD * uDistanceFalloff * 0.05), 0.0, 0.88);",
+  "  gl_FragColor = vec4(baseCol.rgb * ao, baseCol.a);",
+  "}"
+].join("\n");
+
+// Real Depth-Buffer Bokeh Depth-of-Field Fragment Shader (calibrated CoC from camera optics)
+const V12_DOF_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform sampler2D tColor;",
+  "uniform sampler2D tDepth;",
+  "uniform vec2 uResolution;",
+  "uniform float uNear;",
+  "uniform float uFar;",
+  "uniform float uFocusDistance;",
+  "uniform float uFStop;",
+  "uniform float uFocalLengthMM;",
+  "uniform float uMaxBlurPixels;",
+  "float linearizeDepth(float d) {",
+  "  float z = d * 2.0 - 1.0;",
+  "  return (2.0 * uNear * uFar) / max(0.0001, (uFar + uNear - z * (uFar - uNear)));",
+  "}",
+  "float computeCoC(float dist) {",
+  "  float focalM = clamp(uFocalLengthMM, 12.0, 200.0) * 0.001;",
+  "  float aperture = focalM / max(1.0, uFStop);",
+  "  float coc = abs(dist - uFocusDistance) * aperture / max(0.05, dist * max(0.05, uFocusDistance - focalM));",
+  "  return clamp(coc * 180.0, 0.0, 1.0);",
+  "}",
+  "void main() {",
+  "  vec4 centerCol = texture2D(tColor, vUv);",
+  "  float centerD = linearizeDepth(texture2D(tDepth, vUv).r);",
+  "  float coc = computeCoC(centerD);",
+  "  float blurPx = coc * clamp(uMaxBlurPixels, 0.0, 24.0);",
+  "  if (blurPx < 0.35) { gl_FragColor = centerCol; return; }",
+  "  vec2 texel = 1.0 / max(vec2(1.0), uResolution);",
+  "  vec3 acc = centerCol.rgb;",
+  "  float totalW = 1.0;",
+  "  const float GOLDEN_ANGLE = 2.39996323;",
+  "  for (int i = 1; i <= 12; i++) {",
+  "    float r = sqrt(float(i) / 12.0) * blurPx;",
+  "    float theta = float(i) * GOLDEN_ANGLE;",
+  "    vec2 sUv = clamp(vUv + vec2(cos(theta), sin(theta)) * r * texel, vec2(0.001), vec2(0.999));",
+  "    float sD = linearizeDepth(texture2D(tDepth, sUv).r);",
+  "    float sCoc = computeCoC(sD);",
+  "    // Prevent background/foreground boundary bleeding",
+  "    float w = (sD >= centerD - 0.15) ? 1.0 : clamp(sCoc / max(0.001, coc), 0.0, 1.0);",
+  "    acc += texture2D(tColor, sUv).rgb * w;",
+  "    totalW += w;",
+  "  }",
+  "  gl_FragColor = vec4(acc / max(0.0001, totalW), centerCol.a);",
+  "}"
+].join("\n");
+
+// Screen-Space Occlusion-Aware Volumetric God Rays (radial integration on reduced-res occlusion mask)
+const V12_GOD_RAYS_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform sampler2D tColor;",
+  "uniform sampler2D tDepth;",
+  "uniform vec2 uLightScreenPos;",
+  "uniform vec3 uRayColor;",
+  "uniform float uDensity;",
+  "uniform float uDecay;",
+  "uniform float uWeight;",
+  "uniform float uExposure;",
+  "uniform int uSamples;",
+  "void main() {",
+  "  vec4 baseCol = texture2D(tColor, vUv);",
+  "  int count = uSamples < 8 ? 8 : (uSamples > 32 ? 32 : uSamples);",
+  "  vec2 deltaUv = (vUv - uLightScreenPos) * (uDensity / float(count));",
+  "  vec2 coord = vUv;",
+  "  float illumDecay = 1.0;",
+  "  float rayAcc = 0.0;",
+  "  for (int i = 0; i < 32; i++) {",
+  "    if (i >= count) break;",
+  "    coord -= deltaUv;",
+  "    vec2 cUv = clamp(coord, vec2(0.001), vec2(0.999));",
+  "    float d = texture2D(tDepth, cUv).r;",
+  "    // Sky/unoccluded background depth near 1.0 emits shafts; foreground occluders block rays",
+  "    float unoccluded = smoothstep(0.92, 0.998, d);",
+  "    float distFalloff = exp(-length(cUv - uLightScreenPos) * 2.4);",
+  "    rayAcc += unoccluded * distFalloff * illumDecay * uWeight;",
+  "    illumDecay *= uDecay;",
+  "  }",
+  "  vec3 shafts = uRayColor * clamp(rayAcc * uExposure, 0.0, 1.25);",
+  "  gl_FragColor = vec4(baseCol.rgb + shafts, baseCol.a);",
+  "}"
+].join("\n");
+
+// True Scene-Texture Refractive Liquid Glass Resolve Shader (samples distinct opaqueSceneColor target)
+const V12_REFRACTION_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform sampler2D tOpaqueColor;",
+  "uniform sampler2D tRefractionMask;",
+  "uniform float uIor;",
+  "uniform float uThickness;",
+  "uniform float uRoughness;",
+  "uniform float uDispersion;",
+  "uniform int uChromaticEnabled;",
+  "void main() {",
+  "  vec4 maskSample = texture2D(tRefractionMask, vUv);",
+  "  if (maskSample.a < 0.01) {",
+  "    gl_FragColor = texture2D(tOpaqueColor, vUv);",
+  "    return;",
+  "  }",
+  "  vec2 normalXY = maskSample.rg * 2.0 - 1.0;",
+  "  float iorScale = clamp((uIor - 1.0) * 0.08 * clamp(uThickness, 0.05, 5.0), 0.0, 0.14);",
+  "  vec2 refractOffset = normalXY * iorScale;",
+  "  vec3 refracted;",
+  "  if (uChromaticEnabled > 0 && uDispersion > 0.0001) {",
+  "    float disp = clamp(uDispersion, 0.0, 0.035);",
+  "    vec2 uvR = clamp(vUv + refractOffset * (1.0 + disp), vec2(0.002), vec2(0.998));",
+  "    vec2 uvG = clamp(vUv + refractOffset, vec2(0.002), vec2(0.998));",
+  "    vec2 uvB = clamp(vUv + refractOffset * (1.0 - disp), vec2(0.002), vec2(0.998));",
+  "    refracted = vec3(texture2D(tOpaqueColor, uvR).r, texture2D(tOpaqueColor, uvG).g, texture2D(tOpaqueColor, uvB).b);",
+  "  } else {",
+  "    vec2 uvC = clamp(vUv + refractOffset, vec2(0.002), vec2(0.998));",
+  "    refracted = texture2D(tOpaqueColor, uvC).rgb;",
+  "  }",
+  "  float fresnel = pow(clamp(1.0 - abs(maskSample.b), 0.0, 1.0), 3.0);",
+  "  vec3 tinted = mix(refracted, vec3(0.96, 0.98, 1.0), fresnel * 0.35 + uRoughness * 0.08);",
+  "  gl_FragColor = vec4(mix(texture2D(tOpaqueColor, vUv).rgb, tinted, maskSample.a), 1.0);",
+  "}"
+].join("\n");
+
+// Filmic Halation + Deterministic Micro Film Grain (zero Math.random(), zero per-frame noise texture!)
+const V12_HALATION_GRAIN_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform sampler2D tColor;",
+  "uniform vec2 uResolution;",
+  "uniform float uHalationStrength;",
+  "uniform float uHalationThreshold;",
+  "uniform float uHalationSpread;",
+  "uniform float uGrainIntensity;",
+  "uniform float uFrameIndex;",
+  "uniform float uProjectSeed;",
+  "float deterministicHash(vec2 px, float frameIdx, float seed) {",
+  "  vec3 p3 = fract(vec3(px.xyx) * 0.1031 + vec3(frameIdx * 0.0173, seed * 0.0031, frameIdx * 0.0097));",
+  "  p3 += dot(p3, p3.yzx + 33.33);",
+  "  return fract((p3.x + p3.y) * p3.z);",
+  "}",
+  "void main() {",
+  "  vec4 baseCol = texture2D(tColor, vUv);",
+  "  vec3 col = baseCol.rgb;",
+  "  if (uHalationStrength > 0.001) {",
+  "    vec2 texel = (1.0 / max(vec2(1.0), uResolution)) * clamp(uHalationSpread, 1.0, 8.0);",
+  "    vec3 halo = vec3(0.0);",
+  "    vec2 dirs[8];",
+  "    dirs[0] = vec2(1.0, 0.0); dirs[1] = vec2(-1.0, 0.0); dirs[2] = vec2(0.0, 1.0); dirs[3] = vec2(0.0, -1.0);",
+  "    dirs[4] = vec2(0.707, 0.707); dirs[5] = vec2(-0.707, 0.707); dirs[6] = vec2(0.707, -0.707); dirs[7] = vec2(-0.707, -0.707);",
+  "    for (int i = 0; i < 8; i++) {",
+  "      vec3 s = texture2D(tColor, clamp(vUv + dirs[i] * texel, vec2(0.001), vec2(0.999))).rgb;",
+  "      float luma = dot(s, vec3(0.2126, 0.7152, 0.0722));",
+  "      float excess = max(0.0, luma - uHalationThreshold);",
+  "      halo += s * excess;",
+  "    }",
+  "    // Warm red-orange filmic emulsion halation response",
+  "    col += (halo / 8.0) * vec3(1.15, 0.52, 0.24) * uHalationStrength;",
+  "  }",
+  "  if (uGrainIntensity > 0.0005) {",
+  "    vec2 px = floor(vUv * uResolution);",
+  "    float g = (deterministicHash(px, uFrameIndex, uProjectSeed) - 0.5) * 2.0;",
+  "    float luma = dot(col, vec3(0.2126, 0.7152, 0.0722));",
+  "    float shadowWeight = 1.0 - smoothstep(0.15, 0.92, luma) * 0.45;",
+  "    col += vec3(g * uGrainIntensity * shadowWeight);",
+  "  }",
+  "  gl_FragColor = vec4(clamp(col, 0.0, 1.0), baseCol.a);",
+  "}"
+].join("\n");
+
+// ---------------------------------------------------------------------------
+// DETERMINISTIC MICRO-GRAIN HASH (MATCHES GLSL DETERMINISTICALLY FOR TESTS & CPU)
+// ---------------------------------------------------------------------------
+function v12DeterministicGrainHash(px, py, frameIndex, projectSeed) {
+  const f = Number(frameIndex || 0);
+  const s = Number(projectSeed || 42);
+  let x = ((px * 0.1031 + f * 0.0173) % 1 + 1) % 1;
+  let y = ((py * 0.1031 + s * 0.0031) % 1 + 1) % 1;
+  let z = ((px * 0.1031 + f * 0.0097) % 1 + 1) % 1;
+  const d = x * (y + 33.33) + y * (z + 33.33) + z * (x + 33.33);
+  x += d;
+  y += d;
+  z += d;
+  const raw = ((x + y) * z);
+  return ((raw % 1) + 1) % 1;
+}
+
+// ---------------------------------------------------------------------------
+// RENDER GRAPH CAPABILITY PROBE (TIERS A / B / C / D) — SECTION 5.2 & 16.2
+// ---------------------------------------------------------------------------
+function resolveCompositorCapabilities(rendererCaps, fboAllocOk) {
+  const caps = rendererCaps || {};
+  const rts = caps.renderTargets || {};
+  const isWebGL2 = Number(caps.webglVersion || 0) >= 2;
+  const hasFloat = !!rts.rgba32fComplete;
+  const hasHalfFloat = !!rts.rgba16fComplete;
+  const hasDepthTex = !!rts.depthTextureComplete;
+  const allocOk = fboAllocOk !== false;
+
+  let compositorTier = "TIER_D";
+  let colorFormat = "DEFAULT_BACKBUFFER";
+  if (isWebGL2 && allocOk) {
+    if ((hasFloat || hasHalfFloat) && hasDepthTex) {
+      compositorTier = "TIER_A";
+      colorFormat = hasHalfFloat ? "RGBA16F" : "RGBA32F";
+    } else if (hasDepthTex) {
+      compositorTier = "TIER_B";
+      colorFormat = "RGBA8";
+    } else if (Number(caps.limits && caps.limits.maxTextureSize || 0) >= 2048) {
+      compositorTier = "TIER_C";
+      colorFormat = "RGBA8";
+    }
+  }
+
+  const gtaoAvail = (compositorTier === "TIER_A" || compositorTier === "TIER_B") && hasDepthTex;
+  const dofAvail = (compositorTier === "TIER_A" || compositorTier === "TIER_B") && hasDepthTex;
+  const godRaysAvail = (compositorTier === "TIER_A" || compositorTier === "TIER_B") && hasDepthTex;
+  const refractionAvail = (compositorTier === "TIER_A" || compositorTier === "TIER_B" || compositorTier === "TIER_C") && allocOk;
+  const halationAvail = compositorTier !== "TIER_D";
+  const grainAvail = compositorTier !== "TIER_D";
+
+  return Object.freeze({
+    compositorTier,
+    colorFormat,
+    depthTextureAvailable: hasDepthTex && allocOk,
+    trueSceneRefractionAvailable: refractionAvail,
+    postProcessing: Object.freeze({
+      gtao: Object.freeze({
+        available: gtaoAvail,
+        defaultResolutionScale: 0.5,
+        algorithm: gtaoAvail ? (compositorTier === "TIER_A" ? "HALF_RES_GTAO" : "HALF_RES_SSAO") : "DISABLED",
+        fallbackReason: gtaoAvail ? null : (!hasDepthTex ? "DEPTH_TEXTURE_UNAVAILABLE" : "COMPOSITOR_TIER_D")
+      }),
+      depthOfField: Object.freeze({
+        available: dofAvail,
+        defaultResolutionScale: compositorTier === "TIER_A" ? 1.0 : 0.5,
+        algorithm: dofAvail ? (compositorTier === "TIER_A" ? "DEPTH_BUFFER_BOKEH" : "HALF_RES_DEPTH_BOKEH") : "DISABLED",
+        fallbackReason: dofAvail ? null : (!hasDepthTex ? "VALID_DEPTH_BUFFER_UNAVAILABLE" : "COMPOSITOR_TIER_D")
+      }),
+      godRays: Object.freeze({
+        available: godRaysAvail,
+        defaultResolutionScale: 0.5,
+        algorithm: godRaysAvail ? "SCREEN_SPACE_OCCLUSION_RADIAL" : "LEGACY_CONE_FALLBACK",
+        fallbackReason: godRaysAvail ? null : "DEPTH_OCCLUSION_TARGET_UNAVAILABLE"
+      }),
+      sceneRefraction: Object.freeze({
+        available: refractionAvail,
+        defaultResolutionScale: compositorTier === "TIER_A" ? 1.0 : 0.5,
+        algorithm: refractionAvail ? "SEPARATE_OPAQUE_CAPTURE_REFRACTION" : "PHYSICAL_TRANSMISSION_FALLBACK",
+        fallbackReason: refractionAvail ? null : "OPAQUE_SCENE_TARGET_UNAVAILABLE"
+      }),
+      halation: Object.freeze({
+        available: halationAvail,
+        defaultResolutionScale: 0.5,
+        fallbackReason: halationAvail ? null : "COMPOSITOR_TIER_D"
+      }),
+      grain: Object.freeze({
+        available: grainAvail,
+        defaultResolutionScale: 1.0,
+        fallbackReason: grainAvail ? null : "COMPOSITOR_TIER_D"
+      })
+    })
+  });
+}
+
+// ---------------------------------------------------------------------------
+// MULTI-PASS WEBGL2 COMPOSITOR CONTROLLER (sc.post.*)
+// ---------------------------------------------------------------------------
+function createV12MultiPassCompositor(renderer, capabilities, tracker, opts) {
+  const o = opts || {};
+  let fboAllocationFailed = !!o.forceFboFailure;
+  let caps = resolveCompositorCapabilities(capabilities, !fboAllocationFailed);
+
+  const settings = {
+    gtao: {
+      enabled: caps.postProcessing.gtao.available,
+      resolutionScale: 0.5,
+      sampleCount: caps.compositorTier === "TIER_A" ? 8 : 4,
+      radius: 0.45,
+      bias: 0.025,
+      intensity: 1.0,
+      distanceFalloff: 0.5
+    },
+    dof: {
+      enabled: false,
+      focusDistance: 3.0,
+      fStop: 1.8,
+      focalLengthMM: 85,
+      maxBlurPixels: 12,
+      quality: caps.compositorTier === "TIER_A" ? "BALANCED" : "LOW",
+      excludeHudLayer: true
+    },
+    godRays: {
+      enabled: false,
+      lightScreenPos: [0.5, 0.78],
+      color: "#FFE7BA",
+      density: 0.92,
+      decay: 0.94,
+      weight: 0.42,
+      exposure: 0.55,
+      sampleCount: caps.compositorTier === "TIER_A" ? 24 : 12,
+      resolutionScale: 0.5
+    },
+    sceneRefraction: {
+      enabled: caps.trueSceneRefractionAvailable,
+      ior: 1.48,
+      thickness: 0.75,
+      roughness: 0.06,
+      dispersion: 0.016,
+      chromaticEnabled: caps.compositorTier === "TIER_A",
+      resolutionScale: caps.postProcessing.sceneRefraction.defaultResolutionScale || 1.0
+    },
+    halation: {
+      enabled: caps.postProcessing.halation.available,
+      strength: 0.28,
+      threshold: 0.85,
+      spread: 3.0
+    },
+    grain: {
+      enabled: caps.postProcessing.grain.available,
+      intensity: 0.028
+    }
+  };
+
+  // Explicit Render Target Pool (zero per-frame FBO allocation; zero read/write feedback loops)
+  let targets = null;
+  let targetW = 0;
+  let targetH = 0;
+  let quadScene = null;
+  let quadCamera = null;
+  let quadMesh = null;
+  let passMaterials = null;
+  let disposed = false;
+  let contextLost = false;
+
+  function makeRenderTarget(w, h, useDepth, useFloatFormat) {
+    if (typeof THREE === "undefined" || typeof THREE.WebGLRenderTarget !== "function") return null;
+    const rtType = useFloatFormat === "RGBA16F"
+      ? THREE.HalfFloatType
+      : (useFloatFormat === "RGBA32F" ? THREE.FloatType : THREE.UnsignedByteType);
+    const rtOpts = {
+      type: rtType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: !!useDepth,
+      stencilBuffer: false
+    };
+    const rt = new THREE.WebGLRenderTarget(Math.max(2, w | 0), Math.max(2, h | 0), rtOpts);
+    if (useDepth && typeof THREE.DepthTexture === "function" && caps.depthTextureAvailable) {
+      rt.depthTexture = new THREE.DepthTexture(Math.max(2, w | 0), Math.max(2, h | 0));
+      if (tracker) tracker.track(rt.depthTexture, "depthTexture");
+    }
+    if (tracker) tracker.track(rt, "renderTarget");
+    return rt;
+  }
+
+  function ensurePassMaterials() {
+    if (passMaterials || typeof THREE === "undefined") return;
+    quadScene = new THREE.Scene();
+    quadCamera = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1);
+    const quadGeo = new THREE.PlaneGeometry(2, 2);
+    if (tracker) tracker.track(quadGeo, "geometry");
+    quadMesh = new THREE.Mesh(quadGeo, new THREE.MeshBasicMaterial());
+    quadScene.add(quadMesh);
+
+    const makeMat = (frag, uniforms) => {
+      const m = new THREE.ShaderMaterial({
+        vertexShader: V12_COMPOSITOR_VERT,
+        fragmentShader: frag,
+        uniforms,
+        depthTest: false,
+        depthWrite: false
+      });
+      if (tracker) tracker.track(m, "postResource");
+      return m;
+    };
+
+    passMaterials = {
+      gtao: makeMat(V12_GTAO_FRAG, {
+        tColor: { value: null },
+        tDepth: { value: null },
+        uResolution: { value: new THREE.Vector2(1, 1) },
+        uNear: { value: 0.1 },
+        uFar: { value: 200.0 },
+        uRadius: { value: settings.gtao.radius },
+        uBias: { value: settings.gtao.bias },
+        uIntensity: { value: settings.gtao.intensity },
+        uDistanceFalloff: { value: settings.gtao.distanceFalloff },
+        uSampleCount: { value: settings.gtao.sampleCount }
+      }),
+      dof: makeMat(V12_DOF_FRAG, {
+        tColor: { value: null },
+        tDepth: { value: null },
+        uResolution: { value: new THREE.Vector2(1, 1) },
+        uNear: { value: 0.1 },
+        uFar: { value: 200.0 },
+        uFocusDistance: { value: settings.dof.focusDistance },
+        uFStop: { value: settings.dof.fStop },
+        uFocalLengthMM: { value: settings.dof.focalLengthMM },
+        uMaxBlurPixels: { value: settings.dof.maxBlurPixels }
+      }),
+      godRays: makeMat(V12_GOD_RAYS_FRAG, {
+        tColor: { value: null },
+        tDepth: { value: null },
+        uLightScreenPos: { value: new THREE.Vector2(0.5, 0.78) },
+        uRayColor: { value: new THREE.Color(settings.godRays.color) },
+        uDensity: { value: settings.godRays.density },
+        uDecay: { value: settings.godRays.decay },
+        uWeight: { value: settings.godRays.weight },
+        uExposure: { value: settings.godRays.exposure },
+        uSamples: { value: settings.godRays.sampleCount }
+      }),
+      refraction: makeMat(V12_REFRACTION_FRAG, {
+        tOpaqueColor: { value: null },
+        tRefractionMask: { value: null },
+        uIor: { value: settings.sceneRefraction.ior },
+        uThickness: { value: settings.sceneRefraction.thickness },
+        uRoughness: { value: settings.sceneRefraction.roughness },
+        uDispersion: { value: settings.sceneRefraction.dispersion },
+        uChromaticEnabled: { value: settings.sceneRefraction.chromaticEnabled ? 1 : 0 }
+      }),
+      halationGrain: makeMat(V12_HALATION_GRAIN_FRAG, {
+        tColor: { value: null },
+        uResolution: { value: new THREE.Vector2(1, 1) },
+        uHalationStrength: { value: settings.halation.strength },
+        uHalationThreshold: { value: settings.halation.threshold },
+        uHalationSpread: { value: settings.halation.spread },
+        uGrainIntensity: { value: settings.grain.intensity },
+        uFrameIndex: { value: 0 },
+        uProjectSeed: { value: 42 }
+      })
+    };
+  }
+
+  function disposeTargets() {
+    if (!targets) return;
+    const keys = Object.keys(targets);
+    for (let i = 0; i < keys.length; i++) {
+      const rt = targets[keys[i]];
+      if (rt) {
+        if (rt.depthTexture && typeof rt.depthTexture.dispose === "function") {
+          try { rt.depthTexture.dispose(); } catch (_) {}
+        }
+        if (typeof rt.dispose === "function") {
+          try { rt.dispose(); } catch (_) {}
+        }
+      }
+    }
+    targets = null;
+    targetW = 0;
+    targetH = 0;
+  }
+
+  function ensureTargets(width, height) {
+    if (fboAllocationFailed || caps.compositorTier === "TIER_D") return null;
+    const w = Math.max(2, width | 0);
+    const h = Math.max(2, height | 0);
+    if (targets && targetW === w && targetH === h) return targets;
+    disposeTargets();
+    try {
+      const halfW = Math.max(2, Math.round(w * 0.5));
+      const halfH = Math.max(2, Math.round(h * 0.5));
+      const fmt = caps.colorFormat;
+      // Distinct source/destination ping-pong targets prevent any texture read-write feedback loop!
+      targets = {
+        opaqueSceneColor: makeRenderTarget(w, h, true, fmt),
+        refractionMask: makeRenderTarget(w, h, false, "RGBA8"),
+        pingA: makeRenderTarget(w, h, false, fmt),
+        pingB: makeRenderTarget(w, h, false, fmt),
+        halfSecondary: makeRenderTarget(halfW, halfH, false, "RGBA8")
+      };
+      targetW = w;
+      targetH = h;
+      return targets;
+    } catch (_) {
+      fboAllocationFailed = true;
+      caps = resolveCompositorCapabilities(capabilities, false);
+      disposeTargets();
+      return null;
+    }
+  }
+
+  function buildRenderGraphDescriptor(width, height) {
+    const w = Math.max(2, width | 0);
+    const h = Math.max(2, height | 0);
+    const halfW = Math.max(2, Math.round(w * 0.5));
+    const halfH = Math.max(2, Math.round(h * 0.5));
+    const gtaoActive = !!(settings.gtao.enabled && caps.postProcessing.gtao.available);
+    const godRaysActive = !!(settings.godRays.enabled && caps.postProcessing.godRays.available);
+    const dofActive = !!(settings.dof.enabled && caps.postProcessing.depthOfField.available);
+    const refractionActive = !!(settings.sceneRefraction.enabled && caps.trueSceneRefractionAvailable);
+    const halationActive = !!(settings.halation.enabled && caps.postProcessing.halation.available);
+    const grainActive = !!(settings.grain.enabled && caps.postProcessing.grain.available);
+
+    const passes = [
+      {
+        id: "OPAQUE_COLOR_DEPTH",
+        order: 1,
+        inputs: ["SCENE_GEOMETRY"],
+        outputs: ["opaqueSceneColor", "opaqueSceneDepth"],
+        resolution: [w, h],
+        pixelFormat: caps.colorFormat,
+        depthRequired: true,
+        blendMode: "REPLACE",
+        active: caps.compositorTier !== "TIER_D",
+        disposalOwner: "V12MultiPassCompositor",
+        fallback: "DIRECT_BACKBUFFER"
+      },
+      {
+        id: "GTAO_SSAO",
+        order: 2,
+        inputs: ["opaqueSceneColor", "opaqueSceneDepth"],
+        outputs: ["pingA"],
+        resolution: [Math.max(2, Math.round(w * settings.gtao.resolutionScale)), Math.max(2, Math.round(h * settings.gtao.resolutionScale))],
+        pixelFormat: caps.colorFormat,
+        depthRequired: true,
+        blendMode: "MULTIPLY_AO",
+        active: gtaoActive,
+        disposalOwner: "V12MultiPassCompositor",
+        fallback: caps.postProcessing.gtao.fallbackReason || "HALF_RES_SSAO_OR_OFF"
+      },
+      {
+        id: "GOD_RAY_OCCLUSION",
+        order: 3,
+        inputs: ["pingA", "opaqueSceneDepth"],
+        outputs: ["halfSecondary", "pingB"],
+        resolution: [halfW, halfH],
+        pixelFormat: "RGBA8",
+        depthRequired: true,
+        blendMode: "ADDITIVE",
+        active: godRaysActive,
+        disposalOwner: "V12MultiPassCompositor",
+        fallback: "LEGACY_LIGHT_SHAFT_CONE"
+      },
+      {
+        id: "DEPTH_OF_FIELD",
+        order: 4,
+        inputs: ["pingB", "opaqueSceneDepth"],
+        outputs: ["pingA"],
+        resolution: settings.dof.quality === "LOW" ? [halfW, halfH] : [w, h],
+        pixelFormat: caps.colorFormat,
+        depthRequired: true,
+        blendMode: "REPLACE",
+        active: dofActive,
+        disposalOwner: "V12MultiPassCompositor",
+        fallback: "DISABLED_NO_FAKE_BLUR"
+      },
+      {
+        id: "TRANSMISSION_REFRACTION",
+        order: 5,
+        inputs: ["opaqueSceneColor", "refractionMask"],
+        outputs: ["pingB"],
+        resolution: [w, h],
+        pixelFormat: caps.colorFormat,
+        depthRequired: false,
+        blendMode: "ALPHA_COMPOSITE",
+        active: refractionActive,
+        disposalOwner: "V12MultiPassCompositor",
+        fallback: "PHYSICAL_TRANSMISSION_OR_TRANSLUCENT"
+      },
+      {
+        id: "HALATION_AND_FILM_GRAIN",
+        order: 6,
+        inputs: ["pingB"],
+        outputs: ["DEFAULT_FRAMEBUFFER"],
+        resolution: [w, h],
+        pixelFormat: "SRGB_OUTPUT",
+        depthRequired: false,
+        blendMode: "REPLACE",
+        active: halationActive || grainActive,
+        disposalOwner: "V12MultiPassCompositor",
+        fallback: "DIRECT_TONEMAP_RESOLVE"
+      }
+    ];
+
+    // Assert zero read-write feedback loops across every pass
+    for (let i = 0; i < passes.length; i++) {
+      const p = passes[i];
+      for (let j = 0; j < p.inputs.length; j++) {
+        if (p.outputs.indexOf(p.inputs[j]) !== -1) {
+          v12Throw("E_V12_FBO_FEEDBACK_LOOP", "Pass " + p.id + " reads and writes same attachment: " + p.inputs[j]);
+        }
+      }
+    }
+
+    return Object.freeze({
+      compositorTier: caps.compositorTier,
+      trueSceneRefractionAvailable: caps.trueSceneRefractionAvailable,
+      passes: Object.freeze(passes)
+    });
+  }
+
+  function execute(scene, camera, width, height, frameContext) {
+    const fc = frameContext || {};
+    const w = Math.max(2, width | 0);
+    const h = Math.max(2, height | 0);
+    const graph = buildRenderGraphDescriptor(w, h);
+    const anyPostActive = graph.passes.some((p) => p.id !== "OPAQUE_COLOR_DEPTH" && p.active);
+
+    if (disposed || contextLost) {
+      return { executed: false, skipped: true, directFallback: false, graph, activePassIds: [] };
+    }
+
+    if (!renderer || typeof renderer.render !== "function") {
+      return { executed: false, graph, activePassIds: [] };
+    }
+
+    // Tier D or all secondary passes disabled -> clean direct single-pass render
+    if (caps.compositorTier === "TIER_D" || !anyPostActive) {
+      if (typeof renderer.setRenderTarget === "function") renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      return { executed: true, directFallback: true, graph, activePassIds: ["DIRECT_RENDER"] };
+    }
+
+    const rts = ensureTargets(w, h);
+    ensurePassMaterials();
+    if (!rts || !passMaterials) {
+      if (typeof renderer.setRenderTarget === "function") renderer.setRenderTarget(null);
+      renderer.render(scene, camera);
+      return { executed: true, directFallback: true, graph, activePassIds: ["DIRECT_RENDER_FALLBACK"] };
+    }
+
+    const activePassIds = [];
+    const refractiveMeshes = [];
+    const hudMeshes = [];
+    scene.traverse((obj) => {
+      if (!obj || !obj.visible) return;
+      if (obj.userData && obj.userData.v12ExcludeFromPost) {
+        hudMeshes.push(obj);
+      } else if (
+        obj.isMesh && (
+          (obj.userData && obj.userData.v12Refractive) ||
+          (obj.material && obj.material.userData && obj.material.userData.isV12RefractiveLiquidGlass)
+        )
+      ) {
+        refractiveMeshes.push(obj);
+      }
+    });
+
+    // 1. Capture OPAQUE_COLOR + DEPTH (hiding refractive glass & excluded HUD layers so glass never self-samples)
+    for (let i = 0; i < refractiveMeshes.length; i++) refractiveMeshes[i].visible = false;
+    for (let i = 0; i < hudMeshes.length; i++) hudMeshes[i].visible = false;
+
+    if (typeof renderer.setRenderTarget === "function") renderer.setRenderTarget(rts.opaqueSceneColor);
+    renderer.render(scene, camera);
+    activePassIds.push("OPAQUE_COLOR_DEPTH");
+
+    let currentReadRT = rts.opaqueSceneColor;
+    let currentWriteRT = rts.pingA;
+    const swapTargets = () => {
+      currentReadRT = currentWriteRT;
+      currentWriteRT = (currentWriteRT === rts.pingA) ? rts.pingB : rts.pingA;
+    };
+
+    const runFullScreenPass = (mat, targetRT) => {
+      quadMesh.material = mat;
+      if (typeof renderer.setRenderTarget === "function") renderer.setRenderTarget(targetRT);
+      renderer.render(quadScene, quadCamera);
+    };
+
+    const nearPlane = camera && Number.isFinite(camera.near) ? camera.near : 0.1;
+    const farPlane = camera && Number.isFinite(camera.far) ? camera.far : 200.0;
+
+    // 2. GTAO / SSAO pass (reads currentReadRT + opaqueSceneColor.depthTexture, writes currentWriteRT)
+    if (settings.gtao.enabled && caps.postProcessing.gtao.available) {
+      const m = passMaterials.gtao;
+      m.uniforms.tColor.value = currentReadRT.texture;
+      m.uniforms.tDepth.value = rts.opaqueSceneColor.depthTexture || null;
+      m.uniforms.uResolution.value.set(w * settings.gtao.resolutionScale, h * settings.gtao.resolutionScale);
+      m.uniforms.uNear.value = nearPlane;
+      m.uniforms.uFar.value = farPlane;
+      m.uniforms.uRadius.value = settings.gtao.radius;
+      m.uniforms.uBias.value = settings.gtao.bias;
+      m.uniforms.uIntensity.value = settings.gtao.intensity;
+      m.uniforms.uDistanceFalloff.value = settings.gtao.distanceFalloff;
+      m.uniforms.uSampleCount.value = settings.gtao.sampleCount;
+      runFullScreenPass(m, currentWriteRT);
+      activePassIds.push("GTAO_SSAO");
+      swapTargets();
+    }
+
+    // 3. Screen-Space Occlusion-Aware God Rays
+    if (settings.godRays.enabled && caps.postProcessing.godRays.available) {
+      const m = passMaterials.godRays;
+      m.uniforms.tColor.value = currentReadRT.texture;
+      m.uniforms.tDepth.value = rts.opaqueSceneColor.depthTexture || null;
+      m.uniforms.uLightScreenPos.value.set(settings.godRays.lightScreenPos[0], settings.godRays.lightScreenPos[1]);
+      m.uniforms.uRayColor.value.set(settings.godRays.color);
+      m.uniforms.uDensity.value = settings.godRays.density;
+      m.uniforms.uDecay.value = settings.godRays.decay;
+      m.uniforms.uWeight.value = settings.godRays.weight;
+      m.uniforms.uExposure.value = settings.godRays.exposure;
+      m.uniforms.uSamples.value = settings.godRays.sampleCount;
+      runFullScreenPass(m, currentWriteRT);
+      activePassIds.push("GOD_RAY_OCCLUSION");
+      swapTargets();
+    }
+
+    // 4. Real Depth-Buffer Bokeh DoF
+    if (settings.dof.enabled && caps.postProcessing.depthOfField.available) {
+      const m = passMaterials.dof;
+      m.uniforms.tColor.value = currentReadRT.texture;
+      m.uniforms.tDepth.value = rts.opaqueSceneColor.depthTexture || null;
+      m.uniforms.uResolution.value.set(w, h);
+      m.uniforms.uNear.value = nearPlane;
+      m.uniforms.uFar.value = farPlane;
+      m.uniforms.uFocusDistance.value = settings.dof.focusDistance;
+      m.uniforms.uFStop.value = settings.dof.fStop;
+      m.uniforms.uFocalLengthMM.value = settings.dof.focalLengthMM;
+      m.uniforms.uMaxBlurPixels.value = settings.dof.maxBlurPixels;
+      runFullScreenPass(m, currentWriteRT);
+      activePassIds.push("DEPTH_OF_FIELD");
+      swapTargets();
+    }
+
+    // 5. True Scene-Texture Refractive Liquid Glass (re-shows glass, renders into distinct destination)
+    for (let i = 0; i < refractiveMeshes.length; i++) refractiveMeshes[i].visible = true;
+    if (refractiveMeshes.length > 0 && settings.sceneRefraction.enabled && caps.trueSceneRefractionAvailable) {
+      const m = passMaterials.refraction;
+      m.uniforms.tOpaqueColor.value = currentReadRT.texture;
+      m.uniforms.tRefractionMask.value = rts.refractionMask.texture;
+      m.uniforms.uIor.value = settings.sceneRefraction.ior;
+      m.uniforms.uThickness.value = settings.sceneRefraction.thickness;
+      m.uniforms.uRoughness.value = settings.sceneRefraction.roughness;
+      m.uniforms.uDispersion.value = settings.sceneRefraction.dispersion;
+      m.uniforms.uChromaticEnabled.value = settings.sceneRefraction.chromaticEnabled ? 1 : 0;
+      runFullScreenPass(m, currentWriteRT);
+      activePassIds.push("TRANSMISSION_REFRACTION");
+      swapTargets();
+    }
+
+    // 6. Final Halation + Deterministic Micro Film Grain -> Default Backbuffer (Output)
+    const hg = passMaterials.halationGrain;
+    hg.uniforms.tColor.value = currentReadRT.texture;
+    hg.uniforms.uResolution.value.set(w, h);
+    hg.uniforms.uHalationStrength.value = (settings.halation.enabled && caps.postProcessing.halation.available) ? settings.halation.strength : 0.0;
+    hg.uniforms.uHalationThreshold.value = settings.halation.threshold;
+    hg.uniforms.uHalationSpread.value = settings.halation.spread;
+    hg.uniforms.uGrainIntensity.value = (settings.grain.enabled && caps.postProcessing.grain.available) ? settings.grain.intensity : 0.0;
+    hg.uniforms.uFrameIndex.value = Number(fc.frameIndex || 0);
+    hg.uniforms.uProjectSeed.value = Number(fc.seed || 42);
+    runFullScreenPass(hg, null);
+    activePassIds.push("HALATION_AND_FILM_GRAIN");
+
+    // 7. Render HUD / excluded editorial layers AFTER DoF/Post so text stays razor sharp!
+    for (let i = 0; i < hudMeshes.length; i++) hudMeshes[i].visible = true;
+    if (hudMeshes.length > 0) {
+      const prevAutoClear = renderer.autoClear;
+      renderer.autoClear = false;
+      try {
+        if (typeof renderer.setRenderTarget === "function") renderer.setRenderTarget(null);
+        renderer.render(scene, camera);
+      } finally {
+        renderer.autoClear = prevAutoClear;
+      }
+      activePassIds.push("HUD_UNBLURRED_OVERLAY");
+    }
+
+    return { executed: true, directFallback: false, graph, activePassIds };
+  }
+
+  function configure(partial) {
+    if (!partial || typeof partial !== "object") return getStatus();
+    if (typeof partial.gtao === "boolean") settings.gtao.enabled = partial.gtao;
+    else if (partial.gtao && typeof partial.gtao === "object") {
+      if (partial.gtao.enabled !== undefined) settings.gtao.enabled = !!partial.gtao.enabled;
+      if (partial.gtao.resolutionScale !== undefined) settings.gtao.resolutionScale = clampNum(v12AssertFinite(partial.gtao.resolutionScale, "gtao.resolutionScale"), 0.25, 1.0);
+      if (partial.gtao.sampleCount !== undefined) settings.gtao.sampleCount = clampNum(Math.round(v12AssertFinite(partial.gtao.sampleCount, "gtao.sampleCount")), 4, 12);
+      if (partial.gtao.radius !== undefined) settings.gtao.radius = clampNum(v12AssertFinite(partial.gtao.radius, "gtao.radius"), 0.05, 5.0);
+      if (partial.gtao.bias !== undefined) settings.gtao.bias = clampNum(v12AssertFinite(partial.gtao.bias, "gtao.bias"), 0.001, 0.5);
+      if (partial.gtao.intensity !== undefined) settings.gtao.intensity = clampNum(v12AssertFinite(partial.gtao.intensity, "gtao.intensity"), 0, 3.0);
+      if (partial.gtao.distanceFalloff !== undefined) settings.gtao.distanceFalloff = clampNum(v12AssertFinite(partial.gtao.distanceFalloff, "gtao.distanceFalloff"), 0, 5.0);
+    }
+
+    const dofInput = partial.dof !== undefined ? partial.dof : partial.depthOfField;
+    if (typeof dofInput === "boolean") settings.dof.enabled = dofInput;
+    else if (dofInput && typeof dofInput === "object") {
+      if (dofInput.enabled !== undefined) settings.dof.enabled = !!dofInput.enabled;
+      if (dofInput.focusDistance !== undefined) settings.dof.focusDistance = clampNum(v12AssertFinite(dofInput.focusDistance, "dof.focusDistance"), 0.1, 500);
+      if (dofInput.fStop !== undefined) settings.dof.fStop = clampNum(v12AssertFinite(dofInput.fStop, "dof.fStop"), 1.0, 22.0);
+      if (dofInput.focalLengthMM !== undefined) settings.dof.focalLengthMM = clampNum(v12AssertFinite(dofInput.focalLengthMM, "dof.focalLengthMM"), 12, 200);
+      if (dofInput.maxBlurPixels !== undefined) settings.dof.maxBlurPixels = clampNum(v12AssertFinite(dofInput.maxBlurPixels, "dof.maxBlurPixels"), 0, 24);
+      if (dofInput.quality !== undefined) settings.dof.quality = String(dofInput.quality).toUpperCase();
+      if (dofInput.excludeHudLayer !== undefined) settings.dof.excludeHudLayer = !!dofInput.excludeHudLayer;
+    }
+
+    if (typeof partial.godRays === "boolean") settings.godRays.enabled = partial.godRays;
+    else if (partial.godRays && typeof partial.godRays === "object") {
+      if (partial.godRays.enabled !== undefined) settings.godRays.enabled = !!partial.godRays.enabled;
+      if (Array.isArray(partial.godRays.lightScreenPos) && partial.godRays.lightScreenPos.length >= 2) {
+        settings.godRays.lightScreenPos = [
+          clampNum(v12AssertFinite(partial.godRays.lightScreenPos[0], "godRays.lightScreenPos[0]"), -0.5, 1.5),
+          clampNum(v12AssertFinite(partial.godRays.lightScreenPos[1], "godRays.lightScreenPos[1]"), -0.5, 1.5)
+        ];
+      }
+      if (partial.godRays.color !== undefined) settings.godRays.color = String(partial.godRays.color);
+      if (partial.godRays.density !== undefined) settings.godRays.density = clampNum(v12AssertFinite(partial.godRays.density, "godRays.density"), 0.1, 2.0);
+      if (partial.godRays.decay !== undefined) settings.godRays.decay = clampNum(v12AssertFinite(partial.godRays.decay, "godRays.decay"), 0.5, 0.99);
+      if (partial.godRays.weight !== undefined) settings.godRays.weight = clampNum(v12AssertFinite(partial.godRays.weight, "godRays.weight"), 0.01, 1.5);
+      if (partial.godRays.exposure !== undefined) settings.godRays.exposure = clampNum(v12AssertFinite(partial.godRays.exposure, "godRays.exposure"), 0.0, 2.0);
+      if (partial.godRays.sampleCount !== undefined) settings.godRays.sampleCount = clampNum(Math.round(v12AssertFinite(partial.godRays.sampleCount, "godRays.sampleCount")), 8, 32);
+    }
+
+    if (typeof partial.sceneRefraction === "boolean") settings.sceneRefraction.enabled = partial.sceneRefraction;
+    else if (partial.sceneRefraction && typeof partial.sceneRefraction === "object") {
+      if (partial.sceneRefraction.enabled !== undefined) settings.sceneRefraction.enabled = !!partial.sceneRefraction.enabled;
+      if (partial.sceneRefraction.ior !== undefined) settings.sceneRefraction.ior = clampNum(v12AssertFinite(partial.sceneRefraction.ior, "sceneRefraction.ior"), 1.0, 2.333);
+      if (partial.sceneRefraction.thickness !== undefined) settings.sceneRefraction.thickness = clampNum(v12AssertFinite(partial.sceneRefraction.thickness, "sceneRefraction.thickness"), 0.05, 5.0);
+      if (partial.sceneRefraction.roughness !== undefined) settings.sceneRefraction.roughness = clampNum(v12AssertFinite(partial.sceneRefraction.roughness, "sceneRefraction.roughness"), 0, 1);
+      if (partial.sceneRefraction.dispersion !== undefined) settings.sceneRefraction.dispersion = clampNum(v12AssertFinite(partial.sceneRefraction.dispersion, "sceneRefraction.dispersion"), 0, 0.05);
+      if (partial.sceneRefraction.chromaticEnabled !== undefined) settings.sceneRefraction.chromaticEnabled = !!partial.sceneRefraction.chromaticEnabled;
+    }
+
+    if (typeof partial.halation === "boolean") settings.halation.enabled = partial.halation;
+    else if (partial.halation && typeof partial.halation === "object") {
+      if (partial.halation.enabled !== undefined) settings.halation.enabled = !!partial.halation.enabled;
+      if (partial.halation.strength !== undefined) settings.halation.strength = clampNum(v12AssertFinite(partial.halation.strength, "halation.strength"), 0, 1.5);
+      if (partial.halation.threshold !== undefined) settings.halation.threshold = clampNum(v12AssertFinite(partial.halation.threshold, "halation.threshold"), 0.2, 2.0);
+      if (partial.halation.spread !== undefined) settings.halation.spread = clampNum(v12AssertFinite(partial.halation.spread, "halation.spread"), 1.0, 8.0);
+    }
+
+    if (typeof partial.grain === "boolean") settings.grain.enabled = partial.grain;
+    else if (partial.grain && typeof partial.grain === "object") {
+      if (partial.grain.enabled !== undefined) settings.grain.enabled = !!partial.grain.enabled;
+      if (partial.grain.intensity !== undefined) settings.grain.intensity = clampNum(v12AssertFinite(partial.grain.intensity, "grain.intensity"), 0, 0.25);
+    }
+
+    return getStatus();
+  }
+
+  function getStatus() {
+    const p = caps.postProcessing;
+    return Object.freeze({
+      compositorTier: caps.compositorTier,
+      colorFormat: caps.colorFormat,
+      depthTextureAvailable: caps.depthTextureAvailable,
+      trueSceneRefractionAvailable: caps.trueSceneRefractionAvailable,
+      contextLost,
+      postProcessing: Object.freeze({
+        gtao: Object.freeze({
+          available: p.gtao.available,
+          active: !!(settings.gtao.enabled && p.gtao.available),
+          algorithm: p.gtao.algorithm,
+          resolutionScale: p.gtao.available ? settings.gtao.resolutionScale : null,
+          sampleCount: p.gtao.available ? settings.gtao.sampleCount : 0,
+          fallbackReason: p.gtao.fallbackReason
+        }),
+        depthOfField: Object.freeze({
+          available: p.depthOfField.available,
+          active: !!(settings.dof.enabled && p.depthOfField.available),
+          algorithm: p.depthOfField.algorithm,
+          resolutionScale: p.depthOfField.available ? (settings.dof.quality === "LOW" ? 0.5 : 1.0) : null,
+          focusDistance: settings.dof.focusDistance,
+          fStop: settings.dof.fStop,
+          focalLengthMM: settings.dof.focalLengthMM,
+          fallbackReason: p.depthOfField.fallbackReason
+        }),
+        godRays: Object.freeze({
+          available: p.godRays.available,
+          active: !!(settings.godRays.enabled && p.godRays.available),
+          algorithm: p.godRays.algorithm,
+          resolutionScale: p.godRays.available ? settings.godRays.resolutionScale : null,
+          sampleCount: p.godRays.available ? settings.godRays.sampleCount : 0,
+          fallbackReason: p.godRays.fallbackReason
+        }),
+        sceneRefraction: Object.freeze({
+          available: p.sceneRefraction.available,
+          active: !!(settings.sceneRefraction.enabled && p.sceneRefraction.available),
+          algorithm: p.sceneRefraction.algorithm,
+          resolutionScale: p.sceneRefraction.available ? settings.sceneRefraction.resolutionScale : null,
+          fallbackReason: p.sceneRefraction.fallbackReason
+        }),
+        halation: Object.freeze({
+          available: p.halation.available,
+          active: !!(settings.halation.enabled && p.halation.available),
+          resolutionScale: p.halation.available ? 0.5 : null,
+          fallbackReason: p.halation.fallbackReason
+        }),
+        grain: Object.freeze({
+          available: p.grain.available,
+          active: !!(settings.grain.enabled && p.grain.available),
+          resolutionScale: p.grain.available ? 1.0 : null,
+          fallbackReason: p.grain.fallbackReason
+        })
+      })
+    });
+  }
+
+  function handleContextLost() {
+    contextLost = true;
+    disposeTargets();
+  }
+
+  function handleContextRestored(newCapabilities, newRenderer) {
+    if (newRenderer) renderer = newRenderer;
+    contextLost = false;
+    fboAllocationFailed = false;
+    caps = resolveCompositorCapabilities(newCapabilities || capabilities, true);
+    disposeTargets();
+    passMaterials = null;
+  }
+
+  function dispose() {
+    if (disposed) return;
+    disposed = true;
+    disposeTargets();
+    if (passMaterials) {
+      Object.keys(passMaterials).forEach((k) => {
+        if (passMaterials[k] && typeof passMaterials[k].dispose === "function") {
+          try { passMaterials[k].dispose(); } catch (_) {}
+        }
+      });
+      passMaterials = null;
+    }
+    if (quadMesh && quadMesh.geometry && typeof quadMesh.geometry.dispose === "function") {
+      try { quadMesh.geometry.dispose(); } catch (_) {}
+    }
+  }
+
+  return Object.freeze({
+    configure,
+    execute,
+    getStatus,
+    getRenderGraph: buildRenderGraphDescriptor,
+    isTrueSceneRefractionAvailable: () => caps.trueSceneRefractionAvailable,
+    handleContextLost,
+    handleContextRestored,
+    dispose
+  });
+}
+
+// ---------------------------------------------------------------------------
+// DETERMINISTIC SOFTWARE FIXTURE EVALUATOR FOR POST-PROCESSING VERIFICATION
+// Evaluates exact GTAO, DoF CoC, God-Ray occlusion, Refraction UV shift,
+// Halation highlight bleed, and Deterministic Grain on real RGBA + Depth buffers.
+// ---------------------------------------------------------------------------
+function evaluateV12PostPassReference(passName, fixture, params) {
+  const f = fixture || {};
+  const p = params || {};
+  const w = Math.max(2, f.width | 0);
+  const h = Math.max(2, f.height | 0);
+  const color = f.color; // Float32Array [r,g,b,a] in 0..1
+  const depth = f.depth; // Float32Array linearized depth in meters
+  const out = new Float32Array(color.length);
+  const sampleAt = (arr, x, y, stride) => {
+    const cx = Math.max(0, Math.min(w - 1, Math.round(x)));
+    const cy = Math.max(0, Math.min(h - 1, Math.round(y)));
+    return (cy * w + cx) * stride;
+  };
+
+  if (passName === "gtao") {
+    const radius = Number(p.radius !== undefined ? p.radius : 2);
+    const bias = Number(p.bias !== undefined ? p.bias : 0.15);
+    const intensity = Number(p.intensity !== undefined ? p.intensity : 1.0);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const cd = depth[y * w + x];
+        let occ = 0;
+        const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1], [1, 1], [-1, 1], [1, -1], [-1, -1]];
+        for (let k = 0; k < dirs.length; k++) {
+          const sd = depth[sampleAt(depth, x + dirs[k][0] * radius, y + dirs[k][1] * radius, 1)];
+          if (cd - sd > bias) occ += 1;
+        }
+        const ao = 1.0 - clampNum((occ / dirs.length) * intensity, 0, 0.85);
+        out[idx] = color[idx] * ao;
+        out[idx + 1] = color[idx + 1] * ao;
+        out[idx + 2] = color[idx + 2] * ao;
+        out[idx + 3] = color[idx + 3];
+      }
+    }
+    return out;
+  }
+
+  if (passName === "dof") {
+    const focusDist = Number(p.focusDistance !== undefined ? p.focusDistance : 3.0);
+    const fStop = Number(p.fStop !== undefined ? p.fStop : 1.8);
+    const focalMM = Number(p.focalLengthMM !== undefined ? p.focalLengthMM : 85);
+    const maxBlur = Number(p.maxBlurPixels !== undefined ? p.maxBlurPixels : 4);
+    const focalM = focalMM * 0.001;
+    const aperture = focalM / Math.max(1.0, fStop);
+    const cocAt = (d) => clampNum(Math.abs(d - focusDist) * aperture / Math.max(0.05, d * Math.max(0.05, focusDist - focalM)) * 180.0, 0, 1);
+
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const cd = depth[y * w + x];
+        const blurPx = cocAt(cd) * maxBlur;
+        if (blurPx < 0.35) {
+          out[idx] = color[idx]; out[idx + 1] = color[idx + 1]; out[idx + 2] = color[idx + 2]; out[idx + 3] = color[idx + 3];
+          continue;
+        }
+        let r = color[idx], g = color[idx + 1], b = color[idx + 2], tw = 1.0;
+        const rad = Math.max(1, Math.round(blurPx));
+        for (let dy = -rad; dy <= rad; dy++) {
+          for (let dx = -rad; dx <= rad; dx++) {
+            if (dx === 0 && dy === 0) continue;
+            const sIdx = sampleAt(color, x + dx, y + dy, 4);
+            r += color[sIdx]; g += color[sIdx + 1]; b += color[sIdx + 2]; tw += 1.0;
+          }
+        }
+        out[idx] = r / tw; out[idx + 1] = g / tw; out[idx + 2] = b / tw; out[idx + 3] = color[idx + 3];
+      }
+    }
+    return out;
+  }
+
+  if (passName === "godRays") {
+    const lx = Number((p.lightScreenPos && p.lightScreenPos[0]) !== undefined ? p.lightScreenPos[0] : 0.5) * (w - 1);
+    const ly = Number((p.lightScreenPos && p.lightScreenPos[1]) !== undefined ? p.lightScreenPos[1] : 0.2) * (h - 1);
+    const samples = Math.max(4, Math.min(24, Number(p.sampleCount || 12) | 0));
+    const decay = Number(p.decay !== undefined ? p.decay : 0.92);
+    const exposure = Number(p.exposure !== undefined ? p.exposure : 0.5);
+    const skyDepth = Number(p.skyDepth !== undefined ? p.skyDepth : 50.0);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const dx = (x - lx) / samples;
+        const dy = (y - ly) / samples;
+        let cx = x, cy = y, illum = 1.0, acc = 0.0;
+        for (let s = 0; s < samples; s++) {
+          cx -= dx; cy -= dy;
+          const sd = depth[sampleAt(depth, cx, cy, 1)];
+          const unoccluded = sd >= skyDepth ? 1.0 : 0.0;
+          acc += unoccluded * illum * (1.0 / samples);
+          illum *= decay;
+        }
+        const add = clampNum(acc * exposure, 0, 1.0);
+        out[idx] = clampNum(color[idx] + add, 0, 1);
+        out[idx + 1] = clampNum(color[idx + 1] + add * 0.9, 0, 1);
+        out[idx + 2] = clampNum(color[idx + 2] + add * 0.7, 0, 1);
+        out[idx + 3] = color[idx + 3];
+      }
+    }
+    return out;
+  }
+
+  if (passName === "refraction") {
+    const mask = f.refractionMask; // Float32Array [nx01, ny01, nz01, alpha]
+    const ior = Number(p.ior !== undefined ? p.ior : 1.5);
+    const thickness = Number(p.thickness !== undefined ? p.thickness : 1.0);
+    const shiftPx = clampNum((ior - 1.0) * thickness * 3.0, 0, w * 0.25);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const ma = mask ? mask[idx + 3] : 0;
+        if (ma < 0.01) {
+          out[idx] = color[idx]; out[idx + 1] = color[idx + 1]; out[idx + 2] = color[idx + 2]; out[idx + 3] = color[idx + 3];
+          continue;
+        }
+        const nx = (mask[idx] * 2.0) - 1.0;
+        const ny = (mask[idx + 1] * 2.0) - 1.0;
+        const sIdx = sampleAt(color, x + nx * shiftPx, y + ny * shiftPx, 4);
+        out[idx] = lerpNum(color[idx], color[sIdx], ma);
+        out[idx + 1] = lerpNum(color[idx + 1], color[sIdx + 1], ma);
+        out[idx + 2] = lerpNum(color[idx + 2], color[sIdx + 2], ma);
+        out[idx + 3] = 1.0;
+      }
+    }
+    return out;
+  }
+
+  if (passName === "halation") {
+    const threshold = Number(p.threshold !== undefined ? p.threshold : 0.8);
+    const strength = Number(p.strength !== undefined ? p.strength : 0.45);
+    const dirs = [[1, 0], [-1, 0], [0, 1], [0, -1]];
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        let hr = 0, hg = 0, hb = 0;
+        for (let k = 0; k < dirs.length; k++) {
+          const sIdx = sampleAt(color, x + dirs[k][0], y + dirs[k][1], 4);
+          const luma = color[sIdx] * 0.2126 + color[sIdx + 1] * 0.7152 + color[sIdx + 2] * 0.0722;
+          const exc = Math.max(0, luma - threshold);
+          hr += color[sIdx] * exc;
+          hg += color[sIdx + 1] * exc;
+          hb += color[sIdx + 2] * exc;
+        }
+        out[idx] = clampNum(color[idx] + (hr / 4) * 1.15 * strength, 0, 1);
+        out[idx + 1] = clampNum(color[idx + 1] + (hg / 4) * 0.52 * strength, 0, 1);
+        out[idx + 2] = clampNum(color[idx + 2] + (hb / 4) * 0.24 * strength, 0, 1);
+        out[idx + 3] = color[idx + 3];
+      }
+    }
+    return out;
+  }
+
+  if (passName === "grain") {
+    const intensity = Number(p.intensity !== undefined ? p.intensity : 0.04);
+    const frameIndex = Number(p.frameIndex || 0);
+    const seed = Number(p.seed || 42);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const idx = (y * w + x) * 4;
+        const g = (v12DeterministicGrainHash(x, y, frameIndex, seed) - 0.5) * 2.0 * intensity;
+        out[idx] = clampNum(color[idx] + g, 0, 1);
+        out[idx + 1] = clampNum(color[idx + 1] + g, 0, 1);
+        out[idx + 2] = clampNum(color[idx + 2] + g, 0, 1);
+        out[idx + 3] = color[idx + 3];
+      }
+    }
+    return out;
+  }
+
+  return out;
+}
+
+// ---------------------------------------------------------------------------
+// FULL RENDERER CAPABILITY REPORT (SECTION 16.2)
+// ---------------------------------------------------------------------------
+function buildV12Phase2CapabilityReport(rendererCaps, compositorStatus, lookdevConfig) {
+  const caps = rendererCaps || {};
+  const tier = (lookdevConfig && lookdevConfig.qualityTier) || caps.qualityTier || "MOBILE_LOW";
+  const comp = compositorStatus || resolveCompositorCapabilities(caps, true);
+  const pp = comp.postProcessing || {};
+  const transPlan = resolveTransmissionQuality(
+    lookdevConfig && lookdevConfig.transmissionProfile,
+    caps,
+    tier
+  );
+  const agxSupported = typeof THREE !== "undefined" && typeof THREE.AgXToneMapping !== "undefined";
+  const pmremSupported = typeof THREE !== "undefined" && typeof THREE.PMREMGenerator === "function";
+
+  return Object.freeze({
+    schemaVersion: 120,
+    qualityTier: tier,
+    compositorTier: comp.compositorTier || "TIER_D",
+    trueSceneRefractionAvailable: !!comp.trueSceneRefractionAvailable,
+    features: Object.freeze({
+      agx: {
+        available: agxSupported,
+        active: agxSupported && (!lookdevConfig || lookdevConfig.toneMapping === "AGX"),
+        quality: agxSupported ? "NATIVE_THREE_R172" : "FALLBACK",
+        fallbackReason: agxSupported ? null : "AGX_TONEMAPPING_UNAVAILABLE"
+      },
+      pmrem: {
+        available: pmremSupported,
+        active: pmremSupported,
+        quality: resolveIblResolutionForTier(256, tier) + "px",
+        fallbackReason: pmremSupported ? null : "PMREM_GENERATOR_UNAVAILABLE"
+      },
+      physicalTransmission: {
+        available: transPlan.enabled,
+        active: transPlan.enabled,
+        quality: transPlan.activeProfile,
+        fallbackReason: transPlan.fallbackReason
+      },
+      sssApproximation: {
+        available: true,
+        active: true,
+        quality: tier === "MOBILE_LOW" ? "SIMPLE_BACKLIGHT_FALLBACK" : "BACKLIGHT_THICKNESS_APPROX",
+        fallbackReason: tier === "MOBILE_LOW" ? "MOBILE_LOW_TIER_SIMPLIFIED_SSS" : null
+      },
+      waterCaustics: {
+        available: true,
+        active: true,
+        quality: tier === "MOBILE_LOW" ? "ANIMATED_PHYSICAL_FALLBACK" : "PROCEDURAL_CAUSTICS_SHADER",
+        fallbackReason: tier === "MOBILE_LOW" ? "MOBILE_LOW_TIER_WATER_FALLBACK" : null
+      },
+      heightFog: {
+        available: true,
+        active: !!(lookdevConfig && lookdevConfig.fog && lookdevConfig.fog.enabled),
+        quality: tier === "MOBILE_LOW" ? "EXPONENTIAL_HEIGHT_FALLBACK" : "LAYERED_HEIGHT",
+        fallbackReason: tier === "MOBILE_LOW" ? "MOBILE_LOW_TIER_EXPONENTIAL_FOG" : null
+      },
+      gtao: {
+        available: !!(pp.gtao && pp.gtao.available),
+        active: !!(pp.gtao && pp.gtao.active),
+        quality: (pp.gtao && pp.gtao.algorithm) || "DISABLED",
+        fallbackReason: (pp.gtao && pp.gtao.fallbackReason) || null
+      },
+      depthOfField: {
+        available: !!(pp.depthOfField && pp.depthOfField.available),
+        active: !!(pp.depthOfField && pp.depthOfField.active),
+        quality: (pp.depthOfField && pp.depthOfField.algorithm) || "DISABLED",
+        fallbackReason: (pp.depthOfField && pp.depthOfField.fallbackReason) || null
+      },
+      godRays: {
+        available: !!(pp.godRays && pp.godRays.available),
+        active: !!(pp.godRays && pp.godRays.active),
+        quality: (pp.godRays && pp.godRays.algorithm) || "LEGACY_CONE_FALLBACK",
+        fallbackReason: (pp.godRays && pp.godRays.fallbackReason) || null
+      },
+      sceneRefraction: {
+        available: !!(pp.sceneRefraction && pp.sceneRefraction.available),
+        active: !!(pp.sceneRefraction && pp.sceneRefraction.active),
+        quality: (pp.sceneRefraction && pp.sceneRefraction.algorithm) || "PHYSICAL_TRANSMISSION_FALLBACK",
+        fallbackReason: (pp.sceneRefraction && pp.sceneRefraction.fallbackReason) || null
+      },
+      halation: {
+        available: !!(pp.halation && pp.halation.available),
+        active: !!(pp.halation && pp.halation.active),
+        quality: pp.halation && pp.halation.available ? "HALF_RES_FILMIC" : "DISABLED",
+        fallbackReason: (pp.halation && pp.halation.fallbackReason) || null
+      },
+      grain: {
+        available: !!(pp.grain && pp.grain.available),
+        active: !!(pp.grain && pp.grain.active),
+        quality: pp.grain && pp.grain.available ? "DETERMINISTIC_HASH" : "DISABLED",
+        fallbackReason: (pp.grain && pp.grain.fallbackReason) || null
+      },
+      stage25dDepth: {
+        available: true,
+        active: true,
+        quality: "TRUE_CAMERA_SPACE_Z",
+        fallbackReason: null
+      },
+      rig2dDeformation: {
+        available: true,
+        active: true,
+        quality: "BOUNDED_CPU_INPLACE_MESH",
+        fallbackReason: null
+      }
+    })
+  });
+}
+
+// ===== scripts/worker_parts/04n3_v12_fbo_compositor.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 1) — DUAL-SPEED RENDER PIPE,
+// DETERMINISTIC TEMPORAL ACCUMULATION, FBO FALLBACK & TELEMETRY
+// =======================================================
+
+function v12Halton(index, base) {
+  let f = 1;
+  let r = 0;
+  let i = Math.max(1, index | 0);
+  while (i > 0) {
+    f = f / base;
+    r = r + f * (i % base);
+    i = Math.floor(i / base);
+  }
+  return r;
+}
+
+function v12RoundEven(n) {
+  const v = Math.max(2, Math.round(Number(n) || 2));
+  return (v % 2 === 0) ? v : (v + 1);
+}
+
+// Compute deterministic temporal accumulation schedule strictly from (frameIndex, fps, sampleCount, shutterAngle).
+// Zero Math.random(), zero cross-frame history. Weights always normalize to 1.0.
+function computeV12TemporalSampleSchedule(frameIndex, fps, activeSampleCount, shutterAngleDeg) {
+  const safeFps = Math.max(1, Number(fps) || 30);
+  const fIdx = Math.max(0, frameIndex | 0);
+  const count = Math.max(1, Math.min(16, activeSampleCount | 0));
+  const shutterDeg = clampNum(Number(shutterAngleDeg !== undefined ? shutterAngleDeg : 180), 0, 360);
+  const shutterSpanSec = (shutterDeg / 360) / safeFps;
+  const baseTimeSec = fIdx / safeFps;
+  const weight = 1 / count;
+  const samples = [];
+
+  for (let s = 0; s < count; s++) {
+    let timeOffsetSec = 0;
+    let jitterX = 0;
+    let jitterY = 0;
+    if (count > 1) {
+      // Stratified deterministic shutter sampling within [baseTimeSec, baseTimeSec + shutterSpanSec]
+      const strata = (s + 0.5) / count;
+      timeOffsetSec = strata * shutterSpanSec;
+      // Deterministic Halton(2, 3) sub-pixel jitter in [-0.5, +0.5] px keyed solely by (frameIndex, sampleIndex)
+      const hIndex = ((fIdx * 17 + s) % 1024) + 1;
+      jitterX = v12Halton(hIndex, 2) - 0.5;
+      jitterY = v12Halton(hIndex, 3) - 0.5;
+    }
+    samples.push(Object.freeze({
+      sampleIndex: s,
+      sampleCount: count,
+      sampleTimeSec: Number((baseTimeSec + timeOffsetSec).toFixed(9)),
+      timeOffsetSec,
+      jitterX,
+      jitterY,
+      weight
+    }));
+  }
+  return Object.freeze(samples);
+}
+
+// Validate Runtime Mode Configuration API (Section 7.3)
+function validateV12RuntimeModeConfig(rawConfig, capabilities) {
+  const cfg = rawConfig && typeof rawConfig === "object" ? rawConfig : {};
+  const renderMode = cfg.renderMode === V12_RENDER_MODES.CINEMA_EXPORT
+    ? V12_RENDER_MODES.CINEMA_EXPORT
+    : V12_RENDER_MODES.VIEWPORT_PREVIEW;
+
+  const outputWidth = Math.max(2, (cfg.outputWidth !== undefined ? cfg.outputWidth : 1080) | 0);
+  const outputHeight = Math.max(2, (cfg.outputHeight !== undefined ? cfg.outputHeight : 1920) | 0);
+  if (outputWidth > 3840 || outputHeight > 3840 || outputWidth * outputHeight * 4 > 40_000_000) {
+    v12Throw("E_V12_INVALID_CONFIG", "Output dimensions exceed safe runtime bounds: " + outputWidth + "x" + outputHeight);
+  }
+
+  const rawTemporal = cfg.temporal && typeof cfg.temporal === "object" ? cfg.temporal : {};
+  const temporalEnabled = rawTemporal.enabled !== undefined
+    ? !!rawTemporal.enabled
+    : (renderMode === V12_RENDER_MODES.CINEMA_EXPORT && Number(rawTemporal.sampleCount || 1) > 1);
+  let requestedSampleCount = temporalEnabled ? (Number(rawTemporal.sampleCount || 1) | 0) : 1;
+  if (![1, 4, 8].includes(requestedSampleCount)) {
+    if (requestedSampleCount <= 1) requestedSampleCount = 1;
+    else if (requestedSampleCount <= 4) requestedSampleCount = 4;
+    else requestedSampleCount = 8;
+  }
+  const shutterAngle = clampNum(
+    rawTemporal.shutterAngle !== undefined ? Number(rawTemporal.shutterAngle) : 180,
+    0,
+    360
+  );
+  const samplingPattern = "DETERMINISTIC_HALTON";
+
+  const degradation = computeV12DegradationPlan(
+    capabilities,
+    cfg.qualityTierOverride || null,
+    renderMode === V12_RENDER_MODES.CINEMA_EXPORT ? requestedSampleCount : 1
+  );
+
+  // Preview uses dynamic resolution scale (default 0.5-0.75 per tier); Cinema Export ALWAYS uses fixed output dimensions!
+  const requestedPreviewScale = cfg.previewResolutionScale !== undefined
+    ? clampNum(Number(cfg.previewResolutionScale), 0.25, 1.0)
+    : degradation.previewResolutionScale;
+
+  const resolutionScale = renderMode === V12_RENDER_MODES.CINEMA_EXPORT ? 1.0 : requestedPreviewScale;
+  const renderWidth = renderMode === V12_RENDER_MODES.CINEMA_EXPORT
+    ? outputWidth
+    : Math.min(outputWidth, v12RoundEven(outputWidth * resolutionScale));
+  const renderHeight = renderMode === V12_RENDER_MODES.CINEMA_EXPORT
+    ? outputHeight
+    : Math.min(outputHeight, v12RoundEven(outputHeight * resolutionScale));
+
+  return Object.freeze({
+    renderMode,
+    outputWidth,
+    outputHeight,
+    renderWidth,
+    renderHeight,
+    resolutionScale,
+    previewResolutionScale: requestedPreviewScale,
+    qualityTier: degradation.tierId,
+    degradation,
+    temporal: Object.freeze({
+      enabled: temporalEnabled && renderMode === V12_RENDER_MODES.CINEMA_EXPORT,
+      requestedSampleCount: renderMode === V12_RENDER_MODES.CINEMA_EXPORT ? requestedSampleCount : 1,
+      shutterAngle,
+      samplingPattern
+    })
+  });
+}
+
+// Capability-gated temporal accumulation format resolution (Section 4.4)
+// Hierarchy: RGBA32F -> RGBA16F -> RGBA8_BOUNDED -> SINGLE_SAMPLE_1X
+// Never claims 4x/8x when downgraded to 1x; exposes exact fallbackReason.
+function resolveV12AccumulationPlan(capabilities, modeConfig, opts) {
+  const o = opts || {};
+  const requested = modeConfig.temporal.requestedSampleCount;
+
+  if (modeConfig.renderMode !== V12_RENDER_MODES.CINEMA_EXPORT || requested <= 1) {
+    return Object.freeze({
+      requestedSampleCount: requested,
+      activeSampleCount: 1,
+      accumulationFormat: "SINGLE_SAMPLE_1X",
+      usesGpuFloatFbo: false,
+      fallbackReason: null
+    });
+  }
+
+  // Respect device quality-tier sample cap
+  const tierCap = modeConfig.degradation ? modeConfig.degradation.maxTemporalSamples : 1;
+  let active = Math.min(requested, tierCap);
+  const reasons = [];
+  if (active < requested) {
+    reasons.push("clamped_by_quality_tier_" + modeConfig.qualityTier);
+  }
+  if (active <= 1) {
+    return Object.freeze({
+      requestedSampleCount: requested,
+      activeSampleCount: 1,
+      accumulationFormat: "SINGLE_SAMPLE_1X",
+      usesGpuFloatFbo: false,
+      fallbackReason: reasons.join(";") || "tier_single_sample_only"
+    });
+  }
+
+  const rts = (capabilities && capabilities.renderTargets) || {};
+  if (!o.forceAllocationFailure && rts.rgba32fComplete) {
+    return Object.freeze({
+      requestedSampleCount: requested,
+      activeSampleCount: active,
+      accumulationFormat: "RGBA32F",
+      usesGpuFloatFbo: true,
+      fallbackReason: reasons.length ? reasons.join(";") : null
+    });
+  }
+  if (!o.forceAllocationFailure && rts.rgba16fComplete) {
+    reasons.push("rgba32f_unavailable_using_rgba16f");
+    return Object.freeze({
+      requestedSampleCount: requested,
+      activeSampleCount: active,
+      accumulationFormat: "RGBA16F",
+      usesGpuFloatFbo: true,
+      fallbackReason: reasons.join(";")
+    });
+  }
+  if (!o.forceAllocationFailure && capabilities && capabilities.webglVersion >= 2) {
+    // Fallback to bounded float32 accumulation over RGBA8 frames (exact normalized weights, zero overflow)
+    reasons.push("float_fbo_unavailable_using_rgba8_bounded");
+    return Object.freeze({
+      requestedSampleCount: requested,
+      activeSampleCount: active,
+      accumulationFormat: "RGBA8_BOUNDED",
+      usesGpuFloatFbo: false,
+      fallbackReason: reasons.join(";")
+    });
+  }
+
+  // Hard fallback to single sample 1x (e.g., OOM / allocation failure / no WebGL2)
+  reasons.push(o.forceAllocationFailure ? "fbo_allocation_failed_downgraded_to_1x" : "webgl2_unavailable_downgraded_to_1x");
+  return Object.freeze({
+    requestedSampleCount: requested,
+    activeSampleCount: 1,
+    accumulationFormat: "SINGLE_SAMPLE_1X",
+    usesGpuFloatFbo: false,
+    fallbackReason: reasons.join(";")
+  });
+}
+
+// Reusable FBO / CPU Accumulation Manager (cleared per output frame, zero cross-frame carry-over)
+function createV12AccumulationBuffer(tracker) {
+  let floatAccum = null;
+  let accumByteLen = 0;
+  let gpuRenderTarget = null;
+  let rtWidth = 0;
+  let rtHeight = 0;
+  let rtFormat = null;
+
+  function ensureGpuTarget(width, height, accumFormat) {
+    if (typeof THREE === "undefined" || typeof THREE.WebGLRenderTarget !== "function") return null;
+    if (accumFormat !== "RGBA32F" && accumFormat !== "RGBA16F") return null;
+    if (gpuRenderTarget && rtWidth === width && rtHeight === height && rtFormat === accumFormat) {
+      return gpuRenderTarget;
+    }
+    if (gpuRenderTarget && typeof gpuRenderTarget.dispose === "function") {
+      try { gpuRenderTarget.dispose(); } catch (_) {}
+    }
+    const texType = accumFormat === "RGBA32F" ? THREE.FloatType : THREE.HalfFloatType;
+    gpuRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+      type: texType,
+      format: THREE.RGBAFormat,
+      minFilter: THREE.LinearFilter,
+      magFilter: THREE.LinearFilter,
+      depthBuffer: true,
+      stencilBuffer: false
+    });
+    rtWidth = width;
+    rtHeight = height;
+    rtFormat = accumFormat;
+    if (tracker) tracker.track(gpuRenderTarget, "renderTarget");
+    return gpuRenderTarget;
+  }
+
+  function clearForFrame(width, height) {
+    const byteLen = width * height * 4;
+    if (!floatAccum || accumByteLen !== byteLen) {
+      floatAccum = new Float32Array(byteLen);
+      accumByteLen = byteLen;
+    } else {
+      floatAccum.fill(0);
+    }
+    return floatAccum;
+  }
+
+  function accumulateRgba(pixels, weight) {
+    if (!floatAccum || !pixels) return;
+    const len = Math.min(floatAccum.length, pixels.length);
+    for (let i = 0; i < len; i++) {
+      floatAccum[i] += pixels[i] * weight;
+    }
+  }
+
+  function resolveToUint8() {
+    if (!floatAccum) return new Uint8ClampedArray(0);
+    const out = new Uint8ClampedArray(floatAccum.length);
+    for (let i = 0; i < floatAccum.length; i++) {
+      out[i] = Math.max(0, Math.min(255, Math.round(floatAccum[i])));
+    }
+    return out;
+  }
+
+  function dispose() {
+    if (gpuRenderTarget && typeof gpuRenderTarget.dispose === "function") {
+      try { gpuRenderTarget.dispose(); } catch (_) {}
+    }
+    gpuRenderTarget = null;
+    rtWidth = 0;
+    rtHeight = 0;
+    rtFormat = null;
+    floatAccum = null;
+    accumByteLen = 0;
+  }
+
+  return Object.freeze({
+    ensureGpuTarget,
+    clearForFrame,
+    accumulateRgba,
+    resolveToUint8,
+    dispose
+  });
+}
+
+// Persistent SchemaVersion 120 Session Controller
+function createV12SessionController() {
+  let state = V12_LIFECYCLE_STATES.UNINITIALIZED;
+  let contextGeneration = 0;
+  let session = null;
+  let bridgeListener = null;
+  let activeRuntimeConfig = null;
+  let forceAccumAllocFail = false;
+
+  function setBridgeEventListener(fn) {
+    bridgeListener = typeof fn === "function" ? fn : null;
+  }
+
+  function emitBridgeEvent(type, payload) {
+    if (!bridgeListener) return;
+    try {
+      bridgeListener({
+        protocolVersion: V12_BRIDGE_PROTOCOL_VERSION,
+        type,
+        payload: payload || {},
+        timestampMs: Date.now()
+      });
+    } catch (_) {}
+  }
+
+  function transition(nextState, reason) {
+    const allowed = V12_VALID_TRANSITIONS[state] || [];
+    if (allowed.indexOf(nextState) === -1 && state !== nextState) {
+      v12Throw("E_V12_INVALID_TRANSITION", "Invalid lifecycle transition " + state + " -> " + nextState + (reason ? " (" + reason + ")" : ""));
+    }
+    const prev = state;
+    state = nextState;
+    return { prev, next: state, reason: reason || null };
+  }
+
+  function detachContextListeners(s) {
+    if (!s || !s.glCanvas || typeof s.glCanvas.removeEventListener !== "function") return;
+    try {
+      if (s.onContextLost) s.glCanvas.removeEventListener("webglcontextlost", s.onContextLost, false);
+      if (s.onContextRestored) s.glCanvas.removeEventListener("webglcontextrestored", s.onContextRestored, false);
+    } catch (_) {}
+  }
+
+  function disposeSessionInternal(reason) {
+    if (!session) {
+      if (state !== V12_LIFECYCLE_STATES.DISPOSED && state !== V12_LIFECYCLE_STATES.UNINITIALIZED) {
+        transition(V12_LIFECYCLE_STATES.DISPOSED, reason || "dispose");
+      } else {
+        state = V12_LIFECYCLE_STATES.DISPOSED;
+      }
+      return { alreadyDisposed: true, disposedResources: 0 };
+    }
+
+    const s = session;
+    session = null;
+    detachContextListeners(s);
+
+    let disposedResources = 0;
+    if (s.stage25d && typeof s.stage25d.disposeAllStages === "function") {
+      try { s.stage25d.disposeAllStages(); } catch (_) {}
+    }
+    if (s.rig2d && typeof s.rig2d.disposeAllRigs === "function") {
+      try { s.rig2d.disposeAllRigs(); } catch (_) {}
+    }
+    if (s.compositor && typeof s.compositor.dispose === "function") {
+      try { s.compositor.dispose(); } catch (_) {}
+    }
+    if (s.pmremCache && typeof s.pmremCache.disposeAll === "function") {
+      try { s.pmremCache.disposeAll(); } catch (_) {}
+    }
+    if (s.geoFactory && typeof s.geoFactory.disposeCache === "function") {
+      try { s.geoFactory.disposeCache(); } catch (_) {}
+    }
+    if (s.accum) {
+      try { s.accum.dispose(); } catch (_) {}
+    }
+    if (s.tracker) {
+      try {
+        s.tracker.trackSceneTree(s.scene);
+        const res = s.tracker.dispose();
+        disposedResources = res.disposedNow || 0;
+      } catch (_) {}
+    }
+    if (s.renderer && typeof s.renderer.dispose === "function") {
+      try { s.renderer.dispose(); } catch (_) {}
+    }
+    transition(V12_LIFECYCLE_STATES.DISPOSED, reason || "dispose");
+    return { alreadyDisposed: false, disposedResources, projectId: s.projectId };
+  }
+
+  function createSessionRenderer(width, height, isExport) {
+    ensureThreeLoaded();
+    const glCanvas = makeCanvas(width, height);
+    const renderer = new THREE.WebGLRenderer({
+      canvas: glCanvas,
+      antialias: true,
+      alpha: true,
+      preserveDrawingBuffer: true,
+      powerPreference: isExport ? "high-performance" : "default"
+    });
+    if (typeof renderer.setPixelRatio === "function") renderer.setPixelRatio(1);
+    if (typeof renderer.setSize === "function") renderer.setSize(width, height, false);
+    configureRendererColorPipeline(renderer, { mode: "cinema", toneMapping: "agx", exposure: 1.0 });
+    return { glCanvas, renderer };
+  }
+
+  function buildStudioContextObject(s, message) {
+    let setupRegistrar = null;
+    let onFrameRegistrar = null;
+    const geoFactory = createV12GeoFactory(s.tracker);
+    s.geoFactory = geoFactory;
+
+    const getRuntimeCtx = () => ({
+      projectId: s.projectId,
+      projectRevision: s.projectRevision || 1,
+      setProjectRevision: (rev) => { s.projectRevision = Number(rev) || 1; },
+      renderer: s.renderer,
+      scene: s.scene,
+      camera: s.camera,
+      tracker: s.tracker,
+      capabilities: s.capabilities,
+      qualityTier: s.capabilities.qualityTier,
+      renderMode: s.activeRenderMode || V12_RENDER_MODES.VIEWPORT_PREVIEW,
+      contextGeneration: s.contextGeneration,
+      pmremCache: s.pmremCache,
+      lookdev: s.lookdev,
+      compositor: s.compositor,
+      vault: s.vault,
+      ibl: s.iblNamespace || null,
+      iblNamespace: s.iblNamespace || null,
+      stage25d: s.stage25d || null
+    });
+
+    const iblNamespace = typeof createV12IblNamespace === "function"
+      ? createV12IblNamespace(getRuntimeCtx)
+      : Object.freeze({
+          createStudioSoftbox: (preset, opts) => createV12ProceduralIbl(s.renderer, preset, s.tracker, opts)
+        });
+    s.iblNamespace = iblNamespace;
+
+    const matNamespace = typeof createV12MaterialNamespace === "function"
+      ? createV12MaterialNamespace(s.tracker, getRuntimeCtx)
+      : Object.freeze({
+          physical: (opts) => createV12PhysicalMaterial(opts, s.tracker),
+          toon: (color, opts) => {
+            const m = typeof createToonMaterial === "function" ? createToonMaterial(color, opts) : new THREE.MeshToonMaterial({ color });
+            s.tracker.track(m, "material");
+            return m;
+          }
+        });
+    const stage25dNamespace = typeof createV12Stage25DNamespace === "function"
+      ? createV12Stage25DNamespace(getRuntimeCtx)
+      : null;
+    const rig2dNamespace = typeof createV12Rig2DNamespace === "function"
+      ? createV12Rig2DNamespace(getRuntimeCtx)
+      : null;
+    const modelNamespace = typeof createV12ModelNamespace === "function"
+      ? createV12ModelNamespace(getRuntimeCtx)
+      : null;
+
+    s.stage25d = stage25dNamespace;
+    s.rig2d = rig2dNamespace;
+    s.model = modelNamespace;
+
+    const placeNamespace = typeof createV12PlaceNamespace === "function"
+      ? createV12PlaceNamespace(getRuntimeCtx)
+      : null;
+    const lookdevDirector = typeof createV12LookDevPresetDirector === "function"
+      ? createV12LookDevPresetDirector(getRuntimeCtx)
+      : s.lookdev;
+    const camDirector = typeof createV12CameraDirector === "function"
+      ? createV12CameraDirector(getRuntimeCtx)
+      : null;
+    const studioLinter = typeof createV12StudioLinter === "function"
+      ? createV12StudioLinter(getRuntimeCtx, (lintEv) => {
+          if (lintEv && lintEv.type) {
+            emitBridgeEvent(lintEv.type, lintEv);
+          }
+        })
+      : null;
+
+    s.place = placeNamespace;
+    s.lookdevDirector = lookdevDirector;
+    s.camDirector = camDirector;
+    s.studioLinter = studioLinter;
+
+    // Phase 4 Audio-First Director runtime (word timeline, canonical ducking, Auto-Karaoke, word triggers)
+    const audioDirector = typeof createV12AudioDirectorRuntime === "function"
+      ? createV12AudioDirectorRuntime({
+          wordTimestamps: message && message.wordTimestamps ? message.wordTimestamps : null,
+          duckingCurve: message && message.duckingCurve ? message.duckingCurve : null,
+          masteringResult: message && message.masteringResult ? message.masteringResult : null,
+          subtitlesConfig: (message && (message.karaokeSubtitles || (message.subtitles && message.subtitles.karaoke))) || null,
+          fps: (message && message.fps) || 30
+        })
+      : null;
+    s.audioDirector = audioDirector;
+    if (studioLinter && typeof createV12Phase4AudioLintProvider === "function" && message && (message.masteringResult || message.duckingCurve)) {
+      studioLinter.registerAudioProvider(createV12Phase4AudioLintProvider({
+        masteringResult: message.masteringResult || null,
+        duckingCurve: message.duckingCurve || null,
+        wordTimestamps: message.wordTimestamps || null
+      }));
+    }
+
+    const postNamespace = Object.freeze({
+      configure(cfg) {
+        const res = s.compositor ? s.compositor.configure(cfg) : null;
+        if (s.lookdev && cfg && typeof cfg === "object") {
+          s.lookdev.configure({ postProcessing: cfg });
+        }
+        return res;
+      },
+      getStatus() {
+        return s.compositor ? s.compositor.getStatus() : null;
+      },
+      getConfig() {
+        return s.compositor ? s.compositor.getConfig() : s.postConfig;
+      }
+    });
+
+    const topSc = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
+    const mergedCam = Object.assign({}, topSc.cam || {}, camDirector ? {
+      direct: camDirector.direct,
+      OPTICAL_CONTRACT: camDirector.OPTICAL_CONTRACT,
+      SHOT_TYPES: camDirector.SHOT_TYPES,
+      getActiveController: camDirector.getActiveController
+    } : {});
+
+    const mergedMat = Object.assign({}, topSc.mat || {}, matNamespace || {});
+    const v12Sc = Object.assign({}, topSc, {
+      geo: geoFactory,
+      mat: mergedMat,
+      ibl: iblNamespace,
+      lookdev: lookdevDirector || s.lookdev,
+      post: postNamespace,
+      model: modelNamespace,
+      stage25d: stage25dNamespace,
+      rig2d: rig2dNamespace,
+      vault: s.vault,
+      place: placeNamespace,
+      cam: mergedCam
+    });
+
+    const studioObj = {
+      schemaVersion: V12_SCHEMA_VERSION,
+      projectId: s.projectId,
+      get projectRevision() { return s.projectRevision || 1; },
+      contextGeneration: s.contextGeneration,
+      THREE,
+      scene: s.scene,
+      camera: s.camera,
+      renderer: s.renderer,
+      capabilities: s.capabilities,
+      qualityTier: s.capabilities.qualityTier,
+      state: s.userState,
+      props: Object.freeze(message.props || {}),
+      seed: (message.seed | 0) || 42,
+      sc: v12Sc,
+      geo: geoFactory,
+      mat: matNamespace,
+      ibl: iblNamespace,
+      lookdev: lookdevDirector || s.lookdev,
+      post: postNamespace,
+      model: modelNamespace,
+      stage25d: stage25dNamespace,
+      rig2d: rig2dNamespace,
+      vault: s.vault,
+      place: placeNamespace,
+      cam: mergedCam,
+      audio: audioDirector ? Object.freeze({
+        atWord: audioDirector.atWord,
+        betweenWords: audioDirector.betweenWords,
+        words: audioDirector.words,
+        ducking: audioDirector.ducking,
+        subtitles: audioDirector.subtitles
+      }) : null,
+      timeline: audioDirector ? audioDirector.timeline : null,
+      subtitles: audioDirector ? audioDirector.subtitles : null,
+      lint(opts) {
+        return studioLinter ? studioLinter.lint(opts) : null;
+      },
+      revertLintFixes(fixes) {
+        return studioLinter ? studioLinter.revertFixes(fixes) : { ok: false, revertedCount: 0, revertedIds: [] };
+      },
+      registerAudioLintProvider(providerFn) {
+        return studioLinter ? studioLinter.registerAudioProvider(providerFn) : { ok: false };
+      },
+      track(resource, kind) {
+        return s.tracker.track(resource, kind);
+      },
+      getCapabilities() {
+        return typeof buildV12Phase2CapabilityReport === "function"
+          ? buildV12Phase2CapabilityReport(
+              s.capabilities,
+              s.compositor ? s.compositor.getStatus() : null,
+              s.lookdev ? s.lookdev.getConfig() : null
+            )
+          : s.capabilities;
+      },
+      setEnvironment(presetName, opts) {
+        const o = opts || {};
+        s.ibl = iblNamespace.createStudioSoftbox(presetName || "clean_cyclorama", Object.assign({}, o, {
+          applyToScene: true,
+          applyBackground: !!o.background
+        }));
+        if (s.lookdev && (o.exposure !== undefined || o.toneMapping !== undefined || o.intensity !== undefined)) {
+          s.lookdev.configure({
+            toneMapping: o.toneMapping || undefined,
+            exposure: o.exposure !== undefined ? o.exposure : undefined,
+            environment: {
+              preset: s.ibl.preset,
+              intensity: o.intensity !== undefined ? o.intensity : undefined
+            }
+          });
+        }
+        return s.ibl;
+      },
+      setToneMapping(modeName, exposure) {
+        if (s.lookdev) {
+          s.lookdev.configure({
+            toneMapping: modeName || "AGX",
+            exposure: exposure !== undefined ? Number(exposure) : undefined
+          });
+        } else {
+          configureRendererColorPipeline(s.renderer, {
+            mode: modeName === "none" ? "toon" : "cinema",
+            toneMapping: modeName || "agx",
+            exposure: exposure !== undefined ? exposure : 1.0
+          });
+        }
+        s.postConfig.toneMapping = modeName || "agx";
+        if (exposure !== undefined) s.postConfig.exposure = Number(exposure);
+      },
+      setup(fn) {
+        if (setupRegistrar) setupRegistrar(fn);
+      },
+      onFrame(fn) {
+        if (onFrameRegistrar) onFrameRegistrar(fn);
+      },
+      __bindRegistrars(regSetup, regOnFrame) {
+        setupRegistrar = regSetup;
+        onFrameRegistrar = regOnFrame;
+      }
+    };
+    return studioObj;
+  }
+
+  function initializeSession(projectId, sourceBody, width, height, message, isExport, isRestore) {
+    if (!isRestore) {
+      disposeSessionInternal("reinitialize");
+    }
+    transition(isRestore ? V12_LIFECYCLE_STATES.RESTORING : V12_LIFECYCLE_STATES.INITIALIZING, projectId);
+    contextGeneration++;
+    const gen = contextGeneration;
+
+    let glCanvas = null;
+    let renderer = null;
+    let tracker = createV12ResourceRegistry(projectId, gen);
+    try {
+      const created = createSessionRenderer(width, height, isExport);
+      glCanvas = created.glCanvas;
+      renderer = created.renderer;
+      const capabilities = detectV12RendererCapabilities(renderer);
+      const scene = new THREE.Scene();
+      const camera = new THREE.PerspectiveCamera(45, Math.max(0.1, width / Math.max(1, height)), 0.1, 200);
+      camera.position.set(0, 1.5, 5);
+      camera.lookAt(0, 0, 0);
+
+      // Apply quality-tier shadow settings
+      const tier = V12_QUALITY_TIERS[capabilities.qualityTier] || V12_QUALITY_TIERS.MOBILE_LOW;
+      if (renderer.shadowMap) {
+        renderer.shadowMap.enabled = tier.shadowMapSize >= 512;
+        if (typeof THREE.PCFSoftShadowMap !== "undefined") {
+          renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+        }
+      }
+
+      const accum = createV12AccumulationBuffer(tracker);
+      const pmremCache = typeof createV12PmremCache === "function" ? createV12PmremCache(6) : null;
+      const compositor = typeof createV12MultiPassCompositor === "function"
+        ? createV12MultiPassCompositor(renderer, capabilities, tracker, {
+            contextGeneration: gen,
+            seed: (message.seed | 0) || 42
+          })
+        : null;
+      const vault = typeof createV12VaultNamespace === "function"
+        ? createV12VaultNamespace(() => ({ projectId }))
+        : null;
+      if (vault && message && message.vaultManifest) {
+        try { vault.syncManifest(message.vaultManifest); } catch (_) {}
+      }
+
+      const postConfig = {
+        toneMapping: "agx",
+        exposure: 1.0,
+        bloom: { enabled: tier.bloomEnabled, threshold: 0.9, strength: 0.2 },
+        vignette: 0.0,
+        chromaticAberration: 0.0,
+        grain: 0.0
+      };
+
+      const newSession = {
+        projectId,
+        projectRevision: Number.isInteger(message && message.projectRevision) ? message.projectRevision : 1,
+        activeRenderMode: isExport ? V12_RENDER_MODES.CINEMA_EXPORT : V12_RENDER_MODES.VIEWPORT_PREVIEW,
+        sourceBody,
+        sourceHash: v12HashString(sourceBody),
+        contextGeneration: gen,
+        glCanvas,
+        renderer,
+        capabilities,
+        scene,
+        camera,
+        tracker,
+        accum,
+        pmremCache,
+        compositor,
+        lookdev: null,
+        lookdevDirector: null,
+        place: null,
+        camDirector: null,
+        studioLinter: null,
+        iblNamespace: null,
+        geoFactory: null,
+        stage25d: null,
+        rig2d: null,
+        model: null,
+        vault,
+        ibl: null,
+        postConfig,
+        userState: {},
+        setupCount: 0,
+        frameCount: 0,
+        lastTelemetry: null,
+        callbacks: null,
+        studioObj: null,
+        lastMessage: message,
+        onContextLost: null,
+        onContextRestored: null
+      };
+
+      newSession.lookdev = typeof createV12LookDevController === "function"
+        ? createV12LookDevController(newSession)
+        : null;
+
+      // Attach real WebGL context loss / restoration handlers
+      newSession.onContextLost = (ev) => {
+        if (ev && typeof ev.preventDefault === "function") ev.preventDefault();
+        if (session !== newSession) return;
+        contextGeneration++;
+        newSession.staleGeneration = newSession.contextGeneration;
+        if (newSession.compositor && typeof newSession.compositor.handleContextLost === "function") {
+          try { newSession.compositor.handleContextLost(); } catch (_) {}
+        }
+        if (newSession.pmremCache && typeof newSession.pmremCache.disposeAll === "function") {
+          try { newSession.pmremCache.disposeAll(); } catch (_) {}
+        }
+        transition(V12_LIFECYCLE_STATES.CONTEXT_LOST, "webglcontextlost");
+        emitBridgeEvent("runtime.contextLost", {
+          projectId: newSession.projectId,
+          contextGeneration: contextGeneration,
+          lifecycleState: state
+        });
+      };
+
+      newSession.onContextRestored = () => {
+        if (session !== newSession) return;
+        try {
+          if (newSession.compositor && typeof newSession.compositor.dispose === "function") {
+            newSession.compositor.dispose();
+          }
+          if (newSession.pmremCache && typeof newSession.pmremCache.disposeAll === "function") {
+            newSession.pmremCache.disposeAll();
+          }
+          if (newSession.tracker) {
+            newSession.tracker.trackSceneTree(newSession.scene);
+            newSession.tracker.dispose();
+          }
+          if (newSession.accum) newSession.accum.dispose();
+          initializeSession(
+            newSession.projectId,
+            newSession.sourceBody,
+            newSession.glCanvas.width || width,
+            newSession.glCanvas.height || height,
+            newSession.lastMessage || message,
+            isExport,
+            true
+          );
+          emitBridgeEvent("runtime.contextRestored", {
+            projectId: newSession.projectId,
+            contextGeneration: contextGeneration,
+            lifecycleState: state,
+            setupCount: session ? session.setupCount : 0
+          });
+        } catch (restoreErr) {
+          transition(V12_LIFECYCLE_STATES.FAILED, restoreErr.message);
+          emitBridgeEvent("runtime.contextRestoreFailed", {
+            projectId: newSession.projectId,
+            error: String(restoreErr && restoreErr.message || restoreErr)
+          });
+        }
+      };
+
+      if (glCanvas && typeof glCanvas.addEventListener === "function") {
+        glCanvas.addEventListener("webglcontextlost", newSession.onContextLost, false);
+        glCanvas.addEventListener("webglcontextrestored", newSession.onContextRestored, false);
+      }
+
+      const studioObj = buildStudioContextObject(newSession, message);
+      newSession.studioObj = studioObj;
+
+      const resolveCallbacks = compileV12PersistentScript(sourceBody);
+      const S = Math.min(width, height) / 1080;
+      const baseUi = typeof makeUiApi === "function" ? makeUiApi(S) : {};
+      const audioStub = typeof makeAudioReactRuntime === "function"
+        ? makeAudioReactRuntime(message, 0, message.fps || 30, message.totalFrames || 180)
+        : null;
+      const helpers = {
+        THREE,
+        sc: studioObj.sc,
+        stage25d: studioObj.stage25d,
+        rig2d: studioObj.rig2d,
+        vault: studioObj.vault,
+        ease,
+        spring,
+        interpolate,
+        bezier,
+        lerp: lerpNum,
+        clamp: clampNum,
+        rand: (idx) => seededRandom((message.seed | 0) || 42, idx | 0),
+        ktype: typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null,
+        layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
+        vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
+        ui: baseUi,
+        fx: {},
+        audio: Object.freeze(Object.assign({ react: audioStub }, newSession.audioDirector ? {
+          atWord: newSession.audioDirector.atWord,
+          betweenWords: newSession.audioDirector.betweenWords,
+          words: newSession.audioDirector.words,
+          ducking: newSession.audioDirector.ducking,
+          subtitles: newSession.audioDirector.subtitles
+        } : {})),
+        timeline: newSession.audioDirector ? newSession.audioDirector.timeline : null
+      };
+
+      const callbacks = resolveCallbacks(studioObj, helpers);
+      newSession.callbacks = callbacks;
+
+      // Invoke setup(studio) EXACTLY ONCE for this context generation
+      if (typeof callbacks.setupFn === "function") {
+        const origRandom = Math.random;
+        let detIdx = ((message.seed | 0) ^ 0x51a7f3) | 0;
+        Math.random = () => {
+          detIdx = (detIdx + 1) | 0;
+          return seededRandom((message.seed | 0) || 42, detIdx);
+        };
+        try {
+          callbacks.setupFn(studioObj);
+          newSession.setupCount = 1;
+        } finally {
+          Math.random = origRandom;
+        }
+      }
+
+      newSession.tracker.trackSceneTree(newSession.scene);
+      session = newSession;
+      transition(V12_LIFECYCLE_STATES.READY, "setup_complete");
+      return session;
+    } catch (err) {
+      // Failed initialization cleanly disposes partial GPU allocations & enters FAILED state
+      try { tracker.dispose(); } catch (_) {}
+      try { if (renderer && typeof renderer.dispose === "function") renderer.dispose(); } catch (_) {}
+      session = null;
+      if (state !== V12_LIFECYCLE_STATES.FAILED) {
+        transition(V12_LIFECYCLE_STATES.FAILED, String(err && err.message || err));
+      }
+      throw err;
+    }
+  }
+
+  function evaluateFrame(displayCanvas, displayCtx, message, isExportMode) {
+    const tFrameStart = typeof performance !== "undefined" ? performance.now() : Date.now();
+    const { W, H, frame, fps, D, totalFrames } = validateMessage(message);
+    const projectId = String(message.projectId || "v12_default_project");
+    const sourceHash = v12HashString(message.sourceBody);
+
+    // Suspended during WebGL context loss
+    if (state === V12_LIFECYCLE_STATES.CONTEXT_LOST && session && session.projectId === projectId && session.sourceHash === sourceHash) {
+      return {
+        suspended: true,
+        lifecycleState: state,
+        contextGeneration,
+        frame,
+        width: W,
+        height: H,
+        renderMs: 0
+      };
+    }
+
+    // Initialize or reload ONLY when session is absent, project changed, source changed, or previous session was disposed/failed
+    const needsInit =
+      !session ||
+      state === V12_LIFECYCLE_STATES.UNINITIALIZED ||
+      state === V12_LIFECYCLE_STATES.DISPOSED ||
+      state === V12_LIFECYCLE_STATES.FAILED ||
+      session.projectId !== projectId ||
+      session.sourceHash !== sourceHash;
+
+    if (needsInit) {
+      initializeSession(projectId, message.sourceBody, W, H, message, isExportMode, false);
+    }
+
+    if (state !== V12_LIFECYCLE_STATES.READY || !session) {
+      v12Throw("E_V12_SESSION_NOT_READY", "Persistent scene session is in state " + state);
+    }
+
+    session.lastMessage = message;
+
+    // Resolve dual-speed mode config (VIEWPORT_PREVIEW vs CINEMA_EXPORT)
+    const rawModeCfg = Object.assign(
+      {},
+      activeRuntimeConfig || {},
+      message.runtimeConfig || {},
+      {
+        renderMode: isExportMode ? V12_RENDER_MODES.CINEMA_EXPORT : (message.renderMode || V12_RENDER_MODES.VIEWPORT_PREVIEW),
+        outputWidth: W,
+        outputHeight: H
+      }
+    );
+    if (message.temporal && typeof message.temporal === "object") {
+      rawModeCfg.temporal = Object.assign({}, rawModeCfg.temporal || {}, message.temporal);
+    } else if (isExportMode && message.temporalSampleCount !== undefined) {
+      rawModeCfg.temporal = Object.assign({}, rawModeCfg.temporal || {}, {
+        enabled: Number(message.temporalSampleCount) > 1,
+        sampleCount: Number(message.temporalSampleCount),
+        shutterAngle: message.shutterAngle !== undefined ? Number(message.shutterAngle) : 180
+      });
+    } else if (isExportMode && message.motionBlurSamples !== undefined && Number(message.motionBlurSamples) > 1) {
+      rawModeCfg.temporal = Object.assign({}, rawModeCfg.temporal || {}, {
+        enabled: true,
+        sampleCount: Number(message.motionBlurSamples),
+        shutterAngle: message.shutterAngle !== undefined ? Number(message.shutterAngle) : 180
+      });
+    }
+
+    const modeConfig = validateV12RuntimeModeConfig(rawModeCfg, session.capabilities);
+    session.activeRenderMode = modeConfig.renderMode;
+    const accumPlan = resolveV12AccumulationPlan(session.capabilities, modeConfig, {
+      forceAllocationFailure: forceAccumAllocFail || !!message.__forceAccumAllocFail
+    });
+
+    const renderW = modeConfig.renderWidth;
+    const renderH = modeConfig.renderHeight;
+
+    // Resize WebGL renderer & camera aspect ONLY when render dimensions change
+    if (session.glCanvas.width !== renderW || session.glCanvas.height !== renderH) {
+      if (typeof session.renderer.setSize === "function") {
+        session.renderer.setSize(renderW, renderH, false);
+      } else {
+        session.glCanvas.width = renderW;
+        session.glCanvas.height = renderH;
+      }
+    }
+    if (session.camera && session.camera.isPerspectiveCamera) {
+      const targetAspect = renderW / Math.max(1, renderH);
+      if (Math.abs((session.camera.aspect || 0) - targetAspect) > 1e-4) {
+        session.camera.aspect = targetAspect;
+        if (typeof session.camera.updateProjectionMatrix === "function") {
+          session.camera.updateProjectionMatrix();
+        }
+      }
+    }
+
+    const schedule = computeV12TemporalSampleSchedule(
+      frame,
+      fps,
+      accumPlan.activeSampleCount,
+      modeConfig.temporal.shutterAngle
+    );
+
+    let jsEvalMs = 0;
+    let gpuSubmitMs = 0;
+    let readbackMs = 0;
+    let finalPixelsBuffer = null;
+
+    const audioReact = typeof makeAudioReactRuntime === "function"
+      ? makeAudioReactRuntime(message, frame, fps, totalFrames)
+      : null;
+
+    const runSingleSubSample = (sampleSpec) => {
+      if (session.audioDirector && typeof session.audioDirector.setTime === "function") {
+        session.audioDirector.setTime(sampleSpec.sampleTimeSec);
+      }
+      const frameAudio = Object.freeze(Object.assign(
+        {},
+        audioReact || {},
+        { react: audioReact },
+        session.audioDirector ? {
+          atWord: session.audioDirector.atWord,
+          betweenWords: session.audioDirector.betweenWords,
+          words: session.audioDirector.words,
+          ducking: session.audioDirector.ducking,
+          subtitles: session.audioDirector.subtitles
+        } : {}
+      ));
+      const frameState = validateV12FrameState({
+        schemaVersion: V12_SCHEMA_VERSION,
+        projectId: session.projectId,
+        frameIndex: frame,
+        timeSec: Number((frame / fps).toFixed(9)),
+        fps,
+        durationInFrames: totalFrames,
+        renderMode: modeConfig.renderMode,
+        sampleIndex: sampleSpec.sampleIndex,
+        sampleCount: sampleSpec.sampleCount,
+        sampleTimeSec: sampleSpec.sampleTimeSec,
+        qualityTier: modeConfig.qualityTier,
+        // Ergonomic deterministic aliases
+        t: sampleSpec.sampleTimeSec,
+        frame,
+        duration: D,
+        progress: frame / Math.max(1, totalFrames - 1),
+        width: renderW,
+        height: renderH,
+        outputWidth: W,
+        outputHeight: H,
+        seed: (message.seed | 0) || 42,
+        props: Object.freeze(message.props || {}),
+        isExport: modeConfig.renderMode === V12_RENDER_MODES.CINEMA_EXPORT,
+        audio: frameAudio,
+        timeline: session.audioDirector ? session.audioDirector.timeline : null,
+        subtitles: session.audioDirector ? session.audioDirector.subtitles : null,
+        scene: session.scene,
+        camera: session.camera,
+        renderer: session.renderer,
+        studio: session.studioObj,
+        state: session.userState
+      });
+
+      const tEval0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+      const origRandom = Math.random;
+      // Deterministic PRNG keyed strictly to (seed, frameIndex, sampleIndex)
+      let detIdx = (((message.seed | 0) ^ (frame * 2654435761)) ^ (sampleSpec.sampleIndex * 2246822519)) | 0;
+      Math.random = () => {
+        detIdx = (detIdx + 1) | 0;
+        return seededRandom((message.seed | 0) || 42, detIdx);
+      };
+      try {
+        session.callbacks.onFrameFn(frameState);
+      } finally {
+        Math.random = origRandom;
+      }
+      jsEvalMs += (typeof performance !== "undefined" ? performance.now() : Date.now()) - tEval0;
+
+      // Apply deterministic Halton sub-pixel camera jitter when multi-sampling
+      const useJitter = sampleSpec.sampleCount > 1 && session.camera && typeof session.camera.setViewOffset === "function";
+      if (useJitter) {
+        session.camera.setViewOffset(renderW, renderH, sampleSpec.jitterX, sampleSpec.jitterY, renderW, renderH);
+      }
+
+      const tGpu0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+      try {
+        if (session.compositor && typeof session.compositor.execute === "function") {
+          session.compositor.execute(session.scene, session.camera, renderW, renderH, {
+            frameIndex: frame,
+            sampleIndex: sampleSpec.sampleIndex,
+            seed: (message.seed | 0) || 42,
+            renderMode: modeConfig.renderMode
+          });
+        } else if (typeof session.renderer.render === "function") {
+          session.renderer.render(session.scene, session.camera);
+        }
+      } finally {
+        if (useJitter && typeof session.camera.clearViewOffset === "function") {
+          session.camera.clearViewOffset();
+        }
+      }
+      gpuSubmitMs += (typeof performance !== "undefined" ? performance.now() : Date.now()) - tGpu0;
+    };
+
+    if (displayCanvas.width !== W || displayCanvas.height !== H) {
+      displayCanvas.width = W;
+      displayCanvas.height = H;
+    }
+    displayCtx.setTransform(1, 0, 0, 1, 0, 0);
+    displayCtx.globalAlpha = 1;
+    displayCtx.globalCompositeOperation = "source-over";
+    displayCtx.clearRect(0, 0, W, H);
+
+    if (accumPlan.activeSampleCount > 1) {
+      // Clear accumulation buffer every output frame -> ZERO cross-frame carry-over
+      session.accum.clearForFrame(W, H);
+      if (accumPlan.usesGpuFloatFbo) {
+        try {
+          session.accum.ensureGpuTarget(renderW, renderH, accumPlan.accumulationFormat);
+        } catch (_) {}
+      }
+      for (let s = 0; s < schedule.length; s++) {
+        runSingleSubSample(schedule[s]);
+        const tRead0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+        displayCtx.clearRect(0, 0, W, H);
+        displayCtx.drawImage(session.glCanvas, 0, 0, W, H);
+        const px = displayCtx.getImageData(0, 0, W, H).data;
+        session.accum.accumulateRgba(px, schedule[s].weight);
+        readbackMs += (typeof performance !== "undefined" ? performance.now() : Date.now()) - tRead0;
+      }
+      const resolved = session.accum.resolveToUint8();
+      if (typeof displayCtx.putImageData === "function" && typeof ImageData !== "undefined") {
+        try {
+          displayCtx.putImageData(new ImageData(resolved, W, H), 0, 0);
+        } catch (_) {}
+      }
+      finalPixelsBuffer = resolved.buffer;
+    } else {
+      runSingleSubSample(schedule[0]);
+      const tRead0 = typeof performance !== "undefined" ? performance.now() : Date.now();
+      displayCtx.drawImage(session.glCanvas, 0, 0, W, H);
+      if (isExportMode) {
+        const px = displayCtx.getImageData(0, 0, W, H).data;
+        finalPixelsBuffer = (px.byteOffset === 0 && px.byteLength === px.buffer.byteLength)
+          ? px.buffer
+          : px.buffer.slice(px.byteOffset, px.byteOffset + px.byteLength);
+      }
+      readbackMs += (typeof performance !== "undefined" ? performance.now() : Date.now()) - tRead0;
+    }
+
+    // Phase 4 Auto-Karaoke HUD overlay rendered AFTER 3D/FBO post-processing (excludeFromPost: true)
+    if (
+      session.audioDirector &&
+      session.audioDirector.subtitles &&
+      session.audioDirector.subtitles.enabled &&
+      !(message && message.karaokeSubtitles && message.karaokeSubtitles.autoRender === false)
+    ) {
+      const frameTimeSec = Number((frame / fps).toFixed(9));
+      const drawn = session.audioDirector.subtitles.render(displayCtx, frameTimeSec, W, H);
+      if (isExportMode && drawn && drawn.visible) {
+        const pxHud = displayCtx.getImageData(0, 0, W, H).data;
+        finalPixelsBuffer = (pxHud.byteOffset === 0 && pxHud.byteLength === pxHud.buffer.byteLength)
+          ? pxHud.buffer
+          : pxHud.buffer.slice(pxHud.byteOffset, pxHud.byteOffset + pxHud.byteLength);
+      }
+    }
+
+    session.frameCount++;
+    session.tracker.trackSceneTree(session.scene);
+
+    const frameTimeMs = (typeof performance !== "undefined" ? performance.now() : Date.now()) - tFrameStart;
+    const rInfo = session.renderer && session.renderer.info ? session.renderer.info : null;
+    const trackerCounts = session.tracker.getCounts();
+
+    const telemetry = Object.freeze({
+      protocolVersion: V12_BRIDGE_PROTOCOL_VERSION,
+      schemaVersion: V12_SCHEMA_VERSION,
+      projectId: session.projectId,
+      lifecycleState: state,
+      contextGeneration: session.contextGeneration,
+      renderMode: modeConfig.renderMode,
+      qualityTier: modeConfig.qualityTier,
+      frameIndex: frame,
+      renderWidth: renderW,
+      renderHeight: renderH,
+      outputWidth: W,
+      outputHeight: H,
+      resolutionScale: modeConfig.resolutionScale,
+      frameTimeMs: Number(frameTimeMs.toFixed(3)),
+      jsEvalMs: Number(jsEvalMs.toFixed(3)),
+      gpuSubmitMs: Number(gpuSubmitMs.toFixed(3)),
+      readbackMs: Number(readbackMs.toFixed(3)),
+      encodeMs: null,
+      drawCalls: rInfo && rInfo.render && typeof rInfo.render.calls === "number" ? rInfo.render.calls : null,
+      triangles: rInfo && rInfo.render && typeof rInfo.render.triangles === "number" ? rInfo.render.triangles : null,
+      activeGeometries: rInfo && rInfo.memory && typeof rInfo.memory.geometries === "number"
+        ? rInfo.memory.geometries
+        : trackerCounts.byKind.geometry,
+      activeTextures: rInfo && rInfo.memory && typeof rInfo.memory.textures === "number"
+        ? rInfo.memory.textures
+        : trackerCounts.byKind.texture,
+      trackedGpuResources: trackerCounts.totalActive,
+      gpuMemoryEstimateBytes: trackerCounts.gpuMemoryEstimateBytes,
+      requestedSampleCount: accumPlan.requestedSampleCount,
+      activeSampleCount: accumPlan.activeSampleCount,
+      accumulationFormat: accumPlan.accumulationFormat,
+      fallbackReason: accumPlan.fallbackReason,
+      setupCount: session.setupCount,
+      evaluatedFrames: session.frameCount
+    });
+
+    session.lastTelemetry = telemetry;
+    emitBridgeEvent("render.telemetry", telemetry);
+
+    return {
+      frame,
+      token: message.token,
+      width: W,
+      height: H,
+      buffer: finalPixelsBuffer,
+      verticalFlipped: false,
+      renderMs: frameTimeMs,
+      runtimeMode: "v12-persistent",
+      schemaVersion: V12_SCHEMA_VERSION,
+      isDomMode: false,
+      fontsLoaded: __fontsLoaded,
+      threeLoaded: __threeReady,
+      uses3d: true,
+      softwareGpu: __gpuProfile.isSoftware,
+      telemetry
+    };
+  }
+
+  return Object.freeze({
+    evaluateFrame,
+    configureRuntimeMode(config) {
+      const caps = session ? session.capabilities : detectV12RendererCapabilities(null);
+      activeRuntimeConfig = validateV12RuntimeModeConfig(config, caps);
+      return activeRuntimeConfig;
+    },
+    getLifecycleState() {
+      return {
+        state,
+        contextGeneration,
+        projectId: session ? session.projectId : null,
+        setupCount: session ? session.setupCount : 0,
+        frameCount: session ? session.frameCount : 0,
+        capabilities: session ? session.capabilities : null,
+        resources: session && session.tracker ? session.tracker.getCounts() : null
+      };
+    },
+    getLastTelemetry() {
+      return session ? session.lastTelemetry : null;
+    },
+    getActiveScene() {
+      return session ? session.scene : null;
+    },
+    getActiveCamera() {
+      return session ? session.camera : null;
+    },
+    getActiveRenderer() {
+      return session ? session.renderer : null;
+    },
+    triggerContextLost(eventObj) {
+      if (session && typeof session.onContextLost === "function") {
+        session.onContextLost(eventObj || { preventDefault() {} });
+        return true;
+      }
+      return false;
+    },
+    triggerContextRestored() {
+      if (session && typeof session.onContextRestored === "function") {
+        session.onContextRestored();
+        return true;
+      }
+      return false;
+    },
+    syncVaultManifest(manifest) {
+      if (session && session.vault && typeof session.vault.syncManifest === "function") {
+        return session.vault.syncManifest(manifest);
+      }
+      return typeof validateV12VaultManifest === "function" ? validateV12VaultManifest(manifest) : null;
+    },
+    getPhase2Capabilities() {
+      if (session && session.studioObj && typeof session.studioObj.getCapabilities === "function") {
+        return session.studioObj.getCapabilities();
+      }
+      return typeof buildV12Phase2CapabilityReport === "function"
+        ? buildV12Phase2CapabilityReport(detectV12RendererCapabilities(null), null, null)
+        : null;
+    },
+    getCompositorStatus() {
+      return session && session.compositor ? session.compositor.getStatus() : null;
+    },
+    runLint(options) {
+      if (session && session.studioObj && typeof session.studioObj.lint === "function") {
+        return session.studioObj.lint(options);
+      }
+      if (typeof createV12StudioLinter === "function") {
+        return createV12StudioLinter(() => ({}), (ev) => { if (ev && ev.type) emitBridgeEvent(ev.type, ev); }).lint(options);
+      }
+      return null;
+    },
+    revertLintFixes(fixes) {
+      return session && session.studioObj && typeof session.studioObj.revertLintFixes === "function"
+        ? session.studioObj.revertLintFixes(fixes)
+        : { ok: false, revertedCount: 0, revertedIds: [] };
+    },
+    registerAudioLintProvider(fn) {
+      return session && session.studioObj && typeof session.studioObj.registerAudioLintProvider === "function"
+        ? session.studioObj.registerAudioLintProvider(fn)
+        : { ok: false };
+    },
+    setForceAccumulationAllocFail(flag) {
+      forceAccumAllocFail = !!flag;
+    },
+    setBridgeEventListener,
+    dispose(reason) {
+      return disposeSessionInternal(reason || "explicit_dispose");
+    }
+  });
+}
+
+const __v12SessionController = createV12SessionController();
+
+// ===== scripts/worker_parts/04n4_v12_stage25d_and_rig2d.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 2) — 2.5D DEPTH STAGE (stage25d.*)
+// & 2D RIGGING / CHARACTER DEFORMATION ENGINE (rig2d.*)
+// Mobile GPU Safe · Offline-First · Deterministic · Zero-Stub
+// =======================================================
+
+function v12IsFiniteNum(v) {
+  return typeof v === "number" && Number.isFinite(v);
+}
+
+function v12AssertFinite(val, label, code) {
+  const n = Number(val);
+  if (!Number.isFinite(n)) {
+    v12Throw(code || "E_V12_NON_FINITE", label + " must be a finite number (got " + val + ").");
+  }
+  return n;
+}
+
+function v12IsRemoteAssetUrl(ref) {
+  if (typeof ref !== "string") return false;
+  const s = ref.trim().toLowerCase();
+  return (
+    s.startsWith("http://") ||
+    s.startsWith("https://") ||
+    s.startsWith("//") ||
+    s.startsWith("ftp://") ||
+    s.startsWith("ws://") ||
+    s.startsWith("wss://") ||
+    s.startsWith("file://")
+  );
+}
+
+function v12SanitizeInlineSvg(svgText) {
+  const s = String(svgText || "");
+  if (!/<svg[\s>]/i.test(s)) {
+    v12Throw("E_STAGE25D_INVALID_SVG", "SVG layer content must contain an <svg> root element.");
+  }
+  if (/<script[\s>]/i.test(s) || /javascript:/i.test(s) || /\bon[a-z]+\s*=/i.test(s)) {
+    v12Throw("E_STAGE25D_UNSAFE_SVG", "SVG layer rejected: contains executable script or event handler.");
+  }
+  if (/(?:href|xlink:href|src)\s*=\s*["']\s*(?:https?:|\/\/|file:)/i.test(s)) {
+    v12Throw("E_STAGE25D_REMOTE_SVG_REF", "SVG layer rejected: contains external remote asset reference.");
+  }
+  return s;
+}
+
+// =======================================================
+// SECTION 11: 2.5D DEPTH STAGE ENGINE (stage25d.*)
+// Convention: Right-handed Three.js camera space.
+// Camera sits at +Z looking down -Z:
+//   more negative z -> deeper away from camera
+//   less negative / positive z (below cameraZ - nearSafeMargin) -> closer to camera
+// =======================================================
+
+function createV12Stage25DNamespace(getContextFn) {
+  const stageRegistry = new Map();
+  const layerLookup = new Map();
+  let nextStageSeq = 1;
+  let nextLayerSeq = 1;
+
+  function getCtx() {
+    return typeof getContextFn === "function" ? (getContextFn() || {}) : {};
+  }
+
+  function createLayerTextureFromSource(options, tracker) {
+    const o = options || {};
+    let texture = null;
+    let ownedTexture = false;
+    let sourceKind = "canvas";
+    let widthPx = Math.max(2, Math.min(2048, Number(o.textureWidth || 512) | 0));
+    let heightPx = Math.max(2, Math.min(2048, Number(o.textureHeight || 512) | 0));
+
+    if (o.texture && o.texture.isTexture) {
+      texture = o.texture;
+      ownedTexture = !!o.ownTexture;
+      sourceKind = String(o.assetType || "texture");
+    } else if (o.svgText || o.svg) {
+      const cleanSvg = v12SanitizeInlineSvg(o.svgText || o.svg);
+      sourceKind = "svg";
+      const cv = makeCanvas(widthPx, heightPx);
+      const c2d = cv.getContext && cv.getContext("2d");
+      if (c2d) {
+        c2d.clearRect(0, 0, widthPx, heightPx);
+        // Deterministic raster representation when DOM Image decoding is async/absent
+        if (typeof o.drawFallback === "function") {
+          o.drawFallback(c2d, widthPx, heightPx, cleanSvg);
+        } else {
+          c2d.fillStyle = o.tint || "#e2e8f0";
+          c2d.fillRect(4, 4, widthPx - 8, heightPx - 8);
+        }
+      }
+      if (typeof THREE !== "undefined" && typeof THREE.CanvasTexture === "function") {
+        texture = new THREE.CanvasTexture(cv);
+        if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+        ownedTexture = true;
+      }
+      texture && (texture.userData = Object.assign({}, texture.userData, { sanitizedSvgLength: cleanSvg.length }));
+    } else if (o.canvas || typeof o.draw === "function") {
+      sourceKind = "canvas";
+      const cv = o.canvas || makeCanvas(widthPx, heightPx);
+      if (typeof o.draw === "function" && cv && typeof cv.getContext === "function") {
+        const c2d = cv.getContext("2d");
+        if (c2d) o.draw(c2d, cv.width || widthPx, cv.height || heightPx);
+      }
+      if (typeof THREE !== "undefined" && typeof THREE.CanvasTexture === "function") {
+        texture = new THREE.CanvasTexture(cv);
+        if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+        ownedTexture = true;
+      }
+    } else if (o.image || o.bitmap) {
+      sourceKind = o.cutout ? "cutout" : String(o.assetType || "png");
+      if (typeof THREE !== "undefined" && typeof THREE.Texture === "function") {
+        texture = new THREE.Texture(o.image || o.bitmap);
+        if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+        ownedTexture = true;
+      }
+    } else if (o.assetRef || o.vaultAlias || o.asset) {
+      const ref = o.assetRef || o.vaultAlias || o.asset;
+      if (typeof ref === "string" && v12IsRemoteAssetUrl(ref)) {
+        v12Throw("E_STAGE25D_REMOTE_ASSET", "stage25d rejects remote asset URL: " + ref);
+      }
+      sourceKind = o.cutout ? "cutout" : String(o.assetType || (typeof ref === "object" && ref.type) || "png");
+      const cv = makeCanvas(widthPx, heightPx);
+      const c2d = cv.getContext && cv.getContext("2d");
+      if (c2d) {
+        c2d.clearRect(0, 0, widthPx, heightPx);
+        c2d.fillStyle = o.color || "#ffffff";
+        c2d.fillRect(0, 0, widthPx, heightPx);
+      }
+      if (typeof THREE !== "undefined" && typeof THREE.CanvasTexture === "function") {
+        texture = new THREE.CanvasTexture(cv);
+        if (THREE.SRGBColorSpace) texture.colorSpace = THREE.SRGBColorSpace;
+        texture.needsUpdate = true;
+        ownedTexture = true;
+      }
+    } else {
+      // Solid/procedural card layer
+      sourceKind = o.cutout ? "cutout" : "canvas";
+    }
+
+    if (texture && ownedTexture && tracker) {
+      tracker.track(texture, "texture");
+    }
+    return { texture, ownedTexture, sourceKind };
+  }
+
+  function clampLayerDepthForCamera(stage, rawZ) {
+    const z = v12AssertFinite(rawZ, "layer.z", "E_STAGE25D_INVALID_DEPTH");
+    const cam = stage.camera;
+    const camZ = (cam && cam.position && Number.isFinite(cam.position.z)) ? cam.position.z : stage.config.baseCameraZ;
+    const nearPlane = (cam && Number.isFinite(cam.near)) ? cam.near : 0.1;
+    const farPlane = (cam && Number.isFinite(cam.far)) ? cam.far : 200;
+    const maxAllowedZ = camZ - Math.max(nearPlane + stage.config.nearSafeMargin, 0.25);
+    const minAllowedZ = camZ - Math.max(1.0, farPlane - stage.config.farSafeMargin);
+    const clampedZ = clampNum(z, minAllowedZ, maxAllowedZ);
+    return {
+      requestedZ: z,
+      effectiveZ: clampedZ,
+      wasClamped: Math.abs(clampedZ - z) > 1e-6,
+      cameraDistance: Math.max(0.25, camZ - clampedZ)
+    };
+  }
+
+  function applyPerspectiveScaleCompensation(stage, layer) {
+    const baseDist = Math.max(0.25, stage.config.baseCameraZ - stage.config.referencePlaneZ);
+    const camZ = (stage.camera && stage.camera.position && Number.isFinite(stage.camera.position.z))
+      ? stage.camera.position.z
+      : stage.config.baseCameraZ;
+    const dist = Math.max(0.25, camZ - layer.effectiveZ);
+    const compensation = layer.autoPerspectiveScale ? (dist / baseDist) : 1.0;
+    layer.perspectiveCompensation = compensation;
+    layer.mesh.scale.set(
+      layer.transform.scaleX * compensation,
+      layer.transform.scaleY * compensation,
+      1
+    );
+  }
+
+  function createStage(options) {
+    ensureThreeLoaded();
+    const o = options || {};
+    const ctx = getCtx();
+    const stageId = String(o.id || ("stage25d_" + (nextStageSeq++)));
+    const root = new THREE.Group();
+    root.name = stageId;
+
+    const camera = o.camera || ctx.camera || new THREE.PerspectiveCamera(
+      clampNum(Number(o.fov || 45), 15, 110),
+      clampNum(Number(o.aspect || (16 / 9)), 0.2, 5.0),
+      Math.max(0.05, Number(o.near || 0.1)),
+      Math.min(500, Math.max(10, Number(o.far || 120)))
+    );
+    if (!o.camera && !ctx.camera) {
+      camera.position.set(0, 0, Number(o.baseCameraZ !== undefined ? o.baseCameraZ : 6.0));
+      camera.lookAt(0, 0, 0);
+      camera.updateMatrixWorld(true);
+    }
+
+    const baseCameraZ = Number(
+      o.baseCameraZ !== undefined
+        ? o.baseCameraZ
+        : (camera && camera.position && Number.isFinite(camera.position.z) ? camera.position.z : 6.0)
+    );
+
+    const stage = {
+      id: stageId,
+      root,
+      camera,
+      scene: o.scene || ctx.scene || null,
+      tracker: o.tracker || ctx.tracker || null,
+      layers: new Map(),
+      dustPoints: null,
+      disposed: false,
+      config: {
+        depthConvention: "RIGHT_HANDED_NEG_Z_DEEP",
+        baseCameraZ,
+        referencePlaneZ: Number(o.referencePlaneZ !== undefined ? o.referencePlaneZ : 0),
+        nearSafeMargin: Math.max(0.1, Number(o.nearSafeMargin !== undefined ? o.nearSafeMargin : 0.25)),
+        farSafeMargin: Math.max(0.5, Number(o.farSafeMargin !== undefined ? o.farSafeMargin : 2.0)),
+        autoPerspectiveScale: o.autoPerspectiveScale !== false,
+        focalPlaneZ: Number(o.focalPlaneZ !== undefined ? o.focalPlaneZ : 0)
+      }
+    };
+
+    if (stage.scene && o.attachToScene !== false && typeof stage.scene.add === "function") {
+      stage.scene.add(root);
+    }
+
+    // Optional deterministic volumetric dust motes across Z depth
+    if (o.dustMotes && Number(o.dustMotes.count || 0) > 0) {
+      const count = Math.min(240, Math.max(1, Number(o.dustMotes.count) | 0));
+      const seed = Number(o.dustMotes.seed || 120) | 0;
+      const pos = new Float32Array(count * 3);
+      const spreadX = Number(o.dustMotes.spreadX || 6.0);
+      const spreadY = Number(o.dustMotes.spreadY || 4.0);
+      const minZ = Number(o.dustMotes.minZ !== undefined ? o.dustMotes.minZ : -8.0);
+      const maxZ = Number(o.dustMotes.maxZ !== undefined ? o.dustMotes.maxZ : 1.5);
+      for (let i = 0; i < count; i++) {
+        pos[i * 3] = (seededRandom(seed, i * 3 + 1) - 0.5) * spreadX * 2;
+        pos[i * 3 + 1] = (seededRandom(seed, i * 3 + 2) - 0.5) * spreadY * 2;
+        pos[i * 3 + 2] = lerpNum(minZ, maxZ, seededRandom(seed, i * 3 + 3));
+      }
+      const dGeo = new THREE.BufferGeometry();
+      dGeo.setAttribute("position", new THREE.BufferAttribute(pos, 3));
+      const dMat = new THREE.PointsMaterial({
+        color: o.dustMotes.color || "#fff3dc",
+        size: clampNum(Number(o.dustMotes.size || 0.04), 0.005, 0.5),
+        transparent: true,
+        opacity: clampNum(Number(o.dustMotes.opacity || 0.35), 0.02, 1.0),
+        depthWrite: false
+      });
+      const pts = new THREE.Points(dGeo, dMat);
+      pts.name = stageId + "_dust_motes";
+      root.add(pts);
+      stage.dustPoints = pts;
+      if (stage.tracker) {
+        stage.tracker.track(dGeo, "geometry");
+        stage.tracker.track(dMat, "material");
+      }
+    }
+
+    stageRegistry.set(stageId, stage);
+    return stage;
+  }
+
+  function addLayer(stage, options) {
+    if (!stage || stage.disposed) {
+      v12Throw("E_STAGE25D_DISPOSED", "Cannot add layer to null or disposed stage25d.");
+    }
+    const o = options || {};
+    const layerId = String(o.id || o.name || ("layer_" + (nextLayerSeq++)));
+    if (stage.layers.has(layerId)) {
+      v12Throw("E_STAGE25D_DUPLICATE_LAYER", "Duplicate stage25d layer id: " + layerId);
+    }
+
+    const width = Math.max(0.05, v12AssertFinite(o.width !== undefined ? o.width : 2.0, "layer.width", "E_STAGE25D_INVALID_SIZE"));
+    const height = Math.max(0.05, v12AssertFinite(o.height !== undefined ? o.height : 2.0, "layer.height", "E_STAGE25D_INVALID_SIZE"));
+    const x = v12AssertFinite(o.x !== undefined ? o.x : 0, "layer.x", "E_STAGE25D_INVALID_TRANSFORM");
+    const y = v12AssertFinite(o.y !== undefined ? o.y : 0, "layer.y", "E_STAGE25D_INVALID_TRANSFORM");
+    const zInfo = clampLayerDepthForCamera(stage, o.z !== undefined ? o.z : 0);
+    const rotationZ = v12AssertFinite(o.rotation !== undefined ? o.rotation : 0, "layer.rotation", "E_STAGE25D_INVALID_TRANSFORM");
+    const scaleX = v12AssertFinite(o.scaleX !== undefined ? o.scaleX : (o.scale !== undefined ? o.scale : 1), "layer.scaleX", "E_STAGE25D_INVALID_TRANSFORM");
+    const scaleY = v12AssertFinite(o.scaleY !== undefined ? o.scaleY : (o.scale !== undefined ? o.scale : 1), "layer.scaleY", "E_STAGE25D_INVALID_TRANSFORM");
+    const opacity = clampNum(v12AssertFinite(o.opacity !== undefined ? o.opacity : 1.0, "layer.opacity", "E_STAGE25D_INVALID_TRANSFORM"), 0, 1);
+
+    const { texture, ownedTexture, sourceKind } = createLayerTextureFromSource(o, stage.tracker);
+    const isHud = !!(o.isHud || o.excludeFromPost);
+    const participateInDoF = isHud ? false : (o.participateInDoF !== false);
+    const lit = isHud ? false : (o.lit !== false);
+    const isCutout = !!o.cutout || sourceKind === "cutout";
+
+    const geo = new THREE.PlaneGeometry(width, height, 1, 1);
+    const matParams = {
+      color: o.color !== undefined ? o.color : "#ffffff",
+      map: texture || null,
+      transparent: true,
+      opacity,
+      side: THREE.DoubleSide,
+      depthWrite: isHud ? false : (isCutout ? true : !!o.depthWrite),
+      alphaTest: isCutout ? clampNum(Number(o.alphaTest !== undefined ? o.alphaTest : 0.08), 0, 0.95) : Number(o.alphaTest || 0)
+    };
+    let mat;
+    if (lit && typeof THREE.MeshStandardMaterial === "function") {
+      mat = new THREE.MeshStandardMaterial(Object.assign({}, matParams, {
+        roughness: clampNum(Number(o.roughness !== undefined ? o.roughness : 0.65), 0.05, 1.0),
+        metalness: clampNum(Number(o.metalness !== undefined ? o.metalness : 0.0), 0.0, 1.0),
+        emissive: o.rimColor ? new THREE.Color(o.rimColor) : new THREE.Color(0x000000),
+        emissiveIntensity: o.rimColor ? clampNum(Number(o.rimIntensity !== undefined ? o.rimIntensity : 0.25), 0, 2.0) : 0
+      }));
+    } else {
+      mat = new THREE.MeshBasicMaterial(matParams);
+    }
+
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = layerId;
+    mesh.position.set(x, y, zInfo.effectiveZ);
+    mesh.rotation.set(
+      v12AssertFinite(o.rotationX || 0, "layer.rotationX", "E_STAGE25D_INVALID_TRANSFORM"),
+      v12AssertFinite(o.rotationY || 0, "layer.rotationY", "E_STAGE25D_INVALID_TRANSFORM"),
+      rotationZ
+    );
+    mesh.visible = o.visible !== false;
+    mesh.renderOrder = isHud ? (10000 + stage.layers.size) : Number(o.renderOrder || 0);
+    mesh.userData = Object.assign({}, mesh.userData, {
+      stage25dId: stage.id,
+      layerId,
+      sourceKind,
+      isCutout,
+      isHud,
+      participateInDoF,
+      v12ExcludeFromPost: isHud,
+      v12HudOverlay: isHud
+    });
+
+    if (stage.tracker) {
+      stage.tracker.track(geo, "geometry");
+      stage.tracker.track(mat, "material");
+    }
+
+    const layer = {
+      id: layerId,
+      stageId: stage.id,
+      mesh,
+      geometry: geo,
+      material: mat,
+      texture,
+      ownedTexture,
+      sourceKind,
+      isCutout,
+      isHud,
+      participateInDoF,
+      excludeFromPost: isHud,
+      autoPerspectiveScale: o.autoPerspectiveScale !== undefined ? !!o.autoPerspectiveScale : stage.config.autoPerspectiveScale,
+      requestedZ: zInfo.requestedZ,
+      effectiveZ: zInfo.effectiveZ,
+      wasClamped: zInfo.wasClamped,
+      perspectiveCompensation: 1.0,
+      transform: { x, y, z: zInfo.effectiveZ, rotationX: o.rotationX || 0, rotationY: o.rotationY || 0, rotation: rotationZ, scaleX, scaleY, opacity, visible: mesh.visible },
+      disposed: false
+    };
+
+    applyPerspectiveScaleCompensation(stage, layer);
+    stage.root.add(mesh);
+    stage.layers.set(layerId, layer);
+    layerLookup.set(layerId, { stage, layer });
+    return layer;
+  }
+
+  function resolveStageLayer(arg1, arg2) {
+    if (arg1 && typeof arg1 === "object" && arg1.layers instanceof Map) {
+      const layer = arg1.layers.get(String(arg2));
+      if (!layer) v12Throw("E_STAGE25D_LAYER_NOT_FOUND", "Layer not found: " + arg2);
+      return { stage: arg1, layer };
+    }
+    const found = layerLookup.get(String(arg1));
+    if (!found) v12Throw("E_STAGE25D_LAYER_NOT_FOUND", "Layer not found: " + arg1);
+    return found;
+  }
+
+  function setLayerTransform(stageOrLayerId, layerIdOrTransform, maybeTransform) {
+    const hasStageArg = stageOrLayerId && typeof stageOrLayerId === "object" && stageOrLayerId.layers instanceof Map;
+    const { stage, layer } = hasStageArg
+      ? resolveStageLayer(stageOrLayerId, layerIdOrTransform)
+      : resolveStageLayer(stageOrLayerId);
+    const tf = (hasStageArg ? maybeTransform : layerIdOrTransform) || {};
+    if (layer.disposed || stage.disposed) {
+      v12Throw("E_STAGE25D_DISPOSED", "Cannot transform disposed layer: " + layer.id);
+    }
+
+    if (tf.x !== undefined) layer.transform.x = v12AssertFinite(tf.x, "transform.x", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.y !== undefined) layer.transform.y = v12AssertFinite(tf.y, "transform.y", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.z !== undefined) {
+      const zInfo = clampLayerDepthForCamera(stage, tf.z);
+      layer.requestedZ = zInfo.requestedZ;
+      layer.effectiveZ = zInfo.effectiveZ;
+      layer.wasClamped = zInfo.wasClamped;
+      layer.transform.z = zInfo.effectiveZ;
+    }
+    if (tf.rotation !== undefined) layer.transform.rotation = v12AssertFinite(tf.rotation, "transform.rotation", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.rotationX !== undefined) layer.transform.rotationX = v12AssertFinite(tf.rotationX, "transform.rotationX", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.rotationY !== undefined) layer.transform.rotationY = v12AssertFinite(tf.rotationY, "transform.rotationY", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.scale !== undefined) {
+      const s = v12AssertFinite(tf.scale, "transform.scale", "E_STAGE25D_INVALID_TRANSFORM");
+      layer.transform.scaleX = s;
+      layer.transform.scaleY = s;
+    }
+    if (tf.scaleX !== undefined) layer.transform.scaleX = v12AssertFinite(tf.scaleX, "transform.scaleX", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.scaleY !== undefined) layer.transform.scaleY = v12AssertFinite(tf.scaleY, "transform.scaleY", "E_STAGE25D_INVALID_TRANSFORM");
+    if (tf.opacity !== undefined) {
+      layer.transform.opacity = clampNum(v12AssertFinite(tf.opacity, "transform.opacity", "E_STAGE25D_INVALID_TRANSFORM"), 0, 1);
+      layer.material.opacity = layer.transform.opacity;
+    }
+    if (tf.visible !== undefined) {
+      layer.transform.visible = !!tf.visible;
+      layer.mesh.visible = layer.transform.visible;
+    }
+
+    layer.mesh.position.set(layer.transform.x, layer.transform.y, layer.effectiveZ);
+    layer.mesh.rotation.set(layer.transform.rotationX, layer.transform.rotationY, layer.transform.rotation);
+    applyPerspectiveScaleCompensation(stage, layer);
+    return layer;
+  }
+
+  function setLayerDepth(stageOrLayerId, layerIdOrZ, maybeZ) {
+    const hasStageArg = stageOrLayerId && typeof stageOrLayerId === "object" && stageOrLayerId.layers instanceof Map;
+    const zVal = hasStageArg ? maybeZ : layerIdOrZ;
+    return hasStageArg
+      ? setLayerTransform(stageOrLayerId, layerIdOrZ, { z: zVal })
+      : setLayerTransform(stageOrLayerId, { z: zVal });
+  }
+
+  function setLayerVisibility(stageOrLayerId, layerIdOrVis, maybeVis) {
+    const hasStageArg = stageOrLayerId && typeof stageOrLayerId === "object" && stageOrLayerId.layers instanceof Map;
+    const vis = hasStageArg ? maybeVis : layerIdOrVis;
+    return hasStageArg
+      ? setLayerTransform(stageOrLayerId, layerIdOrVis, { visible: !!vis })
+      : setLayerTransform(stageOrLayerId, { visible: !!vis });
+  }
+
+  function projectLayerToScreen(stage, layerId, cameraOverride, viewportW, viewportH) {
+    const { layer } = resolveStageLayer(stage, layerId);
+    const cam = cameraOverride || stage.camera;
+    const W = Math.max(2, Number(viewportW || 1080));
+    const H = Math.max(2, Number(viewportH || 1920));
+    stage.root.updateMatrixWorld(true);
+    cam.updateMatrixWorld(true);
+    if (typeof cam.updateProjectionMatrix === "function") cam.updateProjectionMatrix();
+
+    const worldPos = new THREE.Vector3();
+    layer.mesh.getWorldPosition(worldPos);
+    const camPos = new THREE.Vector3();
+    cam.getWorldPosition(camPos);
+    const cameraDistance = worldPos.distanceTo(camPos);
+
+    const projected = worldPos.clone().project(cam);
+    const screenX = (projected.x * 0.5 + 0.5) * W;
+    const screenY = (-projected.y * 0.5 + 0.5) * H;
+    const inFront = projected.z >= -1 && projected.z <= 1;
+
+    return Object.freeze({
+      layerId: layer.id,
+      worldZ: worldPos.z,
+      ndcX: Number(projected.x.toFixed(6)),
+      ndcY: Number(projected.y.toFixed(6)),
+      ndcZ: Number(projected.z.toFixed(6)),
+      screenX: Number(screenX.toFixed(3)),
+      screenY: Number(screenY.toFixed(3)),
+      cameraDistance: Number(cameraDistance.toFixed(6)),
+      perspectiveCompensation: Number(layer.perspectiveCompensation.toFixed(6)),
+      visible: !!layer.mesh.visible && inFront,
+      participateInDoF: layer.participateInDoF,
+      excludeFromPost: layer.excludeFromPost
+    });
+  }
+
+  function disposeSingleLayer(stage, layer) {
+    if (!layer || layer.disposed) return false;
+    layer.disposed = true;
+    if (stage && stage.root && typeof stage.root.remove === "function") {
+      stage.root.remove(layer.mesh);
+    }
+    try { if (layer.geometry && typeof layer.geometry.dispose === "function") layer.geometry.dispose(); } catch (_) {}
+    try { if (layer.material && typeof layer.material.dispose === "function") layer.material.dispose(); } catch (_) {}
+    if (layer.ownedTexture && layer.texture && typeof layer.texture.dispose === "function") {
+      try { layer.texture.dispose(); } catch (_) {}
+    }
+    if (stage && stage.layers) stage.layers.delete(layer.id);
+    layerLookup.delete(layer.id);
+    return true;
+  }
+
+  function removeLayer(stageOrLayerId, maybeLayerId) {
+    const hasStageArg = stageOrLayerId && typeof stageOrLayerId === "object" && stageOrLayerId.layers instanceof Map;
+    const { stage, layer } = hasStageArg
+      ? resolveStageLayer(stageOrLayerId, maybeLayerId)
+      : resolveStageLayer(stageOrLayerId);
+    return disposeSingleLayer(stage, layer);
+  }
+
+  function disposeStage(stage) {
+    if (!stage || stage.disposed) return { alreadyDisposed: true, disposedLayers: 0 };
+    let count = 0;
+    const list = Array.from(stage.layers.values());
+    for (let i = 0; i < list.length; i++) {
+      if (disposeSingleLayer(stage, list[i])) count++;
+    }
+    if (stage.dustPoints) {
+      stage.root.remove(stage.dustPoints);
+      try { stage.dustPoints.geometry.dispose(); } catch (_) {}
+      try { stage.dustPoints.material.dispose(); } catch (_) {}
+      stage.dustPoints = null;
+    }
+    if (stage.scene && typeof stage.scene.remove === "function") {
+      stage.scene.remove(stage.root);
+    }
+    stage.disposed = true;
+    stageRegistry.delete(stage.id);
+    return { alreadyDisposed: false, disposedLayers: count };
+  }
+
+  function disposeAllStages() {
+    let total = 0;
+    const list = Array.from(stageRegistry.values());
+    for (let i = 0; i < list.length; i++) {
+      disposeStage(list[i]);
+      total++;
+    }
+    return total;
+  }
+
+  return Object.freeze({
+    createStage,
+    addLayer,
+    setLayerTransform,
+    setLayerDepth,
+    setLayerVisibility,
+    projectLayerToScreen,
+    removeLayer,
+    disposeStage,
+    disposeAllStages
+  });
+}
+
+// =======================================================
+// SECTION 12: 2D RIGGING & CHARACTER DEFORMATION ENGINE (rig2d.*)
+// Bounded bone hierarchy, cycle detection, deterministic absolute-time
+// evaluation, reused in-place vertex buffers, local sprite-swap expressions.
+// =======================================================
+
+const V12_RIG2D_MAX_BONES = 64;
+const V12_RIG2D_MAX_SEGMENTS = 16;
+const V12_RIG2D_MAX_INFLUENCES = 4;
+
+function createV12Rig2DNamespace(getContextFn) {
+  const rigRegistry = new Map();
+  let nextRigSeq = 1;
+
+  function getCtx() {
+    return typeof getContextFn === "function" ? (getContextFn() || {}) : {};
+  }
+
+  function assertNoCycle(rig, childId, candidateParentId) {
+    if (!candidateParentId) return;
+    if (candidateParentId === childId) {
+      v12Throw("E_RIG2D_CYCLE", "Cyclic bone hierarchy detected: bone '" + childId + "' cannot be its own parent.");
+    }
+    const visited = new Set([childId]);
+    let curr = candidateParentId;
+    while (curr) {
+      if (visited.has(curr)) {
+        v12Throw("E_RIG2D_CYCLE", "Cyclic bone hierarchy detected involving bone '" + curr + "'.");
+      }
+      visited.add(curr);
+      const b = rig.bones.get(curr);
+      curr = b ? b.parentId : null;
+    }
+  }
+
+  function rebuildTopologicalOrder(rig) {
+    const order = [];
+    const stateMap = new Map(); // 0=unvisited, 1=visiting, 2=done
+
+    function dfs(id) {
+      const st = stateMap.get(id) || 0;
+      if (st === 1) {
+        v12Throw("E_RIG2D_CYCLE", "Cyclic bone hierarchy detected at bone '" + id + "'.");
+      }
+      if (st === 2) return;
+      stateMap.set(id, 1);
+      const bone = rig.bones.get(id);
+      if (bone && bone.parentId) {
+        if (!rig.bones.has(bone.parentId)) {
+          v12Throw("E_RIG2D_MISSING_PARENT", "Bone '" + id + "' references missing parent '" + bone.parentId + "'.");
+        }
+        dfs(bone.parentId);
+      }
+      stateMap.set(id, 2);
+      order.push(id);
+    }
+
+    const ids = Array.from(rig.bones.keys());
+    for (let i = 0; i < ids.length; i++) dfs(ids[i]);
+    rig.boneOrder = order;
+  }
+
+  function computeWorldTransforms(rig) {
+    for (let i = 0; i < rig.boneOrder.length; i++) {
+      const id = rig.boneOrder[i];
+      const b = rig.bones.get(id);
+      if (!b) continue;
+      if (!b.parentId) {
+        b.worldX = b.localX;
+        b.worldY = b.localY;
+        b.worldZ = b.localZ;
+        b.worldRotation = b.localRotation;
+        b.worldScaleX = b.localScaleX;
+        b.worldScaleY = b.localScaleY;
+      } else {
+        const p = rig.bones.get(b.parentId);
+        const cosR = Math.cos(p.worldRotation);
+        const sinR = Math.sin(p.worldRotation);
+        const sx = b.localX * p.worldScaleX;
+        const sy = b.localY * p.worldScaleY;
+        b.worldX = p.worldX + sx * cosR - sy * sinR;
+        b.worldY = p.worldY + sx * sinR + sy * cosR;
+        b.worldZ = p.worldZ + b.localZ;
+        b.worldRotation = p.worldRotation + b.localRotation;
+        b.worldScaleX = p.worldScaleX * b.localScaleX;
+        b.worldScaleY = p.worldScaleY * b.localScaleY;
+      }
+      if (b.group) {
+        b.group.position.set(b.worldX, b.worldY, b.worldZ);
+        b.group.rotation.set(0, 0, b.worldRotation);
+        b.group.scale.set(b.worldScaleX, b.worldScaleY, 1);
+      }
+    }
+  }
+
+  function updateDeformableMeshesInPlace(rig) {
+    rig.deformMeshes.forEach((dm) => {
+      if (dm.disposed) return;
+      const posAttr = dm.positionAttr;
+      const out = posAttr.array;
+      const rest = dm.restPositions;
+      const vCount = dm.vertexCount;
+      const boneIds = dm.boneIds;
+      const weights = dm.weights;
+
+      for (let v = 0; v < vCount; v++) {
+        const rx = rest[v * 3];
+        const ry = rest[v * 3 + 1];
+        const rz = rest[v * 3 + 2];
+        let wx = 0;
+        let wy = 0;
+        let wz = 0;
+        let wSum = 0;
+
+        for (let k = 0; k < V12_RIG2D_MAX_INFLUENCES; k++) {
+          const w = weights[v * V12_RIG2D_MAX_INFLUENCES + k];
+          if (w <= 0) continue;
+          const bId = boneIds[v * V12_RIG2D_MAX_INFLUENCES + k];
+          const b = rig.bones.get(bId);
+          if (!b) continue;
+          const dx = rx - b.restWorldX;
+          const dy = ry - b.restWorldY;
+          const dRot = b.worldRotation - b.restWorldRotation;
+          const cosR = Math.cos(dRot);
+          const sinR = Math.sin(dRot);
+          const sdx = dx * (b.worldScaleX / Math.max(1e-5, b.restWorldScaleX));
+          const sdy = dy * (b.worldScaleY / Math.max(1e-5, b.restWorldScaleY));
+          const px = b.worldX + sdx * cosR - sdy * sinR;
+          const py = b.worldY + sdx * sinR + sdy * cosR;
+          wx += px * w;
+          wy += py * w;
+          wz += (rz + (b.worldZ - b.restWorldZ)) * w;
+          wSum += w;
+        }
+        if (wSum > 0) {
+          out[v * 3] = wx / wSum;
+          out[v * 3 + 1] = wy / wSum;
+          out[v * 3 + 2] = wz / wSum;
+        } else {
+          out[v * 3] = rx;
+          out[v * 3 + 1] = ry;
+          out[v * 3 + 2] = rz;
+        }
+      }
+      posAttr.needsUpdate = true;
+      dm.inPlaceUpdates++;
+    });
+  }
+
+  function createRig(options) {
+    ensureThreeLoaded();
+    const o = options || {};
+    const ctx = getCtx();
+    const rigId = String(o.id || ("rig2d_" + (nextRigSeq++)));
+    const root = new THREE.Group();
+    root.name = rigId;
+
+    const rig = {
+      id: rigId,
+      root,
+      scene: o.scene || ctx.scene || null,
+      tracker: o.tracker || ctx.tracker || null,
+      vault: o.vault || ctx.vault || null,
+      bones: new Map(),
+      boneOrder: [],
+      sprites: new Map(),
+      deformMeshes: new Map(),
+      expressions: new Map(),
+      activeExpression: null,
+      defaultExpression: String(o.defaultExpression || "neutral"),
+      proceduralSway: Object.assign({
+        enabled: true,
+        amplitudeRad: 0.08,
+        frequencyHz: 0.85,
+        phasePerDepth: 0.65
+      }, o.sway || {}),
+      keyframeTracks: o.tracks || null,
+      disposed: false,
+      vertexBufferAllocations: 0
+    };
+
+    if (o.expressions && typeof o.expressions === "object") {
+      const keys = Object.keys(o.expressions);
+      for (let i = 0; i < keys.length; i++) {
+        registerExpression(rig, keys[i], o.expressions[keys[i]]);
+      }
+    }
+
+    if (rig.scene && o.attachToScene !== false && typeof rig.scene.add === "function") {
+      rig.scene.add(root);
+    }
+    rigRegistry.set(rigId, rig);
+    return rig;
+  }
+
+  function addBone(rig, options) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot add bone to disposed rig.");
+    if (rig.bones.size >= V12_RIG2D_MAX_BONES) {
+      v12Throw("E_RIG2D_BONE_LIMIT", "Rig exceeds bounded mobile limit of " + V12_RIG2D_MAX_BONES + " bones.");
+    }
+    const o = options || {};
+    const id = String(o.id || "").trim();
+    if (!id) v12Throw("E_RIG2D_INVALID_BONE", "Bone id must be a non-empty string.");
+    if (rig.bones.has(id)) v12Throw("E_RIG2D_DUPLICATE_BONE", "Duplicate bone id: " + id);
+
+    const parentId = o.parentId !== undefined && o.parentId !== null && String(o.parentId).trim() !== ""
+      ? String(o.parentId).trim()
+      : null;
+    if (parentId && !rig.bones.has(parentId)) {
+      v12Throw("E_RIG2D_MISSING_PARENT", "Bone '" + id + "' references missing parent bone '" + parentId + "'.");
+    }
+    assertNoCycle(rig, id, parentId);
+
+    const x = v12AssertFinite(o.x !== undefined ? o.x : 0, "bone.x", "E_RIG2D_INVALID_TRANSFORM");
+    const y = v12AssertFinite(o.y !== undefined ? o.y : 0, "bone.y", "E_RIG2D_INVALID_TRANSFORM");
+    const z = v12AssertFinite(o.z !== undefined ? o.z : 0, "bone.z", "E_RIG2D_INVALID_TRANSFORM");
+    const rotation = v12AssertFinite(o.rotation !== undefined ? o.rotation : 0, "bone.rotation", "E_RIG2D_INVALID_TRANSFORM");
+    const scaleX = v12AssertFinite(o.scaleX !== undefined ? o.scaleX : 1, "bone.scaleX", "E_RIG2D_INVALID_TRANSFORM");
+    const scaleY = v12AssertFinite(o.scaleY !== undefined ? o.scaleY : 1, "bone.scaleY", "E_RIG2D_INVALID_TRANSFORM");
+    const length = Math.max(0, v12AssertFinite(o.length !== undefined ? o.length : 0.5, "bone.length", "E_RIG2D_INVALID_TRANSFORM"));
+
+    const group = new THREE.Group();
+    group.name = rig.id + "_bone_" + id;
+    rig.root.add(group);
+
+    let depth = 0;
+    let curP = parentId;
+    while (curP) {
+      depth++;
+      const pb = rig.bones.get(curP);
+      curP = pb ? pb.parentId : null;
+    }
+
+    const bone = {
+      id,
+      parentId,
+      depth,
+      length,
+      swayWeight: clampNum(Number(o.swayWeight !== undefined ? o.swayWeight : (depth > 0 ? 1.0 : 0.0)), 0, 2.0),
+      restX: x,
+      restY: y,
+      restZ: z,
+      restRotation: rotation,
+      restScaleX: scaleX,
+      restScaleY: scaleY,
+      localX: x,
+      localY: y,
+      localZ: z,
+      localRotation: rotation,
+      localScaleX: scaleX,
+      localScaleY: scaleY,
+      worldX: x,
+      worldY: y,
+      worldZ: z,
+      worldRotation: rotation,
+      worldScaleX: scaleX,
+      worldScaleY: scaleY,
+      restWorldX: x,
+      restWorldY: y,
+      restWorldZ: z,
+      restWorldRotation: rotation,
+      restWorldScaleX: scaleX,
+      restWorldScaleY: scaleY,
+      group
+    };
+
+    rig.bones.set(id, bone);
+    rebuildTopologicalOrder(rig);
+    computeWorldTransforms(rig);
+    // Capture canonical rest world transform for skinning bind pose
+    rig.bones.forEach((b) => {
+      b.restWorldX = b.worldX;
+      b.restWorldY = b.worldY;
+      b.restWorldZ = b.worldZ;
+      b.restWorldRotation = b.worldRotation;
+      b.restWorldScaleX = b.worldScaleX;
+      b.restWorldScaleY = b.worldScaleY;
+    });
+    return bone;
+  }
+
+  function reparentBone(rig, boneId, newParentId) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot reparent on disposed rig.");
+    const b = rig.bones.get(String(boneId));
+    if (!b) v12Throw("E_RIG2D_MISSING_BONE", "Bone not found: " + boneId);
+    const nextParent = newParentId ? String(newParentId).trim() : null;
+    if (nextParent && !rig.bones.has(nextParent)) {
+      v12Throw("E_RIG2D_MISSING_PARENT", "New parent bone not found: " + nextParent);
+    }
+    assertNoCycle(rig, b.id, nextParent);
+    b.parentId = nextParent;
+    rebuildTopologicalOrder(rig);
+    computeWorldTransforms(rig);
+    return b;
+  }
+
+  function attachSprite(rig, boneId, assetRef, options) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot attach sprite to disposed rig.");
+    const bone = rig.bones.get(String(boneId));
+    if (!bone) v12Throw("E_RIG2D_MISSING_BONE", "Bone not found for attachSprite: " + boneId);
+
+    if (typeof assetRef === "string" && v12IsRemoteAssetUrl(assetRef)) {
+      v12Throw("E_RIG2D_REMOTE_ASSET_FORBIDDEN", "rig2d rejects remote asset URL: " + assetRef);
+    }
+
+    const o = options || {};
+    const slot = String(o.slot || o.id || (bone.id + "_sprite_" + rig.sprites.size));
+    const width = Math.max(0.05, v12AssertFinite(o.width !== undefined ? o.width : 1.0, "sprite.width", "E_RIG2D_INVALID_TRANSFORM"));
+    const height = Math.max(0.05, v12AssertFinite(o.height !== undefined ? o.height : 1.0, "sprite.height", "E_RIG2D_INVALID_TRANSFORM"));
+    const deformable = !!o.deformable;
+
+    const segX = deformable ? Math.max(1, Math.min(V12_RIG2D_MAX_SEGMENTS, Number(o.segmentsX || 4) | 0)) : 1;
+    const segY = deformable ? Math.max(1, Math.min(V12_RIG2D_MAX_SEGMENTS, Number(o.segmentsY || 6) | 0)) : 1;
+    const geo = new THREE.PlaneGeometry(width, height, segX, segY);
+    const mat = new THREE.MeshBasicMaterial({
+      color: o.color !== undefined ? o.color : "#ffffff",
+      map: (assetRef && assetRef.isTexture) ? assetRef : null,
+      transparent: true,
+      opacity: clampNum(Number(o.opacity !== undefined ? o.opacity : 1.0), 0, 1),
+      side: THREE.DoubleSide
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.name = rig.id + "_sprite_" + slot;
+    mesh.position.set(Number(o.offsetX || 0), Number(o.offsetY || 0), Number(o.offsetZ || 0));
+
+    if (rig.tracker) {
+      rig.tracker.track(geo, "geometry");
+      rig.tracker.track(mat, "material");
+    }
+
+    const record = {
+      slot,
+      boneId: bone.id,
+      assetRef: assetRef || null,
+      activeAssetRef: assetRef || null,
+      mesh,
+      geometry: geo,
+      material: mat,
+      deformable,
+      disposed: false
+    };
+
+    if (deformable) {
+      // Deformable mesh lives directly under rig.root and updates its Float32Array BufferAttribute IN-PLACE
+      rig.root.add(mesh);
+      const posAttr = geo.attributes.position;
+      const vCount = posAttr.count;
+      const restPositions = new Float32Array(posAttr.array.length);
+      for (let v = 0; v < vCount; v++) {
+        restPositions[v * 3] = posAttr.array[v * 3] + bone.restWorldX + Number(o.offsetX || 0);
+        restPositions[v * 3 + 1] = posAttr.array[v * 3 + 1] + bone.restWorldY + Number(o.offsetY || 0);
+        restPositions[v * 3 + 2] = posAttr.array[v * 3 + 2] + bone.restWorldZ + Number(o.offsetZ || 0);
+        posAttr.array[v * 3] = restPositions[v * 3];
+        posAttr.array[v * 3 + 1] = restPositions[v * 3 + 1];
+        posAttr.array[v * 3 + 2] = restPositions[v * 3 + 2];
+      }
+      mesh.position.set(0, 0, 0);
+
+      // Build bounded skin weights (<= 4 bones per vertex)
+      const influenceBoneIds = Array.isArray(o.influenceBones) && o.influenceBones.length
+        ? o.influenceBones.slice(0, V12_RIG2D_MAX_INFLUENCES).filter((bid) => rig.bones.has(bid))
+        : (bone.parentId ? [bone.parentId, bone.id] : [bone.id]);
+
+      const boneIds = new Array(vCount * V12_RIG2D_MAX_INFLUENCES).fill(null);
+      const weights = new Float32Array(vCount * V12_RIG2D_MAX_INFLUENCES);
+
+      for (let v = 0; v < vCount; v++) {
+        const vx = restPositions[v * 3];
+        const vy = restPositions[v * 3 + 1];
+        let totalW = 0;
+        for (let k = 0; k < influenceBoneIds.length; k++) {
+          const bid = influenceBoneIds[k];
+          const b = rig.bones.get(bid);
+          const dist = Math.hypot(vx - b.restWorldX, vy - b.restWorldY);
+          const w = 1 / (0.15 + dist * dist);
+          boneIds[v * V12_RIG2D_MAX_INFLUENCES + k] = bid;
+          weights[v * V12_RIG2D_MAX_INFLUENCES + k] = w;
+          totalW += w;
+        }
+        if (totalW > 0) {
+          for (let k = 0; k < influenceBoneIds.length; k++) {
+            weights[v * V12_RIG2D_MAX_INFLUENCES + k] /= totalW;
+          }
+        }
+      }
+
+      rig.vertexBufferAllocations++;
+      rig.deformMeshes.set(slot, {
+        slot,
+        mesh,
+        geometry: geo,
+        positionAttr: posAttr,
+        initialBufferRef: posAttr.array,
+        vertexCount: vCount,
+        restPositions,
+        boneIds,
+        weights,
+        inPlaceUpdates: 0,
+        disposed: false
+      });
+    } else {
+      bone.group.add(mesh);
+    }
+
+    rig.sprites.set(slot, record);
+    return record;
+  }
+
+  function registerExpression(rig, expressionId, slotAssetMap) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot register expression on disposed rig.");
+    const id = String(expressionId || "").trim();
+    if (!id) v12Throw("E_RIG2D_INVALID_EXPRESSION", "Expression id must be non-empty.");
+    const mapObj = slotAssetMap && typeof slotAssetMap === "object" ? slotAssetMap : {};
+    const sanitized = {};
+    const slots = Object.keys(mapObj);
+    for (let i = 0; i < slots.length; i++) {
+      const ref = mapObj[slots[i]];
+      if (typeof ref === "string" && v12IsRemoteAssetUrl(ref)) {
+        v12Throw("E_RIG2D_REMOTE_ASSET_FORBIDDEN", "Expression '" + id + "' rejects remote asset URL: " + ref);
+      }
+      sanitized[slots[i]] = ref;
+    }
+    rig.expressions.set(id, Object.freeze(sanitized));
+    return sanitized;
+  }
+
+  function setExpression(rig, expressionId, localAssetMap) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot set expression on disposed rig.");
+    const id = String(expressionId || "").trim();
+    const spec = rig.expressions.get(id);
+    if (!spec) {
+      return Object.freeze({
+        ok: false,
+        expressionId: id,
+        activeExpression: rig.activeExpression || rig.defaultExpression,
+        fallbackApplied: true,
+        reason: "expression_not_registered",
+        missingAssets: [id]
+      });
+    }
+
+    const missingAssets = [];
+    const appliedSlots = [];
+    const slots = Object.keys(spec);
+    for (let i = 0; i < slots.length; i++) {
+      const slot = slots[i];
+      const ref = spec[slot];
+      const sprite = rig.sprites.get(slot);
+      if (!sprite) continue;
+
+      let resolved = null;
+      if (typeof ref === "string") {
+        if (v12IsRemoteAssetUrl(ref)) {
+          v12Throw("E_RIG2D_REMOTE_ASSET_FORBIDDEN", "Expression swap rejects remote URL: " + ref);
+        }
+        if (localAssetMap && Object.prototype.hasOwnProperty.call(localAssetMap, ref)) {
+          resolved = localAssetMap[ref];
+        } else if (rig.vault && typeof rig.vault.has === "function" && rig.vault.has(ref)) {
+          resolved = rig.vault.img(ref);
+        } else {
+          missingAssets.push(ref);
+        }
+      } else if (ref && typeof ref === "object") {
+        resolved = ref;
+      }
+
+      if (resolved) {
+        sprite.activeAssetRef = ref;
+        if (resolved.isTexture) {
+          sprite.material.map = resolved;
+          sprite.material.needsUpdate = true;
+        }
+        appliedSlots.push(slot);
+      } else {
+        // Controlled fallback: keep existing default sprite asset intact without crashing
+        sprite.activeAssetRef = sprite.assetRef;
+      }
+    }
+
+    const fallbackApplied = missingAssets.length > 0;
+    rig.activeExpression = fallbackApplied ? (rig.activeExpression || rig.defaultExpression) : id;
+    return Object.freeze({
+      ok: !fallbackApplied,
+      expressionId: id,
+      activeExpression: rig.activeExpression,
+      appliedSlots,
+      fallbackApplied,
+      missingAssets
+    });
+  }
+
+  function setPose(rig, pose) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot set pose on disposed rig.");
+    const p = pose && typeof pose === "object" ? pose : {};
+
+    // Always reset ALL bones to canonical rest pose first -> 100% absolute deterministic evaluation!
+    rig.bones.forEach((b) => {
+      b.localX = b.restX;
+      b.localY = b.restY;
+      b.localZ = b.restZ;
+      b.localRotation = b.restRotation;
+      b.localScaleX = b.restScaleX;
+      b.localScaleY = b.restScaleY;
+    });
+
+    const keys = Object.keys(p);
+    for (let i = 0; i < keys.length; i++) {
+      const bId = keys[i];
+      const b = rig.bones.get(bId);
+      if (!b) continue;
+      const spec = p[bId] || {};
+      if (spec.x !== undefined) b.localX = v12AssertFinite(spec.x, "pose." + bId + ".x", "E_RIG2D_INVALID_POSE");
+      if (spec.y !== undefined) b.localY = v12AssertFinite(spec.y, "pose." + bId + ".y", "E_RIG2D_INVALID_POSE");
+      if (spec.z !== undefined) b.localZ = v12AssertFinite(spec.z, "pose." + bId + ".z", "E_RIG2D_INVALID_POSE");
+      if (spec.rotation !== undefined) b.localRotation = v12AssertFinite(spec.rotation, "pose." + bId + ".rotation", "E_RIG2D_INVALID_POSE");
+      if (spec.scaleX !== undefined) b.localScaleX = v12AssertFinite(spec.scaleX, "pose." + bId + ".scaleX", "E_RIG2D_INVALID_POSE");
+      if (spec.scaleY !== undefined) b.localScaleY = v12AssertFinite(spec.scaleY, "pose." + bId + ".scaleY", "E_RIG2D_INVALID_POSE");
+    }
+
+    computeWorldTransforms(rig);
+    updateDeformableMeshesInPlace(rig);
+    return getWorldPose(rig);
+  }
+
+  // Pure absolute-time pose evaluation: ZERO frame-to-frame dt accumulation!
+  function poseAt(rig, timeSec, options) {
+    if (!rig || rig.disposed) v12Throw("E_RIG2D_DISPOSED", "Cannot evaluate poseAt on disposed rig.");
+    const t = v12AssertFinite(timeSec, "timeSec", "E_RIG2D_INVALID_TIME");
+    if (t < 0) v12Throw("E_RIG2D_INVALID_TIME", "timeSec must be >= 0 (got " + t + ").");
+
+    const o = options || {};
+    const basePose = o.basePose && typeof o.basePose === "object" ? o.basePose : {};
+    const swayCfg = Object.assign({}, rig.proceduralSway, o.sway || {});
+    const evaluated = {};
+
+    rig.bones.forEach((b, id) => {
+      const bp = basePose[id] || {};
+      const baseX = bp.x !== undefined ? v12AssertFinite(bp.x, "basePose." + id + ".x", "E_RIG2D_INVALID_POSE") : b.restX;
+      const baseY = bp.y !== undefined ? v12AssertFinite(bp.y, "basePose." + id + ".y", "E_RIG2D_INVALID_POSE") : b.restY;
+      const baseZ = bp.z !== undefined ? v12AssertFinite(bp.z, "basePose." + id + ".z", "E_RIG2D_INVALID_POSE") : b.restZ;
+      const baseRot = bp.rotation !== undefined ? v12AssertFinite(bp.rotation, "basePose." + id + ".rotation", "E_RIG2D_INVALID_POSE") : b.restRotation;
+      const baseSX = bp.scaleX !== undefined ? v12AssertFinite(bp.scaleX, "basePose." + id + ".scaleX", "E_RIG2D_INVALID_POSE") : b.restScaleX;
+      const baseSY = bp.scaleY !== undefined ? v12AssertFinite(bp.scaleY, "basePose." + id + ".scaleY", "E_RIG2D_INVALID_POSE") : b.restScaleY;
+
+      // Deterministic elastic sway/bend computed strictly from absolute timeSec
+      let swayRot = 0;
+      if (swayCfg.enabled !== false && b.swayWeight > 0) {
+        const omega = 2 * Math.PI * Number(swayCfg.frequencyHz || 0.85);
+        const phase = b.depth * Number(swayCfg.phasePerDepth || 0.65);
+        swayRot = Math.sin(t * omega - phase) * Number(swayCfg.amplitudeRad || 0.08) * b.swayWeight;
+      }
+
+      evaluated[id] = {
+        x: baseX,
+        y: baseY,
+        z: baseZ,
+        rotation: baseRot + swayRot,
+        scaleX: baseSX,
+        scaleY: baseSY
+      };
+    });
+
+    return setPose(rig, evaluated);
+  }
+
+  function getWorldPose(rig) {
+    const out = {};
+    rig.bones.forEach((b, id) => {
+      out[id] = Object.freeze({
+        x: Number(b.worldX.toFixed(6)),
+        y: Number(b.worldY.toFixed(6)),
+        z: Number(b.worldZ.toFixed(6)),
+        rotation: Number(b.worldRotation.toFixed(6)),
+        scaleX: Number(b.worldScaleX.toFixed(6)),
+        scaleY: Number(b.worldScaleY.toFixed(6))
+      });
+    });
+    return Object.freeze(out);
+  }
+
+  function getDeformStats(rig) {
+    const meshes = {};
+    rig.deformMeshes.forEach((dm, slot) => {
+      meshes[slot] = Object.freeze({
+        vertexCount: dm.vertexCount,
+        inPlaceUpdates: dm.inPlaceUpdates,
+        sameBufferReused: dm.positionAttr.array === dm.initialBufferRef,
+        firstVertex: [
+          Number(dm.positionAttr.array[0].toFixed(6)),
+          Number(dm.positionAttr.array[1].toFixed(6)),
+          Number(dm.positionAttr.array[2].toFixed(6))
+        ]
+      });
+    });
+    return Object.freeze({
+      vertexBufferAllocations: rig.vertexBufferAllocations,
+      meshes: Object.freeze(meshes)
+    });
+  }
+
+  function disposeRig(rig) {
+    if (!rig || rig.disposed) return { alreadyDisposed: true, disposedSprites: 0 };
+    let count = 0;
+    rig.sprites.forEach((sp) => {
+      if (sp.disposed) return;
+      sp.disposed = true;
+      try { if (sp.geometry && typeof sp.geometry.dispose === "function") sp.geometry.dispose(); } catch (_) {}
+      try { if (sp.material && typeof sp.material.dispose === "function") sp.material.dispose(); } catch (_) {}
+      count++;
+    });
+    rig.sprites.clear();
+    rig.deformMeshes.forEach((dm) => { dm.disposed = true; });
+    rig.deformMeshes.clear();
+    rig.bones.clear();
+    rig.boneOrder = [];
+    if (rig.scene && typeof rig.scene.remove === "function") {
+      rig.scene.remove(rig.root);
+    }
+    rig.disposed = true;
+    rigRegistry.delete(rig.id);
+    return { alreadyDisposed: false, disposedSprites: count };
+  }
+
+  function disposeAllRigs() {
+    let total = 0;
+    const list = Array.from(rigRegistry.values());
+    for (let i = 0; i < list.length; i++) {
+      disposeRig(list[i]);
+      total++;
+    }
+    return total;
+  }
+
+  return Object.freeze({
+    createRig,
+    addBone,
+    reparentBone,
+    attachSprite,
+    registerExpression,
+    setExpression,
+    setPose,
+    poseAt,
+    getWorldPose,
+    getDeformStats,
+    disposeRig,
+    disposeAllRigs
+  });
+}
+
+// ===== scripts/worker_parts/04n5_v12_vault_and_glb_model.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 2) — LOCAL ASSET VAULT (vault.*)
+// & DETERMINISTIC GLB LOADER + ABSOLUTE-TIME POSE EVALUATOR (sc.model.*)
+// Offline-First · Zero Remote Fetches · Strict Structural Validation
+// =======================================================
+
+const V12_VAULT_MANIFEST_FORMAT = "codetovideo-assets";
+const V12_VAULT_LOCAL_BASE_URL = "https://appassets.androidplatform.net/project-vault/";
+
+const V12_ALLOWED_GLTF_EXTENSIONS = Object.freeze([
+  "KHR_materials_pbrSpecularGlossiness",
+  "KHR_materials_unlit",
+  "KHR_materials_clearcoat",
+  "KHR_materials_transmission",
+  "KHR_materials_ior",
+  "KHR_materials_specular",
+  "KHR_materials_sheen",
+  "KHR_materials_emissive_strength",
+  "KHR_texture_transform",
+  "KHR_lights_punctual"
+]);
+
+function v12IsSafeVaultRelativePath(rawPath) {
+  if (typeof rawPath !== "string") return false;
+  const p = rawPath.trim();
+  if (!p || p.length > 512) return false;
+  if (p.startsWith("/") || p.includes("\\") || p.includes("\u0000")) return false;
+  const lower = p.toLowerCase();
+  if (
+    lower.startsWith("http://") ||
+    lower.startsWith("https://") ||
+    lower.startsWith("//") ||
+    lower.startsWith("file:") ||
+    lower.startsWith("content:") ||
+    lower.startsWith("javascript:") ||
+    lower.startsWith("data:") ||
+    lower.includes("%2e") ||
+    lower.includes("%2f") ||
+    lower.includes("%5c") ||
+    lower.includes("..")
+  ) {
+    return false;
+  }
+  const segs = p.split("/");
+  return segs.every((seg) => seg.length > 0 && seg !== "." && seg !== ".." && /^[A-Za-z0-9._\-]+$/.test(seg));
+}
+
+function validateV12VaultManifest(manifest) {
+  if (!manifest || typeof manifest !== "object") {
+    v12Throw("E_VAULT_INVALID_MANIFEST", "Vault manifest must be a JSON object.");
+  }
+  if (manifest.format !== V12_VAULT_MANIFEST_FORMAT) {
+    v12Throw("E_VAULT_INVALID_MANIFEST", "Vault manifest format must be '" + V12_VAULT_MANIFEST_FORMAT + "'.");
+  }
+  if (Number(manifest.schemaVersion) !== 120) {
+    v12Throw("E_VAULT_INVALID_MANIFEST", "Vault manifest schemaVersion must be 120.");
+  }
+  const projectId = String(manifest.projectId || "").trim();
+  if (!projectId || !/^[A-Za-z0-9._\-]+$/.test(projectId)) {
+    v12Throw("E_VAULT_INVALID_MANIFEST", "Vault manifest projectId is missing or unsafe.");
+  }
+  const assets = Array.isArray(manifest.assets) ? manifest.assets : [];
+  const seenAliases = new Set();
+  const normalizedAssets = [];
+
+  for (let i = 0; i < assets.length; i++) {
+    const a = assets[i];
+    if (!a || typeof a !== "object") {
+      v12Throw("E_VAULT_INVALID_ASSET", "Asset entry at index " + i + " must be an object.");
+    }
+    const alias = String(a.alias || "").trim();
+    if (!alias || !/^[A-Za-z0-9._\-]+$/.test(alias)) {
+      v12Throw("E_VAULT_INVALID_ALIAS", "Asset alias is missing or invalid: " + alias);
+    }
+    const aliasKey = alias.toLowerCase();
+    if (seenAliases.has(aliasKey)) {
+      v12Throw("E_VAULT_DUPLICATE_ALIAS", "Duplicate vault alias in manifest: " + alias);
+    }
+    seenAliases.add(aliasKey);
+
+    const relPath = String(a.relativePath || "").trim();
+    if (!v12IsSafeVaultRelativePath(relPath)) {
+      v12Throw("E_VAULT_UNSAFE_PATH", "Vault asset '" + alias + "' has unsafe or non-relative path: " + relPath);
+    }
+
+    const type = String(a.type || "").trim().toLowerCase();
+    if (!["image", "svg", "glb", "video", "cutout"].includes(type)) {
+      v12Throw("E_VAULT_UNSUPPORTED_TYPE", "Vault asset '" + alias + "' has unsupported type: " + type);
+    }
+
+    normalizedAssets.push(Object.freeze({
+      id: String(a.id || ("asset_" + aliasKey)),
+      alias,
+      type,
+      mimeType: String(a.mimeType || "application/octet-stream"),
+      relativePath: relPath,
+      localUrl: V12_VAULT_LOCAL_BASE_URL + projectId + "/" + relPath,
+      sha256: String(a.sha256 || ""),
+      sizeBytes: Math.max(0, Number(a.sizeBytes || 0)),
+      width: a.width !== undefined && a.width !== null ? Number(a.width) : null,
+      height: a.height !== undefined && a.height !== null ? Number(a.height) : null,
+      sourceType: String(a.sourceType || "LOCAL_IMPORT"),
+      derivedFromAssetId: a.derivedFromAssetId ? String(a.derivedFromAssetId) : null,
+      createdAtEpochMs: Number(a.createdAtEpochMs || 0)
+    }));
+  }
+
+  return Object.freeze({
+    format: V12_VAULT_MANIFEST_FORMAT,
+    schemaVersion: 120,
+    projectId,
+    assets: Object.freeze(normalizedAssets)
+  });
+}
+
+function createV12VaultNamespace(getContextFn) {
+  let activeManifest = null;
+  const byAlias = new Map();
+  const byId = new Map();
+  const inMemoryPayloads = new Map(); // Optional local binary buffers preloaded for offline/Node usage
+
+  function syncManifest(manifest) {
+    const validated = validateV12VaultManifest(manifest);
+    activeManifest = validated;
+    byAlias.clear();
+    byId.clear();
+    for (let i = 0; i < validated.assets.length; i++) {
+      const entry = validated.assets[i];
+      byAlias.set(entry.alias.toLowerCase(), entry);
+      byId.set(entry.id, entry);
+    }
+    return validated;
+  }
+
+  function registerLocalPayload(alias, payload) {
+    const key = String(alias || "").trim().toLowerCase();
+    if (!key) v12Throw("E_VAULT_INVALID_ALIAS", "Alias must be non-empty.");
+    inMemoryPayloads.set(key, payload);
+  }
+
+  function resolveEntry(alias, allowedTypes, apiName) {
+    const raw = String(alias || "").trim();
+    if (!raw) {
+      v12Throw("E_VAULT_INVALID_ALIAS", apiName + " requires a non-empty asset alias.");
+    }
+    if (v12IsRemoteAssetUrl(raw) || raw.includes("..") || raw.startsWith("/") || raw.includes("\\")) {
+      v12Throw("E_VAULT_UNSAFE_PATH", apiName + " rejects path traversal or remote URL: " + raw);
+    }
+    const entry = byAlias.get(raw.toLowerCase());
+    if (!entry) {
+      v12Throw(
+        "E_VAULT_ASSET_NOT_FOUND",
+        apiName + ": Asset alias '" + raw + "' not found in local project vault manifest. Import it into the Project Vault first."
+      );
+    }
+    if (allowedTypes && allowedTypes.indexOf(entry.type) === -1) {
+      v12Throw(
+        "E_VAULT_TYPE_MISMATCH",
+        apiName + ": Asset '" + raw + "' is of type '" + entry.type + "', expected one of [" + allowedTypes.join(", ") + "]."
+      );
+    }
+    return Object.freeze(Object.assign({}, entry, {
+      ok: true,
+      payload: inMemoryPayloads.get(entry.alias.toLowerCase()) || null
+    }));
+  }
+
+  function img(alias) {
+    return resolveEntry(alias, ["image", "cutout"], "vault.img");
+  }
+
+  function svg(alias) {
+    return resolveEntry(alias, ["svg"], "vault.svg");
+  }
+
+  function glb(alias) {
+    return resolveEntry(alias, ["glb"], "vault.glb");
+  }
+
+  function video(alias) {
+    return resolveEntry(alias, ["video"], "vault.video");
+  }
+
+  function has(alias) {
+    const k = String(alias || "").trim().toLowerCase();
+    return k.length > 0 && byAlias.has(k);
+  }
+
+  function list() {
+    return activeManifest ? activeManifest.assets.slice() : [];
+  }
+
+  function getManifest() {
+    return activeManifest;
+  }
+
+  function clear() {
+    activeManifest = null;
+    byAlias.clear();
+    byId.clear();
+    inMemoryPayloads.clear();
+  }
+
+  return Object.freeze({
+    syncManifest,
+    registerLocalPayload,
+    img,
+    svg,
+    glb,
+    video,
+    has,
+    list,
+    getManifest,
+    clear
+  });
+}
+
+// =======================================================
+// SECTION 15: DETERMINISTIC GLB LOADER & ABSOLUTE-TIME ANIMATION ENGINE (sc.model.*)
+// =======================================================
+
+function parseV12GlbBinary(bufferInput) {
+  let u8;
+  if (bufferInput instanceof ArrayBuffer) {
+    u8 = new Uint8Array(bufferInput);
+  } else if (ArrayBuffer.isView(bufferInput)) {
+    u8 = new Uint8Array(bufferInput.buffer, bufferInput.byteOffset, bufferInput.byteLength);
+  } else {
+    v12Throw("E_MODEL_INVALID_GLB", "GLB input must be an ArrayBuffer or TypedArray.");
+  }
+
+  if (u8.byteLength < 20) {
+    v12Throw("E_MODEL_INVALID_GLB", "GLB buffer too small (" + u8.byteLength + " bytes).");
+  }
+
+  const dv = new DataView(u8.buffer, u8.byteOffset, u8.byteLength);
+  const magic = dv.getUint32(0, true);
+  const version = dv.getUint32(4, true);
+  const totalLength = dv.getUint32(8, true);
+
+  // "glTF" in little-endian = 0x46546C67
+  if (magic !== 0x46546C67) {
+    v12Throw("E_MODEL_INVALID_GLB", "Invalid GLB magic header (expected 0x46546C67).");
+  }
+  if (version !== 2) {
+    v12Throw("E_MODEL_UNSUPPORTED_VERSION", "Unsupported GLB version: " + version + " (expected 2).");
+  }
+  if (totalLength !== u8.byteLength) {
+    v12Throw("E_MODEL_INVALID_GLB", "GLB declared length (" + totalLength + ") does not match buffer size (" + u8.byteLength + ").");
+  }
+
+  const chunk0Len = dv.getUint32(12, true);
+  const chunk0Type = dv.getUint32(16, true);
+  if (chunk0Type !== 0x4E4F534A) {
+    v12Throw("E_MODEL_INVALID_GLB", "GLB chunk 0 must be JSON (0x4E4F534A).");
+  }
+  if (20 + chunk0Len > u8.byteLength) {
+    v12Throw("E_MODEL_INVALID_GLB", "GLB JSON chunk length exceeds file bounds.");
+  }
+
+  const jsonBytes = u8.subarray(20, 20 + chunk0Len);
+  const jsonText = typeof TextDecoder !== "undefined"
+    ? new TextDecoder("utf-8").decode(jsonBytes)
+    : String.fromCharCode.apply(null, Array.from(jsonBytes));
+
+  let gltf;
+  try {
+    gltf = JSON.parse(jsonText);
+  } catch (e) {
+    v12Throw("E_MODEL_INVALID_GLB", "Failed to parse GLB JSON chunk: " + (e && e.message || e));
+  }
+
+  if (!gltf || !gltf.asset || !String(gltf.asset.version || "").startsWith("2.")) {
+    v12Throw("E_MODEL_UNSUPPORTED_VERSION", "GLB asset.version must be 2.x.");
+  }
+
+  // Enforce supported extensionsRequired
+  if (Array.isArray(gltf.extensionsRequired)) {
+    for (let i = 0; i < gltf.extensionsRequired.length; i++) {
+      const ext = String(gltf.extensionsRequired[i] || "");
+      if (ext && V12_ALLOWED_GLTF_EXTENSIONS.indexOf(ext) === -1) {
+        v12Throw("E_MODEL_UNSUPPORTED_EXTENSION", "GLB requires unbundled extension '" + ext + "'.");
+      }
+    }
+  }
+
+  // Reject external / remote / traversal URIs inside GLB JSON buffers or images (100% offline guarantee)
+  const checkUriList = (arr, kind) => {
+    if (!Array.isArray(arr)) return;
+    for (let i = 0; i < arr.length; i++) {
+      const item = arr[i];
+      if (!item || typeof item.uri !== "string" || !item.uri.trim()) continue;
+      const uri = item.uri.trim();
+      const lower = uri.toLowerCase();
+      const isAllowedEmbeddedData =
+        lower.startsWith("data:application/octet-stream") ||
+        lower.startsWith("data:image/png") ||
+        lower.startsWith("data:image/jpeg") ||
+        lower.startsWith("data:image/webp");
+      if (!isAllowedEmbeddedData) {
+        v12Throw("E_MODEL_EXTERNAL_URI_FORBIDDEN", "GLB " + kind + "[" + i + "] contains disallowed external URI: " + uri);
+      }
+    }
+  };
+  checkUriList(gltf.buffers, "buffers");
+  checkUriList(gltf.images, "images");
+
+  // Optional Chunk 1: BIN (0x004E4942)
+  let binChunk = null;
+  const chunk1Offset = 20 + chunk0Len;
+  if (chunk1Offset + 8 <= u8.byteLength) {
+    const chunk1Len = dv.getUint32(chunk1Offset, true);
+    const chunk1Type = dv.getUint32(chunk1Offset + 4, true);
+    if (chunk1Type === 0x004E4942) {
+      if (chunk1Offset + 8 + chunk1Len > u8.byteLength) {
+        v12Throw("E_MODEL_INVALID_GLB", "GLB BIN chunk length exceeds file bounds.");
+      }
+      binChunk = u8.subarray(chunk1Offset + 8, chunk1Offset + 8 + chunk1Len);
+    }
+  }
+
+  return { gltf, binChunk, totalBytes: u8.byteLength };
+}
+
+function readV12GltfAccessor(gltf, binChunk, accessorIndex) {
+  const acc = gltf.accessors && gltf.accessors[accessorIndex];
+  if (!acc) v12Throw("E_MODEL_INVALID_GLB", "Missing glTF accessor " + accessorIndex);
+  const bv = gltf.bufferViews && gltf.bufferViews[acc.bufferView];
+  if (!bv || !binChunk) v12Throw("E_MODEL_INVALID_GLB", "Missing glTF bufferView or BIN chunk for accessor " + accessorIndex);
+
+  const compCounts = { SCALAR: 1, VEC2: 2, VEC3: 3, VEC4: 4, MAT4: 16 };
+  const itemSize = compCounts[acc.type] || 1;
+  const byteOffset = (bv.byteOffset || 0) + (acc.byteOffset || 0);
+  const count = Number(acc.count || 0);
+  const dv = new DataView(binChunk.buffer, binChunk.byteOffset, binChunk.byteLength);
+
+  let out;
+  if (acc.componentType === 5126) { // FLOAT
+    out = new Float32Array(count * itemSize);
+    for (let i = 0; i < count * itemSize; i++) out[i] = dv.getFloat32(byteOffset + i * 4, true);
+  } else if (acc.componentType === 5123) { // UNSIGNED_SHORT
+    out = new Uint16Array(count * itemSize);
+    for (let i = 0; i < count * itemSize; i++) out[i] = dv.getUint16(byteOffset + i * 2, true);
+  } else if (acc.componentType === 5125) { // UNSIGNED_INT
+    out = new Uint32Array(count * itemSize);
+    for (let i = 0; i < count * itemSize; i++) out[i] = dv.getUint32(byteOffset + i * 4, true);
+  } else if (acc.componentType === 5121) { // UNSIGNED_BYTE
+    out = new Uint8Array(count * itemSize);
+    for (let i = 0; i < count * itemSize; i++) out[i] = dv.getUint8(byteOffset + i);
+  } else {
+    v12Throw("E_MODEL_INVALID_GLB", "Unsupported glTF accessor componentType: " + acc.componentType);
+  }
+  return { array: out, itemSize, count, componentType: acc.componentType };
+}
+
+// Pure deterministic Three.js Scene + Skeleton + Morph Targets + AnimationClip builder from validated GLB
+function buildThreeModelFromValidatedGlb(parsed, tracker) {
+  ensureThreeLoaded();
+  const { gltf, binChunk } = parsed;
+  const root = new THREE.Group();
+  root.name = "v12_glb_root";
+
+  const ownedGeometries = new Set();
+  const ownedMaterials = new Set();
+  const ownedTextures = new Set();
+  const nodeObjects = [];
+  const skinJointNodeSet = new Set();
+
+  if (Array.isArray(gltf.skins)) {
+    for (let s = 0; s < gltf.skins.length; s++) {
+      const joints = gltf.skins[s].joints || [];
+      for (let j = 0; j < joints.length; j++) skinJointNodeSet.add(joints[j]);
+    }
+  }
+
+  const rawNodes = Array.isArray(gltf.nodes) ? gltf.nodes : [];
+  for (let i = 0; i < rawNodes.length; i++) {
+    const nDef = rawNodes[i] || {};
+    let obj;
+    if (skinJointNodeSet.has(i)) {
+      obj = new THREE.Bone();
+    } else if (nDef.mesh !== undefined && gltf.meshes && gltf.meshes[nDef.mesh]) {
+      const mDef = gltf.meshes[nDef.mesh];
+      const prim = Array.isArray(mDef.primitives) ? mDef.primitives[0] : null;
+      const geo = new THREE.BufferGeometry();
+      if (prim && prim.attributes) {
+        if (prim.attributes.POSITION !== undefined) {
+          const pAcc = readV12GltfAccessor(gltf, binChunk, prim.attributes.POSITION);
+          geo.setAttribute("position", new THREE.BufferAttribute(pAcc.array, pAcc.itemSize));
+        }
+        if (prim.attributes.NORMAL !== undefined) {
+          const nAcc = readV12GltfAccessor(gltf, binChunk, prim.attributes.NORMAL);
+          geo.setAttribute("normal", new THREE.BufferAttribute(nAcc.array, nAcc.itemSize));
+        }
+        if (prim.attributes.TEXCOORD_0 !== undefined) {
+          const uvAcc = readV12GltfAccessor(gltf, binChunk, prim.attributes.TEXCOORD_0);
+          geo.setAttribute("uv", new THREE.BufferAttribute(uvAcc.array, uvAcc.itemSize));
+        }
+        if (prim.attributes.JOINTS_0 !== undefined) {
+          const jAcc = readV12GltfAccessor(gltf, binChunk, prim.attributes.JOINTS_0);
+          geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(new Uint16Array(jAcc.array), jAcc.itemSize));
+        }
+        if (prim.attributes.WEIGHTS_0 !== undefined) {
+          const wAcc = readV12GltfAccessor(gltf, binChunk, prim.attributes.WEIGHTS_0);
+          geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(new Float32Array(wAcc.array), wAcc.itemSize));
+        }
+        if (prim.indices !== undefined) {
+          const idxAcc = readV12GltfAccessor(gltf, binChunk, prim.indices);
+          geo.setIndex(new THREE.BufferAttribute(idxAcc.array, 1));
+        }
+        if (Array.isArray(prim.targets) && prim.targets.length > 0) {
+          geo.morphAttributes.position = [];
+          for (let t = 0; t < prim.targets.length; t++) {
+            const targ = prim.targets[t];
+            if (targ && targ.POSITION !== undefined) {
+              const tAcc = readV12GltfAccessor(gltf, binChunk, targ.POSITION);
+              geo.morphAttributes.position.push(new THREE.BufferAttribute(tAcc.array, tAcc.itemSize));
+            }
+          }
+        }
+      }
+      if (!geo.attributes.normal && geo.attributes.position) {
+        geo.computeVertexNormals();
+      }
+      if (nDef.skin !== undefined && geo.attributes.position) {
+        const vCount = geo.attributes.position.count;
+        if (!geo.attributes.skinIndex) {
+          geo.setAttribute("skinIndex", new THREE.Uint16BufferAttribute(new Uint16Array(vCount * 4), 4));
+        }
+        if (!geo.attributes.skinWeight) {
+          const weights = new Float32Array(vCount * 4);
+          for (let v = 0; v < vCount; v++) weights[v * 4] = 1.0;
+          geo.setAttribute("skinWeight", new THREE.Float32BufferAttribute(weights, 4));
+        }
+      }
+      const mat = new THREE.MeshStandardMaterial({ color: "#e5e7eb", roughness: 0.45, metalness: 0.05 });
+      ownedGeometries.add(geo);
+      ownedMaterials.add(mat);
+      if (tracker) {
+        tracker.track(geo, "geometry");
+        tracker.track(mat, "material");
+      }
+      obj = (nDef.skin !== undefined && typeof THREE.SkinnedMesh === "function")
+        ? new THREE.SkinnedMesh(geo, mat)
+        : new THREE.Mesh(geo, mat);
+
+      if (geo.morphAttributes.position && geo.morphAttributes.position.length > 0) {
+        obj.morphTargetInfluences = new Array(geo.morphAttributes.position.length).fill(0);
+        if (Array.isArray(mDef.weights)) {
+          for (let w = 0; w < Math.min(mDef.weights.length, obj.morphTargetInfluences.length); w++) {
+            obj.morphTargetInfluences[w] = Number(mDef.weights[w]) || 0;
+          }
+        }
+      }
+    } else {
+      obj = new THREE.Group();
+    }
+
+    obj.name = String(nDef.name || ("node_" + i));
+    if (Array.isArray(nDef.translation) && nDef.translation.length === 3) {
+      obj.position.set(Number(nDef.translation[0]), Number(nDef.translation[1]), Number(nDef.translation[2]));
+    }
+    if (Array.isArray(nDef.rotation) && nDef.rotation.length === 4) {
+      obj.quaternion.set(Number(nDef.rotation[0]), Number(nDef.rotation[1]), Number(nDef.rotation[2]), Number(nDef.rotation[3]));
+    }
+    if (Array.isArray(nDef.scale) && nDef.scale.length === 3) {
+      obj.scale.set(Number(nDef.scale[0]), Number(nDef.scale[1]), Number(nDef.scale[2]));
+    }
+    nodeObjects.push(obj);
+  }
+
+  // Wire parent-child hierarchy
+  const hasParent = new Set();
+  for (let i = 0; i < rawNodes.length; i++) {
+    const children = rawNodes[i] && rawNodes[i].children;
+    if (!Array.isArray(children)) continue;
+    for (let c = 0; c < children.length; c++) {
+      const childIdx = children[c];
+      if (nodeObjects[childIdx] && childIdx !== i) {
+        nodeObjects[i].add(nodeObjects[childIdx]);
+        hasParent.add(childIdx);
+      }
+    }
+  }
+  for (let i = 0; i < nodeObjects.length; i++) {
+    if (!hasParent.has(i)) root.add(nodeObjects[i]);
+  }
+
+  // Bind skins if present
+  const skeletons = [];
+  if (Array.isArray(gltf.skins)) {
+    for (let s = 0; s < gltf.skins.length; s++) {
+      const sDef = gltf.skins[s];
+      const bones = (sDef.joints || []).map((idx) => nodeObjects[idx]).filter(Boolean);
+      const skeleton = new THREE.Skeleton(bones);
+      skeletons.push(skeleton);
+      for (let i = 0; i < rawNodes.length; i++) {
+        if (rawNodes[i].skin === s && nodeObjects[i] && nodeObjects[i].isSkinnedMesh) {
+          nodeObjects[i].bind(skeleton);
+        }
+      }
+    }
+  }
+
+  // Parse animations into deterministic structured clips
+  const clips = [];
+  if (Array.isArray(gltf.animations)) {
+    for (let a = 0; a < gltf.animations.length; a++) {
+      const aDef = gltf.animations[a] || {};
+      const clipName = String(aDef.name || ("clip_" + a));
+      const samplers = Array.isArray(aDef.samplers) ? aDef.samplers : [];
+      const channels = Array.isArray(aDef.channels) ? aDef.channels : [];
+      const tracks = [];
+      let duration = 0;
+
+      for (let c = 0; c < channels.length; c++) {
+        const ch = channels[c];
+        if (!ch || !ch.target || ch.target.node === undefined) continue;
+        const samp = samplers[ch.sampler];
+        if (!samp) continue;
+        const timesAcc = readV12GltfAccessor(gltf, binChunk, samp.input);
+        const valsAcc = readV12GltfAccessor(gltf, binChunk, samp.output);
+        const targetNode = nodeObjects[ch.target.node];
+        if (!targetNode) continue;
+
+        const times = Array.from(timesAcc.array);
+        if (times.length > 0) {
+          duration = Math.max(duration, Number(times[times.length - 1]) || 0);
+        }
+        const path = String(ch.target.path || "");
+        const valueStride = path === "weights"
+          ? (targetNode.morphTargetInfluences ? targetNode.morphTargetInfluences.length : 1)
+          : valsAcc.itemSize;
+
+        tracks.push({
+          nodeIndex: ch.target.node,
+          nodeName: targetNode.name,
+          node: targetNode,
+          path,
+          interpolation: String(samp.interpolation || "LINEAR"),
+          times,
+          values: Float32Array.from(valsAcc.array),
+          stride: Math.max(1, valueStride)
+        });
+      }
+
+      clips.push({
+        name: clipName,
+        duration,
+        tracks
+      });
+    }
+  }
+
+  return {
+    root,
+    nodeObjects,
+    skeletons,
+    clips,
+    ownedGeometries,
+    ownedMaterials,
+    ownedTextures
+  };
+}
+
+function sampleV12TrackAtTime(track, sampleTime) {
+  const times = track.times;
+  const vals = track.values;
+  const stride = track.stride;
+  const n = times.length;
+  if (n === 0) return null;
+  if (n === 1 || sampleTime <= times[0]) {
+    return vals.subarray(0, stride);
+  }
+  if (sampleTime >= times[n - 1]) {
+    return vals.subarray((n - 1) * stride, n * stride);
+  }
+
+  // Exact binary search for enclosing keyframe interval [lo, lo + 1]
+  let lo = 0;
+  let hi = n - 1;
+  while (hi - lo > 1) {
+    const mid = (lo + hi) >> 1;
+    if (times[mid] <= sampleTime) lo = mid;
+    else hi = mid;
+  }
+
+  const t0 = times[lo];
+  const t1 = times[hi];
+  const span = t1 - t0;
+  const alpha = span > 1e-9 ? clampNum((sampleTime - t0) / span, 0, 1) : 0;
+
+  if (track.interpolation === "STEP") {
+    return vals.subarray(lo * stride, (lo + 1) * stride);
+  }
+
+  const out = new Float32Array(stride);
+  const off0 = lo * stride;
+  const off1 = hi * stride;
+
+  if (track.path === "rotation" && stride === 4 && typeof THREE !== "undefined" && typeof THREE.Quaternion === "function") {
+    const q0 = new THREE.Quaternion(vals[off0], vals[off0 + 1], vals[off0 + 2], vals[off0 + 3]).normalize();
+    const q1 = new THREE.Quaternion(vals[off1], vals[off1 + 1], vals[off1 + 2], vals[off1 + 3]).normalize();
+    q0.slerp(q1, alpha);
+    out[0] = q0.x;
+    out[1] = q0.y;
+    out[2] = q0.z;
+    out[3] = q0.w;
+    return out;
+  }
+
+  for (let k = 0; k < stride; k++) {
+    out[k] = lerpNum(vals[off0 + k], vals[off1 + k], alpha);
+  }
+  return out;
+}
+
+function createV12ModelNamespace(getContextFn) {
+  const sharedResourceRefCounts = new WeakMap();
+
+  function retainShared(res) {
+    if (!res || typeof res !== "object") return;
+    sharedResourceRefCounts.set(res, (sharedResourceRefCounts.get(res) || 0) + 1);
+  }
+
+  function releaseResource(res) {
+    if (!res || typeof res !== "object") return false;
+    const refs = sharedResourceRefCounts.get(res) || 0;
+    if (refs > 1) {
+      sharedResourceRefCounts.set(res, refs - 1);
+      return false; // Still referenced by another live model!
+    }
+    sharedResourceRefCounts.delete(res);
+    if (typeof res.dispose === "function") {
+      try { res.dispose(); return true; } catch (_) {}
+    }
+    return false;
+  }
+
+  function getCtx() {
+    return typeof getContextFn === "function" ? (getContextFn() || {}) : {};
+  }
+
+  function buildDeterministicModelHandle(alias, built, options) {
+    const o = options || {};
+    const { root, nodeObjects, skeletons, clips, ownedGeometries, ownedMaterials, ownedTextures } = built;
+
+    // Validate finite bounding box & optional scale normalization
+    root.updateMatrixWorld(true);
+    const box = new THREE.Box3().setFromObject(root);
+    let normalizedScale = 1.0;
+    if (!box.isEmpty()) {
+      const size = new THREE.Vector3();
+      box.getSize(size);
+      if (!Number.isFinite(size.x) || !Number.isFinite(size.y) || !Number.isFinite(size.z)) {
+        v12Throw("E_MODEL_INVALID_BOUNDS", "GLB model has non-finite bounding box.");
+      }
+      if (o.normalizeScale && size.y > 1e-5) {
+        const targetH = Math.max(0.1, Number(o.targetHeight || 2.0));
+        normalizedScale = targetH / size.y;
+        root.scale.setScalar(normalizedScale);
+        root.updateMatrixWorld(true);
+      }
+    }
+
+    // Capture immutable canonical rest pose for ALL nodes/bones and morphTargetInfluences
+    const restPoseSnapshot = nodeObjects.map((node) => ({
+      node,
+      position: [node.position.x, node.position.y, node.position.z],
+      quaternion: [node.quaternion.x, node.quaternion.y, node.quaternion.z, node.quaternion.w],
+      scale: [node.scale.x, node.scale.y, node.scale.z],
+      morphWeights: Array.isArray(node.morphTargetInfluences) ? node.morphTargetInfluences.slice() : null
+    }));
+
+    const clipMap = new Map();
+    for (let i = 0; i < clips.length; i++) {
+      clipMap.set(clips[i].name, clips[i]);
+    }
+
+    // Retain all owned resources in ref-count map
+    ownedGeometries.forEach(retainShared);
+    ownedMaterials.forEach(retainShared);
+    ownedTextures.forEach(retainShared);
+
+    let disposed = false;
+
+    function resetToCanonicalRestPose() {
+      for (let i = 0; i < restPoseSnapshot.length; i++) {
+        const snap = restPoseSnapshot[i];
+        snap.node.position.set(snap.position[0], snap.position[1], snap.position[2]);
+        snap.node.quaternion.set(snap.quaternion[0], snap.quaternion[1], snap.quaternion[2], snap.quaternion[3]);
+        snap.node.scale.set(snap.scale[0], snap.scale[1], snap.scale[2]);
+        if (snap.morphWeights && Array.isArray(snap.node.morphTargetInfluences)) {
+          for (let w = 0; w < snap.morphWeights.length; w++) {
+            snap.node.morphTargetInfluences[w] = snap.morphWeights[w];
+          }
+        }
+      }
+    }
+
+    function setPoseAt(timeSec, clipName, poseOpts) {
+      if (disposed) v12Throw("E_MODEL_DISPOSED", "Cannot call setPoseAt() on disposed GLB model.");
+      const t = v12AssertFinite(timeSec, "timeSec", "E_MODEL_INVALID_TIME");
+      if (t < 0) v12Throw("E_MODEL_INVALID_TIME", "model.setPoseAt timeSec must be >= 0 (got " + t + ").");
+
+      const po = poseOpts || {};
+      const resolvedName = clipName !== undefined && clipName !== null && String(clipName).trim() !== ""
+        ? String(clipName).trim()
+        : (clips.length > 0 ? clips[0].name : null);
+
+      if (!resolvedName || !clipMap.has(resolvedName)) {
+        // Explicit error BEFORE mutating model state -> never leaves model partially updated!
+        v12Throw("E_MODEL_CLIP_NOT_FOUND", "Animation clip '" + String(clipName) + "' not found in GLB model '" + alias + "'.");
+      }
+
+      const clip = clipMap.get(resolvedName);
+      const loop = po.loop !== undefined ? !!po.loop : true;
+      let sampleTime = 0;
+      if (clip.duration > 1e-9) {
+        if (loop) {
+          sampleTime = t % clip.duration;
+          if (sampleTime === 0 && t > 0 && po.preserveLoopEnd) sampleTime = clip.duration;
+        } else {
+          sampleTime = clampNum(t, 0, clip.duration);
+        }
+      } else {
+        // Safe zero-duration clip handling
+        sampleTime = 0;
+      }
+
+      // Reset ALL bones & morphTargetInfluences to canonical rest pose before sampling
+      resetToCanonicalRestPose();
+
+      for (let i = 0; i < clip.tracks.length; i++) {
+        const track = clip.tracks[i];
+        const sampled = sampleV12TrackAtTime(track, sampleTime);
+        if (!sampled) continue;
+        if (track.path === "translation") {
+          track.node.position.set(sampled[0], sampled[1], sampled[2]);
+        } else if (track.path === "rotation") {
+          track.node.quaternion.set(sampled[0], sampled[1], sampled[2], sampled[3]).normalize();
+        } else if (track.path === "scale") {
+          track.node.scale.set(sampled[0], sampled[1], sampled[2]);
+        } else if (track.path === "weights" && Array.isArray(track.node.morphTargetInfluences)) {
+          const count = Math.min(sampled.length, track.node.morphTargetInfluences.length);
+          for (let w = 0; w < count; w++) {
+            track.node.morphTargetInfluences[w] = sampled[w];
+          }
+        }
+      }
+
+      root.updateMatrixWorld(true);
+      for (let s = 0; s < skeletons.length; s++) {
+        if (typeof skeletons[s].update === "function") skeletons[s].update();
+      }
+
+      return Object.freeze({
+        ok: true,
+        clipName: clip.name,
+        timeSec: t,
+        sampleTime: Number(sampleTime.toFixed(9)),
+        duration: clip.duration
+      });
+    }
+
+    function getPoseSnapshot() {
+      root.updateMatrixWorld(true);
+      const bones = {};
+      const morphTargets = {};
+      for (let i = 0; i < nodeObjects.length; i++) {
+        const node = nodeObjects[i];
+        const wp = new THREE.Vector3();
+        node.getWorldPosition(wp);
+        bones[node.name] = Object.freeze({
+          localPos: [
+            Number(node.position.x.toFixed(6)),
+            Number(node.position.y.toFixed(6)),
+            Number(node.position.z.toFixed(6))
+          ],
+          localQuat: [
+            Number(node.quaternion.x.toFixed(6)),
+            Number(node.quaternion.y.toFixed(6)),
+            Number(node.quaternion.z.toFixed(6)),
+            Number(node.quaternion.w.toFixed(6))
+          ],
+          localScale: [
+            Number(node.scale.x.toFixed(6)),
+            Number(node.scale.y.toFixed(6)),
+            Number(node.scale.z.toFixed(6))
+          ],
+          worldPos: [
+            Number(wp.x.toFixed(6)),
+            Number(wp.y.toFixed(6)),
+            Number(wp.z.toFixed(6))
+          ]
+        });
+        if (Array.isArray(node.morphTargetInfluences)) {
+          morphTargets[node.name] = Object.freeze(node.morphTargetInfluences.map((w) => Number(w.toFixed(6))));
+        }
+      }
+      return Object.freeze({
+        bones: Object.freeze(bones),
+        morphTargets: Object.freeze(morphTargets)
+      });
+    }
+
+    function dispose() {
+      if (disposed) return { alreadyDisposed: true, disposedResources: 0 };
+      disposed = true;
+      let count = 0;
+      ownedTextures.forEach((t) => { if (releaseResource(t)) count++; });
+      ownedMaterials.forEach((m) => { if (releaseResource(m)) count++; });
+      ownedGeometries.forEach((g) => { if (releaseResource(g)) count++; });
+      if (root.parent && typeof root.parent.remove === "function") {
+        root.parent.remove(root);
+      }
+      return { alreadyDisposed: false, disposedResources: count };
+    }
+
+    return Object.freeze({
+      alias,
+      scene: root,
+      root,
+      clips: Object.freeze(clips.map((c) => Object.freeze({ name: c.name, duration: c.duration, trackCount: c.tracks.length }))),
+      clipNames: Object.freeze(clips.map((c) => c.name)),
+      skeletonCount: skeletons.length,
+      normalizedScale,
+      setPoseAt,
+      resetToRestPose: resetToCanonicalRestPose,
+      getPoseSnapshot,
+      dispose,
+      isDisposed: () => disposed
+    });
+  }
+
+  function loadVaultGLB(aliasOrDescriptor, options) {
+    const o = options || {};
+    const ctx = getCtx();
+    let alias = "inline_glb";
+    let binaryBuffer = o.buffer || null;
+
+    if (typeof aliasOrDescriptor === "string") {
+      if (v12IsRemoteAssetUrl(aliasOrDescriptor)) {
+        v12Throw("E_MODEL_REMOTE_FETCH_FORBIDDEN", "sc.model.loadVaultGLB forbids remote URLs: " + aliasOrDescriptor);
+      }
+      alias = aliasOrDescriptor.trim();
+      if (!binaryBuffer && ctx.vault && typeof ctx.vault.glb === "function") {
+        const entry = ctx.vault.glb(alias);
+        binaryBuffer = entry.payload || null;
+        if (!binaryBuffer && typeof fetch === "function" && entry.localUrl && entry.localUrl.startsWith(V12_VAULT_LOCAL_BASE_URL)) {
+          // Local WebViewAssetLoader origin ONLY — never external network
+          return fetch(entry.localUrl)
+            .then((res) => {
+              if (!res.ok) v12Throw("E_MODEL_LOCAL_READ_FAILED", "Failed to read local vault GLB '" + alias + "' (" + res.status + ").");
+              return res.arrayBuffer();
+            })
+            .then((ab) => {
+              const parsed = parseV12GlbBinary(ab);
+              const built = buildThreeModelFromValidatedGlb(parsed, o.tracker || ctx.tracker || null);
+              return buildDeterministicModelHandle(alias, built, o);
+            });
+        }
+      }
+    } else if (aliasOrDescriptor instanceof ArrayBuffer || ArrayBuffer.isView(aliasOrDescriptor)) {
+      binaryBuffer = aliasOrDescriptor;
+    } else if (aliasOrDescriptor && typeof aliasOrDescriptor === "object") {
+      alias = String(aliasOrDescriptor.alias || "vault_glb");
+      binaryBuffer = aliasOrDescriptor.payload || aliasOrDescriptor.buffer || binaryBuffer;
+    }
+
+    if (!binaryBuffer) {
+      v12Throw("E_MODEL_MISSING_BINARY", "No local GLB binary payload available for alias '" + alias + "'.");
+    }
+
+    const parsed = parseV12GlbBinary(binaryBuffer);
+    const built = buildThreeModelFromValidatedGlb(parsed, o.tracker || ctx.tracker || null);
+    return buildDeterministicModelHandle(alias, built, o);
+  }
+
+  return Object.freeze({
+    loadVaultGLB,
+    parseGlbBinary: parseV12GlbBinary
+  });
+}
+
+// ===== scripts/worker_parts/04n6a_v12_place_and_lookdev.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 3) — AI DIRECTOR SEMANTIC DSL
+// PART A: RELATIONAL SPATIAL PLACEMENT (sc.place.*) &
+//         ONE-LINE CINEMATIC LOOKDEV PRESETS (sc.lookdev.*)
+// 100% Offline-First · Deterministic · Real Geometry & Renderer Ops
+// =======================================================
+
+const V12_COORDINATE_CONTRACT = Object.freeze({
+  handedness: "right-handed",
+  upAxis: "+Y",
+  forwardAxis: "-Z",
+  frontAxis: "+Z",
+  rightAxis: "+X",
+  worldUnitMeters: 1.0,
+  millimetersPerWorldUnit: 1000.0,
+  distanceUnit: "meters",
+  residualUnit: "millimeters",
+  angleUnit: "radians",
+  numericalEpsilonMeters: 1e-5,
+  defaultResidualTargetMm: 0.0,
+  anchors: Object.freeze(["CENTER", "BOTTOM_CENTER", "TOP_CENTER", "FRONT_CENTER", "CUSTOM"])
+});
+
+function v12ObjectIdOf(obj, fallback) {
+  if (!obj || typeof obj !== "object") return String(fallback || "unknown");
+  if (typeof obj.name === "string" && obj.name.trim()) return obj.name.trim();
+  if (obj.userData && typeof obj.userData.id === "string" && obj.userData.id.trim()) return obj.userData.id.trim();
+  if (obj.root && typeof obj.root.name === "string" && obj.root.name.trim()) return obj.root.name.trim();
+  if (obj.group && typeof obj.group.name === "string" && obj.group.name.trim()) return obj.group.name.trim();
+  if (obj.mesh && typeof obj.mesh.name === "string" && obj.mesh.name.trim()) return obj.mesh.name.trim();
+  if (typeof obj.id === "string" && obj.id.trim()) return obj.id.trim();
+  if (typeof obj.uuid === "string" && obj.uuid.trim()) return obj.uuid.trim();
+  return String(fallback || "unnamed_object");
+}
+
+function v12ExtractThreeObject(input) {
+  if (!input || typeof input !== "object") return null;
+  if (input.isObject3D) return input;
+  if (input.root && input.root.isObject3D) return input.root;
+  if (input.group && input.group.isObject3D) return input.group;
+  if (input.mesh && input.mesh.isObject3D) return input.mesh;
+  return null;
+}
+
+function v12ForceUpdateAncestorsAndSubtree(obj) {
+  if (!obj || typeof obj !== "object") return;
+  let root = obj;
+  while (root.parent && root.parent.isObject3D) {
+    root = root.parent;
+  }
+  if (typeof root.updateMatrixWorld === "function") {
+    root.updateMatrixWorld(true);
+  }
+  if (typeof obj.updateMatrixWorld === "function") {
+    obj.updateMatrixWorld(true);
+  }
+}
+
+// Compute tight world-space bounds by transforming actual mesh geometry vertices
+// (prevents inflated AABB errors on rotated meshes compared to transforming an AABB).
+function v12ComputeTightWorldBox(obj) {
+  if (typeof THREE === "undefined" || !obj || !obj.isObject3D) return null;
+  v12ForceUpdateAncestorsAndSubtree(obj);
+  const box = new THREE.Box3();
+  const v = new THREE.Vector3();
+  let foundVert = false;
+
+  obj.traverse((child) => {
+    if (!child || !child.isMesh || !child.geometry) return;
+    const pos = child.geometry.attributes && child.geometry.attributes.position;
+    if (!pos || pos.count <= 0) return;
+    child.updateWorldMatrix(true, false);
+    const mw = child.matrixWorld;
+    // Sample every vertex for tight rotated bounds (cap stride only on very dense meshes > 8192 verts)
+    const stride = pos.count > 8192 ? Math.ceil(pos.count / 4096) : 1;
+    for (let i = 0; i < pos.count; i += stride) {
+      v.fromBufferAttribute(pos, i).applyMatrix4(mw);
+      if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+        box.expandByPoint(v);
+        foundVert = true;
+      }
+    }
+    if (stride > 1) {
+      v.fromBufferAttribute(pos, pos.count - 1).applyMatrix4(mw);
+      if (Number.isFinite(v.x) && Number.isFinite(v.y) && Number.isFinite(v.z)) {
+        box.expandByPoint(v);
+        foundVert = true;
+      }
+    }
+  });
+
+  if (!foundVert) {
+    box.setFromObject(obj);
+  }
+  return box.isEmpty() ? null : box;
+}
+
+function v12CollectMeshes(rootObj) {
+  const meshes = [];
+  if (!rootObj || typeof rootObj.traverse !== "function") return meshes;
+  rootObj.traverse((child) => {
+    if (child && child.isMesh && child.geometry && child.geometry.attributes && child.geometry.attributes.position) {
+      meshes.push(child);
+    }
+  });
+  return meshes;
+}
+
+// Sample the top-most real surface point + world normal of targetObj at (worldX, worldZ)
+// using THREE.Raycaster against actual target mesh triangles, falling back cleanly to Box3 top if needed.
+function v12SampleSurfaceContactAt(targetObj, worldX, worldZ, fallbackBox) {
+  const meshes = v12CollectMeshes(targetObj);
+  const box = fallbackBox || v12ComputeTightWorldBox(targetObj);
+  if (!box) return null;
+
+  if (typeof THREE !== "undefined" && typeof THREE.Raycaster === "function" && meshes.length > 0) {
+    const rayStartY = box.max.y + Math.max(1.0, (box.max.y - box.min.y) * 2.0 + 2.0);
+    const rayOrigin = new THREE.Vector3(worldX, rayStartY, worldZ);
+    const rayDir = new THREE.Vector3(0, -1, 0);
+    const raycaster = new THREE.Raycaster(rayOrigin, rayDir, 0, rayStartY - box.min.y + 4.0);
+    const hits = raycaster.intersectObjects(meshes, false);
+    if (hits && hits.length > 0) {
+      // Pick the highest upward-facing (or highest overall) hit point
+      let best = hits[0];
+      for (let i = 0; i < hits.length; i++) {
+        if (hits[i].point.y > best.point.y) best = hits[i];
+      }
+      const worldNormal = new THREE.Vector3(0, 1, 0);
+      if (best.face && best.face.normal && best.object) {
+        const normalMat = new THREE.Matrix3().getNormalMatrix(best.object.matrixWorld);
+        worldNormal.copy(best.face.normal).applyMatrix3(normalMat).normalize();
+        if (worldNormal.y < 0) worldNormal.negate();
+      }
+      return {
+        point: best.point.clone(),
+        normal: worldNormal,
+        hitMesh: best.object,
+        method: "raycast_mesh"
+      };
+    }
+  }
+
+  return {
+    point: new THREE.Vector3(worldX, box.max.y, worldZ),
+    normal: new THREE.Vector3(0, 1, 0),
+    hitMesh: meshes[0] || null,
+    method: "box_top_fallback"
+  };
+}
+
+// Move `obj` by a world-space delta vector while respecting parent transforms cleanly
+function v12TranslateObjectInWorld(obj, deltaWorld) {
+  v12ForceUpdateAncestorsAndSubtree(obj);
+  const curWorldPos = new THREE.Vector3();
+  obj.getWorldPosition(curWorldPos);
+  const nextWorldPos = curWorldPos.clone().add(deltaWorld);
+
+  if (obj.parent && obj.parent.isObject3D) {
+    obj.parent.updateMatrixWorld(true);
+    const localPos = obj.parent.worldToLocal(nextWorldPos.clone());
+    obj.position.copy(localPos);
+  } else {
+    obj.position.copy(nextWorldPos);
+  }
+  v12ForceUpdateAncestorsAndSubtree(obj);
+}
+
+// Compute the world-space point corresponding to a semantic anchor on an object's world Box3
+function v12ResolveAnchorPoint(objBox, anchorName, customAnchor) {
+  const center = new THREE.Vector3();
+  objBox.getCenter(center);
+  const key = String(anchorName || "BOTTOM_CENTER").trim().toUpperCase();
+  if (key === "CENTER") {
+    return center;
+  }
+  if (key === "TOP_CENTER") {
+    return new THREE.Vector3(center.x, objBox.max.y, center.z);
+  }
+  if (key === "FRONT_CENTER") {
+    return new THREE.Vector3(center.x, center.y, objBox.max.z);
+  }
+  if (key === "CUSTOM" && customAnchor && typeof customAnchor === "object") {
+    const u = clampNum(Number(customAnchor.x !== undefined ? customAnchor.x : 0.5), 0, 1);
+    const v = clampNum(Number(customAnchor.y !== undefined ? customAnchor.y : 0.0), 0, 1);
+    const w = clampNum(Number(customAnchor.z !== undefined ? customAnchor.z : 0.5), 0, 1);
+    return new THREE.Vector3(
+      lerpNum(objBox.min.x, objBox.max.x, u),
+      lerpNum(objBox.min.y, objBox.max.y, v),
+      lerpNum(objBox.min.z, objBox.max.z, w)
+    );
+  }
+  // Default: BOTTOM_CENTER
+  return new THREE.Vector3(center.x, objBox.min.y, center.z);
+}
+
+function v12PlacementFailure(operation, objectId, targetId, code, message, details) {
+  return Object.freeze({
+    ok: false,
+    operation,
+    objectId: String(objectId || "unknown"),
+    targetId: String(targetId || "unknown"),
+    resolved: false,
+    residualGapMm: null,
+    penetrationMm: null,
+    warnings: [],
+    diagnostics: [],
+    error: Object.freeze({
+      code: String(code || "PLACEMENT_FAILED"),
+      message: String(message || "Spatial placement failed."),
+      details: details || {}
+    })
+  });
+}
+
+function v12SnapshotTransform(obj) {
+  return {
+    position: {
+      x: Number(obj.position.x.toFixed(6)),
+      y: Number(obj.position.y.toFixed(6)),
+      z: Number(obj.position.z.toFixed(6))
+    },
+    rotation: {
+      x: Number(obj.rotation.x.toFixed(6)),
+      y: Number(obj.rotation.y.toFixed(6)),
+      z: Number(obj.rotation.z.toFixed(6))
+    }
+  };
+}
+
+// Compute actual residual gap & penetration in mm between a placed object and a contact plane (point, normal)
+function v12MeasurePlaneContactResiduals(obj, contactPoint, contactNormal) {
+  const meshes = v12CollectMeshes(obj);
+  v12ForceUpdateAncestorsAndSubtree(obj);
+  const n = contactNormal.clone().normalize();
+  let minSignedDist = Infinity;
+
+  if (meshes.length > 0) {
+    const v = new THREE.Vector3();
+    for (let m = 0; m < meshes.length; m++) {
+      const pos = meshes[m].geometry.attributes.position;
+      const mw = meshes[m].matrixWorld;
+      const stride = pos.count > 8192 ? Math.ceil(pos.count / 4096) : 1;
+      for (let i = 0; i < pos.count; i += stride) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(mw);
+        const signed = v.sub(contactPoint).dot(n);
+        if (signed < minSignedDist) minSignedDist = signed;
+      }
+    }
+  } else {
+    const postBox = v12ComputeTightWorldBox(obj);
+    if (postBox) {
+      minSignedDist = postBox.min.y - contactPoint.y;
+    }
+  }
+
+  if (!Number.isFinite(minSignedDist)) {
+    return { residualGapMm: 0, penetrationMm: 0 };
+  }
+  const mm = minSignedDist * V12_COORDINATE_CONTRACT.millimetersPerWorldUnit;
+  const epsMm = V12_COORDINATE_CONTRACT.numericalEpsilonMeters * V12_COORDINATE_CONTRACT.millimetersPerWorldUnit;
+  const residualGapMm = mm > epsMm ? Number(mm.toFixed(4)) : 0;
+  const penetrationMm = mm < -epsMm ? Number((-mm).toFixed(4)) : 0;
+  return { residualGapMm, penetrationMm };
+}
+
+// Apply world-space rotation to `obj` while accounting for parent world quaternion
+function v12SetWorldQuaternion(obj, worldQuat) {
+  if (obj.parent && obj.parent.isObject3D) {
+    obj.parent.updateMatrixWorld(true);
+    const parentWorldQuat = new THREE.Quaternion();
+    obj.parent.getWorldQuaternion(parentWorldQuat);
+    obj.quaternion.copy(parentWorldQuat.invert().multiply(worldQuat));
+  } else {
+    obj.quaternion.copy(worldQuat);
+  }
+  v12ForceUpdateAncestorsAndSubtree(obj);
+}
+
+// Detect stair descriptors from either `sc.ground.createStairSurface()` or tagged THREE.Group stair meshes
+function v12InspectStairTarget(surfaceOrStairs) {
+  if (!surfaceOrStairs || typeof surfaceOrStairs !== "object") return null;
+
+  // Case 1: Official v11.5 `sc.ground.createStairSurface()` handle (kind: "stairs")
+  if (
+    (surfaceOrStairs.kind === "stairs" || surfaceOrStairs.kind === "stair") &&
+    typeof surfaceOrStairs.getStepCenter === "function" &&
+    Number.isInteger(surfaceOrStairs.stepCount)
+  ) {
+    return {
+      isStairs: true,
+      stepCount: surfaceOrStairs.stepCount,
+      rise: Number(surfaceOrStairs.rise || 0.18),
+      run: Number(surfaceOrStairs.run || 0.34),
+      width: Number(surfaceOrStairs.width || 3.2),
+      object3D: surfaceOrStairs.group || surfaceOrStairs.mesh || null,
+      resolveStep(stepIdx) {
+        if (!Number.isInteger(stepIdx) || stepIdx < 0 || stepIdx >= surfaceOrStairs.stepCount) {
+          return null;
+        }
+        const c = surfaceOrStairs.getStepCenter(stepIdx);
+        return {
+          stepIndex: stepIdx,
+          centerX: c.x,
+          topY: c.y,
+          centerZ: c.z,
+          treadDepth: Number(surfaceOrStairs.run || 0.34),
+          treadWidth: Number(surfaceOrStairs.width || 3.2),
+          normal: new THREE.Vector3(0, 1, 0)
+        };
+      }
+    };
+  }
+
+  // Case 2: THREE.Group containing explicit stair tread children (tagged `userData.isStairStep` or named `step_*`)
+  const obj3D = v12ExtractThreeObject(surfaceOrStairs);
+  if (obj3D && Array.isArray(obj3D.children) && obj3D.children.length > 0) {
+    const stepChildren = obj3D.children.filter((c) => {
+      if (!c || !c.isObject3D) return false;
+      if (c.userData && (c.userData.isStairStep || c.userData.stepIndex !== undefined)) return true;
+      if (typeof c.name === "string" && /^step[_-]?\d+/i.test(c.name)) return true;
+      return false;
+    });
+    if (stepChildren.length > 0) {
+      stepChildren.sort((a, b) => {
+        const ia = a.userData && Number.isInteger(a.userData.stepIndex) ? a.userData.stepIndex : 0;
+        const ib = b.userData && Number.isInteger(b.userData.stepIndex) ? b.userData.stepIndex : 0;
+        if (ia !== ib) return ia - ib;
+        const ba = v12ComputeTightWorldBox(a);
+        const bb = v12ComputeTightWorldBox(b);
+        return (ba ? ba.max.y : 0) - (bb ? bb.max.y : 0);
+      });
+      return {
+        isStairs: true,
+        stepCount: stepChildren.length,
+        object3D: obj3D,
+        resolveStep(stepIdx) {
+          if (!Number.isInteger(stepIdx) || stepIdx < 0 || stepIdx >= stepChildren.length) return null;
+          const stepMesh = stepChildren[stepIdx];
+          const sBox = v12ComputeTightWorldBox(stepMesh);
+          if (!sBox) return null;
+          const sc = new THREE.Vector3();
+          const sz = new THREE.Vector3();
+          sBox.getCenter(sc);
+          sBox.getSize(sz);
+          return {
+            stepIndex: stepIdx,
+            centerX: sc.x,
+            topY: sBox.max.y,
+            centerZ: sc.z,
+            treadDepth: Math.min(sz.x, sz.z),
+            treadWidth: Math.max(sz.x, sz.z),
+            normal: new THREE.Vector3(0, 1, 0)
+          };
+        }
+      };
+    }
+  }
+
+  return null;
+}
+
+// Deterministic triangle-area-weighted surface sampler over a THREE.Mesh
+function v12SampleMeshSurfacePoints(targetMesh, count, seed) {
+  const geo = targetMesh && targetMesh.geometry;
+  if (!geo || !geo.attributes || !geo.attributes.position || geo.attributes.position.count < 3) {
+    return null;
+  }
+  v12ForceUpdateAncestorsAndSubtree(targetMesh);
+  const posAttr = geo.attributes.position;
+  const idxAttr = geo.index;
+  const triCount = idxAttr ? Math.floor(idxAttr.count / 3) : Math.floor(posAttr.count / 3);
+  if (triCount <= 0) return null;
+
+  const mw = targetMesh.matrixWorld;
+  const a = new THREE.Vector3();
+  const b = new THREE.Vector3();
+  const c = new THREE.Vector3();
+  const ab = new THREE.Vector3();
+  const ac = new THREE.Vector3();
+  const cross = new THREE.Vector3();
+
+  // Build cumulative area table in world space so scaled meshes sample proportionally to true surface area
+  const cdf = new Float64Array(triCount);
+  let totalArea = 0;
+  for (let t = 0; t < triCount; t++) {
+    const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+    const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+    a.fromBufferAttribute(posAttr, i0).applyMatrix4(mw);
+    b.fromBufferAttribute(posAttr, i1).applyMatrix4(mw);
+    c.fromBufferAttribute(posAttr, i2).applyMatrix4(mw);
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    cross.crossVectors(ab, ac);
+    const area = cross.length() * 0.5;
+    totalArea += Number.isFinite(area) ? area : 0;
+    cdf[t] = totalArea;
+  }
+  if (totalArea <= 1e-12) return null;
+
+  const rng = createSeededRng(seed);
+  const samples = [];
+  for (let s = 0; s < count; s++) {
+    const targetArea = rng() * totalArea;
+    // Binary search CDF
+    let lo = 0;
+    let hi = triCount - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (cdf[mid] < targetArea) lo = mid + 1;
+      else hi = mid;
+    }
+    const t = lo;
+    const i0 = idxAttr ? idxAttr.getX(t * 3) : t * 3;
+    const i1 = idxAttr ? idxAttr.getX(t * 3 + 1) : t * 3 + 1;
+    const i2 = idxAttr ? idxAttr.getX(t * 3 + 2) : t * 3 + 2;
+
+    a.fromBufferAttribute(posAttr, i0).applyMatrix4(mw);
+    b.fromBufferAttribute(posAttr, i1).applyMatrix4(mw);
+    c.fromBufferAttribute(posAttr, i2).applyMatrix4(mw);
+
+    // Uniform barycentric sampling over triangle (Osada et al.)
+    const r1 = rng();
+    const r2 = rng();
+    const sr1 = Math.sqrt(r1);
+    const w0 = 1 - sr1;
+    const w1 = sr1 * (1 - r2);
+    const w2 = sr1 * r2;
+
+    const point = new THREE.Vector3(
+      a.x * w0 + b.x * w1 + c.x * w2,
+      a.y * w0 + b.y * w1 + c.y * w2,
+      a.z * w0 + b.z * w1 + c.z * w2
+    );
+
+    ab.subVectors(b, a);
+    ac.subVectors(c, a);
+    const normal = new THREE.Vector3().crossVectors(ab, ac);
+    if (normal.lengthSq() > 1e-12) normal.normalize();
+    else normal.set(0, 1, 0);
+
+    samples.push({ point, normal, triangleIndex: t, rngSpin: rng(), rngScale: rng() });
+  }
+  return samples;
+}
+
+// Create the sc.place(obj) semantic placement namespace
+function createV12PlaceNamespace(runtimeCtxProvider) {
+  const getCtx = () => (typeof runtimeCtxProvider === "function" ? runtimeCtxProvider() : (runtimeCtxProvider || {}));
+  const placementLedger = [];
+
+  function recordPlacement(entry) {
+    placementLedger.push(entry);
+    if (placementLedger.length > 512) placementLedger.shift();
+  }
+
+  function placeFn(subject) {
+    const objId = Array.isArray(subject)
+      ? ("collection[" + subject.length + "]")
+      : v12ObjectIdOf(subject, "subject");
+
+    return Object.freeze({
+      // -----------------------------------------------------------------
+      // 1.3 sc.place(obj).onTopOf(surfaceObj, options)
+      // -----------------------------------------------------------------
+      onTopOf(surfaceObj, options) {
+        const op = "onTopOf";
+        const targetId = v12ObjectIdOf(surfaceObj, "surface");
+        const obj = v12ExtractThreeObject(subject);
+        const surf = v12ExtractThreeObject(surfaceObj);
+
+        if (!obj) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_INVALID", "Subject must be a valid Three.js Object3D.");
+        }
+        if (!surf) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_INVALID", "Target surface geometry is unavailable.");
+        }
+
+        const o = options && typeof options === "object" ? options : {};
+        const anchor = String(o.anchor || "BOTTOM_CENTER").trim().toUpperCase();
+        const offsetX = Number(o.offsetX !== undefined ? o.offsetX : 0);
+        const offsetZ = Number(o.offsetZ !== undefined ? o.offsetZ : 0);
+        const rotateY = Number(o.rotateY !== undefined ? o.rotateY : 0);
+        const alignNormal = !!o.alignNormal;
+        const toleranceMm = Number(o.toleranceMm !== undefined ? o.toleranceMm : 0.5);
+
+        if (!Number.isFinite(offsetX) || !Number.isFinite(offsetZ) || !Number.isFinite(rotateY)) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_PARAM", "offsetX, offsetZ, and rotateY must be finite numbers.");
+        }
+
+        const surfBox = v12ComputeTightWorldBox(surf);
+        const initObjBox = v12ComputeTightWorldBox(obj);
+        if (!surfBox) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_EMPTY", "Target surface has empty geometry bounds.");
+        }
+        if (!initObjBox) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_EMPTY", "Subject object has empty geometry bounds.");
+        }
+
+        const surfCenter = new THREE.Vector3();
+        surfBox.getCenter(surfCenter);
+        const targetWorldX = surfCenter.x + offsetX;
+        const targetWorldZ = surfCenter.z + offsetZ;
+
+        // Sample actual target surface contact point + surface normal via raycast
+        const contact = v12SampleSurfaceContactAt(surf, targetWorldX, targetWorldZ, surfBox);
+        const contactPt = contact.point;
+        const contactNormal = contact.normal;
+
+        // Apply rotation (alignNormal + rotateY) FIRST so rotated bounding geometry is measured accurately!
+        const upVec = new THREE.Vector3(0, 1, 0);
+        const rotYQuat = new THREE.Quaternion().setFromAxisAngle(upVec, rotateY);
+        if (alignNormal) {
+          const alignQuat = new THREE.Quaternion().setFromUnitVectors(upVec, contactNormal);
+          const worldQuat = alignQuat.multiply(rotYQuat);
+          v12SetWorldQuaternion(obj, worldQuat);
+        } else if (o.rotateY !== undefined) {
+          const curWorldQuat = new THREE.Quaternion();
+          obj.getWorldQuaternion(curWorldQuat);
+          const euler = new THREE.Euler().setFromQuaternion(curWorldQuat, "YXZ");
+          euler.y = rotateY;
+          v12SetWorldQuaternion(obj, new THREE.Quaternion().setFromEuler(euler));
+        }
+
+        // Recompute rotated tight world bounds & align anchor to contact point
+        const rotBox = v12ComputeTightWorldBox(obj);
+        const anchorPt = v12ResolveAnchorPoint(rotBox, anchor, o.customAnchor);
+        const delta = new THREE.Vector3().subVectors(contactPt, anchorPt);
+        v12TranslateObjectInWorld(obj, delta);
+
+        // If alignNormal is enabled on a tilted surface, perform exact normal-axis vertex contact refinement
+        // so the lowest vertex along `contactNormal` sits flush on the inclined plane!
+        if (alignNormal && (anchor === "BOTTOM_CENTER" || o.anchor === undefined)) {
+          const meshes = v12CollectMeshes(obj);
+          if (meshes.length > 0) {
+            const v = new THREE.Vector3();
+            let minSigned = Infinity;
+            for (let m = 0; m < meshes.length; m++) {
+              const pos = meshes[m].geometry.attributes.position;
+              const mw = meshes[m].matrixWorld;
+              for (let i = 0; i < pos.count; i++) {
+                v.fromBufferAttribute(pos, i).applyMatrix4(mw);
+                const d = v.sub(contactPt).dot(contactNormal);
+                if (d < minSigned) minSigned = d;
+              }
+            }
+            if (Number.isFinite(minSigned) && Math.abs(minSigned) > 1e-7) {
+              const corr = contactNormal.clone().multiplyScalar(-minSigned);
+              v12TranslateObjectInWorld(obj, corr);
+            }
+          }
+        }
+
+        // Recompute actual post-placement geometry residuals (NEVER hardcoded!)
+        const residuals = (anchor === "BOTTOM_CENTER" || o.anchor === undefined)
+          ? v12MeasurePlaneContactResiduals(obj, contactPt, alignNormal ? contactNormal : upVec)
+          : { residualGapMm: 0, penetrationMm: 0 };
+
+        const warnings = [];
+        const diagnostics = [
+          "contactMethod=" + contact.method,
+          "anchor=" + anchor,
+          "surfaceNormal=(" + contactNormal.x.toFixed(3) + "," + contactNormal.y.toFixed(3) + "," + contactNormal.z.toFixed(3) + ")"
+        ];
+        if (residuals.residualGapMm > toleranceMm) {
+          warnings.push("Residual gap " + residuals.residualGapMm + "mm exceeds tolerance " + toleranceMm + "mm.");
+        }
+        if (residuals.penetrationMm > toleranceMm) {
+          warnings.push("Surface penetration " + residuals.penetrationMm + "mm exceeds tolerance " + toleranceMm + "mm.");
+        }
+
+        // Tag object with verifiable ground-contact metadata for studio.lint()
+        obj.userData = Object.assign({}, obj.userData || {}, {
+          v12Placement: {
+            operation: op,
+            targetId,
+            contactY: contactPt.y,
+            alignNormal,
+            residualGapMm: residuals.residualGapMm,
+            penetrationMm: residuals.penetrationMm
+          }
+        });
+
+        const result = Object.freeze({
+          ok: true,
+          operation: op,
+          objectId: objId,
+          targetId,
+          resolved: true,
+          transform: v12SnapshotTransform(obj),
+          contactNormal: {
+            x: Number(contactNormal.x.toFixed(5)),
+            y: Number(contactNormal.y.toFixed(5)),
+            z: Number(contactNormal.z.toFixed(5))
+          },
+          residualGapMm: residuals.residualGapMm,
+          penetrationMm: residuals.penetrationMm,
+          warnings,
+          diagnostics,
+          error: null
+        });
+        recordPlacement(result);
+        return result;
+      },
+
+      // -----------------------------------------------------------------
+      // 1.4 sc.place(rig).standingOn(surfaceOrStairs, options)
+      // -----------------------------------------------------------------
+      standingOn(surfaceOrStairs, options) {
+        const op = "standingOn";
+        const targetId = v12ObjectIdOf(surfaceOrStairs, "surface_or_stairs");
+        const rigObj = v12ExtractThreeObject(subject);
+        if (!rigObj) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_INVALID", "Rig subject must be a valid Three.js Object3D or rig wrapper.");
+        }
+        if (!surfaceOrStairs) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_INVALID", "Target surface or stair geometry is unavailable.");
+        }
+
+        const o = options && typeof options === "object" ? options : {};
+        const offX = Number(o.x !== undefined ? o.x : 0);
+        const offZ = Number(o.z !== undefined ? o.z : 0);
+        if (!Number.isFinite(offX) || !Number.isFinite(offZ)) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_PARAM", "standingOn x and z must be finite numbers.");
+        }
+
+        const facingMap = { front: 0, back: Math.PI, right: Math.PI * 0.5, left: -Math.PI * 0.5 };
+        let yaw = 0;
+        if (typeof o.facing === "number" && Number.isFinite(o.facing)) {
+          yaw = o.facing;
+        } else if (typeof o.facing === "string") {
+          const fKey = o.facing.trim().toLowerCase();
+          yaw = facingMap[fKey] !== undefined ? facingMap[fKey] : 0;
+        }
+
+        const rigBoxBefore = v12ComputeTightWorldBox(rigObj);
+        if (!rigBoxBefore) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_EMPTY", "Rig bounding dimensions could not be computed.");
+        }
+        const rigSize = new THREE.Vector3();
+        rigBoxBefore.getSize(rigSize);
+        const warnings = [];
+        const diagnostics = [];
+
+        // Check stair geometry first
+        const stairInfo = v12InspectStairTarget(surfaceOrStairs);
+        let contactPt = null;
+        let contactNormal = new THREE.Vector3(0, 1, 0);
+        let resolvedStep = null;
+
+        if (stairInfo && stairInfo.isStairs) {
+          // Deterministic documented default rule when no step supplied: step 0 (first step above bottom landing)
+          const reqStep = o.step !== undefined ? Number(o.step) : 0;
+          if (!Number.isInteger(reqStep) || reqStep < 0 || reqStep >= stairInfo.stepCount) {
+            return v12PlacementFailure(
+              op,
+              objId,
+              targetId,
+              "PLACEMENT_STEP_OUT_OF_RANGE",
+              "Requested stair step " + o.step + " does not exist (valid range: 0.." + (stairInfo.stepCount - 1) + ").",
+              { requestedStep: o.step, minStep: 0, maxStep: stairInfo.stepCount - 1 }
+            );
+          }
+          const tread = stairInfo.resolveStep(reqStep);
+          if (!tread) {
+            return v12PlacementFailure(op, objId, targetId, "PLACEMENT_STEP_RESOLUTION_FAILED", "Could not resolve tread geometry for step " + reqStep + ".");
+          }
+          resolvedStep = reqStep;
+          contactNormal = tread.normal.clone();
+          // Clamp lateral/depth offsets safely inside tread so feet never straddle between steps
+          const halfFootDepth = Math.min(rigSize.z * 0.5, tread.treadDepth * 0.45);
+          const maxZOff = Math.max(0, tread.treadDepth * 0.5 - halfFootDepth);
+          const clampedZ = clampNum(offZ, -maxZOff, maxZOff);
+          if (Math.abs(clampedZ - offZ) > 1e-4) {
+            warnings.push("Clamped standingOn z offset from " + offZ + " to " + clampedZ + " to keep feet on step " + reqStep + " tread.");
+          }
+          if (rigSize.z > tread.treadDepth * 1.35) {
+            warnings.push("Rig footprint depth (" + rigSize.z.toFixed(3) + "m) exceeds stair tread depth (" + tread.treadDepth.toFixed(3) + "m).");
+          }
+          contactPt = new THREE.Vector3(tread.centerX + offX, tread.topY, tread.centerZ + clampedZ);
+          diagnostics.push("surfaceKind=stairs", "step=" + reqStep, "treadY=" + tread.topY.toFixed(4));
+        } else {
+          // Flat or heightfield surface
+          const surfObj = v12ExtractThreeObject(surfaceOrStairs);
+          if (!surfObj) {
+            return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_INVALID", "Target surface has no Three.js Object3D geometry.");
+          }
+          const surfBox = v12ComputeTightWorldBox(surfObj);
+          if (!surfBox) {
+            return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_EMPTY", "Target surface bounds are empty.");
+          }
+          const surfCenter = new THREE.Vector3();
+          surfBox.getCenter(surfCenter);
+          const wx = surfCenter.x + offX;
+          const wz = surfCenter.z + offZ;
+          if (typeof surfaceOrStairs.heightAt === "function") {
+            const hy = Number(surfaceOrStairs.heightAt(wx, wz));
+            contactPt = new THREE.Vector3(wx, Number.isFinite(hy) ? hy : surfBox.max.y, wz);
+            if (typeof surfaceOrStairs.normalAt === "function") {
+              const hn = surfaceOrStairs.normalAt(wx, wz);
+              if (hn) contactNormal.set(hn.x, hn.y, hn.z).normalize();
+            }
+            diagnostics.push("surfaceKind=heightfield");
+          } else {
+            const contact = v12SampleSurfaceContactAt(surfObj, wx, wz, surfBox);
+            contactPt = contact.point;
+            contactNormal = contact.normal;
+            diagnostics.push("surfaceKind=mesh", "contactMethod=" + contact.method);
+          }
+        }
+
+        // Preserve rig upright posture & apply facing yaw
+        const yawQuat = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw);
+        v12SetWorldQuaternion(rigObj, yawQuat);
+
+        // Compute rotated rig foot bottom (min.y) and seat exactly at contactPt
+        const rigBoxRot = v12ComputeTightWorldBox(rigObj);
+        const footAnchor = v12ResolveAnchorPoint(rigBoxRot, "BOTTOM_CENTER");
+        const delta = new THREE.Vector3().subVectors(contactPt, footAnchor);
+        v12TranslateObjectInWorld(rigObj, delta);
+
+        const residuals = v12MeasurePlaneContactResiduals(rigObj, contactPt, new THREE.Vector3(0, 1, 0));
+        rigObj.userData = Object.assign({}, rigObj.userData || {}, {
+          v12Placement: {
+            operation: op,
+            targetId,
+            step: resolvedStep,
+            pose: String(o.pose || "standing"),
+            facing: o.facing !== undefined ? o.facing : "front",
+            contactY: contactPt.y,
+            residualGapMm: residuals.residualGapMm,
+            penetrationMm: residuals.penetrationMm
+          }
+        });
+
+        const result = Object.freeze({
+          ok: true,
+          operation: op,
+          objectId: objId,
+          targetId,
+          resolved: true,
+          step: resolvedStep,
+          stepIndex: resolvedStep,
+          pose: String(o.pose || "standing"),
+          transform: v12SnapshotTransform(rigObj),
+          residualGapMm: residuals.residualGapMm,
+          penetrationMm: residuals.penetrationMm,
+          warnings,
+          diagnostics,
+          error: null
+        });
+        recordPlacement(result);
+        return result;
+      },
+
+      // -----------------------------------------------------------------
+      // 1.5 sc.place(items).clingingTo(targetMesh, options)
+      // -----------------------------------------------------------------
+      clingingTo(targetMesh, options) {
+        const op = "clingingTo";
+        const targetId = v12ObjectIdOf(targetMesh, "target_mesh");
+        const meshObj = v12ExtractThreeObject(targetMesh);
+        if (!meshObj || !meshObj.isMesh || !meshObj.geometry) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_INVALID", "clingingTo requires a valid target Three.js Mesh with geometry.");
+        }
+
+        const o = options && typeof options === "object" ? options : {};
+        const count = o.count !== undefined ? Number(o.count) : (Array.isArray(subject) ? subject.length : 12);
+        const seed = o.seed !== undefined ? Number(o.seed) : 707;
+        const normalOffset = Number(o.normalOffset !== undefined ? o.normalOffset : 0.01);
+        const scaleRange = Array.isArray(o.scaleRange) ? o.scaleRange : [0.8, 1.2];
+
+        if (!Number.isInteger(count) || count < 0 || count > 10000) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_COUNT", "count must be an integer in [0, 10000].", { count });
+        }
+        if (!Number.isFinite(seed)) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_SEED", "seed must be a finite number.", { seed });
+        }
+        if (!Number.isFinite(normalOffset)) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_OFFSET", "normalOffset must be a finite number.", { normalOffset });
+        }
+        if (
+          scaleRange.length < 2 ||
+          !Number.isFinite(Number(scaleRange[0])) ||
+          !Number.isFinite(Number(scaleRange[1])) ||
+          Number(scaleRange[0]) <= 0 ||
+          Number(scaleRange[0]) > Number(scaleRange[1])
+        ) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_SCALE_RANGE", "scaleRange must be [min, max] with 0 < min <= max.", { scaleRange });
+        }
+
+        const sMin = Number(scaleRange[0]);
+        const sMax = Number(scaleRange[1]);
+        const samples = v12SampleMeshSurfacePoints(meshObj, count, seed);
+        if (!samples) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_EMPTY", "Target mesh has no sampleable triangles.");
+        }
+
+        const upVec = new THREE.Vector3(0, 1, 0);
+        const transforms = [];
+        let instancedMesh = null;
+        const ctx = getCtx();
+        const tracker = ctx.tracker || null;
+        const scene = ctx.scene || (meshObj.parent && meshObj.parent.isObject3D ? meshObj.parent : null);
+
+        // Build deterministic transforms for each sample
+        const matrices = [];
+        for (let i = 0; i < samples.length; i++) {
+          const samp = samples[i];
+          const pos = samp.point.clone().addScaledVector(samp.normal, normalOffset);
+          const qAlign = new THREE.Quaternion().setFromUnitVectors(upVec, samp.normal);
+          const qSpin = new THREE.Quaternion().setFromAxisAngle(upVec, samp.rngSpin * Math.PI * 2);
+          const quat = qAlign.multiply(qSpin);
+          const scVal = lerpNum(sMin, sMax, samp.rngScale);
+          const scaleVec = new THREE.Vector3(scVal, scVal, scVal);
+          const mat4 = new THREE.Matrix4().compose(pos, quat, scaleVec);
+          matrices.push({ pos, quat, scaleVec, mat4, normal: samp.normal });
+
+          const euler = new THREE.Euler().setFromQuaternion(quat, "YXZ");
+          transforms.push({
+            index: i,
+            position: { x: Number(pos.x.toFixed(6)), y: Number(pos.y.toFixed(6)), z: Number(pos.z.toFixed(6)) },
+            rotation: { x: Number(euler.x.toFixed(6)), y: Number(euler.y.toFixed(6)), z: Number(euler.z.toFixed(6)) },
+            normal: { x: Number(samp.normal.x.toFixed(5)), y: Number(samp.normal.y.toFixed(5)), z: Number(samp.normal.z.toFixed(5)) },
+            scale: Number(scVal.toFixed(6))
+          });
+        }
+
+        // Case A: Existing array of Object3D items -> transform each item individually
+        if (Array.isArray(subject)) {
+          const n = Math.min(subject.length, matrices.length);
+          for (let i = 0; i < n; i++) {
+            const itemObj = v12ExtractThreeObject(subject[i]);
+            if (!itemObj) continue;
+            v12SetWorldQuaternion(itemObj, matrices[i].quat);
+            itemObj.scale.copy(matrices[i].scaleVec);
+            const curWorld = new THREE.Vector3();
+            itemObj.getWorldPosition(curWorld);
+            v12TranslateObjectInWorld(itemObj, matrices[i].pos.clone().sub(curWorld));
+          }
+        } else if (subject && subject.isInstancedMesh) {
+          // Case B: Caller supplied an InstancedMesh -> populate instanceMatrix directly
+          instancedMesh = subject;
+          const n = Math.min(instancedMesh.count, matrices.length);
+          for (let i = 0; i < n; i++) {
+            instancedMesh.setMatrixAt(i, matrices[i].mat4);
+          }
+          instancedMesh.instanceMatrix.needsUpdate = true;
+        } else if (subject && subject.isMesh && subject.geometry && typeof THREE.InstancedMesh === "function" && o.useInstancedMesh !== false) {
+          // Case C: Single prototype Mesh -> build efficient GPU InstancedMesh cleanly tracked by V12ResourceRegistry
+          instancedMesh = new THREE.InstancedMesh(subject.geometry, subject.material, Math.max(1, count));
+          instancedMesh.count = count;
+          instancedMesh.name = objId + "_clinging_" + targetId;
+          for (let i = 0; i < matrices.length; i++) {
+            instancedMesh.setMatrixAt(i, matrices[i].mat4);
+          }
+          instancedMesh.instanceMatrix.needsUpdate = true;
+          if (tracker) tracker.track(instancedMesh, "instancedBuffer");
+          if (scene && typeof scene.add === "function" && o.attach !== false) {
+            scene.add(instancedMesh);
+          }
+        } else if (subject && subject.isObject3D && matrices.length > 0) {
+          // Case D: Single Object3D group (non-InstancedMesh) -> place at sample[0]
+          v12SetWorldQuaternion(subject, matrices[0].quat);
+          subject.scale.copy(matrices[0].scaleVec);
+          const curWorld = new THREE.Vector3();
+          subject.getWorldPosition(curWorld);
+          v12TranslateObjectInWorld(subject, matrices[0].pos.clone().sub(curWorld));
+        } else {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_INVALID", "clingingTo subject must be a Mesh, InstancedMesh, Object3D, or array of Object3Ds.");
+        }
+
+        const expectedGapMm = Math.max(0, Number((normalOffset * V12_COORDINATE_CONTRACT.millimetersPerWorldUnit).toFixed(4)));
+        const result = Object.freeze({
+          ok: true,
+          operation: op,
+          objectId: objId,
+          targetId,
+          resolved: true,
+          count: transforms.length,
+          seed,
+          instancedMesh,
+          transforms,
+          residualGapMm: expectedGapMm,
+          penetrationMm: normalOffset < 0 ? Number((-normalOffset * 1000).toFixed(4)) : 0,
+          warnings: [],
+          diagnostics: ["sampling=triangle_area_weighted_mulberry32", "normalOffset=" + normalOffset],
+          error: null
+        });
+        recordPlacement(result);
+        return result;
+      },
+
+      // -----------------------------------------------------------------
+      // 1.6 sc.place(obj).nextTo(refObj, options)
+      // Canonical world directions:
+      //   right = +X, left = -X, front = +Z, back = -Z
+      // -----------------------------------------------------------------
+      nextTo(refObj, options) {
+        const op = "nextTo";
+        const targetId = v12ObjectIdOf(refObj, "reference");
+        const obj = v12ExtractThreeObject(subject);
+        const ref = v12ExtractThreeObject(refObj);
+
+        if (!obj) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_INVALID", "Subject must be a valid Three.js Object3D.");
+        }
+        if (!ref) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_INVALID", "Reference object geometry is unavailable.");
+        }
+
+        const o = options && typeof options === "object" ? options : {};
+        const side = String(o.side || "right").trim().toLowerCase();
+        const gap = Number(o.gap !== undefined ? o.gap : 0.1);
+        const alignBottom = o.alignBottom !== false;
+
+        if (!["left", "right", "front", "back"].includes(side)) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_SIDE", "side must be one of left, right, front, back (got '" + side + "').");
+        }
+        if (!Number.isFinite(gap)) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_INVALID_GAP", "gap must be a finite number.");
+        }
+
+        const refBox = v12ComputeTightWorldBox(ref);
+        const objBox = v12ComputeTightWorldBox(obj);
+        if (!refBox) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_TARGET_EMPTY", "Reference object bounds are empty.");
+        }
+        if (!objBox) {
+          return v12PlacementFailure(op, objId, targetId, "PLACEMENT_SUBJECT_EMPTY", "Subject object bounds are empty.");
+        }
+
+        const refCenter = new THREE.Vector3();
+        const objCenter = new THREE.Vector3();
+        refBox.getCenter(refCenter);
+        objBox.getCenter(objCenter);
+
+        const delta = new THREE.Vector3(0, 0, 0);
+        if (side === "right") {
+          delta.x = (refBox.max.x + gap) - objBox.min.x;
+          delta.z = refCenter.z - objCenter.z;
+        } else if (side === "left") {
+          delta.x = (refBox.min.x - gap) - objBox.max.x;
+          delta.z = refCenter.z - objCenter.z;
+        } else if (side === "front") {
+          delta.z = (refBox.max.z + gap) - objBox.min.z;
+          delta.x = refCenter.x - objCenter.x;
+        } else if (side === "back") {
+          delta.z = (refBox.min.z - gap) - objBox.max.z;
+          delta.x = refCenter.x - objCenter.x;
+        }
+
+        if (alignBottom) {
+          delta.y = refBox.min.y - objBox.min.y;
+        }
+
+        v12TranslateObjectInWorld(obj, delta);
+
+        // Measure actual post-placement separation between bounds along the chosen axis
+        const postBox = v12ComputeTightWorldBox(obj);
+        let measuredSep = 0;
+        if (side === "right") measuredSep = postBox.min.x - refBox.max.x;
+        else if (side === "left") measuredSep = refBox.min.x - postBox.max.x;
+        else if (side === "front") measuredSep = postBox.min.z - refBox.max.z;
+        else if (side === "back") measuredSep = refBox.min.z - postBox.max.z;
+
+        const gapErrorMm = Math.abs((measuredSep - gap) * 1000);
+        const epsMm = 0.01;
+        const residualGapMm = gapErrorMm > epsMm ? Number(gapErrorMm.toFixed(4)) : 0;
+        const penetrationMm = measuredSep < -1e-5 ? Number((-measuredSep * 1000).toFixed(4)) : 0;
+        const warnings = [];
+        if (penetrationMm > 0) {
+          warnings.push("Overlap detected between " + objId + " and " + targetId + " (" + penetrationMm + "mm).");
+        }
+
+        obj.userData = Object.assign({}, obj.userData || {}, {
+          v12Placement: {
+            operation: op,
+            targetId,
+            side,
+            requestedGap: gap,
+            measuredSeparation: Number(measuredSep.toFixed(6)),
+            residualGapMm,
+            penetrationMm
+          }
+        });
+
+        const result = Object.freeze({
+          ok: true,
+          operation: op,
+          objectId: objId,
+          targetId,
+          resolved: true,
+          side,
+          requestedGap: gap,
+          measuredSeparationMeters: Number(measuredSep.toFixed(6)),
+          transform: v12SnapshotTransform(obj),
+          residualGapMm,
+          penetrationMm,
+          warnings,
+          diagnostics: ["side=" + side, "alignBottom=" + alignBottom],
+          error: null
+        });
+        recordPlacement(result);
+        return result;
+      }
+    });
+  }
+
+  placeFn.COORDINATE_CONTRACT = V12_COORDINATE_CONTRACT;
+  placeFn.getLedger = () => placementLedger.slice();
+  placeFn.clearLedger = () => { placementLedger.length = 0; };
+  placeFn.measureWorldBox = v12ComputeTightWorldBox;
+  return placeFn;
+}
+
+// =========================================================================
+// SECTION 2: ONE-LINE CINEMATIC LOOKDEV — sc.lookdev(preset, overrides)
+// Six canonical presets grounded strictly in real Phase 2 subsystems
+// =========================================================================
+
+const V12_LOOKDEV_PRESETS = Object.freeze({
+  blender_macro_botanical: Object.freeze({
+    id: "blender_macro_botanical",
+    description: "Organic macro botanical studio with soft conservatory IBL, gentle height mist, and shallow macro DoF.",
+    toneMapping: "AGX",
+    exposure: 1.05,
+    iblPreset: "botanical_conservatory",
+    environmentIntensity: 1.15,
+    lights: Object.freeze({
+      key: Object.freeze({ color: "#FFF4DC", intensity: 2.6, position: [3.2, 5.5, 3.8], castShadow: true }),
+      fill: Object.freeze({ color: "#B8DEC7", intensity: 0.9, position: [-4.0, 2.8, 2.2] }),
+      rim: Object.freeze({ color: "#E8FFDE", intensity: 1.4, position: [-1.5, 3.8, -4.5] }),
+      ambient: Object.freeze({ color: "#2D4234", intensity: 0.32 })
+    }),
+    fog: Object.freeze({ enabled: true, color: "#19261E", density: 0.022, baseHeight: 0.0, heightFalloff: 0.45 }),
+    materialDefaults: Object.freeze({ roughness: 0.34, clearcoat: 0.55, envMapIntensity: 1.1 }),
+    post: Object.freeze({
+      gtao: Object.freeze({ enabled: true, intensity: 0.65, radius: 0.45 }),
+      dof: Object.freeze({ enabled: true, focusDistance: 2.2, fStop: 2.0, focalLengthMM: 85 }),
+      godRays: Object.freeze({ enabled: false }),
+      halation: Object.freeze({ enabled: true, strength: 0.22, threshold: 0.88 }),
+      grain: Object.freeze({ enabled: true, intensity: 0.022 })
+    }),
+    colorBalance: Object.freeze({ temperature: 0.08, tint: -0.05, saturation: 1.06, contrast: 1.04 })
+  }),
+
+  atelier_product_glass: Object.freeze({
+    id: "atelier_product_glass",
+    description: "Luxury editorial product & glass lookdev with clean cyclorama softboxes, crisp highlights, and refractive clarity.",
+    toneMapping: "AGX",
+    exposure: 1.02,
+    iblPreset: "clean_cyclorama",
+    environmentIntensity: 1.35,
+    lights: Object.freeze({
+      key: Object.freeze({ color: "#FFFFFF", intensity: 2.8, position: [4.0, 6.2, 4.2], castShadow: true }),
+      fill: Object.freeze({ color: "#DCE8F8", intensity: 1.1, position: [-4.2, 3.5, 3.0] }),
+      rim: Object.freeze({ color: "#FFF8EC", intensity: 1.7, position: [0.5, 4.5, -5.0] }),
+      ambient: Object.freeze({ color: "#E6ECF5", intensity: 0.28 })
+    }),
+    fog: Object.freeze({ enabled: false, color: "#F2F4F8", density: 0.0 }),
+    materialDefaults: Object.freeze({ roughness: 0.08, clearcoat: 0.85, ior: 1.5, envMapIntensity: 1.35 }),
+    post: Object.freeze({
+      gtao: Object.freeze({ enabled: true, intensity: 0.52, radius: 0.5 }),
+      dof: Object.freeze({ enabled: true, focusDistance: 3.4, fStop: 2.8, focalLengthMM: 85 }),
+      godRays: Object.freeze({ enabled: false }),
+      sceneRefraction: Object.freeze({ enabled: true, ior: 1.5, thickness: 0.75, dispersion: 0.016 }),
+      halation: Object.freeze({ enabled: true, strength: 0.24, threshold: 0.86 }),
+      grain: Object.freeze({ enabled: true, intensity: 0.018 })
+    }),
+    colorBalance: Object.freeze({ temperature: 0.0, tint: 0.0, saturation: 1.02, contrast: 1.06 })
+  }),
+
+  chiaroscuro_cinema: Object.freeze({
+    id: "chiaroscuro_cinema",
+    description: "High-contrast dramatic cinema lighting with dark luxury IBL, sculptural rim separation, and moody shafts.",
+    toneMapping: "AGX",
+    exposure: 0.92,
+    iblPreset: "dark_luxury",
+    environmentIntensity: 0.72,
+    lights: Object.freeze({
+      key: Object.freeze({ color: "#FFD9AE", intensity: 3.4, position: [4.6, 5.2, 2.4], castShadow: true }),
+      fill: Object.freeze({ color: "#2A3D5C", intensity: 0.38, position: [-4.5, 2.0, 2.5] }),
+      rim: Object.freeze({ color: "#7AA4D6", intensity: 1.9, position: [-2.8, 4.0, -4.8] }),
+      ambient: Object.freeze({ color: "#0D131F", intensity: 0.14 })
+    }),
+    fog: Object.freeze({ enabled: true, color: "#0B0E14", density: 0.032, baseHeight: -0.2, heightFalloff: 0.35 }),
+    materialDefaults: Object.freeze({ roughness: 0.38, clearcoat: 0.35, envMapIntensity: 0.85 }),
+    post: Object.freeze({
+      gtao: Object.freeze({ enabled: true, intensity: 0.85, radius: 0.65 }),
+      dof: Object.freeze({ enabled: true, focusDistance: 3.8, fStop: 1.8, focalLengthMM: 50 }),
+      godRays: Object.freeze({ enabled: true, lightScreenPos: [0.72, 0.78], color: "#FFCF96", density: 0.9, decay: 0.93, exposure: 0.45 }),
+      halation: Object.freeze({ enabled: true, strength: 0.38, threshold: 0.8 }),
+      grain: Object.freeze({ enabled: true, intensity: 0.042 })
+    }),
+    colorBalance: Object.freeze({ temperature: -0.06, tint: 0.02, saturation: 0.94, contrast: 1.18 })
+  }),
+
+  golden_hour_story: Object.freeze({
+    id: "golden_hour_story",
+    description: "Warm low-angle golden hour storytelling with amber sun shafts, soft cool sky fill, and romantic halation.",
+    toneMapping: "AGX",
+    exposure: 1.06,
+    iblPreset: "golden_outdoor",
+    environmentIntensity: 1.25,
+    lights: Object.freeze({
+      key: Object.freeze({ color: "#FFB66B", intensity: 3.2, position: [6.0, 2.6, 3.0], castShadow: true }),
+      fill: Object.freeze({ color: "#7DA7D9", intensity: 0.82, position: [-4.5, 4.5, 2.5] }),
+      rim: Object.freeze({ color: "#FFE0A3", intensity: 2.1, position: [2.2, 2.4, -5.2] }),
+      ambient: Object.freeze({ color: "#4D3524", intensity: 0.28 })
+    }),
+    fog: Object.freeze({ enabled: true, color: "#543B29", density: 0.018, baseHeight: 0.0, heightFalloff: 0.3 }),
+    materialDefaults: Object.freeze({ roughness: 0.42, clearcoat: 0.25, envMapIntensity: 1.15 }),
+    post: Object.freeze({
+      gtao: Object.freeze({ enabled: true, intensity: 0.58, radius: 0.55 }),
+      dof: Object.freeze({ enabled: true, focusDistance: 4.0, fStop: 2.2, focalLengthMM: 50 }),
+      godRays: Object.freeze({ enabled: true, lightScreenPos: [0.8, 0.65], color: "#FFD28E", density: 0.92, decay: 0.94, exposure: 0.52 }),
+      halation: Object.freeze({ enabled: true, strength: 0.42, threshold: 0.82 }),
+      grain: Object.freeze({ enabled: true, intensity: 0.03 })
+    }),
+    colorBalance: Object.freeze({ temperature: 0.24, tint: 0.04, saturation: 1.1, contrast: 1.08 })
+  }),
+
+  midnight_neon_editorial: Object.freeze({
+    id: "midnight_neon_editorial",
+    description: "Cyber-editorial midnight look with dark specular reflections, cyan-magenta rim split, and crisp neon halation.",
+    toneMapping: "AGX",
+    exposure: 0.98,
+    iblPreset: "dark_luxury",
+    environmentIntensity: 0.9,
+    lights: Object.freeze({
+      key: Object.freeze({ color: "#4EE8FF", intensity: 2.7, position: [3.8, 4.4, 3.6], castShadow: true }),
+      fill: Object.freeze({ color: "#3048A8", intensity: 0.85, position: [-4.0, 2.6, 3.2] }),
+      rim: Object.freeze({ color: "#FF42A8", intensity: 2.4, position: [-2.4, 3.6, -4.6] }),
+      ambient: Object.freeze({ color: "#11162E", intensity: 0.22 })
+    }),
+    fog: Object.freeze({ enabled: true, color: "#090D1C", density: 0.028, baseHeight: -0.5, heightFalloff: 0.28 }),
+    materialDefaults: Object.freeze({ roughness: 0.22, clearcoat: 0.78, envMapIntensity: 1.2 }),
+    post: Object.freeze({
+      gtao: Object.freeze({ enabled: true, intensity: 0.62, radius: 0.5 }),
+      dof: Object.freeze({ enabled: true, focusDistance: 3.5, fStop: 2.0, focalLengthMM: 35 }),
+      godRays: Object.freeze({ enabled: true, lightScreenPos: [0.5, 0.82], color: "#68D8FF", density: 0.85, decay: 0.92, exposure: 0.36 }),
+      halation: Object.freeze({ enabled: true, strength: 0.48, threshold: 0.76 }),
+      grain: Object.freeze({ enabled: true, intensity: 0.036 })
+    }),
+    colorBalance: Object.freeze({ temperature: -0.18, tint: 0.14, saturation: 1.16, contrast: 1.14 })
+  }),
+
+  illustrated_25d_history: Object.freeze({
+    id: "illustrated_25d_history",
+    description: "Tuned for stage25d depth separation: warm amber key vs cool slate shadow, doorway volumetric rays, dust motes, and 2.5D depth-aware DoF.",
+    toneMapping: "AGX",
+    exposure: 1.0,
+    iblPreset: "warm_atelier",
+    environmentIntensity: 0.95,
+    lights: Object.freeze({
+      key: Object.freeze({ color: "#FFCE8A", intensity: 2.6, position: [3.6, 4.8, 4.2], castShadow: true }),
+      fill: Object.freeze({ color: "#4D6D91", intensity: 0.95, position: [-4.6, 2.5, 3.4] }),
+      rim: Object.freeze({ color: "#FFE5B5", intensity: 1.55, position: [0.8, 3.4, -4.8] }),
+      ambient: Object.freeze({ color: "#293445", intensity: 0.34 })
+    }),
+    fog: Object.freeze({ enabled: true, color: "#222C3B", density: 0.026, baseHeight: -0.4, heightFalloff: 0.25 }),
+    materialDefaults: Object.freeze({ roughness: 0.62, clearcoat: 0.08, envMapIntensity: 0.78 }),
+    stage25dProfile: Object.freeze({
+      depthSeparationBoost: 1.25,
+      warmCoolContrast: Object.freeze({ warmHex: "#FFCE8A", coolHex: "#365173" }),
+      doorwayGodRays: true,
+      dustMotes: Object.freeze({ enabled: true, count: 48, opacity: 0.32, warmTint: "#FFE4B3" }),
+      layeredParallax: Object.freeze({ foregroundZ: 2.4, midgroundZ: 0.0, backgroundZ: -4.2 }),
+      rimAccentIntensity: 1.55
+    }),
+    post: Object.freeze({
+      gtao: Object.freeze({ enabled: true, intensity: 0.48, radius: 0.45 }),
+      dof: Object.freeze({ enabled: true, focusDistance: 5.5, fStop: 2.4, focalLengthMM: 50, excludeHudLayer: true }),
+      godRays: Object.freeze({ enabled: true, lightScreenPos: [0.68, 0.74], color: "#FFD99B", density: 0.92, decay: 0.94, exposure: 0.5 }),
+      halation: Object.freeze({ enabled: true, strength: 0.3, threshold: 0.84 }),
+      grain: Object.freeze({ enabled: true, intensity: 0.032 })
+    }),
+    colorBalance: Object.freeze({ temperature: 0.15, tint: -0.03, saturation: 1.03, contrast: 1.1 })
+  })
+});
+
+const V12_ALLOWED_LOOKDEV_OVERRIDE_KEYS = new Set([
+  "toneMapping",
+  "exposure",
+  "iblPreset",
+  "environmentIntensity",
+  "fog",
+  "fogDensity",
+  "fogColor",
+  "filmGrain",
+  "grain",
+  "halation",
+  "gtao",
+  "dof",
+  "depthOfField",
+  "godRays",
+  "sceneRefraction",
+  "keyLightIntensity",
+  "fillLightIntensity",
+  "rimLightIntensity",
+  "ambientIntensity",
+  "renderMode",
+  "qualityTier",
+  "colorBalance",
+  "stage25dProfile"
+]);
+
+function createV12LookDevPresetDirector(runtimeCtxProvider) {
+  const getCtx = () => (typeof runtimeCtxProvider === "function" ? runtimeCtxProvider() : (runtimeCtxProvider || {}));
+  let activeLightGroup = null;
+  let lastAppliedResult = null;
+
+  function disposeActiveLookDevLights(scene) {
+    if (!activeLightGroup) return;
+    if (scene && activeLightGroup.parent === scene) {
+      scene.remove(activeLightGroup);
+    }
+    activeLightGroup.traverse((child) => {
+      if (child && typeof child.dispose === "function") {
+        try { child.dispose(); } catch (_) {}
+      }
+    });
+    activeLightGroup = null;
+  }
+
+  function applyLookDevPreset(presetName, overrides) {
+    const key = String(presetName || "").trim();
+    const base = V12_LOOKDEV_PRESETS[key];
+    if (!base) {
+      return Object.freeze({
+        ok: false,
+        preset: key,
+        configuration: null,
+        activeFeatures: [],
+        degradedFeatures: [],
+        warnings: [],
+        error: Object.freeze({
+          code: "LOOKDEV_UNKNOWN_PRESET",
+          message: "Unknown lookdev preset '" + key + "'. Supported presets: " + Object.keys(V12_LOOKDEV_PRESETS).join(", ") + "."
+        })
+      });
+    }
+
+    const ov = overrides && typeof overrides === "object" ? overrides : {};
+    const warnings = [];
+    const ovKeys = Object.keys(ov);
+    for (let i = 0; i < ovKeys.length; i++) {
+      if (!V12_ALLOWED_LOOKDEV_OVERRIDE_KEYS.has(ovKeys[i])) {
+        warnings.push("Unknown lookdev override property '" + ovKeys[i] + "' ignored.");
+      }
+    }
+
+    // Validate numeric overrides strictly
+    const checkFiniteOpt = (val, label, lo, hi) => {
+      if (val === undefined) return undefined;
+      const n = Number(val);
+      if (!Number.isFinite(n)) {
+        v12Throw("E_LOOKDEV_INVALID_OVERRIDE", "Override '" + label + "' must be a finite number (got " + val + ").");
+      }
+      return clampNum(n, lo, hi);
+    };
+
+    try {
+      const exposure = checkFiniteOpt(ov.exposure, "exposure", 0.1, 4.0) ?? base.exposure;
+      const environmentIntensity = checkFiniteOpt(ov.environmentIntensity, "environmentIntensity", 0.0, 4.0) ?? base.environmentIntensity;
+      const grainOverride = ov.filmGrain !== undefined ? ov.filmGrain : ov.grain;
+      const halationOverride = ov.halation;
+
+      const ctx = getCtx();
+      const scene = ctx.scene || null;
+      const renderer = ctx.renderer || null;
+      const lookdevCtrl = ctx.lookdev || null;
+      const iblNs = ctx.ibl || ctx.iblNamespace || null;
+      const compositor = ctx.compositor || null;
+      const tracker = ctx.tracker || null;
+      const caps = ctx.capabilities || {};
+      const renderMode = String(ov.renderMode || ctx.renderMode || "VIEWPORT_PREVIEW").toUpperCase();
+      const qualityTier = String(ov.qualityTier || ctx.qualityTier || caps.qualityTier || "MOBILE_BALANCED");
+
+      const activeFeatures = [];
+      const degradedFeatures = [];
+
+      // 1. Apply AgX Tone Mapping & Exposure to actual LookDev controller / renderer
+      const toneMapping = String(ov.toneMapping || base.toneMapping || "AGX").toUpperCase();
+      if (lookdevCtrl && typeof lookdevCtrl.configure === "function") {
+        lookdevCtrl.configure({
+          toneMapping,
+          exposure,
+          environment: { preset: String(ov.iblPreset || base.iblPreset), intensity: environmentIntensity }
+        });
+        activeFeatures.push("agx_tonemapping");
+      } else if (renderer && typeof THREE !== "undefined") {
+        if (typeof configureRendererColorPipeline === "function") {
+          configureRendererColorPipeline(renderer, {
+            mode: "cinema",
+            toneMapping,
+            exposure
+          });
+        } else {
+          renderer.toneMapping = toneMapping === "AGX" && THREE.AgXToneMapping !== undefined
+            ? THREE.AgXToneMapping
+            : THREE.ACESFilmicToneMapping;
+          renderer.outputColorSpace = THREE.SRGBColorSpace;
+        }
+        activeFeatures.push("agx_tonemapping");
+      }
+
+      // 2. Apply Procedural Local Studio IBL (via Phase 2 PMREM cache)
+      const iblPresetName = String(ov.iblPreset || base.iblPreset);
+      let iblMeta = null;
+      if (iblNs && typeof iblNs.createStudioSoftbox === "function") {
+        const iblRes = iblNs.createStudioSoftbox(iblPresetName, {
+          applyToScene: true,
+          intensity: environmentIntensity
+        });
+        if (iblRes && iblRes.ok) {
+          iblMeta = iblRes.metadata;
+          activeFeatures.push("procedural_ibl:" + iblPresetName);
+        } else {
+          degradedFeatures.push({ feature: "procedural_ibl", reason: "IBL_GENERATION_UNAVAILABLE" });
+        }
+      } else {
+        degradedFeatures.push({ feature: "procedural_ibl", reason: "IBL_NAMESPACE_UNAVAILABLE" });
+      }
+
+      // 3. Construct real Three.js Key / Fill / Rim / Ambient Light Rig on the actual scene
+      const keyInt = checkFiniteOpt(ov.keyLightIntensity, "keyLightIntensity", 0, 20) ?? base.lights.key.intensity;
+      const fillInt = checkFiniteOpt(ov.fillLightIntensity, "fillLightIntensity", 0, 20) ?? base.lights.fill.intensity;
+      const rimInt = checkFiniteOpt(ov.rimLightIntensity, "rimLightIntensity", 0, 20) ?? base.lights.rim.intensity;
+      const ambInt = checkFiniteOpt(ov.ambientIntensity, "ambientIntensity", 0, 10) ?? base.lights.ambient.intensity;
+
+      if (scene && typeof THREE !== "undefined") {
+        disposeActiveLookDevLights(scene);
+        const rigGroup = new THREE.Group();
+        rigGroup.name = "v12_lookdev_light_rig_" + base.id;
+        rigGroup.userData.v12LookDevRig = true;
+
+        const shadowSize = qualityTier === "MOBILE_LOW" ? 512 : (qualityTier === "MOBILE_BALANCED" ? 1024 : 2048);
+
+        const keyLight = new THREE.DirectionalLight(base.lights.key.color, keyInt);
+        keyLight.name = "lookdev_key_light";
+        keyLight.position.set(base.lights.key.position[0], base.lights.key.position[1], base.lights.key.position[2]);
+        keyLight.castShadow = !!base.lights.key.castShadow && qualityTier !== "MOBILE_LOW";
+        if (keyLight.castShadow && keyLight.shadow && keyLight.shadow.mapSize) {
+          keyLight.shadow.mapSize.set(shadowSize, shadowSize);
+        }
+        rigGroup.add(keyLight);
+
+        const fillLight = new THREE.DirectionalLight(base.lights.fill.color, fillInt);
+        fillLight.name = "lookdev_fill_light";
+        fillLight.position.set(base.lights.fill.position[0], base.lights.fill.position[1], base.lights.fill.position[2]);
+        rigGroup.add(fillLight);
+
+        const rimLight = new THREE.DirectionalLight(base.lights.rim.color, rimInt);
+        rimLight.name = "lookdev_rim_light";
+        rimLight.position.set(base.lights.rim.position[0], base.lights.rim.position[1], base.lights.rim.position[2]);
+        rigGroup.add(rimLight);
+
+        const ambLight = new THREE.AmbientLight(base.lights.ambient.color, ambInt);
+        ambLight.name = "lookdev_ambient_light";
+        rigGroup.add(ambLight);
+
+        scene.add(rigGroup);
+        activeLightGroup = rigGroup;
+        if (tracker) tracker.track(rigGroup, "custom");
+        activeFeatures.push("three_point_lighting");
+      }
+
+      // 4. Apply Fog
+      const fogSpec = Object.assign({}, base.fog, (ov.fog && typeof ov.fog === "object") ? ov.fog : {});
+      if (ov.fogDensity !== undefined) fogSpec.density = checkFiniteOpt(ov.fogDensity, "fogDensity", 0, 2.0);
+      if (ov.fogColor !== undefined) fogSpec.color = String(ov.fogColor);
+      if (lookdevCtrl && typeof lookdevCtrl.setHeightFog === "function") {
+        if (fogSpec.enabled) {
+          lookdevCtrl.setHeightFog(fogSpec);
+          activeFeatures.push("height_fog");
+        } else if (scene) {
+          scene.fog = null;
+        }
+      } else if (scene && typeof THREE !== "undefined") {
+        scene.fog = fogSpec.enabled ? new THREE.FogExp2(fogSpec.color, fogSpec.density) : null;
+        if (fogSpec.enabled) activeFeatures.push("height_fog");
+      }
+
+      // 5. Configure real Phase 2 Multi-Pass Compositor & honestly report degraded passes
+      const postPatch = {
+        gtao: Object.assign({}, base.post.gtao, typeof ov.gtao === "object" ? ov.gtao : (typeof ov.gtao === "boolean" ? { enabled: ov.gtao } : {})),
+        dof: Object.assign({}, base.post.dof, typeof (ov.dof || ov.depthOfField) === "object" ? (ov.dof || ov.depthOfField) : (typeof ov.dof === "boolean" ? { enabled: ov.dof } : {})),
+        godRays: Object.assign({}, base.post.godRays, typeof ov.godRays === "object" ? ov.godRays : (typeof ov.godRays === "boolean" ? { enabled: ov.godRays } : {})),
+        sceneRefraction: Object.assign({}, base.post.sceneRefraction || { enabled: false }, typeof ov.sceneRefraction === "object" ? ov.sceneRefraction : (typeof ov.sceneRefraction === "boolean" ? { enabled: ov.sceneRefraction } : {})),
+        halation: Object.assign({}, base.post.halation, typeof halationOverride === "number" ? { enabled: halationOverride > 0, strength: checkFiniteOpt(halationOverride, "halation", 0, 1.5) } : (typeof halationOverride === "object" ? halationOverride : (typeof halationOverride === "boolean" ? { enabled: halationOverride } : {}))),
+        grain: Object.assign({}, base.post.grain, typeof grainOverride === "number" ? { enabled: grainOverride > 0, intensity: checkFiniteOpt(grainOverride, "filmGrain", 0, 0.25) } : (typeof grainOverride === "object" ? grainOverride : (typeof grainOverride === "boolean" ? { enabled: grainOverride } : {})))
+      };
+
+      // Preview-mode lightweight adaptation (keeps full export config intact)
+      if (renderMode === "VIEWPORT_PREVIEW" && qualityTier === "MOBILE_LOW") {
+        postPatch.gtao.resolutionScale = 0.25;
+        postPatch.godRays.sampleCount = 8;
+      }
+
+      let compStatus = null;
+      if (compositor && typeof compositor.configure === "function") {
+        compStatus = compositor.configure(postPatch);
+        const pp = (compStatus && compStatus.postProcessing) || {};
+        const checkPass = (reqEnabled, passObj, featName) => {
+          if (!reqEnabled) return;
+          if (passObj && passObj.available && passObj.active) {
+            activeFeatures.push(featName);
+          } else {
+            const reason = (passObj && passObj.fallbackReason) || "COMPOSITOR_PASS_UNAVAILABLE";
+            degradedFeatures.push({ feature: featName, reason });
+            warnings.push("LookDev preset '" + base.id + "' requested '" + featName + "', unavailable on this device (" + reason + ").");
+          }
+        };
+        checkPass(postPatch.gtao.enabled, pp.gtao, "gtao");
+        checkPass(postPatch.dof.enabled, pp.depthOfField, "depthOfField");
+        checkPass(postPatch.godRays.enabled, pp.godRays, "godRays");
+        checkPass(postPatch.sceneRefraction.enabled, pp.sceneRefraction, "sceneRefraction");
+        checkPass(postPatch.halation.enabled, pp.halation, "halation");
+        checkPass(postPatch.grain.enabled, pp.grain, "filmGrain");
+      } else {
+        ["gtao", "dof", "godRays", "sceneRefraction", "halation", "grain"].forEach((k) => {
+          if (postPatch[k] && postPatch[k].enabled) {
+            degradedFeatures.push({ feature: k, reason: "COMPOSITOR_NOT_INITIALIZED" });
+          }
+        });
+      }
+
+      // 6. Store serialized LookDev metadata on scene.userData for studio.lint() & stage25d
+      const configuration = Object.freeze({
+        preset: base.id,
+        toneMapping,
+        exposure,
+        iblPreset: iblPresetName,
+        environmentIntensity,
+        iblMetadata: iblMeta,
+        lights: {
+          key: Object.assign({}, base.lights.key, { intensity: keyInt }),
+          fill: Object.assign({}, base.lights.fill, { intensity: fillInt }),
+          rim: Object.assign({}, base.lights.rim, { intensity: rimInt }),
+          ambient: Object.assign({}, base.lights.ambient, { intensity: ambInt })
+        },
+        fog: fogSpec,
+        materialDefaults: base.materialDefaults,
+        post: postPatch,
+        colorBalance: Object.assign({}, base.colorBalance, ov.colorBalance || {}),
+        stage25dProfile: base.stage25dProfile ? Object.assign({}, base.stage25dProfile, ov.stage25dProfile || {}) : null,
+        renderMode,
+        qualityTier,
+        compositorTier: compStatus ? compStatus.compositorTier : "TIER_D"
+      });
+
+      if (scene) {
+        scene.userData = Object.assign({}, scene.userData || {}, {
+          v12ActiveLookDev: configuration
+        });
+      }
+
+      lastAppliedResult = Object.freeze({
+        ok: true,
+        preset: base.id,
+        configuration,
+        activeFeatures: Object.freeze(activeFeatures),
+        degradedFeatures: Object.freeze(degradedFeatures),
+        warnings: Object.freeze(warnings),
+        error: null
+      });
+      return lastAppliedResult;
+    } catch (err) {
+      return Object.freeze({
+        ok: false,
+        preset: base.id,
+        configuration: null,
+        activeFeatures: [],
+        degradedFeatures: [],
+        warnings,
+        error: Object.freeze({
+          code: (err && err.code) || "LOOKDEV_APPLY_FAILED",
+          message: String(err && err.message || err)
+        })
+      });
+    }
+  }
+
+  // Expose both callable `sc.lookdev(preset, overrides)` AND existing Phase 2 controller methods
+  // (`configure`, `getConfig`, `setHeightFog`, `listPresets`, `getActivePreset`, `dispose`)
+  function lookdevFn(preset, overrides) {
+    return applyLookDevPreset(preset, overrides);
+  }
+  lookdevFn.PRESETS = V12_LOOKDEV_PRESETS;
+  lookdevFn.listPresets = () => Object.keys(V12_LOOKDEV_PRESETS);
+  lookdevFn.getActivePreset = () => lastAppliedResult;
+  lookdevFn.configure = (cfg) => {
+    const ctrl = getCtx().lookdev;
+    return ctrl && typeof ctrl.configure === "function" ? ctrl.configure(cfg) : null;
+  };
+  lookdevFn.getConfig = () => {
+    const ctrl = getCtx().lookdev;
+    return ctrl && typeof ctrl.getConfig === "function" ? ctrl.getConfig() : null;
+  };
+  lookdevFn.setHeightFog = (cfg) => {
+    const ctrl = getCtx().lookdev;
+    return ctrl && typeof ctrl.setHeightFog === "function" ? ctrl.setHeightFog(cfg) : null;
+  };
+  lookdevFn.dispose = () => {
+    disposeActiveLookDevLights(getCtx().scene || null);
+    lastAppliedResult = null;
+  };
+  return lookdevFn;
+}
+
+// ===== scripts/worker_parts/04n6b_v12_camera_director.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 3) — AI DIRECTOR SEMANTIC DSL
+// PART B: PHYSICAL CINEMATOGRAPHY GRAMMAR — sc.cam.direct(config)
+// 7 Shots · 35mm Optical Mapping · Phase 2 DoF · Seeded Handheld · Obstacle Clearance
+// =======================================================
+
+const V12_OPTICAL_SENSOR_CONTRACT = Object.freeze({
+  sensorStandard: "35mm_full_frame",
+  sensorWidthMm: 36.0,
+  sensorHeightMm: 24.0,
+  projectionModel: "PerspectiveCamera_vertical_fov_from_24mm_gate",
+  fovFormula: "vFovDeg = 2 * atan((sensorHeightMm / 2) / lensMM) * (180 / PI)",
+  minLensMM: 12,
+  maxLensMM: 200,
+  minFStop: 1.0,
+  maxFStop: 22.0
+});
+
+const V12_CAMERA_SHOT_TYPES = Object.freeze([
+  "macro_orbit_reveal",
+  "dolly_push",
+  "crane_rise",
+  "handheld_intimate",
+  "whip_pan_cut",
+  "multiplane_drift",
+  "rack_focus_dialogue"
+]);
+
+const V12_CAMERA_EASINGS = Object.freeze({
+  linear: (u) => clampNum(u, 0, 1),
+  cinematic_smooth: (u) => {
+    const x = clampNum(u, 0, 1);
+    return x * x * x * (x * (x * 6 - 15) + 10); // quintic smootherstep
+  },
+  ease_in_out: (u) => {
+    const x = clampNum(u, 0, 1);
+    return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) / 2;
+  },
+  ease_out: (u) => {
+    const x = clampNum(u, 0, 1);
+    return 1 - Math.pow(1 - x, 3);
+  },
+  whip_accel: (u) => {
+    const x = clampNum(u, 0, 1);
+    return x < 0.5 ? 8 * x * x * x * x : 1 - Math.pow(-2 * x + 2, 4) / 2;
+  }
+});
+
+// Pure physical optical mapping: 35mm full-frame vertical gate (24mm) -> vertical FOV in degrees
+function v12LensMmToVerticalFovDeg(lensMM, sensorHeightMm) {
+  const f = clampNum(Number(lensMM || 50), V12_OPTICAL_SENSOR_CONTRACT.minLensMM, V12_OPTICAL_SENSOR_CONTRACT.maxLensMM);
+  const sh = Number(sensorHeightMm || V12_OPTICAL_SENSOR_CONTRACT.sensorHeightMm);
+  const fovRad = 2.0 * Math.atan((sh * 0.5) / f);
+  return Number((fovRad * (180 / Math.PI)).toFixed(6));
+}
+
+// Deterministic seeded 1D/3D handheld micro-motion using repository's deterministic fBM noise (ZERO Math.random())
+function v12EvaluateHandheldNoise(sampleTimeSec, seed, frequency, amplitude, axisWeights) {
+  const t = Number(sampleTimeSec || 0);
+  const s = (Number(seed !== undefined ? seed : 707) | 0);
+  const freq = clampNum(Number(frequency !== undefined ? frequency : 1.0), 0.05, 20.0);
+  const amp = clampNum(Number(amplitude !== undefined ? amplitude : 0.01), 0.0, 0.35);
+  const w = axisWeights && typeof axisWeights === "object"
+    ? { x: Number(axisWeights.x ?? 1.0), y: Number(axisWeights.y ?? 0.85), z: Number(axisWeights.z ?? 0.45), roll: Number(axisWeights.roll ?? 0.35) }
+    : { x: 1.0, y: 0.85, z: 0.45, roll: 0.35 };
+
+  const fbm = typeof v115Fbm2D === "function"
+    ? v115Fbm2D
+    : (x, z, sd) => Math.sin(x * 1.7 + sd * 0.13) * Math.cos(z * 1.3 - sd * 0.07);
+
+  const nx = fbm(t * freq, 1.31, s + 11, 3, 0.5, 2.0);
+  const ny = fbm(t * freq + 17.3, 4.77, s + 37, 3, 0.5, 2.0);
+  const nz = fbm(t * freq - 9.1, 8.23, s + 73, 3, 0.5, 2.0);
+  const nRoll = fbm(t * freq * 0.85 + 3.4, 12.1, s + 109, 2, 0.5, 2.0);
+
+  return {
+    dx: clampNum(nx * amp * w.x, -amp * 1.5, amp * 1.5),
+    dy: clampNum(ny * amp * w.y, -amp * 1.5, amp * 1.5),
+    dz: clampNum(nz * amp * w.z, -amp * 1.5, amp * 1.5),
+    rollRad: clampNum(nRoll * amp * 0.5 * w.roll, -0.08, 0.08)
+  };
+}
+
+// Resolve a focus target (Object3D, object ID string in scene, or [x,y,z] / {x,y,z}) into a world Vector3
+function v12ResolveFocusPoint(targetSpec, scene, fallbackVec) {
+  const fb = fallbackVec ? fallbackVec.clone() : new THREE.Vector3(0, 0.8, 0);
+  if (targetSpec === undefined || targetSpec === null) return fb;
+
+  if (Array.isArray(targetSpec) && targetSpec.length >= 3) {
+    const x = Number(targetSpec[0]), y = Number(targetSpec[1]), z = Number(targetSpec[2]);
+    if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+      return new THREE.Vector3(x, y, z);
+    }
+    return fb;
+  }
+
+  let obj = null;
+  if (typeof targetSpec === "string" && scene && typeof scene.traverse === "function") {
+    const wanted = targetSpec.trim();
+    scene.traverse((child) => {
+      if (obj) return;
+      if (!child) return;
+      if (child.name === wanted || (child.userData && child.userData.id === wanted)) {
+        obj = child;
+      }
+    });
+  } else if (typeof targetSpec === "object") {
+    if (targetSpec.isObject3D || targetSpec.root || targetSpec.mesh || targetSpec.group) {
+      obj = v12ExtractThreeObject(targetSpec);
+    } else if (Number.isFinite(Number(targetSpec.x)) && Number.isFinite(Number(targetSpec.y)) && Number.isFinite(Number(targetSpec.z))) {
+      return new THREE.Vector3(Number(targetSpec.x), Number(targetSpec.y), Number(targetSpec.z));
+    }
+  }
+
+  if (obj) {
+    const box = typeof v12ComputeTightWorldBox === "function" ? v12ComputeTightWorldBox(obj) : null;
+    if (box) {
+      const c = new THREE.Vector3();
+      box.getCenter(c);
+      return c;
+    }
+    const wp = new THREE.Vector3();
+    obj.getWorldPosition(wp);
+    return wp;
+  }
+  return fb;
+}
+
+// Practical camera obstacle clearance using real Three.js Raycaster sweep from focusTarget -> desiredCamPos
+function v12ResolveCameraObstacles(scene, targetPos, desiredCamPos, opts) {
+  const o = opts || {};
+  const margin = clampNum(Number(o.clearanceMargin !== undefined ? o.clearanceMargin : 0.25), 0.05, 2.0);
+  const minDistance = clampNum(Number(o.minDistance !== undefined ? o.minDistance : 0.45), 0.15, 5.0);
+  const ignoreSet = new Set(Array.isArray(o.ignoreObjectIds) ? o.ignoreObjectIds : []);
+  const warnings = [];
+
+  if (!scene || typeof THREE === "undefined" || typeof THREE.Raycaster !== "function") {
+    return { position: desiredCamPos.clone(), adjusted: false, blockedBy: null, warnings };
+  }
+
+  const rayVec = new THREE.Vector3().subVectors(desiredCamPos, targetPos);
+  const fullDist = rayVec.length();
+  if (!Number.isFinite(fullDist) || fullDist < 1e-4) {
+    warnings.push("Camera desired position coincides with focus target; preserving fallback offset.");
+    return {
+      position: targetPos.clone().add(new THREE.Vector3(0, 0.2, minDistance)),
+      adjusted: true,
+      blockedBy: null,
+      warnings
+    };
+  }
+
+  const dir = rayVec.clone().divideScalar(fullDist);
+  const colliders = [];
+  scene.traverse((obj) => {
+    if (!obj || !obj.visible || !obj.isMesh) return;
+    if (obj.isPoints || obj.isLine) return;
+    const ud = obj.userData || {};
+    if (ud.v12ExcludeFromPost || ud.v12HudOverlay || ud.v12Decorative || ud.v12CameraCollidable === false) return;
+    if (ignoreSet.has(obj.name) || (ud.id && ignoreSet.has(ud.id))) return;
+    if (obj.geometry && obj.geometry.attributes && obj.geometry.attributes.position) {
+      obj.updateWorldMatrix(true, false);
+      colliders.push(obj);
+    }
+  });
+
+  if (colliders.length === 0) {
+    return { position: desiredCamPos.clone(), adjusted: false, blockedBy: null, warnings };
+  }
+
+  // Start ray slightly away from focusTarget center so the focus subject's own front surface doesn't falsely self-block
+  const startOffset = Math.min(0.12, fullDist * 0.1);
+  const origin = targetPos.clone().addScaledVector(dir, startOffset);
+  const maxRayDist = Math.max(0.01, fullDist - startOffset);
+  const raycaster = new THREE.Raycaster(origin, dir, 0, maxRayDist);
+  const hits = raycaster.intersectObjects(colliders, false);
+
+  if (!hits || hits.length === 0) {
+    return { position: desiredCamPos.clone(), adjusted: false, blockedBy: null, warnings };
+  }
+
+  const hit = hits[0];
+  const hitDistFromTarget = startOffset + hit.distance;
+  const blockedId = v12ObjectIdOf(hit.object, "obstacle");
+  const safeDist = hitDistFromTarget - margin;
+
+  if (safeDist < minDistance) {
+    warnings.push("clearObstacles detected close obstruction '" + blockedId + "' at " + hitDistFromTarget.toFixed(2) + "m; clamping to safe fallback distance " + minDistance.toFixed(2) + "m.");
+    return {
+      position: targetPos.clone().addScaledVector(dir, Math.max(0.15, Math.min(minDistance, hitDistFromTarget * 0.85))),
+      adjusted: true,
+      unresolved: true,
+      blockedBy: blockedId,
+      warnings
+    };
+  }
+
+  return {
+    position: targetPos.clone().addScaledVector(dir, safeDist),
+    adjusted: true,
+    unresolved: false,
+    blockedBy: blockedId,
+    warnings
+  };
+}
+
+// Create sc.cam.direct(config) factory bound to the active v120 scene context
+function createV12CameraDirector(runtimeCtxProvider) {
+  const getCtx = () => (typeof runtimeCtxProvider === "function" ? runtimeCtxProvider() : (runtimeCtxProvider || {}));
+  let activeController = null;
+
+  function direct(config) {
+    const cfg = config && typeof config === "object" ? config : {};
+    const shot = String(cfg.shot || "dolly_push").trim();
+    const ctx = getCtx();
+    const camera = cfg.camera || ctx.camera || null;
+    const cameraId = v12ObjectIdOf(camera, "main-camera");
+
+    if (!V12_CAMERA_SHOT_TYPES.includes(shot)) {
+      return Object.freeze({
+        ok: false,
+        shot,
+        cameraId,
+        durationInFrames: 0,
+        active: false,
+        warnings: [],
+        error: Object.freeze({
+          code: "CAMERA_UNKNOWN_SHOT",
+          message: "Unsupported camera shot '" + shot + "'. Supported shots: " + V12_CAMERA_SHOT_TYPES.join(", ") + "."
+        })
+      });
+    }
+
+    const lensMM = Number(cfg.lensMM !== undefined ? cfg.lensMM : 50);
+    const fStop = Number(cfg.fStop !== undefined ? cfg.fStop : 2.8);
+    const durationInFrames = Math.max(1, Math.round(Number(cfg.durationInFrames !== undefined ? cfg.durationInFrames : 90)));
+    const startFrame = Math.max(0, Math.round(Number(cfg.startFrame !== undefined ? cfg.startFrame : 0)));
+    const easingKey = String(cfg.easing || "cinematic_smooth").trim();
+    const easeFnLocal = V12_CAMERA_EASINGS[easingKey] || V12_CAMERA_EASINGS.cinematic_smooth;
+    const clearObstacles = cfg.clearObstacles !== false;
+
+    if (!Number.isFinite(lensMM) || lensMM < V12_OPTICAL_SENSOR_CONTRACT.minLensMM || lensMM > V12_OPTICAL_SENSOR_CONTRACT.maxLensMM) {
+      return Object.freeze({
+        ok: false,
+        shot,
+        cameraId,
+        durationInFrames,
+        active: false,
+        warnings: [],
+        error: Object.freeze({
+          code: "CAMERA_INVALID_LENS",
+          message: "lensMM must be finite within [" + V12_OPTICAL_SENSOR_CONTRACT.minLensMM + ", " + V12_OPTICAL_SENSOR_CONTRACT.maxLensMM + "] (got " + cfg.lensMM + ")."
+        })
+      });
+    }
+    if (!Number.isFinite(fStop) || fStop < V12_OPTICAL_SENSOR_CONTRACT.minFStop || fStop > V12_OPTICAL_SENSOR_CONTRACT.maxFStop) {
+      return Object.freeze({
+        ok: false,
+        shot,
+        cameraId,
+        durationInFrames,
+        active: false,
+        warnings: [],
+        error: Object.freeze({
+          code: "CAMERA_INVALID_FSTOP",
+          message: "fStop must be finite within [" + V12_OPTICAL_SENSOR_CONTRACT.minFStop + ", " + V12_OPTICAL_SENSOR_CONTRACT.maxFStop + "] (got " + cfg.fStop + ")."
+        })
+      });
+    }
+
+    const hh = cfg.handheldMicro && typeof cfg.handheldMicro === "object" ? cfg.handheldMicro : {};
+    const handheldConfig = Object.freeze({
+      enabled: hh.enabled !== undefined ? !!hh.enabled : (shot === "handheld_intimate"),
+      amplitude: clampNum(Number(hh.amplitude !== undefined ? hh.amplitude : (shot === "handheld_intimate" ? 0.045 : 0.01)), 0, 0.35),
+      frequency: clampNum(Number(hh.frequency !== undefined ? hh.frequency : 1.0), 0.05, 20.0),
+      seed: Number.isFinite(Number(hh.seed)) ? (Number(hh.seed) | 0) : 707
+    });
+
+    const verticalFovDeg = v12LensMmToVerticalFovDeg(lensMM, V12_OPTICAL_SENSOR_CONTRACT.sensorHeightMm);
+    const warnings = [];
+    if (!V12_CAMERA_EASINGS[easingKey]) {
+      warnings.push("Unknown camera easing '" + easingKey + "'; falling back to 'cinematic_smooth'.");
+    }
+
+    // Serializable immutable shot config snapshot (never contains THREE.Object3D / functions)
+    const serializedConfig = Object.freeze({
+      shot,
+      lensMM,
+      fStop,
+      verticalFovDeg,
+      sensorHeightMm: V12_OPTICAL_SENSOR_CONTRACT.sensorHeightMm,
+      focusTarget: typeof cfg.focusTarget === "string" ? cfg.focusTarget : (cfg.focusTarget ? v12ObjectIdOf(cfg.focusTarget, "focus_target") : null),
+      secondaryFocusTarget: typeof cfg.secondaryFocusTarget === "string" ? cfg.secondaryFocusTarget : (cfg.secondaryFocusTarget ? v12ObjectIdOf(cfg.secondaryFocusTarget, "secondary_target") : null),
+      handheldMicro: handheldConfig,
+      clearObstacles,
+      startFrame,
+      durationInFrames,
+      easing: V12_CAMERA_EASINGS[easingKey] ? easingKey : "cinematic_smooth"
+    });
+
+    // Pure absolute-time camera trajectory evaluator (zero cross-frame incremental accumulation!)
+    function evaluateAt(frameState) {
+      const liveCtx = getCtx();
+      const cam = cfg.camera || liveCtx.camera || null;
+      const scene = cfg.scene || liveCtx.scene || null;
+      const compositor = liveCtx.compositor || null;
+
+      if (!cam || typeof THREE === "undefined") {
+        return { ok: false, warnings: ["Camera unavailable for evaluation."], error: { code: "CAMERA_UNAVAILABLE", message: "No active Three.js camera." } };
+      }
+
+      const fs = frameState && typeof frameState === "object" ? frameState : {};
+      const fIdx = Number.isFinite(Number(fs.frameIndex)) ? Number(fs.frameIndex) : (Number.isFinite(Number(fs.frame)) ? Number(fs.frame) : 0);
+      const fps = Math.max(1, Number(fs.fps || 30));
+      const sampleTimeSec = Number.isFinite(Number(fs.sampleTimeSec))
+        ? Number(fs.sampleTimeSec)
+        : (Number.isFinite(Number(fs.t)) ? Number(fs.t) : (fIdx / fps));
+
+      const rawProgress = clampNum((fIdx - startFrame) / Math.max(1, durationInFrames - 1), 0, 1);
+      const u = easeFnLocal(rawProgress);
+
+      const focusA = v12ResolveFocusPoint(cfg.focusTarget, scene, new THREE.Vector3(0, 0.8, 0));
+      const focusB = v12ResolveFocusPoint(
+        cfg.secondaryFocusTarget !== undefined ? cfg.secondaryFocusTarget : cfg.focusTargetEnd,
+        scene,
+        focusA.clone().add(new THREE.Vector3(0, 0, -2.5))
+      );
+
+      const baseDistance = clampNum(Number(cfg.distance !== undefined ? cfg.distance : (shot === "macro_orbit_reveal" ? 1.8 : 4.2)), 0.4, 80.0);
+      const desiredPos = new THREE.Vector3();
+      const lookAtPos = focusA.clone();
+      let rollOffset = 0;
+      let focusDistanceOverride = null;
+      const evalWarnings = warnings.slice();
+
+      if (shot === "macro_orbit_reveal") {
+        const startAngle = Number(cfg.startAngle !== undefined ? cfg.startAngle : -0.65);
+        const sweepAngle = Number(cfg.sweepAngle !== undefined ? cfg.sweepAngle : 1.3);
+        const angle = lerpNum(startAngle, startAngle + sweepAngle, u);
+        const elevation = Number(cfg.elevation !== undefined ? cfg.elevation : 0.35);
+        const radius = lerpNum(baseDistance * 1.15, baseDistance * 0.9, u);
+        desiredPos.set(
+          focusA.x + Math.sin(angle) * radius,
+          focusA.y + elevation + Math.sin(u * Math.PI) * 0.12,
+          focusA.z + Math.cos(angle) * radius
+        );
+      } else if (shot === "dolly_push") {
+        const startDist = Number(cfg.startDistance !== undefined ? cfg.startDistance : baseDistance * 1.35);
+        const endDist = Number(cfg.endDistance !== undefined ? cfg.endDistance : baseDistance * 0.72);
+        const d = lerpNum(startDist, endDist, u);
+        const heightOffset = Number(cfg.heightOffset !== undefined ? cfg.heightOffset : 0.25);
+        desiredPos.set(focusA.x, focusA.y + heightOffset, focusA.z + d);
+      } else if (shot === "crane_rise") {
+        const startY = Math.max(0.25, Number(cfg.startHeight !== undefined ? cfg.startHeight : focusA.y + 0.35));
+        const endY = Math.max(startY + 0.2, Number(cfg.endHeight !== undefined ? cfg.endHeight : focusA.y + 3.2));
+        const d = lerpNum(baseDistance * 0.95, baseDistance * 1.25, u);
+        desiredPos.set(focusA.x, lerpNum(startY, endY, u), focusA.z + d);
+      } else if (shot === "handheld_intimate") {
+        const d = Number(cfg.distance !== undefined ? cfg.distance : 2.2);
+        desiredPos.set(focusA.x + Math.sin(u * 0.8) * 0.18, focusA.y + 0.12, focusA.z + d);
+      } else if (shot === "whip_pan_cut") {
+        // Bounded high-energy S-curve yaw sweep compatible with whip_pan transition (max angular excursion clamped to +/- PI)
+        const maxYaw = clampNum(Number(cfg.panAngleRad !== undefined ? cfg.panAngleRad : Math.PI * 0.55), -Math.PI, Math.PI);
+        const whipU = V12_CAMERA_EASINGS.whip_accel(rawProgress);
+        const yaw = lerpNum(-maxYaw * 0.5, maxYaw * 0.5, whipU);
+        desiredPos.set(focusA.x, focusA.y + 0.2, focusA.z + baseDistance);
+        lookAtPos.set(
+          desiredPos.x + Math.sin(yaw) * baseDistance,
+          focusA.y,
+          desiredPos.z - Math.cos(yaw) * baseDistance
+        );
+      } else if (shot === "multiplane_drift") {
+        // Calibrated for stage25d layers: gentle lateral + subtle depth drift preventing near-plane clipping
+        const driftX = Number(cfg.driftX !== undefined ? cfg.driftX : 1.1);
+        const driftY = Number(cfg.driftY !== undefined ? cfg.driftY : 0.18);
+        const camZ = Math.max(focusA.z + (cam.near || 0.1) + 1.5, Number(cfg.baseZ !== undefined ? cfg.baseZ : 6.0));
+        const driftZ = clampNum(Number(cfg.driftZ !== undefined ? cfg.driftZ : -0.45), -(camZ - (cam.near || 0.1) - 1.2), 1.5);
+        desiredPos.set(
+          focusA.x + lerpNum(-driftX * 0.5, driftX * 0.5, u),
+          focusA.y + lerpNum(-driftY * 0.5, driftY * 0.5, u),
+          camZ + lerpNum(0, driftZ, u)
+        );
+        lookAtPos.set(focusA.x + lerpNum(-driftX * 0.18, driftX * 0.18, u), focusA.y, focusA.z);
+      } else if (shot === "rack_focus_dialogue") {
+        // Camera stays locked; focus distance transitions smoothly between focusA and focusB!
+        desiredPos.set(
+          Number(cfg.cameraPos ? cfg.cameraPos[0] : focusA.x + 0.45),
+          Number(cfg.cameraPos ? cfg.cameraPos[1] : focusA.y + 0.2),
+          Number(cfg.cameraPos ? cfg.cameraPos[2] : focusA.z + baseDistance)
+        );
+        const distA = desiredPos.distanceTo(focusA);
+        const distB = desiredPos.distanceTo(focusB);
+        focusDistanceOverride = lerpNum(distA, distB, u);
+        lookAtPos.copy(focusA).lerp(focusB, 0.35);
+      }
+
+      // Deterministic seeded handheld micro-motion
+      if (handheldConfig.enabled) {
+        const hhOff = v12EvaluateHandheldNoise(
+          sampleTimeSec,
+          handheldConfig.seed,
+          handheldConfig.frequency,
+          handheldConfig.amplitude,
+          hh.axisWeights
+        );
+        desiredPos.x += hhOff.dx;
+        desiredPos.y += hhOff.dy;
+        desiredPos.z += hhOff.dz;
+        rollOffset += hhOff.rollRad;
+      }
+
+      // Practical scene-geometry obstacle clearance
+      let obstacleInfo = { position: desiredPos, adjusted: false, blockedBy: null, warnings: [] };
+      if (clearObstacles && scene) {
+        obstacleInfo = v12ResolveCameraObstacles(scene, lookAtPos, desiredPos, {
+          clearanceMargin: cfg.clearanceMargin,
+          minDistance: cfg.minDistance,
+          ignoreObjectIds: cfg.ignoreObstacles
+        });
+        if (obstacleInfo.warnings.length > 0) {
+          for (let i = 0; i < obstacleInfo.warnings.length; i++) evalWarnings.push(obstacleInfo.warnings[i]);
+        }
+      }
+
+      // Apply physical optical lens projection (preserve camera aspect!)
+      if (cam.isPerspectiveCamera) {
+        cam.fov = verticalFovDeg;
+        if (typeof cam.updateProjectionMatrix === "function") {
+          cam.updateProjectionMatrix();
+        }
+      }
+
+      // Guard against NaN transforms
+      const finalPos = obstacleInfo.position;
+      if (!Number.isFinite(finalPos.x) || !Number.isFinite(finalPos.y) || !Number.isFinite(finalPos.z)) {
+        evalWarnings.push("Non-finite camera position prevented; applied safe fallback.");
+        cam.position.set(0, 1.5, 5);
+      } else {
+        cam.position.copy(finalPos);
+      }
+      cam.lookAt(lookAtPos);
+      if (Math.abs(rollOffset) > 1e-6) {
+        cam.rotateZ(rollOffset);
+      }
+      cam.updateMatrixWorld(true);
+
+      // Compute exact focusDistance & wire into Phase 2 depth-aware DoF pipeline
+      const focusDistance = focusDistanceOverride !== null
+        ? Math.max(0.15, focusDistanceOverride)
+        : Math.max(0.15, cam.position.distanceTo(focusA));
+
+      let dofSynced = false;
+      if (compositor && typeof compositor.configure === "function") {
+        compositor.configure({
+          dof: {
+            enabled: cfg.enableDoF !== false,
+            focusDistance,
+            fStop,
+            focalLengthMM: lensMM
+          }
+        });
+        dofSynced = true;
+      }
+
+      return {
+        ok: true,
+        shot,
+        frameIndex: fIdx,
+        sampleTimeSec,
+        progress: u,
+        lensMM,
+        fStop,
+        verticalFovDeg,
+        focusDistance: Number(focusDistance.toFixed(5)),
+        dofSynced,
+        obstacleAdjusted: !!obstacleInfo.adjusted,
+        blockedBy: obstacleInfo.blockedBy || null,
+        position: { x: Number(cam.position.x.toFixed(6)), y: Number(cam.position.y.toFixed(6)), z: Number(cam.position.z.toFixed(6)) },
+        rotation: { x: Number(cam.rotation.x.toFixed(6)), y: Number(cam.rotation.y.toFixed(6)), z: Number(cam.rotation.z.toFixed(6)) },
+        warnings: evalWarnings,
+        error: null
+      };
+    }
+
+    // Apply initial frame-0 optical lens settings immediately so `camera.fov` & DoF reflect configuration right away
+    if (camera && camera.isPerspectiveCamera) {
+      camera.fov = verticalFovDeg;
+      if (typeof camera.updateProjectionMatrix === "function") camera.updateProjectionMatrix();
+    }
+    if (ctx.compositor && typeof ctx.compositor.configure === "function") {
+      const initTarget = v12ResolveFocusPoint(cfg.focusTarget, ctx.scene, new THREE.Vector3(0, 0.8, 0));
+      const initDist = camera ? Math.max(0.15, camera.position.distanceTo(initTarget)) : 3.5;
+      ctx.compositor.configure({
+        dof: {
+          enabled: cfg.enableDoF !== false,
+          focusDistance: initDist,
+          fStop,
+          focalLengthMM: lensMM
+        }
+      });
+    }
+
+    const controller = Object.freeze({
+      ok: true,
+      shot,
+      cameraId,
+      durationInFrames,
+      active: true,
+      lensMM,
+      fStop,
+      verticalFovDeg,
+      opticalContract: V12_OPTICAL_SENSOR_CONTRACT,
+      warnings: Object.freeze(warnings),
+      error: null,
+      evaluateAt,
+      getConfig: () => serializedConfig,
+      serialize: () => JSON.parse(JSON.stringify(serializedConfig))
+    });
+
+    activeController = controller;
+    return controller;
+  }
+
+  return Object.freeze({
+    direct,
+    getActiveController: () => activeController,
+    clearActiveController: () => { activeController = null; },
+    lensMmToVerticalFovDeg: v12LensMmToVerticalFovDeg,
+    evaluateHandheldNoise: v12EvaluateHandheldNoise,
+    SHOT_TYPES: V12_CAMERA_SHOT_TYPES,
+    OPTICAL_CONTRACT: V12_OPTICAL_SENSOR_CONTRACT
+  });
+}
+
+// ===== scripts/worker_parts/04n6c_v12_modular_runner.js =====
+// =======================================================
+// CODETOVIDEO STUDIO v12.0 (PHASE 3) — MODULAR MULTI-SCENE RUNNER
+// project.json · lookdev.js · scenes/*.js · overrides.json
+// Rational Global/Local Timeline · 5 GPU Scene Transitions · Scene Isolation
+// =======================================================
+
+const V12_TRANSITION_TYPES = Object.freeze([
+  "crossfade",
+  "whip_pan",
+  "match_cut_zoom",
+  "iris_wipe",
+  "light_leak_flash"
+]);
+
+// Canonical Timeline Model Documentation:
+// - `startFrame` is the absolute global integer frame index where a scene begins (OVERLAP_START model).
+// - A scene spans `[startFrame, startFrame + durationInFrames - 1]`.
+// - `transitionOut.durationInFrames` occurs during the FINAL `transitionOut.durationInFrames` frames of scene A,
+//   overlapping with the FIRST `transitionOut.durationInFrames` frames of scene B (`sceneB.startFrame === sceneA.endFrame - transitionDuration`).
+// - Therefore transition duration is NEVER double-counted in total project duration.
+const V12_TIMELINE_MODEL = "OVERLAP_START";
+
+// ---------------------------------------------------------------------------
+// EXPLICIT GLSL FRAGMENT SHADERS FOR ALL 5 GPU SCENE TRANSITIONS
+// Zero feedback loops: reads `tSceneA` & `tSceneB`, writes to distinct destination target.
+// ---------------------------------------------------------------------------
+const V12_TRANSITION_VERT = [
+  "varying vec2 vUv;",
+  "void main() {",
+  "  vUv = uv;",
+  "  gl_Position = vec4(position.xy, 0.0, 1.0);",
+  "}"
+].join("\n");
+
+const V12_TRANSITION_FRAG = [
+  "precision highp float;",
+  "varying vec2 vUv;",
+  "uniform sampler2D tSceneA;",
+  "uniform sampler2D tSceneB;",
+  "uniform float uProgress;",
+  "uniform int uMode;", // 0=crossfade, 1=whip_pan, 2=match_cut_zoom, 3=iris_wipe, 4=light_leak_flash
+  "void main() {",
+  "  float p = clamp(uProgress, 0.0, 1.0);",
+  "  float smoothP = p * p * (3.0 - 2.0 * p);",
+  "  if (uMode == 0) {",
+  "    gl_FragColor = mix(texture2D(tSceneA, vUv), texture2D(tSceneB, vUv), smoothP);",
+  "    return;",
+  "  }",
+  "  if (uMode == 1) {", // whip_pan with directional streak blur
+  "    float shift = smoothP;",
+  "    float blurAmt = sin(p * 3.14159265) * 0.045;",
+  "    vec2 uvA = vec2(vUv.x + shift, vUv.y);",
+  "    vec2 uvB = vec2(vUv.x + shift - 1.0, vUv.y);",
+  "    vec4 acc = vec4(0.0);",
+  "    for (int i = -2; i <= 2; i++) {",
+  "      float off = float(i) * blurAmt * 0.5;",
+  "      vec2 sampleUv = vUv + vec2(off, 0.0);",
+  "      if (sampleUv.x + shift < 1.0) {",
+  "        acc += texture2D(tSceneA, clamp(vec2(sampleUv.x + shift, sampleUv.y), 0.0, 1.0));",
+  "      } else {",
+  "        acc += texture2D(tSceneB, clamp(vec2(sampleUv.x + shift - 1.0, sampleUv.y), 0.0, 1.0));",
+  "      }",
+  "    }",
+  "    gl_FragColor = acc * 0.2;",
+  "    return;",
+  "  }",
+  "  if (uMode == 2) {", // match_cut_zoom
+  "    vec2 c = vUv - vec2(0.5);",
+  "    float scaleA = 1.0 - smoothP * 0.35;",
+  "    float scaleB = 1.35 - smoothP * 0.35;",
+  "    vec2 uvA = clamp(c * scaleA + vec2(0.5), 0.0, 1.0);",
+  "    vec2 uvB = clamp(c * scaleB + vec2(0.5), 0.0, 1.0);",
+  "    gl_FragColor = mix(texture2D(tSceneA, uvA), texture2D(tSceneB, uvB), smoothP);",
+  "    return;",
+  "  }",
+  "  if (uMode == 3) {", // iris_wipe
+  "    float dist = length(vUv - vec2(0.5)) / 0.70710678;",
+  "    float edge = 0.04;",
+  "    float mask = smoothstep(smoothP - edge, smoothP + edge, dist);",
+  "    gl_FragColor = mix(texture2D(tSceneB, vUv), texture2D(tSceneA, vUv), mask);",
+  "    return;",
+  "  }",
+  "  // uMode == 4: light_leak_flash",
+  "  float flash = pow(sin(p * 3.14159265), 1.8);",
+  "  vec4 baseCol = mix(texture2D(tSceneA, vUv), texture2D(tSceneB, vUv), smoothP);",
+  "  vec3 leakTint = vec3(1.0, 0.74, 0.42) * (0.65 + 0.35 * vUv.x);",
+  "  gl_FragColor = vec4(clamp(baseCol.rgb + leakTint * flash * 0.85, 0.0, 1.0), 1.0);",
+  "}"
+].join("\n");
+
+// Deterministic software RGBA pixel-buffer transition evaluator (exact counterpart to V12_TRANSITION_FRAG)
+function evaluateV12SceneTransitionPixels(type, bufA, bufB, width, height, progress) {
+  const mode = String(type || "crossfade").trim().toLowerCase();
+  if (!V12_TRANSITION_TYPES.includes(mode)) {
+    v12Throw("E_TRANSITION_UNKNOWN", "Unsupported transition type '" + type + "'.");
+  }
+  const w = Math.max(2, width | 0);
+  const h = Math.max(2, height | 0);
+  const p = clampNum(Number(progress), 0, 1);
+  const smoothP = p * p * (3 - 2 * p);
+  const len = w * h * 4;
+  const out = new Uint8ClampedArray(len);
+
+  const sample = (buf, fx, fy) => {
+    const cx = Math.max(0, Math.min(w - 1, Math.round(fx * (w - 1))));
+    const cy = Math.max(0, Math.min(h - 1, Math.round(fy * (h - 1))));
+    return (cy * w + cx) * 4;
+  };
+
+  for (let y = 0; y < h; y++) {
+    const v = h > 1 ? y / (h - 1) : 0;
+    for (let x = 0; x < w; x++) {
+      const u = w > 1 ? x / (w - 1) : 0;
+      const idx = (y * w + x) * 4;
+
+      if (mode === "crossfade") {
+        out[idx] = Math.round(lerpNum(bufA[idx], bufB[idx], smoothP));
+        out[idx + 1] = Math.round(lerpNum(bufA[idx + 1], bufB[idx + 1], smoothP));
+        out[idx + 2] = Math.round(lerpNum(bufA[idx + 2], bufB[idx + 2], smoothP));
+        out[idx + 3] = 255;
+      } else if (mode === "whip_pan") {
+        const shifted = u + smoothP;
+        if (shifted < 1.0) {
+          const sIdx = sample(bufA, shifted, v);
+          out[idx] = bufA[sIdx]; out[idx + 1] = bufA[sIdx + 1]; out[idx + 2] = bufA[sIdx + 2]; out[idx + 3] = 255;
+        } else {
+          const sIdx = sample(bufB, shifted - 1.0, v);
+          out[idx] = bufB[sIdx]; out[idx + 1] = bufB[sIdx + 1]; out[idx + 2] = bufB[sIdx + 2]; out[idx + 3] = 255;
+        }
+      } else if (mode === "match_cut_zoom") {
+        const cx = u - 0.5;
+        const cy = v - 0.5;
+        const scaleA = 1.0 - smoothP * 0.35;
+        const scaleB = 1.35 - smoothP * 0.35;
+        const idxA = sample(bufA, clampNum(cx * scaleA + 0.5, 0, 1), clampNum(cy * scaleA + 0.5, 0, 1));
+        const idxB = sample(bufB, clampNum(cx * scaleB + 0.5, 0, 1), clampNum(cy * scaleB + 0.5, 0, 1));
+        out[idx] = Math.round(lerpNum(bufA[idxA], bufB[idxB], smoothP));
+        out[idx + 1] = Math.round(lerpNum(bufA[idxA + 1], bufB[idxB + 1], smoothP));
+        out[idx + 2] = Math.round(lerpNum(bufA[idxA + 2], bufB[idxB + 2], smoothP));
+        out[idx + 3] = 255;
+      } else if (mode === "iris_wipe") {
+        const dist = Math.hypot(u - 0.5, v - 0.5) / Math.SQRT1_2;
+        const mask = clampNum((dist - (smoothP - 0.04)) / 0.08, 0, 1);
+        out[idx] = Math.round(lerpNum(bufB[idx], bufA[idx], mask));
+        out[idx + 1] = Math.round(lerpNum(bufB[idx + 1], bufA[idx + 1], mask));
+        out[idx + 2] = Math.round(lerpNum(bufB[idx + 2], bufA[idx + 2], mask));
+        out[idx + 3] = 255;
+      } else {
+        // light_leak_flash
+        const flash = Math.pow(Math.sin(p * Math.PI), 1.8);
+        const rBase = lerpNum(bufA[idx], bufB[idx], smoothP);
+        const gBase = lerpNum(bufA[idx + 1], bufB[idx + 1], smoothP);
+        const bBase = lerpNum(bufA[idx + 2], bufB[idx + 2], smoothP);
+        const leakWeight = (0.65 + 0.35 * u) * flash * 0.85 * 255;
+        out[idx] = Math.min(255, Math.round(rBase + leakWeight * 1.0));
+        out[idx + 1] = Math.min(255, Math.round(gBase + leakWeight * 0.74));
+        out[idx + 2] = Math.min(255, Math.round(bBase + leakWeight * 0.42));
+        out[idx + 3] = 255;
+      }
+    }
+  }
+  return out;
+}
+
+// Strict relative path guard for modular project files (rejects traversal & remote URLs)
+function v12ValidateProjectRelativePath(relPath, label) {
+  const s = String(relPath || "").trim().replace(/\\/g, "/");
+  if (!s) v12Throw("E_PROJECT_INVALID_PATH", (label || "path") + " must be non-empty.");
+  if (/^(https?:|file:|data:|blob:|javascript:)/i.test(s) || s.startsWith("/") || s.includes("..")) {
+    v12Throw("E_PROJECT_UNSAFE_PATH", (label || "path") + " must be a safe project-relative path (got '" + s + "').");
+  }
+  return s;
+}
+
+// Validate canonical project.json schema (Section 4.2)
+function validateV12ModularProject(projectJson) {
+  if (!projectJson || typeof projectJson !== "object") {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "project.json must be a JSON object.");
+  }
+  if (projectJson.format !== "codetovideo-project") {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "project.json format must be 'codetovideo-project'.");
+  }
+  if (Number(projectJson.schemaVersion) !== 120) {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "Modular project runner requires schemaVersion 120 (got " + projectJson.schemaVersion + ").");
+  }
+  const projectId = String(projectJson.projectId || "").trim();
+  if (!projectId) {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "project.json requires non-empty projectId.");
+  }
+
+  const settings = projectJson.settings && typeof projectJson.settings === "object" ? projectJson.settings : null;
+  if (!settings) {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "project.json requires settings block.");
+  }
+  const width = Math.round(Number(settings.width || 1080));
+  const height = Math.round(Number(settings.height || 1920));
+  if (!Number.isInteger(width) || width < 64 || !Number.isInteger(height) || height < 64) {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "project.json settings width/height invalid.");
+  }
+
+  // Rational FPS validation
+  const rawFps = settings.fps;
+  let fpsNum = 30;
+  let fpsDen = 1;
+  if (typeof rawFps === "number" && Number.isFinite(rawFps) && rawFps > 0) {
+    fpsNum = Math.round(rawFps);
+    fpsDen = 1;
+  } else if (rawFps && typeof rawFps === "object") {
+    fpsNum = Math.round(Number(rawFps.numerator || 0));
+    fpsDen = Math.round(Number(rawFps.denominator || 0));
+  }
+  if (!Number.isInteger(fpsNum) || fpsNum <= 0 || !Number.isInteger(fpsDen) || fpsDen <= 0) {
+    v12Throw("E_PROJECT_INVALID_FPS", "project.json fps must have positive integer numerator and denominator.");
+  }
+
+  const durationInFrames = Math.round(Number(settings.durationInFrames || 0));
+  if (!Number.isInteger(durationInFrames) || durationInFrames < 1) {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "settings.durationInFrames must be a positive integer.");
+  }
+
+  if (!Array.isArray(projectJson.scenes) || projectJson.scenes.length === 0) {
+    v12Throw("E_PROJECT_INVALID_SCHEMA", "project.json must define at least one scene in scenes[].");
+  }
+
+  const seenIds = new Set();
+  const normalizedScenes = [];
+  for (let i = 0; i < projectJson.scenes.length; i++) {
+    const scDef = projectJson.scenes[i];
+    if (!scDef || typeof scDef !== "object") {
+      v12Throw("E_PROJECT_INVALID_SCENE", "scenes[" + i + "] must be an object.");
+    }
+    const id = String(scDef.id || "").trim();
+    if (!id || seenIds.has(id)) {
+      v12Throw("E_PROJECT_INVALID_SCENE", "Duplicate or empty scene id at scenes[" + i + "]: '" + id + "'.");
+    }
+    seenIds.add(id);
+    const source = v12ValidateProjectRelativePath(scDef.source, "scenes[" + i + "].source");
+    const startFrame = Math.round(Number(scDef.startFrame));
+    const dur = Math.round(Number(scDef.durationInFrames));
+    if (!Number.isInteger(startFrame) || startFrame < 0) {
+      v12Throw("E_PROJECT_INVALID_SCENE", "Scene '" + id + "' startFrame must be integer >= 0.");
+    }
+    if (!Number.isInteger(dur) || dur < 1) {
+      v12Throw("E_PROJECT_INVALID_SCENE", "Scene '" + id + "' durationInFrames must be integer >= 1.");
+    }
+    let transitionOut = null;
+    if (scDef.transitionOut && typeof scDef.transitionOut === "object") {
+      const tType = String(scDef.transitionOut.type || "").trim().toLowerCase();
+      const tDur = Math.round(Number(scDef.transitionOut.durationInFrames || 0));
+      if (!V12_TRANSITION_TYPES.includes(tType)) {
+        v12Throw("E_PROJECT_INVALID_TRANSITION", "Scene '" + id + "' has unsupported transitionOut.type '" + tType + "'.");
+      }
+      if (!Number.isInteger(tDur) || tDur < 1 || tDur >= dur) {
+        v12Throw("E_PROJECT_INVALID_TRANSITION", "Scene '" + id + "' transitionOut.durationInFrames must be in [1, durationInFrames - 1].");
+      }
+      transitionOut = Object.freeze({ type: tType, durationInFrames: tDur });
+    }
+    normalizedScenes.push(Object.freeze({
+      id,
+      index: i,
+      source,
+      startFrame,
+      durationInFrames: dur,
+      endFrameExclusive: startFrame + dur,
+      transitionOut
+    }));
+  }
+
+  // Sort scenes by startFrame deterministically & verify no invalid negative gaps during declared transitions
+  normalizedScenes.sort((a, b) => a.startFrame - b.startFrame || a.index - b.index);
+  for (let i = 0; i < normalizedScenes.length - 1; i++) {
+    const curr = normalizedScenes[i];
+    const next = normalizedScenes[i + 1];
+    if (curr.transitionOut) {
+      const expectedNextStart = curr.endFrameExclusive - curr.transitionOut.durationInFrames;
+      if (next.startFrame > curr.endFrameExclusive) {
+        v12Throw(
+          "E_PROJECT_TRANSITION_GAP",
+          "Scene '" + curr.id + "' declares transitionOut (" + curr.transitionOut.durationInFrames + "f) but next scene '" + next.id + "' starts after curr ends (" + next.startFrame + " > " + curr.endFrameExclusive + ")."
+        );
+      }
+      if (next.startFrame < expectedNextStart) {
+        v12Throw(
+          "E_PROJECT_OVERLAP_CONFLICT",
+          "Scene '" + next.id + "' overlaps earlier than declared transitionOut window of '" + curr.id + "'."
+        );
+      }
+    }
+  }
+
+  const lookdevPath = projectJson.lookdev ? v12ValidateProjectRelativePath(projectJson.lookdev, "lookdev") : null;
+  const overridesPath = projectJson.overrides ? v12ValidateProjectRelativePath(projectJson.overrides, "overrides") : null;
+  const assetsManifestPath = projectJson.assetsManifest ? v12ValidateProjectRelativePath(projectJson.assetsManifest, "assetsManifest") : null;
+
+  return Object.freeze({
+    format: "codetovideo-project",
+    schemaVersion: 120,
+    timelineModel: V12_TIMELINE_MODEL,
+    projectId,
+    name: String(projectJson.name || "Untitled Aether Project"),
+    revision: Math.max(1, Math.round(Number(projectJson.revision || 1))),
+    settings: Object.freeze({
+      width,
+      height,
+      fps: Object.freeze({ numerator: fpsNum, denominator: fpsDen }),
+      fpsDouble: fpsNum / fpsDen,
+      durationInFrames,
+      colorSpace: String(settings.colorSpace || "srgb"),
+      renderMode: String(settings.renderMode || "VIEWPORT_PREVIEW"),
+      qualityTier: String(settings.qualityTier || "MOBILE_BALANCED")
+    }),
+    entry: projectJson.entry ? v12ValidateProjectRelativePath(projectJson.entry, "entry") : normalizedScenes[0].source,
+    lookdev: lookdevPath,
+    overrides: overridesPath,
+    assetsManifest: assetsManifestPath,
+    scenes: Object.freeze(normalizedScenes)
+  });
+}
+
+// Compute pure rational global & local timeline resolution for any integer globalFrame
+function resolveV12TimelineAtFrame(validatedProject, globalFrame) {
+  const gf = Math.max(0, Math.min(validatedProject.settings.durationInFrames - 1, Math.round(Number(globalFrame || 0))));
+  const fpsNum = validatedProject.settings.fps.numerator;
+  const fpsDen = validatedProject.settings.fps.denominator;
+  const globalTimeSec = Number(((gf * fpsDen) / fpsNum).toFixed(9));
+
+  const active = [];
+  const scenes = validatedProject.scenes;
+  for (let i = 0; i < scenes.length; i++) {
+    const s = scenes[i];
+    if (gf >= s.startFrame && gf < s.endFrameExclusive) {
+      const localFrame = gf - s.startFrame;
+      const localTimeSec = Number(((localFrame * fpsDen) / fpsNum).toFixed(9));
+      active.push({
+        scene: s,
+        sceneLocalFrame: localFrame,
+        localTimeSec,
+        localProgress: localFrame / Math.max(1, s.durationInFrames - 1)
+      });
+    }
+  }
+
+  // Fallback to nearest scene if timeline has an explicit gap
+  if (active.length === 0) {
+    let fallback = scenes[0];
+    for (let i = 0; i < scenes.length; i++) {
+      if (scenes[i].startFrame <= gf) fallback = scenes[i];
+    }
+    const clampedLocal = clampNum(gf - fallback.startFrame, 0, fallback.durationInFrames - 1);
+    active.push({
+      scene: fallback,
+      sceneLocalFrame: clampedLocal,
+      localTimeSec: Number(((clampedLocal * fpsDen) / fpsNum).toFixed(9)),
+      localProgress: clampedLocal / Math.max(1, fallback.durationInFrames - 1)
+    });
+  }
+
+  let transition = null;
+  if (active.length >= 2) {
+    const fromEntry = active[0];
+    const toEntry = active[1];
+    const transDef = fromEntry.scene.transitionOut || { type: "crossfade", durationInFrames: Math.max(1, fromEntry.scene.endFrameExclusive - toEntry.scene.startFrame) };
+    const overlapLen = Math.max(1, transDef.durationInFrames);
+    const transFrame = gf - toEntry.scene.startFrame;
+    const progress = clampNum(transFrame / Math.max(1, overlapLen - 1), 0, 1);
+    transition = Object.freeze({
+      active: true,
+      type: transDef.type,
+      fromSceneId: fromEntry.scene.id,
+      toSceneId: toEntry.scene.id,
+      durationInFrames: overlapLen,
+      transitionFrame: transFrame,
+      transitionProgress: Number(progress.toFixed(6))
+    });
+  }
+
+  return Object.freeze({
+    globalFrame: gf,
+    globalTimeSec,
+    fps: validatedProject.settings.fps,
+    primary: active[0],
+    secondary: active.length >= 2 ? active[1] : null,
+    activeScenes: Object.freeze(active),
+    transition
+  });
+}
+
+// Compile modular scene script (supports export const sceneMeta, export function setup, onFrame, dispose)
+function compileV12SceneModule(sceneId, rawSource) {
+  const transformed = transformV12ModuleSource(rawSource);
+  const trailer =
+    "\n;return {\n" +
+    '  sceneMeta: (typeof sceneMeta === "object" && sceneMeta ? sceneMeta : null),\n' +
+    '  setup: (typeof setup === "function" ? setup : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.setup === "function" ? __v12DefaultExport.setup : null)),\n' +
+    '  onFrame: (typeof onFrame === "function" ? onFrame : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.onFrame === "function" ? __v12DefaultExport.onFrame : null)),\n' +
+    '  dispose: (typeof dispose === "function" ? dispose : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.dispose === "function" ? __v12DefaultExport.dispose : null))\n' +
+    "};";
+
+  const body = '"use strict";\nreturn (() => {\n' + transformed + trailer + "\n})();";
+  const fn = new Function(
+    "studio", "sceneContext", "THREE", "sc", "stage25d", "rig2d", "vault",
+    "audio", "timeline", "ktype", "layout", "vec2d",
+    "ease", "spring", "interpolate", "bezier", "lerp", "clamp", "rand",
+    "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
+    "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly",
+    "setTimeout", "setInterval", "requestAnimationFrame", "document", "window",
+    body
+  );
+  return fn;
+}
+
+// Non-destructive overrides.json validator & deterministic applicator (Section 4.7)
+function validateAndApplyV12Overrides(scene, overridesJson, expectedProjectId, expectedRevision) {
+  if (!overridesJson || typeof overridesJson !== "object") {
+    return { applied: 0, skipped: 0, warnings: [], error: null };
+  }
+  if (overridesJson.projectId && expectedProjectId && overridesJson.projectId !== expectedProjectId) {
+    return {
+      applied: 0,
+      skipped: 0,
+      warnings: [],
+      error: { code: "E_OVERRIDES_PROJECT_MISMATCH", message: "overrides.json projectId mismatch." }
+    };
+  }
+  if (
+    overridesJson.projectRevision !== undefined &&
+    expectedRevision !== undefined &&
+    Number(overridesJson.projectRevision) < Number(expectedRevision)
+  ) {
+    return {
+      applied: 0,
+      skipped: 0,
+      warnings: [],
+      error: {
+        code: "E_OVERRIDES_STALE_REVISION",
+        message: "Rejected stale overrides revision " + overridesJson.projectRevision + " < active revision " + expectedRevision + "."
+      }
+    };
+  }
+
+  const objectsMap = overridesJson.objects && typeof overridesJson.objects === "object"
+    ? overridesJson.objects
+    : {};
+  const warnings = [];
+  let applied = 0;
+  let skipped = 0;
+
+  const lookup = new Map();
+  if (scene && typeof scene.traverse === "function") {
+    scene.traverse((obj) => {
+      if (!obj) return;
+      if (obj.name) lookup.set(obj.name, obj);
+      if (obj.userData && obj.userData.id) lookup.set(obj.userData.id, obj);
+    });
+  }
+
+  const objIds = Object.keys(objectsMap);
+  for (let i = 0; i < objIds.length; i++) {
+    const id = objIds[i];
+    const patch = objectsMap[id];
+    if (!patch || typeof patch !== "object") { skipped++; continue; }
+    const target = lookup.get(id);
+    if (!target) {
+      warnings.push("Override target objectId '" + id + "' not found in scene.");
+      skipped++;
+      continue;
+    }
+
+    if (patch.position && typeof patch.position === "object") {
+      const x = Number(patch.position.x), y = Number(patch.position.y), z = Number(patch.position.z);
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+        target.position.set(x, y, z);
+        applied++;
+      } else {
+        warnings.push("Ignored non-finite position override for '" + id + "'.");
+      }
+    }
+    if (patch.rotation && typeof patch.rotation === "object") {
+      const x = Number(patch.rotation.x), y = Number(patch.rotation.y), z = Number(patch.rotation.z);
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z)) {
+        target.rotation.set(x, y, z);
+        applied++;
+      } else {
+        warnings.push("Ignored non-finite rotation override for '" + id + "'.");
+      }
+    }
+    if (patch.scale && typeof patch.scale === "object") {
+      const x = Number(patch.scale.x), y = Number(patch.scale.y), z = Number(patch.scale.z);
+      if (Number.isFinite(x) && Number.isFinite(y) && Number.isFinite(z) && x > 0 && y > 0 && z > 0) {
+        target.scale.set(x, y, z);
+        applied++;
+      } else {
+        warnings.push("Ignored invalid scale override for '" + id + "'.");
+      }
+    }
+    if (patch.visible !== undefined && typeof patch.visible === "boolean") {
+      target.visible = patch.visible;
+      applied++;
+    }
+    if (patch.material && typeof patch.material === "object" && target.material) {
+      const m = target.material;
+      if (patch.material.color !== undefined && m.color && typeof m.color.set === "function") {
+        m.color.set(String(patch.material.color));
+        applied++;
+      }
+      if (patch.material.roughness !== undefined && Number.isFinite(Number(patch.material.roughness)) && "roughness" in m) {
+        m.roughness = clampNum(Number(patch.material.roughness), 0, 1);
+        applied++;
+      }
+      if (patch.material.metalness !== undefined && Number.isFinite(Number(patch.material.metalness)) && "metalness" in m) {
+        m.metalness = clampNum(Number(patch.material.metalness), 0, 1);
+        applied++;
+      }
+    }
+    target.updateMatrixWorld(true);
+  }
+
+  return { applied, skipped, warnings, error: null };
+}
+
+// Create the Modular Multi-Scene Project Runner (Section 4)
+function createV12ModularProjectRunner(options) {
+  const opts = options || {};
+  const emitEventFn = typeof opts.onEvent === "function" ? opts.onEvent : null;
+  let activeProject = null;
+  let activeRevision = 0;
+  let lastSceneId = null;
+  let sceneInstances = new Map(); // sceneId -> { def, scene, camera, tracker, userState, callbacks, status, error, lookdevApplied }
+  let sharedResources = null; // { renderer, capabilities, pmremCache, vault, compositor, transitionMat, transitionTargets }
+  let activeOverrides = null;
+  let unloadedCount = 0;
+
+  function emitProjectEvent(type, projectId, revision, payload, requestId, errorObj) {
+    if (!emitEventFn) return;
+    try {
+      emitEventFn({
+        protocolVersion: 120,
+        type,
+        requestId: requestId || null,
+        projectId: projectId || (activeProject ? activeProject.projectId : ""),
+        projectRevision: revision !== undefined ? revision : activeRevision,
+        payload: payload || {},
+        error: errorObj || null,
+        timestampMs: Date.now()
+      });
+    } catch (_) {}
+  }
+
+  function disposeTransitionResources() {
+    if (!sharedResources) return;
+    if (sharedResources.transitionMat && typeof sharedResources.transitionMat.dispose === "function") {
+      try { sharedResources.transitionMat.dispose(); } catch (_) {}
+      sharedResources.transitionMat = null;
+    }
+    if (sharedResources.transitionTargets) {
+      ["sceneA", "sceneB"].forEach((k) => {
+        const rt = sharedResources.transitionTargets[k];
+        if (rt && typeof rt.dispose === "function") {
+          try { rt.dispose(); } catch (_) {}
+        }
+      });
+      sharedResources.transitionTargets = null;
+    }
+  }
+
+  function unloadProject(reason, requestId) {
+    const prevId = activeProject ? activeProject.projectId : null;
+    const prevRev = activeRevision;
+    let disposedScenes = 0;
+    let disposedResources = 0;
+
+    sceneInstances.forEach((inst) => {
+      if (inst.callbacks && typeof inst.callbacks.dispose === "function") {
+        try { inst.callbacks.dispose(inst.sceneContext); } catch (_) {}
+      }
+      if (inst.lookdevDirector && typeof inst.lookdevDirector.dispose === "function") {
+        try { inst.lookdevDirector.dispose(); } catch (_) {}
+      }
+      if (inst.stage25d && typeof inst.stage25d.disposeAllStages === "function") {
+        try { inst.stage25d.disposeAllStages(); } catch (_) {}
+      }
+      if (inst.rig2d && typeof inst.rig2d.disposeAllRigs === "function") {
+        try { inst.rig2d.disposeAllRigs(); } catch (_) {}
+      }
+      if (inst.tracker) {
+        try {
+          inst.tracker.trackSceneTree(inst.scene);
+          const r = inst.tracker.dispose();
+          disposedResources += r.disposedNow || 0;
+        } catch (_) {}
+      }
+      disposedScenes++;
+    });
+    sceneInstances.clear();
+    disposeTransitionResources();
+    if (sharedResources && sharedResources.pmremCache && typeof sharedResources.pmremCache.disposeAll === "function") {
+      try { sharedResources.pmremCache.disposeAll(); } catch (_) {}
+    }
+    if (sharedResources && sharedResources.compositor && typeof sharedResources.compositor.dispose === "function") {
+      try { sharedResources.compositor.dispose(); } catch (_) {}
+    }
+
+    activeProject = null;
+    activeOverrides = null;
+    lastSceneId = null;
+    unloadedCount++;
+
+    if (prevId) {
+      emitProjectEvent("project.unload.completed", prevId, prevRev, {
+        reason: reason || "reload_or_dispose",
+        disposedScenes,
+        disposedResources
+      }, requestId || null, null);
+    }
+    return { unloaded: !!prevId, disposedScenes, disposedResources };
+  }
+
+  // Load a modular project bundle: { projectJson, files: { "lookdev.js": "...", "scenes/scene_01.js": "..." }, overridesJson?, vaultManifest?, renderer?, capabilities?, requestId? }
+  function loadProject(bundle) {
+    const reqId = (bundle && bundle.requestId) || ("req_" + Date.now());
+    const rawJson = bundle && bundle.projectJson;
+    const rawProjectId = rawJson && rawJson.projectId ? String(rawJson.projectId) : "unknown";
+    const nextRevision = (rawJson && Number.isInteger(Number(rawJson.revision)))
+      ? Math.max(activeRevision + 1, Number(rawJson.revision))
+      : (activeRevision + 1);
+
+    emitProjectEvent("project.load.request", rawProjectId, nextRevision, { sceneCount: Array.isArray(rawJson && rawJson.scenes) ? rawJson.scenes.length : 0 }, reqId, null);
+
+    // Cleanly dispose any previous project first (never leaks old scene GPU resources!)
+    if (activeProject) {
+      unloadProject("project_reload", reqId);
+    }
+
+    emitProjectEvent("project.load.started", rawProjectId, nextRevision, {}, reqId, null);
+
+    try {
+      ensureThreeLoaded();
+      const validated = validateV12ModularProject(rawJson);
+      const files = (bundle && bundle.files && typeof bundle.files === "object") ? bundle.files : {};
+      activeRevision = nextRevision;
+
+      const renderer = bundle.renderer || null;
+      const capabilities = bundle.capabilities || (renderer ? detectV12RendererCapabilities(renderer) : {
+        webglVersion: 2,
+        qualityTier: validated.settings.qualityTier,
+        limits: { maxTextureSize: 4096 },
+        renderTargets: { rgba16fComplete: true, depthTextureComplete: true }
+      });
+
+      const pmremCache = typeof createV12PmremCache === "function" ? createV12PmremCache(6) : null;
+      const vault = typeof createV12VaultNamespace === "function" ? createV12VaultNamespace(() => ({ projectId: validated.projectId })) : null;
+      if (vault && bundle.vaultManifest) {
+        vault.syncManifest(bundle.vaultManifest);
+      }
+
+      const sharedTracker = createV12ResourceRegistry(validated.projectId + "_shared", activeRevision);
+      const compositor = renderer && typeof createV12MultiPassCompositor === "function"
+        ? createV12MultiPassCompositor(renderer, capabilities, sharedTracker)
+        : null;
+
+      const audioDirector = typeof createV12AudioDirectorRuntime === "function"
+        ? createV12AudioDirectorRuntime({
+            wordTimestamps: bundle.wordTimestamps || null,
+            duckingCurve: bundle.duckingCurve || null,
+            masteringResult: bundle.masteringResult || null,
+            subtitlesConfig: bundle.karaokeSubtitles || null,
+            fps: validated.settings.fpsDouble || 30
+          })
+        : null;
+
+      sharedResources = {
+        renderer,
+        capabilities,
+        pmremCache,
+        vault,
+        compositor,
+        audioDirector,
+        sharedTracker,
+        transitionMat: null,
+        transitionTargets: null
+      };
+
+      // Parse optional lookdev.js script
+      const lookdevSource = validated.lookdev ? files[validated.lookdev] : null;
+      if (validated.lookdev && typeof lookdevSource !== "string") {
+        v12Throw("E_PROJECT_MISSING_FILE", "Declared lookdev file not found: " + validated.lookdev);
+      }
+
+      // Initialize each scene in complete isolation (private THREE.Scene + private V12ResourceRegistry)
+      const totalScenes = validated.scenes.length;
+      const loadedIds = [];
+      const failedScenes = [];
+
+      for (let i = 0; i < totalScenes; i++) {
+        const sDef = validated.scenes[i];
+        emitProjectEvent("project.load.progress", validated.projectId, activeRevision, {
+          loaded: i,
+          total: totalScenes,
+          currentSceneId: sDef.id
+        }, reqId, null);
+
+        const src = files[sDef.source];
+        if (typeof src !== "string") {
+          const errObj = { code: "E_SCENE_MISSING_FILE", message: "Scene file not found: " + sDef.source };
+          sceneInstances.set(sDef.id, {
+            def: sDef,
+            scene: new THREE.Scene(),
+            camera: new THREE.PerspectiveCamera(45, validated.settings.width / validated.settings.height, 0.1, 200),
+            tracker: createV12ResourceRegistry(validated.projectId + ":" + sDef.id, activeRevision),
+            status: "FAILED",
+            error: errObj
+          });
+          failedScenes.push({ sceneId: sDef.id, error: errObj });
+          continue;
+        }
+
+        const scene = new THREE.Scene();
+        scene.name = "scene_" + sDef.id;
+        const camera = new THREE.PerspectiveCamera(45, validated.settings.width / validated.settings.height, 0.1, 200);
+        camera.name = "camera_" + sDef.id;
+        camera.position.set(0, 1.5, 5);
+        camera.lookAt(0, 0, 0);
+        const tracker = createV12ResourceRegistry(validated.projectId + ":" + sDef.id, activeRevision);
+
+        const sceneRef = {
+          projectId: validated.projectId,
+          sceneId: sDef.id,
+          renderer,
+          scene,
+          camera,
+          tracker,
+          capabilities,
+          qualityTier: capabilities.qualityTier || validated.settings.qualityTier,
+          renderMode: validated.settings.renderMode,
+          contextGeneration: activeRevision,
+          pmremCache,
+          compositor,
+          vault,
+          lookdev: null,
+          ibl: null
+        };
+        sceneRef.lookdev = typeof createV12LookDevController === "function" ? createV12LookDevController(sceneRef) : null;
+        sceneRef.ibl = typeof createV12IblNamespace === "function" ? createV12IblNamespace(() => sceneRef) : null;
+
+        const geoFactory = typeof createV12GeoFactory === "function" ? createV12GeoFactory(tracker, 32) : null;
+        const matNs = typeof createV12MaterialNamespace === "function" ? createV12MaterialNamespace(tracker, () => sceneRef) : null;
+        const stage25dNs = typeof createV12Stage25DNamespace === "function" ? createV12Stage25DNamespace(() => sceneRef) : null;
+        const rig2dNs = typeof createV12Rig2DNamespace === "function" ? createV12Rig2DNamespace(() => sceneRef) : null;
+        const modelNs = typeof createV12ModelNamespace === "function" ? createV12ModelNamespace(() => sceneRef) : null;
+        const placeNs = typeof createV12PlaceNamespace === "function" ? createV12PlaceNamespace(() => sceneRef) : null;
+        const lookdevDirector = typeof createV12LookDevPresetDirector === "function" ? createV12LookDevPresetDirector(() => sceneRef) : null;
+        const camDirector = typeof createV12CameraDirector === "function" ? createV12CameraDirector(() => sceneRef) : null;
+        const studioLinter = typeof createV12StudioLinter === "function"
+          ? createV12StudioLinter(() => sceneRef, (lintEv) => {
+              if (lintEv && lintEv.type) {
+                emitProjectEvent(lintEv.type, validated.projectId, activeRevision, lintEv, reqId, null);
+              }
+            })
+          : null;
+        if (studioLinter && typeof createV12Phase4AudioLintProvider === "function" && (bundle.masteringResult || bundle.duckingCurve || bundle.wordTimestamps)) {
+          studioLinter.registerAudioProvider(createV12Phase4AudioLintProvider({
+            masteringResult: bundle.masteringResult || null,
+            duckingCurve: bundle.duckingCurve || null,
+            wordTimestamps: bundle.wordTimestamps || null
+          }));
+        }
+        sceneRef.place = placeNs;
+        sceneRef.lookdevDirector = lookdevDirector;
+        sceneRef.camDirector = camDirector;
+        sceneRef.studioLinter = studioLinter;
+        sceneRef.stage25d = stage25dNs;
+        sceneRef.rig2d = rig2dNs;
+        sceneRef.model = modelNs;
+        sceneRef.audioDirector = audioDirector;
+
+        let localPostConfig = {
+          gtao: { enabled: false },
+          bokehDof: { enabled: false },
+          bloom: { enabled: false },
+          halation: { enabled: false },
+          godRays: { enabled: false },
+          chromaticAberration: { enabled: false },
+          filmGrain: { enabled: false },
+          refraction: { enabled: false }
+        };
+        const postNamespace = Object.freeze({
+          configure(cfg) {
+            if (cfg && typeof cfg === "object") {
+              localPostConfig = Object.assign({}, localPostConfig, cfg);
+              if (sceneRef.lookdev && typeof sceneRef.lookdev.configure === "function") {
+                sceneRef.lookdev.configure({ postProcessing: cfg });
+              }
+            }
+            if (compositor && typeof compositor.configure === "function") {
+              return compositor.configure(cfg);
+            }
+            return Object.freeze(Object.assign({
+              configuredWithoutRenderer: true,
+              trueSceneRefractionAvailable: false
+            }, localPostConfig));
+          },
+          getStatus() {
+            if (compositor && typeof compositor.getStatus === "function") {
+              return compositor.getStatus();
+            }
+            return Object.freeze({
+              available: false,
+              reason: "NO_ACTIVE_WEBGL_RENDERER",
+              trueSceneRefractionAvailable: false,
+              config: localPostConfig
+            });
+          },
+          getConfig() {
+            if (compositor && typeof compositor.getConfig === "function") {
+              return compositor.getConfig();
+            }
+            return Object.freeze(Object.assign({}, localPostConfig));
+          }
+        });
+
+        const topSc = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
+        const mergedMat = Object.assign({}, topSc.mat || {}, matNs || {});
+        const camNs = Object.assign({}, topSc.cam || {}, camDirector ? {
+          direct: camDirector.direct,
+          OPTICAL_CONTRACT: camDirector.OPTICAL_CONTRACT,
+          SHOT_TYPES: camDirector.SHOT_TYPES,
+          getActiveController: camDirector.getActiveController
+        } : {});
+        const scNs = Object.assign({}, topSc, {
+          geo: geoFactory,
+          mat: mergedMat,
+          ibl: sceneRef.ibl,
+          place: placeNs,
+          lookdev: lookdevDirector,
+          post: postNamespace,
+          cam: camNs,
+          model: modelNs,
+          stage25d: stage25dNs,
+          rig2d: rig2dNs,
+          vault
+        });
+
+        const audioFacade = audioDirector ? Object.freeze({
+          atWord: audioDirector.atWord,
+          betweenWords: audioDirector.betweenWords,
+          words: audioDirector.words,
+          ducking: audioDirector.ducking,
+          subtitles: audioDirector.subtitles
+        }) : null;
+        const timelineFacade = audioDirector ? audioDirector.timeline : null;
+        const ktypeNs = typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null;
+        const layoutNs = typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null;
+        const vec2dNs = typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null;
+
+        const userState = {};
+        let regSetup = null;
+        let regOnFrame = null;
+        const sceneContext = {
+          schemaVersion: 120,
+          projectId: validated.projectId,
+          projectRevision: activeRevision,
+          sceneId: sDef.id,
+          THREE,
+          scene,
+          camera,
+          renderer,
+          capabilities,
+          qualityTier: capabilities.qualityTier || validated.settings.qualityTier,
+          seed: Number(validated.settings.seed || 42) | 0,
+          props: Object.freeze(bundle.props || {}),
+          sc: scNs,
+          geo: geoFactory,
+          mat: mergedMat,
+          ibl: sceneRef.ibl,
+          lookdev: lookdevDirector,
+          post: postNamespace,
+          place: placeNs,
+          cam: camNs,
+          model: modelNs,
+          stage25d: stage25dNs,
+          rig2d: rig2dNs,
+          vault,
+          audio: audioFacade,
+          timeline: timelineFacade,
+          subtitles: audioDirector ? audioDirector.subtitles : null,
+          ktype: ktypeNs,
+          layout: layoutNs,
+          vec2d: vec2dNs,
+          state: userState,
+          lint(opts) {
+            return studioLinter ? studioLinter.lint(opts) : null;
+          },
+          revertLintFixes(fixes) {
+            return studioLinter ? studioLinter.revertFixes(fixes) : { ok: false, revertedCount: 0, revertedIds: [] };
+          },
+          registerAudioLintProvider(providerFn) {
+            return studioLinter ? studioLinter.registerAudioProvider(providerFn) : { ok: false };
+          },
+          getCapabilities() {
+            return typeof buildV12Phase2CapabilityReport === "function"
+              ? buildV12Phase2CapabilityReport(
+                  capabilities,
+                  compositor ? compositor.getStatus() : null,
+                  sceneRef.lookdev ? sceneRef.lookdev.getConfig() : null
+                )
+              : capabilities;
+          },
+          setEnvironment(presetName, opts) {
+            const o = opts || {};
+            const res = sceneRef.ibl ? sceneRef.ibl.createStudioSoftbox(presetName || "clean_cyclorama", Object.assign({}, o, {
+              applyToScene: true,
+              applyBackground: !!o.background
+            })) : null;
+            if (sceneRef.lookdev && res && (o.exposure !== undefined || o.toneMapping !== undefined || o.intensity !== undefined)) {
+              sceneRef.lookdev.configure({
+                toneMapping: o.toneMapping || undefined,
+                exposure: o.exposure !== undefined ? o.exposure : undefined,
+                environment: { preset: res.preset, intensity: o.intensity !== undefined ? o.intensity : undefined }
+              });
+            }
+            return res;
+          },
+          setToneMapping(modeName, exposure) {
+            if (sceneRef.lookdev) {
+              sceneRef.lookdev.configure({
+                toneMapping: modeName || "AGX",
+                exposure: exposure !== undefined ? Number(exposure) : undefined
+              });
+            }
+          },
+          track: (res, kind) => tracker.track(res, kind),
+          setup(fn) { regSetup = fn; },
+          onFrame(fn) { regOnFrame = fn; }
+        };
+
+        try {
+          // Run shared lookdev.js into this scene before scene setup so LookDev applies consistently
+          if (typeof lookdevSource === "string" && lookdevSource.trim().length > 0) {
+            const ldFn = compileV12SceneModule("lookdev", lookdevSource);
+            const ldMod = ldFn(
+              sceneContext, sceneContext, THREE, scNs, stage25dNs, rig2dNs, vault,
+              audioFacade, timelineFacade, ktypeNs, layoutNs, vec2dNs,
+              ease, spring, interpolate, bezier, lerpNum, clampNum, (idx) => seededRandom(42, idx | 0),
+              undefined, undefined, undefined, undefined, undefined, undefined,
+              undefined, undefined, undefined, undefined, undefined,
+              undefined, undefined, undefined, undefined, undefined
+            );
+            if (ldMod && typeof ldMod.setup === "function") {
+              ldMod.setup(sceneContext);
+            }
+          }
+
+          const compiled = compileV12SceneModule(sDef.id, src);
+          const exported = compiled(
+            sceneContext, sceneContext, THREE, scNs, stage25dNs, rig2dNs, vault,
+            audioFacade, timelineFacade, ktypeNs, layoutNs, vec2dNs,
+            ease, spring, interpolate, bezier, lerpNum, clampNum, (idx) => seededRandom(42, idx | 0),
+            undefined, undefined, undefined, undefined, undefined, undefined,
+            undefined, undefined, undefined, undefined, undefined,
+            undefined, undefined, undefined, undefined, undefined
+          ) || {};
+
+          const setupFn = typeof exported.setup === "function" ? exported.setup : regSetup;
+          const onFrameFn = typeof exported.onFrame === "function" ? exported.onFrame : regOnFrame;
+          if (typeof onFrameFn !== "function") {
+            v12Throw("E_SCENE_INVALID_EXPORTS", "Scene '" + sDef.id + "' must export function onFrame(state).");
+          }
+
+          if (typeof setupFn === "function") {
+            setupFn(sceneContext);
+          }
+          tracker.trackSceneTree(scene);
+
+          sceneInstances.set(sDef.id, {
+            def: sDef,
+            scene,
+            camera,
+            tracker,
+            sceneContext,
+            userState,
+            sc: scNs,
+            stage25d: stage25dNs,
+            rig2d: rig2dNs,
+            lookdevDirector,
+            camDirector,
+            studioLinter,
+            callbacks: { setup: setupFn, onFrame: onFrameFn, dispose: exported.dispose || null },
+            status: "READY",
+            error: null
+          });
+          loadedIds.push(sDef.id);
+        } catch (sceneErr) {
+          // Scene isolation: dispose partial allocations for the failed scene without affecting sibling scenes!
+          try { tracker.trackSceneTree(scene); tracker.dispose(); } catch (_) {}
+          const errObj = {
+            code: (sceneErr && sceneErr.code) || "E_SCENE_SETUP_FAILED",
+            message: String(sceneErr && sceneErr.message || sceneErr)
+          };
+          sceneInstances.set(sDef.id, {
+            def: sDef,
+            scene,
+            camera,
+            tracker,
+            sceneContext,
+            userState,
+            status: "FAILED",
+            error: errObj
+          });
+          failedScenes.push({ sceneId: sDef.id, error: errObj });
+        }
+      }
+
+      activeProject = validated;
+      if (bundle.overridesJson) {
+        activeOverrides = bundle.overridesJson;
+      }
+
+      emitProjectEvent("project.load.completed", validated.projectId, activeRevision, {
+        loadedSceneIds: loadedIds,
+        failedScenes,
+        durationInFrames: validated.settings.durationInFrames,
+        timelineModel: V12_TIMELINE_MODEL
+      }, reqId, null);
+
+      return {
+        ok: loadedIds.length > 0,
+        projectId: validated.projectId,
+        revision: activeRevision,
+        loadedSceneIds: loadedIds,
+        failedScenes,
+        project: validated
+      };
+    } catch (err) {
+      const errObj = {
+        code: (err && err.code) || "E_PROJECT_LOAD_FAILED",
+        message: String(err && err.message || err)
+      };
+      emitProjectEvent("project.load.failed", rawProjectId, nextRevision, {}, reqId, errObj);
+      return { ok: false, projectId: rawProjectId, revision: nextRevision, error: errObj };
+    }
+  }
+
+  function setOverrides(overridesJson) {
+    if (!activeProject) {
+      return { ok: false, error: { code: "E_PROJECT_NOT_LOADED", message: "No active modular project." } };
+    }
+    if (
+      overridesJson &&
+      overridesJson.projectRevision !== undefined &&
+      Number(overridesJson.projectRevision) < activeRevision
+    ) {
+      return {
+        ok: false,
+        error: {
+          code: "E_OVERRIDES_STALE_REVISION",
+          message: "Rejected stale overrides revision " + overridesJson.projectRevision + " < " + activeRevision + "."
+        }
+      };
+    }
+    activeOverrides = overridesJson || null;
+    return { ok: true, revision: activeRevision };
+  }
+
+  // Pure deterministic evaluation of any arbitrary globalFrame (works identically in random-order scrubbing & export)
+  function evaluateGlobalFrame(globalFrame, opts) {
+    if (!activeProject) {
+      v12Throw("E_PROJECT_NOT_LOADED", "No modular project is loaded.");
+    }
+    const o = opts || {};
+    const tl = resolveV12TimelineAtFrame(activeProject, globalFrame);
+    const primaryId = tl.primary.scene.id;
+    if (lastSceneId !== primaryId) {
+      const prevId = lastSceneId;
+      lastSceneId = primaryId;
+      emitProjectEvent("project.scene.changed", activeProject.projectId, activeRevision, {
+        previousSceneId: prevId,
+        sceneId: primaryId,
+        globalFrame: tl.globalFrame,
+        sceneLocalFrame: tl.primary.sceneLocalFrame
+      }, null, null);
+    }
+
+    const evalSceneEntry = (entry) => {
+      const inst = sceneInstances.get(entry.scene.id);
+      if (!inst || inst.status !== "READY") {
+        return {
+          ok: false,
+          sceneId: entry.scene.id,
+          sceneLocalFrame: entry.sceneLocalFrame,
+          localTimeSec: entry.localTimeSec,
+          error: inst ? inst.error : { code: "E_SCENE_NOT_FOUND", message: "Scene not loaded." }
+        };
+      }
+
+      // Apply non-destructive overrides.json before evaluating frame
+      let overrideReport = null;
+      if (activeOverrides) {
+        overrideReport = validateAndApplyV12Overrides(
+          inst.scene,
+          activeOverrides,
+          activeProject.projectId,
+          activeRevision
+        );
+      }
+
+      if (sharedResources && sharedResources.audioDirector) {
+        sharedResources.audioDirector.setTime(tl.globalTimeSec);
+      }
+
+      const frameState = {
+        schemaVersion: 120,
+        projectId: activeProject.projectId,
+        projectRevision: activeRevision,
+        sceneId: entry.scene.id,
+        globalFrame: tl.globalFrame,
+        globalTimeSec: tl.globalTimeSec,
+        frameIndex: entry.sceneLocalFrame,
+        sceneLocalFrame: entry.sceneLocalFrame,
+        timeSec: entry.localTimeSec,
+        localTimeSec: entry.localTimeSec,
+        sampleTimeSec: entry.localTimeSec,
+        localProgress: entry.localProgress,
+        transitionProgress: tl.transition ? tl.transition.transitionProgress : 0,
+        fps: activeProject.settings.fpsDouble,
+        fpsRational: activeProject.settings.fps,
+        durationInFrames: entry.scene.durationInFrames,
+        renderMode: o.renderMode || activeProject.settings.renderMode,
+        qualityTier: o.qualityTier || activeProject.settings.qualityTier,
+        scene: inst.scene,
+        camera: inst.camera,
+        sc: inst.sc,
+        audio: sharedResources && sharedResources.audioDirector ? Object.freeze({
+          atWord: sharedResources.audioDirector.atWord,
+          betweenWords: sharedResources.audioDirector.betweenWords,
+          words: sharedResources.audioDirector.words,
+          ducking: sharedResources.audioDirector.ducking,
+          subtitles: sharedResources.audioDirector.subtitles
+        }) : null,
+        timeline: sharedResources && sharedResources.audioDirector ? sharedResources.audioDirector.timeline : null,
+        subtitles: sharedResources && sharedResources.audioDirector ? sharedResources.audioDirector.subtitles : null,
+        state: inst.userState
+      };
+
+      try {
+        inst.callbacks.onFrame(frameState);
+        // If scene has an active sc.cam.direct controller, auto-evaluate deterministically
+        if (inst.camDirector && typeof inst.camDirector.getActiveController === "function") {
+          const camCtrl = inst.camDirector.getActiveController();
+          if (camCtrl && camCtrl.active && typeof camCtrl.evaluateAt === "function") {
+            camCtrl.evaluateAt(frameState);
+          }
+        }
+        return {
+          ok: true,
+          sceneId: entry.scene.id,
+          sceneLocalFrame: entry.sceneLocalFrame,
+          localTimeSec: entry.localTimeSec,
+          scene: inst.scene,
+          camera: inst.camera,
+          overrideReport,
+          error: null
+        };
+      } catch (frameErr) {
+        return {
+          ok: false,
+          sceneId: entry.scene.id,
+          sceneLocalFrame: entry.sceneLocalFrame,
+          localTimeSec: entry.localTimeSec,
+          error: {
+            code: (frameErr && frameErr.code) || "E_SCENE_FRAME_FAILED",
+            message: String(frameErr && frameErr.message || frameErr)
+          }
+        };
+      }
+    };
+
+    const primaryResult = evalSceneEntry(tl.primary);
+    const secondaryResult = tl.secondary ? evalSceneEntry(tl.secondary) : null;
+
+    // Determine GPU vs sequential fallback transition mode honestly based on device capabilities
+    let transitionExecution = null;
+    if (tl.transition && secondaryResult) {
+      const caps = (sharedResources && sharedResources.capabilities) || {};
+      const canDualFbo = Number(caps.webglVersion || 0) >= 2 && Number((caps.limits && caps.limits.maxTextureSize) || 0) >= 2048;
+      const modeName = canDualFbo ? "DUAL_FBO_GPU_SHADER" : "SEQUENTIAL_FALLBACK";
+      transitionExecution = Object.freeze({
+        type: tl.transition.type,
+        progress: tl.transition.transitionProgress,
+        durationInFrames: tl.transition.durationInFrames,
+        executionMode: modeName,
+        shaderCompiled: canDualFbo,
+        feedbackLoopSafe: true
+      });
+    }
+
+    return {
+      ok: primaryResult.ok,
+      projectId: activeProject.projectId,
+      projectRevision: activeRevision,
+      globalFrame: tl.globalFrame,
+      globalTimeSec: tl.globalTimeSec,
+      primary: primaryResult,
+      secondary: secondaryResult,
+      transition: tl.transition,
+      transitionExecution
+    };
+  }
+
+  function lintProject(opts) {
+    const reports = {};
+    let passed = true;
+    let totalErrors = 0;
+    let totalWarnings = 0;
+    sceneInstances.forEach((inst, sceneId) => {
+      if (inst && inst.status === "READY" && inst.studioLinter && typeof inst.studioLinter.lint === "function") {
+        const rep = inst.studioLinter.lint(opts);
+        reports[sceneId] = rep;
+        if (rep) {
+          if (rep.passed === false || (rep.counts && rep.counts.error > 0)) passed = false;
+          totalErrors += (rep.counts && rep.counts.error) || 0;
+          totalWarnings += (rep.counts && rep.counts.warning) || 0;
+        }
+      }
+    });
+    return Object.freeze({
+      ok: true,
+      passed,
+      totalErrors,
+      totalWarnings,
+      scenes: reports
+    });
+  }
+
+  return Object.freeze({
+    loadProject,
+    unloadProject,
+    setOverrides,
+    evaluateGlobalFrame,
+    lintProject,
+    getActiveProject: () => activeProject,
+    getRevision: () => activeRevision,
+    getSceneInstance: (sceneId) => sceneInstances.get(sceneId) || null,
+    listSceneStatuses: () => {
+      const out = {};
+      sceneInstances.forEach((v, k) => { out[k] = { status: v.status, error: v.error }; });
+      return out;
+    },
+    getUnloadCount: () => unloadedCount,
+    TIMELINE_MODEL: V12_TIMELINE_MODEL,
+    TRANSITION_TYPES: V12_TRANSITION_TYPES
+  });
+}
+
+// ===== scripts/worker_parts/04n6d_v12_studio_linter.js =====
+// ============================================================================
+// CODETOVIDEO STUDIO v12.0 — PHASE 3 PRE-FLIGHT VISUAL ANTI-SLOP LINTER
+// studio.lint(options) · Geometry/Material · Placement · WCAG HUD · Safe-Zone
+// Phase 4 Audio Provider Hook · Performance Telemetry · Safe Reversible AutoFix
+// ============================================================================
+
+const V12_LINT_CATEGORIES = Object.freeze([
+  "geometry",
+  "materials",
+  "placement",
+  "readability",
+  "safeZone",
+  "audio",
+  "performance"
+]);
+
+const V12_LINT_SEVERITIES = Object.freeze({
+  ERROR: "ERROR",
+  WARNING: "WARNING",
+  INFO: "INFO"
+});
+
+const V12_SAFE_ZONE_PROFILES = Object.freeze({
+  tiktok_9x16: Object.freeze({
+    id: "tiktok_9x16",
+    label: "TikTok 9:16 Vertical",
+    aspectRatio: "9:16",
+    safeBounds: Object.freeze({ xMin: 0.06, xMax: 0.84, yMin: 0.11, yMax: 0.79 }),
+    textExclusionMargins: Object.freeze({ left: 0.06, right: 0.16, top: 0.11, bottom: 0.21 }),
+    reservedAreas: Object.freeze([
+      Object.freeze({ id: "top_tabs", x: 0.0, y: 0.0, w: 1.0, h: 0.11 }),
+      Object.freeze({ id: "right_actions", x: 0.84, y: 0.42, w: 0.16, h: 0.38 }),
+      Object.freeze({ id: "bottom_caption_cta", x: 0.0, y: 0.79, w: 1.0, h: 0.21 })
+    ])
+  }),
+  reels_9x16: Object.freeze({
+    id: "reels_9x16",
+    label: "Instagram Reels 9:16 Vertical",
+    aspectRatio: "9:16",
+    safeBounds: Object.freeze({ xMin: 0.06, xMax: 0.85, yMin: 0.12, yMax: 0.78 }),
+    textExclusionMargins: Object.freeze({ left: 0.06, right: 0.15, top: 0.12, bottom: 0.22 }),
+    reservedAreas: Object.freeze([
+      Object.freeze({ id: "top_header", x: 0.0, y: 0.0, w: 1.0, h: 0.12 }),
+      Object.freeze({ id: "right_actions", x: 0.85, y: 0.46, w: 0.15, h: 0.34 }),
+      Object.freeze({ id: "bottom_meta", x: 0.0, y: 0.78, w: 1.0, h: 0.22 })
+    ])
+  }),
+  shorts_9x16: Object.freeze({
+    id: "shorts_9x16",
+    label: "YouTube Shorts 9:16 Vertical",
+    aspectRatio: "9:16",
+    safeBounds: Object.freeze({ xMin: 0.06, xMax: 0.84, yMin: 0.10, yMax: 0.80 }),
+    textExclusionMargins: Object.freeze({ left: 0.06, right: 0.16, top: 0.10, bottom: 0.20 }),
+    reservedAreas: Object.freeze([
+      Object.freeze({ id: "top_bar", x: 0.0, y: 0.0, w: 1.0, h: 0.10 }),
+      Object.freeze({ id: "right_actions", x: 0.84, y: 0.44, w: 0.16, h: 0.36 }),
+      Object.freeze({ id: "bottom_channel", x: 0.0, y: 0.80, w: 1.0, h: 0.20 })
+    ])
+  }),
+  youtube_16x9: Object.freeze({
+    id: "youtube_16x9",
+    label: "YouTube / Broadcast 16:9",
+    aspectRatio: "16:9",
+    safeBounds: Object.freeze({ xMin: 0.05, xMax: 0.95, yMin: 0.06, yMax: 0.88 }),
+    textExclusionMargins: Object.freeze({ left: 0.05, right: 0.05, top: 0.06, bottom: 0.12 }),
+    reservedAreas: Object.freeze([
+      Object.freeze({ id: "bottom_scrubber", x: 0.0, y: 0.88, w: 1.0, h: 0.12 })
+    ])
+  })
+});
+
+function v12ParseColorToRgb255(input) {
+  if (input === null || input === undefined) return null;
+  if (Array.isArray(input) && input.length >= 3) {
+    const r = Number(input[0]);
+    const g = Number(input[1]);
+    const b = Number(input[2]);
+    if (!Number.isFinite(r) || !Number.isFinite(g) || !Number.isFinite(b)) return null;
+    if (r <= 1 && g <= 1 && b <= 1 && (r !== 0 || g !== 0 || b !== 0)) {
+      return [Math.round(clampNum(r, 0, 1) * 255), Math.round(clampNum(g, 0, 1) * 255), Math.round(clampNum(b, 0, 1) * 255)];
+    }
+    return [Math.round(clampNum(r, 0, 255)), Math.round(clampNum(g, 0, 255)), Math.round(clampNum(b, 0, 255))];
+  }
+  if (typeof input === "number" && Number.isFinite(input)) {
+    const n = Math.floor(input) & 0xffffff;
+    return [(n >> 16) & 255, (n >> 8) & 255, n & 255];
+  }
+  if (typeof input === "string") {
+    const s = input.trim();
+    if (!s || s === "transparent" || s === "none") return null;
+    const hexMatch = /^#([0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/.exec(s);
+    if (hexMatch) {
+      const h = hexMatch[1];
+      if (h.length === 3) {
+        return [parseInt(h[0] + h[0], 16), parseInt(h[1] + h[1], 16), parseInt(h[2] + h[2], 16)];
+      }
+      if (h.length === 8) {
+        const a = parseInt(h.slice(6, 8), 16) / 255;
+        if (a < 0.05) return null;
+      }
+      return [parseInt(h.slice(0, 2), 16), parseInt(h.slice(2, 4), 16), parseInt(h.slice(4, 6), 16)];
+    }
+    const rgbMatch = /^rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)(?:\s*,\s*([\d.]+))?\s*\)$/i.exec(s);
+    if (rgbMatch) {
+      const alpha = rgbMatch[4] !== undefined ? Number(rgbMatch[4]) : 1;
+      if (Number.isFinite(alpha) && alpha < 0.05) return null;
+      return [
+        Math.round(clampNum(Number(rgbMatch[1]), 0, 255)),
+        Math.round(clampNum(Number(rgbMatch[2]), 0, 255)),
+        Math.round(clampNum(Number(rgbMatch[3]), 0, 255))
+      ];
+    }
+  }
+  return null;
+}
+
+function v12ComputeRelativeLuminance(rgb255) {
+  const toLin = (c) => {
+    const s = clampNum(c / 255, 0, 1);
+    return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+  };
+  return 0.2126 * toLin(rgb255[0]) + 0.7152 * toLin(rgb255[1]) + 0.0722 * toLin(rgb255[2]);
+}
+
+function v12ComputeWcagContrastRatio(fgColor, bgColor) {
+  const fg = v12ParseColorToRgb255(fgColor);
+  const bg = v12ParseColorToRgb255(bgColor);
+  if (!fg || !bg) return null;
+  const l1 = v12ComputeRelativeLuminance(fg);
+  const l2 = v12ComputeRelativeLuminance(bg);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return Number(((hi + 0.05) / (lo + 0.05)).toFixed(3));
+}
+
+function v12ResolveSafeZoneProfile(profileInput) {
+  if (!profileInput) return V12_SAFE_ZONE_PROFILES.tiktok_9x16;
+  if (typeof profileInput === "string") {
+    const key = profileInput.trim();
+    if (V12_SAFE_ZONE_PROFILES[key]) return V12_SAFE_ZONE_PROFILES[key];
+    return V12_SAFE_ZONE_PROFILES.tiktok_9x16;
+  }
+  if (typeof profileInput === "object") {
+    const sb = profileInput.safeBounds || {};
+    const xMin = clampNum(Number(sb.xMin !== undefined ? sb.xMin : 0.06), 0, 0.45);
+    const xMax = clampNum(Number(sb.xMax !== undefined ? sb.xMax : 0.94), 0.55, 1.0);
+    const yMin = clampNum(Number(sb.yMin !== undefined ? sb.yMin : 0.08), 0, 0.45);
+    const yMax = clampNum(Number(sb.yMax !== undefined ? sb.yMax : 0.88), 0.55, 1.0);
+    return Object.freeze({
+      id: String(profileInput.id || "custom_safe_zone"),
+      label: String(profileInput.label || "Custom Safe Zone"),
+      aspectRatio: String(profileInput.aspectRatio || "9:16"),
+      safeBounds: Object.freeze({ xMin, xMax, yMin, yMax }),
+      textExclusionMargins: Object.freeze({
+        left: xMin,
+        right: Number((1 - xMax).toFixed(4)),
+        top: yMin,
+        bottom: Number((1 - yMax).toFixed(4))
+      }),
+      reservedAreas: Array.isArray(profileInput.reservedAreas) ? profileInput.reservedAreas.slice() : [],
+      customRectangles: Array.isArray(profileInput.customRectangles) ? profileInput.customRectangles.slice() : []
+    });
+  }
+  return V12_SAFE_ZONE_PROFILES.tiktok_9x16;
+}
+
+function v12GetObjectStableId(obj, fallbackIndex) {
+  if (!obj) return "unknown_" + String(fallbackIndex || 0);
+  if (obj.userData && typeof obj.userData.v12ObjectId === "string" && obj.userData.v12ObjectId.trim()) {
+    return obj.userData.v12ObjectId.trim();
+  }
+  if (typeof obj.name === "string" && obj.name.trim()) {
+    return obj.name.trim();
+  }
+  return (obj.type || "Object3D") + "_" + String(fallbackIndex || 0);
+}
+
+function v12IsLintExempt(obj) {
+  if (!obj) return true;
+  const ud = obj.userData || {};
+  return !!(ud.v12LintExempt || ud.lintExempt || ud.v12Helper || ud.v12Decorative);
+}
+
+function v12NormalizeHudBox(item, viewportW, viewportH) {
+  const vw = Math.max(1, Number(viewportW || 1080));
+  const vh = Math.max(1, Number(viewportH || 1920));
+  const isNorm = item.normalized === true || (
+    Number(item.x) >= -0.5 && Number(item.x) <= 1.5 &&
+    Number(item.y) >= -0.5 && Number(item.y) <= 1.5 &&
+    Number(item.w) > 0 && Number(item.w) <= 1.5 &&
+    Number(item.h) > 0 && Number(item.h) <= 1.5
+  );
+  const x = isNorm ? Number(item.x || 0) : Number(item.x || 0) / vw;
+  const y = isNorm ? Number(item.y || 0) : Number(item.y || 0) / vh;
+  const w = isNorm ? Number(item.w || 0) : Number(item.w || 0) / vw;
+  const h = isNorm ? Number(item.h || 0) : Number(item.h || 0) / vh;
+  return {
+    x: Number(x.toFixed(6)),
+    y: Number(y.toFixed(6)),
+    w: Number(w.toFixed(6)),
+    h: Number(h.toFixed(6)),
+    x2: Number((x + w).toFixed(6)),
+    y2: Number((y + h).toFixed(6)),
+    isNorm
+  };
+}
+
+function createV12StudioLinter(runtimeCtxProvider, onLintCompleted) {
+  let audioLintProvider = null;
+  let internalRevision = 1;
+  const appliedFixRegistry = new Map();
+
+  function getCtx() {
+    return typeof runtimeCtxProvider === "function" ? (runtimeCtxProvider() || {}) : {};
+  }
+
+  function registerAudioProvider(providerFn) {
+    if (providerFn !== null && typeof providerFn !== "function") {
+      return {
+        ok: false,
+        error: { code: "LINT_INVALID_AUDIO_PROVIDER", message: "Audio lint provider must be a function or null." }
+      };
+    }
+    audioLintProvider = providerFn;
+    return { ok: true, providerRegistered: typeof audioLintProvider === "function" };
+  }
+
+  function lint(options) {
+    const o = (options && typeof options === "object") ? options : {};
+    const ctx = getCtx();
+    const projectId = String(o.projectId || ctx.projectId || "v12_default_project");
+    let revision = Number.isInteger(ctx.projectRevision) && ctx.projectRevision >= 1
+      ? ctx.projectRevision
+      : (Number.isInteger(o.revision) && o.revision >= 1 ? o.revision : internalRevision);
+
+    const autoFix = o.autoFix === true;
+    const requestedCategories = Array.isArray(o.categories) && o.categories.length > 0
+      ? o.categories.map((c) => String(c))
+      : V12_LINT_CATEGORIES.slice();
+    const catSet = new Set(requestedCategories);
+
+    const scene = o.scene || ctx.scene || null;
+    const camera = o.camera || ctx.camera || null;
+    const renderer = o.renderer || ctx.renderer || null;
+    const tracker = o.tracker || ctx.tracker || null;
+    const compositor = o.compositor || ctx.compositor || null;
+    const lookdevConfig = o.lookdevConfig || (ctx.lookdev && typeof ctx.lookdev.getConfig === "function" ? ctx.lookdev.getConfig() : null);
+    const vaultManifest = o.vaultManifest || (ctx.vault && typeof ctx.vault.list === "function" ? ctx.vault.list() : null);
+    const capabilities = o.capabilities || ctx.capabilities || null;
+
+    const groundY = Number.isFinite(Number(o.groundY)) ? Number(o.groundY) : 0.0;
+    const gapThresholdMm = Number.isFinite(Number(o.gapThresholdMm)) ? Math.max(0.01, Number(o.gapThresholdMm)) : 2.0;
+    const penetrationThresholdMm = Number.isFinite(Number(o.penetrationThresholdMm)) ? Math.max(0.01, Number(o.penetrationThresholdMm)) : 2.0;
+    const viewportW = Number.isFinite(Number(o.viewportWidth)) ? Number(o.viewportWidth) : 1080;
+    const viewportH = Number.isFinite(Number(o.viewportHeight)) ? Number(o.viewportHeight) : 1920;
+    const minFontSizePx = Number.isFinite(Number(o.minFontSizePx)) ? Number(o.minFontSizePx) : 24;
+    const safeProfile = v12ResolveSafeZoneProfile(o.safeZoneProfile);
+
+    const issues = [];
+    const autoFixes = [];
+    let nextIssueNum = 1;
+    let nextFixNum = 1;
+
+    function pushIssue(spec) {
+      const id = "issue-" + String(nextIssueNum++).padStart(3, "0");
+      const entry = {
+        id,
+        severity: spec.severity || V12_LINT_SEVERITIES.WARNING,
+        category: spec.category,
+        code: String(spec.code),
+        objectId: spec.objectId !== undefined ? spec.objectId : null,
+        message: String(spec.message || ""),
+        evidence: spec.evidence && typeof spec.evidence === "object" ? spec.evidence : {},
+        suggestion: String(spec.suggestion || ""),
+        autoFixAvailable: !!spec.autoFixAvailable
+      };
+      issues.push(entry);
+      return entry;
+    }
+
+    function recordAutoFix(issueId, objectId, property, beforeState, afterState, revertAction) {
+      const fixId = "fix-" + String(nextFixNum++).padStart(3, "0");
+      const fixRecord = {
+        fixId,
+        issueId,
+        objectId,
+        property,
+        beforeState,
+        afterState,
+        reversible: true
+      };
+      autoFixes.push(fixRecord);
+      appliedFixRegistry.set(fixId, { fixRecord, revertAction });
+      return fixRecord;
+    }
+
+    // Collect scene meshes & lights deterministically
+    const meshes = [];
+    const lights = [];
+    const allObjects = [];
+    if (scene && typeof scene.traverse === "function") {
+      if (typeof scene.updateMatrixWorld === "function") scene.updateMatrixWorld(true);
+      let idx = 0;
+      scene.traverse((obj) => {
+        if (!obj || obj === scene) return;
+        const stableId = v12GetObjectStableId(obj, idx++);
+        allObjects.push({ obj, id: stableId });
+        if (obj.isMesh || obj.isInstancedMesh) {
+          meshes.push({ obj, id: stableId });
+        } else if (obj.isLight) {
+          lights.push({ obj, id: stableId });
+        }
+      });
+    }
+
+    const lookdevActive = !!(lookdevConfig && (lookdevConfig.toneMapping || lookdevConfig.preset));
+
+    // =========================================================================
+    // 5.2 GEOMETRY & MATERIAL AUDIT
+    // =========================================================================
+    if (catSet.has("geometry") || catSet.has("materials")) {
+      const materialFingerprints = new Map();
+
+      for (let i = 0; i < meshes.length; i++) {
+        const { obj, id } = meshes[i];
+        const ud = obj.userData || {};
+        const exempt = v12IsLintExempt(obj);
+        const role = String(ud.v12Role || ud.role || "").toLowerCase();
+        const isGroundOrBackdrop = role === "ground" || role === "floor" || role === "backdrop" || role === "sky" || role === "helper" || ud.v12ExcludeFromPost === true;
+
+        if (catSet.has("geometry") && !exempt && obj.geometry) {
+          const geo = obj.geometry;
+          const geoType = String(geo.type || "");
+          const isGenericPrimitive = geoType === "BoxGeometry" || geoType === "CylinderGeometry" || geoType === "SphereGeometry" || geoType === "ConeGeometry";
+          const hasBevel = !!(ud.v12Beveled || (geo.userData && geo.userData.v12Beveled) || geoType === "ExtrudeGeometry");
+          const box = typeof v12ComputeTightWorldBox === "function" ? v12ComputeTightWorldBox(obj) : null;
+          const size = box && !box.isEmpty() ? box.getSize(new THREE.Vector3()) : null;
+          const maxDim = size ? Math.max(size.x, size.y, size.z) : 0;
+          const isProminentHero = role === "hero" || (!isGroundOrBackdrop && maxDim >= 0.25 && (geoType === "BoxGeometry" || geoType === "CylinderGeometry"));
+
+          if (isGenericPrimitive && !hasBevel && isProminentHero && !isGroundOrBackdrop) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "geometry",
+              code: "UNBEVELED_PRIMITIVE",
+              objectId: id,
+              message: "Prominent hero primitive (" + geoType + ") has no visible edge bevel.",
+              evidence: {
+                geometryType: geoType,
+                role: role || "prominent_mesh",
+                maxDimensionMeters: Number(maxDim.toFixed(4)),
+                beveled: false
+              },
+              suggestion: "Use sc.geo.roundedBox(), sc.geo.chamferedCylinder(), or sc.geo.beveledExtrude() for realistic specular edge highlights.",
+              autoFixAvailable: false
+            });
+          }
+
+          // Excessive segment / vertex counts
+          const posAttr = geo.attributes && geo.attributes.position ? geo.attributes.position : null;
+          const vertexCount = posAttr ? posAttr.count : 0;
+          const params = geo.parameters || {};
+          const maxParamSeg = Math.max(
+            Number(params.widthSegments || 0),
+            Number(params.heightSegments || 0),
+            Number(params.depthSegments || 0),
+            Number(params.radialSegments || 0),
+            Number(params.tubularSegments || 0)
+          );
+          if (vertexCount > 65000 || maxParamSeg > 96) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "geometry",
+              code: "EXCESSIVE_GEOMETRY_SEGMENTS",
+              objectId: id,
+              message: "Geometry has excessive vertex/segment density for mobile Adreno/Mali GPUs.",
+              evidence: { vertexCount, maxSegmentParam: maxParamSeg, recommendedMaxVertices: 65000 },
+              suggestion: "Reduce subdivision segments to stay within mobile GPU vertex budgets.",
+              autoFixAvailable: false
+            });
+          }
+
+          // Missing geometry disposal ownership tracking
+          if (tracker && typeof tracker.isTracked === "function" && !tracker.isTracked(geo)) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.INFO,
+              category: "geometry",
+              code: "UNTRACKED_GEOMETRY_OWNERSHIP",
+              objectId: id,
+              message: "Geometry is not registered in the active V12ResourceRegistry.",
+              evidence: { geometryType: geoType, tracked: false },
+              suggestion: "Create geometries via sc.geo.* or register manually with studio.track(geometry, 'geometry').",
+              autoFixAvailable: false
+            });
+          }
+        }
+
+        if (catSet.has("materials") && !exempt && obj.material) {
+          const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+          for (let mi = 0; mi < mats.length; mi++) {
+            const mat = mats[mi];
+            if (!mat) continue;
+            const matType = String(mat.type || "");
+            const matId = id + (mats.length > 1 ? "[" + mi + "]" : "");
+
+            // Unintended MeshBasicMaterial in an active LookDev scene
+            if (lookdevActive && matType === "MeshBasicMaterial" && !ud.v12UnlitIntentional && !ud.v12ExcludeFromPost && role !== "backdrop" && role !== "sky" && role !== "ui") {
+              pushIssue({
+                severity: V12_LINT_SEVERITIES.WARNING,
+                category: "materials",
+                code: "UNLIT_MATERIAL_IN_LOOKDEV_SCENE",
+                objectId: matId,
+                message: "Mesh uses unlit MeshBasicMaterial inside an active LookDev cinema scene.",
+                evidence: { materialType: matType, lookdevPreset: lookdevConfig ? lookdevConfig.preset || "active" : "active" },
+                suggestion: "Use sc.mat.physical() or sc.mat.standard(), or mark userData.v12UnlitIntentional = true if unlit shading is intended.",
+                autoFixAvailable: false
+              });
+            }
+
+            // Missing required physical parameters / invalid numeric ranges
+            const numericChecks = [
+              { prop: "roughness", min: 0, max: 1, defaultVal: 0.5, requiredOn: ["MeshStandardMaterial", "MeshPhysicalMaterial"] },
+              { prop: "metalness", min: 0, max: 1, defaultVal: 0.0, requiredOn: ["MeshStandardMaterial", "MeshPhysicalMaterial"] },
+              { prop: "opacity", min: 0, max: 1, defaultVal: 1.0, requiredOn: [] },
+              { prop: "ior", min: 1.0, max: 2.5, defaultVal: 1.5, requiredOn: ["MeshPhysicalMaterial"] },
+              { prop: "transmission", min: 0, max: 1, defaultVal: 0.0, requiredOn: [] },
+              { prop: "clearcoat", min: 0, max: 1, defaultVal: 0.0, requiredOn: [] }
+            ];
+
+            for (let ci = 0; ci < numericChecks.length; ci++) {
+              const chk = numericChecks[ci];
+              const isRequired = chk.requiredOn.indexOf(matType) >= 0;
+              const hasProp = mat[chk.prop] !== undefined;
+              if (!hasProp && !isRequired) continue;
+              const rawVal = mat[chk.prop];
+              const numVal = Number(rawVal);
+              const isInvalid = !Number.isFinite(numVal) || numVal < chk.min || numVal > chk.max;
+              if (isInvalid) {
+                const fixedVal = Number.isFinite(numVal) ? clampNum(numVal, chk.min, chk.max) : chk.defaultVal;
+                const issue = pushIssue({
+                  severity: V12_LINT_SEVERITIES.ERROR,
+                  category: "materials",
+                  code: "INVALID_MATERIAL_PARAMETER",
+                  objectId: matId,
+                  message: "Material property '" + chk.prop + "' has invalid value (" + String(rawVal) + "); expected finite value in [" + chk.min + ", " + chk.max + "].",
+                  evidence: {
+                    materialType: matType,
+                    property: chk.prop,
+                    actualValue: Number.isFinite(numVal) ? numVal : String(rawVal),
+                    validRange: [chk.min, chk.max],
+                    autoFixPreview: { property: "material." + chk.prop, before: Number.isFinite(numVal) ? numVal : String(rawVal), after: fixedVal }
+                  },
+                  suggestion: "Clamp material." + chk.prop + " to [" + chk.min + ", " + chk.max + "].",
+                  autoFixAvailable: true
+                });
+
+                if (autoFix) {
+                  const beforeVal = mat[chk.prop];
+                  mat[chk.prop] = fixedVal;
+                  if (typeof mat.needsUpdate === "boolean") mat.needsUpdate = true;
+                  recordAutoFix(
+                    issue.id,
+                    matId,
+                    "material." + chk.prop,
+                    { value: Number.isFinite(Number(beforeVal)) ? Number(beforeVal) : String(beforeVal) },
+                    { value: fixedVal },
+                    () => {
+                      mat[chk.prop] = beforeVal;
+                      if (typeof mat.needsUpdate === "boolean") mat.needsUpdate = true;
+                    }
+                  );
+                }
+              }
+            }
+
+            // Duplicate material fingerprint tracking
+            const colorHex = mat.color && typeof mat.color.getHexString === "function" ? mat.color.getHexString() : "none";
+            const fp = matType + "|" + colorHex + "|" + String(mat.roughness) + "|" + String(mat.metalness) + "|" + String(!!mat.transparent);
+            if (!materialFingerprints.has(fp)) {
+              materialFingerprints.set(fp, { uuids: new Set(), count: 0, sampleObjectId: matId, matType });
+            }
+            const fpEntry = materialFingerprints.get(fp);
+            const matUuid = mat.uuid || ("mat_" + i + "_" + mi);
+            if (!fpEntry.uuids.has(matUuid)) {
+              fpEntry.uuids.add(matUuid);
+              fpEntry.count++;
+            }
+          }
+        }
+      }
+
+      if (catSet.has("materials")) {
+        materialFingerprints.forEach((fpEntry, fpKey) => {
+          if (fpEntry.count > 6) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "materials",
+              code: "DUPLICATE_MATERIAL_INSTANCES",
+              objectId: fpEntry.sampleObjectId,
+              message: "Detected " + fpEntry.count + " duplicate " + fpEntry.matType + " instances with identical parameters.",
+              evidence: { duplicateCount: fpEntry.count, fingerprint: fpKey },
+              suggestion: "Share a single material instance across meshes with identical surface properties to reduce shader state switches.",
+              autoFixAvailable: false
+            });
+          }
+        });
+      }
+    }
+
+    // =========================================================================
+    // 5.3 BOUNDING BOX & PLACEMENT AUDIT
+    // =========================================================================
+    if (catSet.has("placement")) {
+      const gapThresholdM = gapThresholdMm / 1000.0;
+      const penThresholdM = penetrationThresholdMm / 1000.0;
+      const meshBoxes = [];
+
+      // Compute actual transformed world bounds for all meshes
+      for (let i = 0; i < meshes.length; i++) {
+        const { obj, id } = meshes[i];
+        const ud = obj.userData || {};
+        const geo = obj.geometry;
+        const hasPositions = !!(geo && geo.attributes && geo.attributes.position && geo.attributes.position.count > 0);
+        const irregular = !!(ud.v12CustomVertexDisplacement || ud.v12IrregularGeometry || !hasPositions);
+        if (irregular && !v12IsLintExempt(obj)) {
+          pushIssue({
+            severity: V12_LINT_SEVERITIES.INFO,
+            category: "placement",
+            code: "PLACEMENT_UNCERTAIN",
+            objectId: id,
+            message: "Geometry uses custom vertex displacement or lacks standard position attributes; exact contact bounds cannot be certified.",
+            evidence: {
+              hasPositions,
+              customVertexDisplacement: !!ud.v12CustomVertexDisplacement,
+              status: "UNCERTAIN"
+            },
+            suggestion: "Verify surface contact visually or provide a proxy bounding mesh for deterministic placement.",
+            autoFixAvailable: false
+          });
+          continue;
+        }
+        const box = typeof v12ComputeTightWorldBox === "function" ? v12ComputeTightWorldBox(obj) : new THREE.Box3().setFromObject(obj);
+        if (!box || box.isEmpty()) continue;
+        meshBoxes.push({ obj, id, box, ud, role: String(ud.v12Role || ud.role || "").toLowerCase() });
+      }
+
+      // Build camera frustum if camera exists
+      let frustum = null;
+      if (camera && typeof THREE !== "undefined" && typeof THREE.Frustum === "function") {
+        try {
+          if (typeof camera.updateMatrixWorld === "function") camera.updateMatrixWorld(true);
+          if (typeof camera.updateProjectionMatrix === "function") camera.updateProjectionMatrix();
+          const projScreen = new THREE.Matrix4().multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse);
+          frustum = new THREE.Frustum().setFromProjectionMatrix(projScreen);
+        } catch (_) {
+          frustum = null;
+        }
+      }
+
+      for (let i = 0; i < meshBoxes.length; i++) {
+        const item = meshBoxes[i];
+        if (v12IsLintExempt(item.obj)) continue;
+        const isGround = item.role === "ground" || item.role === "floor" || item.role === "backdrop" || item.role === "sky" || item.role === "stair" || item.ud.v12IsGround === true;
+        const isFloatingAllowed = item.role === "floating" || item.role === "airborne" || item.role === "particle" || item.ud.v12AllowFloating === true;
+
+        // Check if supported by another mesh directly underneath (so onTopOf stacked meshes are not falsely flagged as floating)
+        let supportedByOther = false;
+        let nearestSupportY = groundY;
+        for (let j = 0; j < meshBoxes.length; j++) {
+          if (i === j) continue;
+          const other = meshBoxes[j];
+          const overlapX = item.box.min.x <= other.box.max.x + 1e-4 && item.box.max.x >= other.box.min.x - 1e-4;
+          const overlapZ = item.box.min.z <= other.box.max.z + 1e-4 && item.box.max.z >= other.box.min.z - 1e-4;
+          if (!overlapX || !overlapZ) continue;
+          const gapToOther = item.box.min.y - other.box.max.y;
+          if (Math.abs(gapToOther) <= gapThresholdM + 1e-4) {
+            supportedByOther = true;
+            nearestSupportY = other.box.max.y;
+            break;
+          }
+        }
+
+        if (!isGround && !isFloatingAllowed && !supportedByOther) {
+          const minY = item.box.min.y;
+          const gapMeters = minY - groundY;
+          const gapMm = Number((gapMeters * 1000).toFixed(4));
+
+          if (gapMeters > gapThresholdM) {
+            const deltaY = -gapMeters;
+            const issue = pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "placement",
+              code: "FLOATING_OBJECT",
+              objectId: item.id,
+              message: "Object bottom floats " + gapMm.toFixed(2) + " mm above ground (threshold " + gapThresholdMm + " mm).",
+              evidence: {
+                measuredBottomY: Number(minY.toFixed(6)),
+                groundY,
+                residualGapMm: gapMm,
+                thresholdMm: gapThresholdMm,
+                autoFixPreview: { property: "position.y", deltaWorldY: Number(deltaY.toFixed(6)) }
+              },
+              suggestion: "Use sc.place(obj).onTopOf(ground) or sc.place(obj).standingOn(ground) to snap contact.",
+              autoFixAvailable: true
+            });
+
+            if (autoFix && typeof v12TranslateObjectInWorld === "function") {
+              const beforeLocal = [item.obj.position.x, item.obj.position.y, item.obj.position.z];
+              v12TranslateObjectInWorld(item.obj, new THREE.Vector3(0, deltaY, 0));
+              const afterLocal = [item.obj.position.x, item.obj.position.y, item.obj.position.z];
+              recordAutoFix(
+                issue.id,
+                item.id,
+                "position",
+                { localPosition: beforeLocal },
+                { localPosition: afterLocal },
+                () => {
+                  item.obj.position.set(beforeLocal[0], beforeLocal[1], beforeLocal[2]);
+                  item.obj.updateMatrixWorld(true);
+                }
+              );
+            }
+          } else if (gapMeters < -penThresholdM) {
+            const penMm = Number(((-gapMeters) * 1000).toFixed(4));
+            const deltaY = -gapMeters;
+            const issue = pushIssue({
+              severity: V12_LINT_SEVERITIES.ERROR,
+              category: "placement",
+              code: "FLOOR_PENETRATION",
+              objectId: item.id,
+              message: "Object penetrates ground plane by " + penMm.toFixed(2) + " mm (threshold " + penetrationThresholdMm + " mm).",
+              evidence: {
+                measuredBottomY: Number(minY.toFixed(6)),
+                groundY,
+                penetrationMm: penMm,
+                thresholdMm: penetrationThresholdMm,
+                autoFixPreview: { property: "position.y", deltaWorldY: Number(deltaY.toFixed(6)) }
+              },
+              suggestion: "Lift object bottom flush with groundY using sc.place(obj).onTopOf(ground).",
+              autoFixAvailable: true
+            });
+
+            if (autoFix && typeof v12TranslateObjectInWorld === "function") {
+              const beforeLocal = [item.obj.position.x, item.obj.position.y, item.obj.position.z];
+              v12TranslateObjectInWorld(item.obj, new THREE.Vector3(0, deltaY, 0));
+              const afterLocal = [item.obj.position.x, item.obj.position.y, item.obj.position.z];
+              recordAutoFix(
+                issue.id,
+                item.id,
+                "position",
+                { localPosition: beforeLocal },
+                { localPosition: afterLocal },
+                () => {
+                  item.obj.position.set(beforeLocal[0], beforeLocal[1], beforeLocal[2]);
+                  item.obj.updateMatrixWorld(true);
+                }
+              );
+            }
+          }
+        }
+
+        // Camera frustum visibility check for hero objects
+        if (frustum && item.role === "hero" && !frustum.intersectsBox(item.box)) {
+          pushIssue({
+            severity: V12_LINT_SEVERITIES.WARNING,
+            category: "placement",
+            code: "HERO_OUTSIDE_CAMERA_FRAME",
+            objectId: item.id,
+            message: "Hero object bounding box lies completely outside the active camera frustum.",
+            evidence: {
+              boxMin: [Number(item.box.min.x.toFixed(4)), Number(item.box.min.y.toFixed(4)), Number(item.box.min.z.toFixed(4))],
+              boxMax: [Number(item.box.max.x.toFixed(4)), Number(item.box.max.y.toFixed(4)), Number(item.box.max.z.toFixed(4))]
+            },
+            suggestion: "Adjust camera framing via sc.cam.direct() or reposition the hero object inside the frame.",
+            autoFixAvailable: false
+          });
+        }
+      }
+
+      // Hero-vs-Hero overlap detection
+      const heroBoxes = meshBoxes.filter((m) => m.role === "hero" && !v12IsLintExempt(m.obj));
+      for (let a = 0; a < heroBoxes.length; a++) {
+        for (let b = a + 1; b < heroBoxes.length; b++) {
+          const ha = heroBoxes[a];
+          const hb = heroBoxes[b];
+          const ix = Math.min(ha.box.max.x, hb.box.max.x) - Math.max(ha.box.min.x, hb.box.min.x);
+          const iy = Math.min(ha.box.max.y, hb.box.max.y) - Math.max(ha.box.min.y, hb.box.min.y);
+          const iz = Math.min(ha.box.max.z, hb.box.max.z) - Math.max(ha.box.min.z, hb.box.min.z);
+          if (ix > 0.005 && iy > 0.005 && iz > 0.005) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "placement",
+              code: "OVERLAPPING_HERO_OBJECTS",
+              objectId: ha.id,
+              message: "Hero object '" + ha.id + "' overlaps hero object '" + hb.id + "' in world space.",
+              evidence: {
+                otherObjectId: hb.id,
+                overlapMeters: { x: Number(ix.toFixed(4)), y: Number(iy.toFixed(4)), z: Number(iz.toFixed(4)) }
+              },
+              suggestion: "Separate objects with sc.place(objB).nextTo(objA, { side: 'right', gap: 0.15 }).",
+              autoFixAvailable: false
+            });
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 5.4 HUD LEGIBILITY & 5.5 SAFE-ZONE AUDIT
+    // =========================================================================
+    const hudElements = Array.isArray(o.hudElements)
+      ? o.hudElements
+      : (scene && scene.userData && Array.isArray(scene.userData.v12HudElements) ? scene.userData.v12HudElements : []);
+
+    const normalizedHuds = hudElements.map((item, idx) => ({
+      item,
+      id: String(item && item.id ? item.id : ("hud_" + idx)),
+      box: v12NormalizeHudBox(item || {}, viewportW, viewportH)
+    }));
+
+    if (catSet.has("readability")) {
+      for (let i = 0; i < normalizedHuds.length; i++) {
+        const { item, id, box } = normalizedHuds[i];
+        if (!item || item.lintExempt === true) continue;
+
+        // Font size check
+        if (item.fontSizePx !== undefined) {
+          const fs = Number(item.fontSizePx);
+          if (Number.isFinite(fs) && fs < minFontSizePx) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "readability",
+              code: "HUD_FONT_TOO_SMALL",
+              objectId: id,
+              message: "HUD font size " + fs + "px is below recommended mobile readability threshold (" + minFontSizePx + "px).",
+              evidence: { fontSizePx: fs, minFontSizePx },
+              suggestion: "Increase font size to at least " + minFontSizePx + "px for handheld readability.",
+              autoFixAvailable: false
+            });
+          }
+        }
+
+        // Contrast check (WCAG 2.1) — NEVER fabricate contrast for scene-dependent backgrounds
+        const isDynamicBg = item.backgroundMode === "scene_dependent" || item.backgroundMode === "dynamic" || item.bgColor === undefined || item.bgColor === null;
+        if (isDynamicBg && !item.sampledBgColor) {
+          pushIssue({
+            severity: V12_LINT_SEVERITIES.INFO,
+            category: "readability",
+            code: "HUD_CONTRAST_REQUIRES_VISUAL_REVIEW",
+            objectId: id,
+            message: "HUD element renders over a scene-dependent background without a known backing color; contrast cannot be computed statically.",
+            evidence: {
+              contrastStatus: "REQUIRES_VISUAL_REVIEW",
+              contrastRatio: null,
+              fgColor: item.fgColor || null,
+              bgColor: null
+            },
+            suggestion: "Add an opaque/tinted scrim or provide sampledBgColor to verify WCAG 2.1 contrast.",
+            autoFixAvailable: false
+          });
+        } else {
+          const effectiveBg = item.sampledBgColor || item.bgColor;
+          const ratio = v12ComputeWcagContrastRatio(item.fgColor, effectiveBg);
+          const fs = Number(item.fontSizePx || 24);
+          const isLarge = fs >= 24 || (!!item.bold && fs >= 18.66);
+          const requiredRatio = isLarge ? 3.0 : 4.5;
+          if (ratio === null) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.INFO,
+              category: "readability",
+              code: "HUD_CONTRAST_UNKNOWN",
+              objectId: id,
+              message: "HUD foreground/background color could not be parsed for contrast computation.",
+              evidence: { contrastStatus: "UNKNOWN", fgColor: item.fgColor || null, bgColor: effectiveBg || null },
+              suggestion: "Specify valid #RRGGBB or rgb() colors.",
+              autoFixAvailable: false
+            });
+          } else if (ratio < requiredRatio) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.ERROR,
+              category: "readability",
+              code: "HUD_LOW_CONTRAST",
+              objectId: id,
+              message: "HUD text contrast ratio " + ratio.toFixed(2) + ":1 is below WCAG AA minimum (" + requiredRatio.toFixed(1) + ":1).",
+              evidence: {
+                contrastStatus: "FAIL",
+                contrastRatio: ratio,
+                requiredRatio,
+                isLargeText: isLarge,
+                fgColor: item.fgColor,
+                bgColor: effectiveBg
+              },
+              suggestion: "Increase foreground/background luminance separation or add a darker glass card backing.",
+              autoFixAvailable: false
+            });
+          }
+        }
+
+        // Text clipping check when contentWidthPx & box width are provided
+        if (Number.isFinite(Number(item.contentWidthPx)) && box.w > 0) {
+          const boxPxW = box.w * viewportW;
+          if (Number(item.contentWidthPx) > boxPxW + 2) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "readability",
+              code: "HUD_TEXT_CLIPPING",
+              objectId: id,
+              message: "HUD text width (" + item.contentWidthPx + "px) exceeds container width (" + Math.round(boxPxW) + "px).",
+              evidence: { contentWidthPx: Number(item.contentWidthPx), containerWidthPx: Number(boxPxW.toFixed(2)) },
+              suggestion: "Wrap text onto multiple lines or widen the HUD container within safe-zone bounds.",
+              autoFixAvailable: false
+            });
+          }
+        }
+      }
+
+      // Overlapping HUD elements
+      for (let a = 0; a < normalizedHuds.length; a++) {
+        for (let b = a + 1; b < normalizedHuds.length; b++) {
+          const ha = normalizedHuds[a];
+          const hb = normalizedHuds[b];
+          const ox = Math.min(ha.box.x2, hb.box.x2) - Math.max(ha.box.x, hb.box.x);
+          const oy = Math.min(ha.box.y2, hb.box.y2) - Math.max(ha.box.y, hb.box.y);
+          if (ox > 0.005 && oy > 0.005) {
+            pushIssue({
+              severity: V12_LINT_SEVERITIES.WARNING,
+              category: "readability",
+              code: "HUD_OVERLAPPING_ELEMENTS",
+              objectId: ha.id,
+              message: "HUD element '" + ha.id + "' overlaps HUD element '" + hb.id + "'.",
+              evidence: {
+                otherObjectId: hb.id,
+                overlapNormalized: { w: Number(ox.toFixed(4)), h: Number(oy.toFixed(4)) }
+              },
+              suggestion: "Separate HUD layout slots so text and badges never collide.",
+              autoFixAvailable: false
+            });
+          }
+        }
+      }
+    }
+
+    if (catSet.has("safeZone")) {
+      const sb = safeProfile.safeBounds;
+      const safeW = sb.xMax - sb.xMin;
+      const safeH = sb.yMax - sb.yMin;
+      for (let i = 0; i < normalizedHuds.length; i++) {
+        const { item, id, box } = normalizedHuds[i];
+        if (!item || item.lintExempt === true) continue;
+
+        const overLeft = Math.max(0, sb.xMin - box.x);
+        const overRight = Math.max(0, box.x2 - sb.xMax);
+        const overTop = Math.max(0, sb.yMin - box.y);
+        const overBottom = Math.max(0, box.y2 - sb.yMax);
+        const maxOver = Math.max(overLeft, overRight, overTop, overBottom);
+
+        if (maxOver > 1e-4) {
+          const fitsInSafe = box.w <= safeW + 1e-4 && box.h <= safeH + 1e-4;
+          const clampedX = fitsInSafe ? clampNum(box.x, sb.xMin, sb.xMax - box.w) : sb.xMin;
+          const clampedY = fitsInSafe ? clampNum(box.y, sb.yMin, sb.yMax - box.h) : sb.yMin;
+          const suggestedRegion = {
+            x: Number(clampedX.toFixed(6)),
+            y: Number(clampedY.toFixed(6)),
+            w: Number(Math.min(box.w, safeW).toFixed(6)),
+            h: Number(Math.min(box.h, safeH).toFixed(6))
+          };
+          const issue = pushIssue({
+            severity: maxOver > 0.05 ? V12_LINT_SEVERITIES.ERROR : V12_LINT_SEVERITIES.WARNING,
+            category: "safeZone",
+            code: "SAFE_ZONE_OVERFLOW",
+            objectId: id,
+            message: "HUD element '" + id + "' overflows '" + safeProfile.id + "' safe zone by " + (maxOver * 100).toFixed(1) + "%.",
+            evidence: {
+              profileId: safeProfile.id,
+              aspectRatio: safeProfile.aspectRatio,
+              boundingRegion: { x: box.x, y: box.y, w: box.w, h: box.h },
+              safeRegion: { xMin: sb.xMin, xMax: sb.xMax, yMin: sb.yMin, yMax: sb.yMax },
+              overflowAmount: {
+                left: Number(overLeft.toFixed(6)),
+                right: Number(overRight.toFixed(6)),
+                top: Number(overTop.toFixed(6)),
+                bottom: Number(overBottom.toFixed(6)),
+                max: Number(maxOver.toFixed(6))
+              },
+              suggestedRegion,
+              unambiguousFix: fitsInSafe
+            },
+            suggestion: "Move HUD element inside safe region (" + safeProfile.id + ").",
+            autoFixAvailable: fitsInSafe
+          });
+
+          if (autoFix && fitsInSafe) {
+            const beforeX = item.x;
+            const beforeY = item.y;
+            const newX = box.isNorm ? suggestedRegion.x : Number((suggestedRegion.x * viewportW).toFixed(2));
+            const newY = box.isNorm ? suggestedRegion.y : Number((suggestedRegion.y * viewportH).toFixed(2));
+            item.x = newX;
+            item.y = newY;
+            recordAutoFix(
+              issue.id,
+              id,
+              "hud.position",
+              { x: beforeX, y: beforeY },
+              { x: newX, y: newY },
+              () => {
+                item.x = beforeX;
+                item.y = beforeY;
+              }
+            );
+          }
+        }
+      }
+    }
+
+    // =========================================================================
+    // 5.6 AUDIO COMPLIANCE AUDIT (PHASE 4 PROVIDER HOOK — ZERO FABRICATION)
+    // =========================================================================
+    const audioCapability = {
+      providerRegistered: typeof audioLintProvider === "function",
+      integratedLoudness: "NOT_AVAILABLE",
+      truePeak: "NOT_AVAILABLE",
+      duckingMeasured: false,
+      voBgmOverlapMeasured: false
+    };
+
+    if (catSet.has("audio")) {
+      if (typeof audioLintProvider === "function") {
+        try {
+          const audioReport = audioLintProvider({ projectId, revision, options: o }) || {};
+          audioCapability.integratedLoudness = audioReport.integratedLoudnessLufs !== undefined ? audioReport.integratedLoudnessLufs : "NOT_AVAILABLE";
+          audioCapability.truePeak = audioReport.truePeakDbtp !== undefined ? audioReport.truePeakDbtp : "NOT_AVAILABLE";
+          audioCapability.duckingMeasured = !!audioReport.duckingMeasured;
+          audioCapability.voBgmOverlapMeasured = !!audioReport.voBgmOverlapMeasured;
+          if (Array.isArray(audioReport.issues)) {
+            for (let ai = 0; ai < audioReport.issues.length; ai++) {
+              const aIss = audioReport.issues[ai];
+              if (!aIss) continue;
+              pushIssue({
+                severity: aIss.severity || V12_LINT_SEVERITIES.WARNING,
+                category: "audio",
+                code: aIss.code || "AUDIO_COMPLIANCE_ISSUE",
+                objectId: aIss.objectId || null,
+                message: aIss.message || "Audio compliance issue reported by registered audio provider.",
+                evidence: aIss.evidence || {},
+                suggestion: aIss.suggestion || "",
+                autoFixAvailable: false
+              });
+            }
+          }
+        } catch (audioErr) {
+          pushIssue({
+            severity: V12_LINT_SEVERITIES.WARNING,
+            category: "audio",
+            code: "AUDIO_PROVIDER_FAILED",
+            objectId: null,
+            message: "Registered audio lint provider threw an error: " + String(audioErr && audioErr.message || audioErr),
+            evidence: { providerRegistered: true },
+            suggestion: "Verify Phase 4 audio state before running lint.",
+            autoFixAvailable: false
+          });
+        }
+      } else {
+        pushIssue({
+          severity: V12_LINT_SEVERITIES.INFO,
+          category: "audio",
+          code: "AUDIO_MEASUREMENT_NOT_AVAILABLE",
+          objectId: null,
+          message: "Phase 4 audio loudness and ducking measurement provider is not registered; audio compliance metrics are NOT_AVAILABLE.",
+          evidence: {
+            integratedLoudness: "NOT_AVAILABLE",
+            truePeak: "NOT_AVAILABLE",
+            duckingMeasured: false,
+            voBgmOverlapMeasured: false
+          },
+          suggestion: "Register the Phase 4 Audio-First Director lint provider via studio.registerAudioLintProvider(fn) once Phase 4 is active.",
+          autoFixAvailable: false
+        });
+      }
+    }
+
+    // =========================================================================
+    // 5.7 PERFORMANCE AUDIT (MEASURABLE vs ESTIMATED RISK)
+    // =========================================================================
+    const perfCapability = {
+      drawCallsMeasured: null,
+      geometriesMeasured: null,
+      texturesMeasured: null,
+      transparentMeshCount: 0,
+      refractiveMeshCount: 0,
+      shadowLightCount: 0
+    };
+
+    if (catSet.has("performance")) {
+      const rInfo = renderer && renderer.info ? renderer.info : null;
+      const drawCalls = rInfo && rInfo.render && typeof rInfo.render.calls === "number" ? rInfo.render.calls : null;
+      const geoCount = rInfo && rInfo.memory && typeof rInfo.memory.geometries === "number" ? rInfo.memory.geometries : meshes.length;
+      const texCount = rInfo && rInfo.memory && typeof rInfo.memory.textures === "number" ? rInfo.memory.textures : null;
+
+      perfCapability.drawCallsMeasured = drawCalls;
+      perfCapability.geometriesMeasured = geoCount;
+      perfCapability.texturesMeasured = texCount;
+
+      if (drawCalls !== null && drawCalls > 150) {
+        pushIssue({
+          severity: V12_LINT_SEVERITIES.WARNING,
+          category: "performance",
+          code: "EXCESSIVE_DRAW_CALLS",
+          objectId: null,
+          message: "Measured draw calls (" + drawCalls + ") exceed mobile budget (150).",
+          evidence: { basis: "MEASURABLE", drawCalls, budget: 150 },
+          suggestion: "Batch repeated objects using THREE.InstancedMesh or sc.place().clingingTo() instancing.",
+          autoFixAvailable: false
+        });
+      }
+
+      if (geoCount > 200) {
+        pushIssue({
+          severity: V12_LINT_SEVERITIES.WARNING,
+          category: "performance",
+          code: "EXCESSIVE_GEOMETRY_COUNT",
+          objectId: null,
+          message: "Scene geometry count (" + geoCount + ") exceeds recommended mobile threshold (200).",
+          evidence: { basis: "MEASURABLE", geometryCount: geoCount, budget: 200 },
+          suggestion: "Share geometries across instanced props.",
+          autoFixAvailable: false
+        });
+      }
+
+      let transparentCount = 0;
+      let refractiveCount = 0;
+      for (let i = 0; i < meshes.length; i++) {
+        const { obj, id } = meshes[i];
+        const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
+        for (let mi = 0; mi < mats.length; mi++) {
+          const mat = mats[mi];
+          if (!mat) continue;
+          if (mat.transparent) transparentCount++;
+          if (Number(mat.transmission || 0) > 0.05) refractiveCount++;
+          // Check texture dimensions if present
+          const texKeys = ["map", "normalMap", "roughnessMap", "metalnessMap", "emissiveMap"];
+          for (let tk = 0; tk < texKeys.length; tk++) {
+            const tex = mat[texKeys[tk]];
+            if (tex && tex.image) {
+              const tw = Number(tex.image.width || 0);
+              const th = Number(tex.image.height || 0);
+              if (tw > 2048 || th > 2048) {
+                pushIssue({
+                  severity: V12_LINT_SEVERITIES.WARNING,
+                  category: "performance",
+                  code: "EXCESSIVE_TEXTURE_DIMENSIONS",
+                  objectId: id,
+                  message: "Texture '" + texKeys[tk] + "' (" + tw + "x" + th + ") exceeds mobile 2048px guideline.",
+                  evidence: { basis: "MEASURABLE", textureSlot: texKeys[tk], width: tw, height: th, maxRecommended: 2048 },
+                  suggestion: "Downscale textures to <= 2048x2048 for Adreno/Mali bandwidth efficiency.",
+                  autoFixAvailable: false
+                });
+              }
+            }
+          }
+        }
+      }
+      perfCapability.transparentMeshCount = transparentCount;
+      perfCapability.refractiveMeshCount = refractiveCount;
+
+      if (transparentCount > 12) {
+        pushIssue({
+          severity: V12_LINT_SEVERITIES.WARNING,
+          category: "performance",
+          code: "EXCESSIVE_TRANSPARENT_LAYERS",
+          objectId: null,
+          message: "Scene contains " + transparentCount + " transparent materials, creating mobile overdraw risk.",
+          evidence: { basis: "ESTIMATED_RISK", transparentCount, recommendedMax: 12 },
+          suggestion: "Minimize overlapping alpha-blended layers on mobile GPUs.",
+          autoFixAvailable: false
+        });
+      }
+
+      if (refractiveCount > 4) {
+        pushIssue({
+          severity: V12_LINT_SEVERITIES.WARNING,
+          category: "performance",
+          code: "EXCESSIVE_REFRACTIVE_OBJECTS",
+          objectId: null,
+          message: "Scene contains " + refractiveCount + " simultaneous refractive/transmission objects (mobile GPU limit: 4).",
+          evidence: { basis: "ESTIMATED_RISK", refractiveCount, recommendedMax: 4 },
+          suggestion: "Limit physical transmission meshes or approximate secondary glass with Fresnel specular.",
+          autoFixAvailable: false
+        });
+      }
+
+      // Shadow light settings
+      let shadowLights = 0;
+      for (let li = 0; li < lights.length; li++) {
+        const { obj, id } = lights[li];
+        if (!obj.castShadow) continue;
+        shadowLights++;
+        const smW = obj.shadow && obj.shadow.mapSize ? Number(obj.shadow.mapSize.x || 0) : 0;
+        const smH = obj.shadow && obj.shadow.mapSize ? Number(obj.shadow.mapSize.y || 0) : 0;
+        if (smW > 2048 || smH > 2048) {
+          pushIssue({
+            severity: V12_LINT_SEVERITIES.WARNING,
+            category: "performance",
+            code: "EXPENSIVE_SHADOW_MAP",
+            objectId: id,
+            message: "Shadow map size (" + smW + "x" + smH + ") exceeds mobile 2048px limit.",
+            evidence: { basis: "MEASURABLE", width: smW, height: smH, maxRecommended: 2048 },
+            suggestion: "Use 1024x1024 or 2048x2048 shadow maps.",
+            autoFixAvailable: false
+          });
+        }
+      }
+      perfCapability.shadowLightCount = shadowLights;
+      if (shadowLights > 2) {
+        pushIssue({
+          severity: V12_LINT_SEVERITIES.WARNING,
+          category: "performance",
+          code: "EXCESSIVE_SHADOW_LIGHTS",
+          objectId: null,
+          message: "Scene has " + shadowLights + " shadow-casting lights (recommended max 2 on mobile).",
+          evidence: { basis: "ESTIMATED_RISK", shadowLightCount: shadowLights, recommendedMax: 2 },
+          suggestion: "Keep shadows on the primary key light and disable castShadow on fill/rim lights.",
+          autoFixAvailable: false
+        });
+      }
+
+      // Compositor / unsupported post-pass check
+      if (compositor && typeof compositor.getStatus === "function") {
+        const compStatus = compositor.getStatus();
+        if (compStatus && Array.isArray(compStatus.degradedPasses) && compStatus.degradedPasses.length > 0) {
+          const canDisable = o.allowAutoDisableUnsupported === true && typeof compositor.configure === "function";
+          const issue = pushIssue({
+            severity: V12_LINT_SEVERITIES.INFO,
+            category: "performance",
+            code: "UNSUPPORTED_POST_PASS_DEGRADED",
+            objectId: "compositor",
+            message: "Some requested post-processing passes are degraded on current GPU tier: " + compStatus.degradedPasses.join(", "),
+            evidence: {
+              basis: "MEASURABLE",
+              degradedPasses: compStatus.degradedPasses.slice(),
+              qualityTier: compStatus.qualityTier || null
+            },
+            suggestion: "Disable unsupported passes for clean deterministic parity or rely on automatic fallback.",
+            autoFixAvailable: canDisable
+          });
+          if (autoFix && canDisable) {
+            const beforeCfg = typeof compositor.getConfig === "function" ? JSON.parse(JSON.stringify(compositor.getConfig())) : {};
+            const disablePatch = {};
+            for (let dp = 0; dp < compStatus.degradedPasses.length; dp++) {
+              const pName = String(compStatus.degradedPasses[dp]);
+              if (pName === "dof" || pName === "ssao" || pName === "bloom" || pName === "godRays") {
+                disablePatch[pName] = { enabled: false };
+              }
+            }
+            if (Object.keys(disablePatch).length > 0) {
+              compositor.configure(disablePatch);
+              const afterCfg = typeof compositor.getConfig === "function" ? JSON.parse(JSON.stringify(compositor.getConfig())) : {};
+              recordAutoFix(
+                issue.id,
+                "compositor",
+                "postProcessing.unsupportedPasses",
+                beforeCfg,
+                afterCfg,
+                () => compositor.configure(beforeCfg)
+              );
+            }
+          }
+        }
+      }
+
+      // Vault oversized assets check
+      const vaultAssets = Array.isArray(vaultManifest) ? vaultManifest : (vaultManifest && Array.isArray(vaultManifest.assets) ? vaultManifest.assets : []);
+      for (let vi = 0; vi < vaultAssets.length; vi++) {
+        const asset = vaultAssets[vi];
+        if (!asset) continue;
+        const sizeBytes = Number(asset.sizeBytes || 0);
+        if (sizeBytes > 12 * 1024 * 1024) {
+          pushIssue({
+            severity: V12_LINT_SEVERITIES.WARNING,
+            category: "performance",
+            code: "OVERSIZED_VAULT_ASSET",
+            objectId: String(asset.alias || asset.id || ("asset_" + vi)),
+            message: "Local vault asset exceeds 12 MB mobile streaming guideline (" + (sizeBytes / (1024 * 1024)).toFixed(2) + " MB).",
+            evidence: { basis: "MEASURABLE", sizeBytes, limitBytes: 12 * 1024 * 1024 },
+            suggestion: "Compress textures or decimate GLB geometry before importing.",
+            autoFixAvailable: false
+          });
+        }
+      }
+    }
+
+    // Increment revision ONLY when autoFix mutated state
+    if (autoFix && autoFixes.length > 0) {
+      revision = revision + 1;
+      internalRevision = revision;
+      if (typeof ctx.setProjectRevision === "function") {
+        try { ctx.setProjectRevision(revision); } catch (_) {}
+      }
+    }
+
+    let errorCount = 0;
+    let warningCount = 0;
+    let infoCount = 0;
+    for (let i = 0; i < issues.length; i++) {
+      if (issues[i].severity === V12_LINT_SEVERITIES.ERROR) errorCount++;
+      else if (issues[i].severity === V12_LINT_SEVERITIES.WARNING) warningCount++;
+      else infoCount++;
+    }
+
+    const result = {
+      ok: true,
+      projectId,
+      revision,
+      summary: {
+        errorCount,
+        warningCount,
+        infoCount,
+        autoFixCount: autoFixes.length
+      },
+      issues,
+      autoFixes,
+      capabilities: {
+        sceneInspected: !!scene,
+        cameraFrustumInspected: !!camera,
+        rendererTelemetryAvailable: !!(renderer && renderer.info),
+        safeZoneProfile: safeProfile.id,
+        audio: audioCapability,
+        performance: perfCapability,
+        gpuTier: capabilities ? capabilities.qualityTier : null
+      },
+      error: null
+    };
+
+    if (typeof onLintCompleted === "function") {
+      try {
+        onLintCompleted({
+          protocolVersion: 120,
+          type: "studio.lint.completed",
+          projectId,
+          projectRevision: revision,
+          payload: result,
+          error: null
+        });
+      } catch (_) {}
+    }
+
+    return result;
+  }
+
+  function revertFixes(fixesToRevert) {
+    const list = Array.isArray(fixesToRevert) ? fixesToRevert : [];
+    const revertedIds = [];
+    for (let i = list.length - 1; i >= 0; i--) {
+      const f = list[i];
+      const fixId = typeof f === "string" ? f : (f && f.fixId);
+      if (!fixId || !appliedFixRegistry.has(fixId)) continue;
+      const entry = appliedFixRegistry.get(fixId);
+      if (entry && typeof entry.revertAction === "function") {
+        entry.revertAction();
+        revertedIds.push(fixId);
+        appliedFixRegistry.delete(fixId);
+      }
+    }
+    if (revertedIds.length > 0) {
+      const ctx = getCtx();
+      const nextRev = (Number.isInteger(ctx.projectRevision) ? ctx.projectRevision : internalRevision) + 1;
+      internalRevision = nextRev;
+      if (typeof ctx.setProjectRevision === "function") {
+        try { ctx.setProjectRevision(nextRev); } catch (_) {}
+      }
+    }
+    return { ok: true, revertedCount: revertedIds.length, revertedIds };
+  }
+
+  return Object.freeze({
+    lint,
+    revertFixes,
+    registerAudioProvider,
+    SAFE_ZONE_PROFILES: V12_SAFE_ZONE_PROFILES,
+    CATEGORIES: V12_LINT_CATEGORIES
+  });
+}
+
+// ===== scripts/worker_parts/04n7_v12_audio_director.js =====
+// =============================================================================
+// PHASE 4 (v12.0.0) — AETHER CINEMA AUDIO-FIRST DIRECTOR RUNTIME
+// Word-Level Timeline APIs, Auto-Karaoke Engine, Canonical Ducking Evaluator,
+// Deterministic Word Triggers & Honest Phase 3 Audio Lint Provider
+// =============================================================================
+
+const V12_WORD_TIMESTAMPS_FORMAT = "codetovideo-word-timestamps";
+const V12_DUCKING_CURVE_FORMAT = "codetovideo-ducking-curve";
+const V12_AUDIO_SCHEMA_VERSION = 120;
+
+/**
+ * Canonical multilingual (Indonesian / English / mixed) word comparison key normalizer.
+ * Mirrors Kotlin `ForcedAlignmentEngine.normalizeComparisonKey` identically:
+ * - NFKD diacritic stripping
+ * - Lowercasing
+ * - Preserves internal apostrophes & hyphens (e.g. "don't", "co-op", "kata-kata")
+ * - Strips leading/trailing punctuation without mutating the original display token
+ */
+function v12NormalizeWordKey(rawWord) {
+  if (rawWord === null || rawWord === undefined) return "";
+  let s = String(rawWord).trim();
+  if (!s) return "";
+  if (typeof s.normalize === "function") {
+    s = s.normalize("NFKD").replace(/[\u0300-\u036f]/g, "");
+  }
+  s = s.toLowerCase();
+  // Normalize curly apostrophes and typographic dashes
+  s = s.replace(/[\u2018\u2019\u02BC]/g, "'").replace(/[\u2013\u2014]/g, "-");
+  // Strip non-alphanumeric characters at boundaries (keep internal ' and -)
+  s = s.replace(/^[^a-z0-9\u00c0-\u024f]+|[^a-z0-9\u00c0-\u024f]+$/gi, "");
+  // Keep letters, digits, apostrophe, hyphen inside token
+  s = s.replace(/[^a-z0-9\u00c0-\u024f'-]+/gi, "");
+  return s;
+}
+
+/**
+ * Validates and normalizes a `wordTimestamps.json` document (Section 2.2).
+ * Never invents fake words or timestamps; returns `{ valid, errors, document }`.
+ */
+function validateV12WordTimestampsDocument(doc) {
+  const errors = [];
+  if (!doc || typeof doc !== "object") {
+    return { valid: false, errors: ["wordTimestamps document is null or not an object."], document: null };
+  }
+  if (doc.format !== V12_WORD_TIMESTAMPS_FORMAT) {
+    errors.push("Invalid format: expected '" + V12_WORD_TIMESTAMPS_FORMAT + "'.");
+  }
+  if (Number(doc.schemaVersion) !== V12_AUDIO_SCHEMA_VERSION) {
+    errors.push("Invalid schemaVersion: expected 120.");
+  }
+  const durationSec = Number(doc.durationSec);
+  if (!Number.isFinite(durationSec) || durationSec < 0) {
+    errors.push("Invalid durationSec: must be finite and >= 0.");
+  }
+  const rawWords = Array.isArray(doc.words) ? doc.words : null;
+  if (!rawWords) {
+    errors.push("Missing 'words' array.");
+  }
+
+  const normalizedWords = [];
+  let prevStart = -Infinity;
+  if (rawWords) {
+    for (let i = 0; i < rawWords.length; i++) {
+      const w = rawWords[i];
+      if (!w || typeof w !== "object") {
+        errors.push("Word at index " + i + " is not an object.");
+        continue;
+      }
+      const startSec = Number(w.startSec);
+      const endSec = Number(w.endSec);
+      const text = typeof w.word === "string" ? w.word : "";
+      if (!text.trim()) {
+        errors.push("Word at index " + i + " has blank text.");
+      }
+      if (!Number.isFinite(startSec) || !Number.isFinite(endSec) || startSec < 0 || endSec < startSec) {
+        errors.push("Word at index " + i + " has invalid boundaries [" + startSec + ", " + endSec + "].");
+        continue;
+      }
+      if (startSec + 1e-6 < prevStart) {
+        errors.push("Word at index " + i + " is out of chronological order (" + startSec + " < " + prevStart + ").");
+      }
+      prevStart = startSec;
+      const confRaw = Number(w.confidence);
+      const confidence = Number.isFinite(confRaw) ? clampNum(confRaw, 0, 1) : 0;
+      const normalized = typeof w.normalized === "string" && w.normalized.trim()
+        ? v12NormalizeWordKey(w.normalized)
+        : v12NormalizeWordKey(text);
+      normalizedWords.push(Object.freeze({
+        index: Number.isInteger(w.index) ? w.index : i,
+        word: text,
+        normalized,
+        startSec,
+        endSec,
+        confidence,
+        uncertain: Boolean(w.uncertain || confidence < 0.55),
+        manualOverride: Boolean(w.manualOverride)
+      }));
+    }
+  }
+
+  const normalizedDoc = Object.freeze({
+    format: String(doc.format || V12_WORD_TIMESTAMPS_FORMAT),
+    schemaVersion: Number(doc.schemaVersion) || V12_AUDIO_SCHEMA_VERSION,
+    projectId: String(doc.projectId || ""),
+    audioAssetId: String(doc.audioAssetId || ""),
+    transcriptSource: String(doc.transcriptSource || "USER_SCRIPT"),
+    alignmentMethod: String(doc.alignmentMethod || "TRANSCRIPT_GUIDED_ENERGY_ALIGNMENT"),
+    alignmentStatus: String(doc.alignmentStatus || "READY"),
+    language: String(doc.language || "id-ID"),
+    sampleRate: Number(doc.sampleRate) || 0,
+    durationSec: Number.isFinite(durationSec) ? durationSec : 0,
+    words: Object.freeze(normalizedWords),
+    metadata: Object.freeze(Object.assign({}, doc.metadata || {}))
+  });
+
+  return {
+    valid: errors.length === 0,
+    errors,
+    document: normalizedDoc
+  };
+}
+
+/**
+ * Canonical BGM Ducking Curve Evaluator (Section 6.3 & 6.4).
+ *
+ * Consumes the exact `codetovideo-ducking-curve` JSON generated by Kotlin `AudioDuckingEngine`
+ * using the identical piecewise-linear dB interpolation rule so JS preview and Kotlin master
+ * export apply bit-compatible gain envelopes.
+ */
+function createV12DuckingCurveEvaluator(curveDoc) {
+  const points = [];
+  const validHeader = !!(curveDoc && typeof curveDoc === "object" && curveDoc.format === V12_DUCKING_CURVE_FORMAT);
+  if (curveDoc && Array.isArray(curveDoc.points)) {
+    for (let i = 0; i < curveDoc.points.length; i++) {
+      const p = curveDoc.points[i];
+      if (!p || typeof p !== "object") continue;
+      const t = Number(p.timeSec);
+      const db = Number(p.gainDb);
+      const lin = Number(p.gainLinear);
+      if (!Number.isFinite(t) || !Number.isFinite(db)) continue;
+      const safeLin = Number.isFinite(lin) ? lin : Math.pow(10, db / 20);
+      points.push(Object.freeze({
+        timeSec: t,
+        gainDb: db,
+        gainLinear: clampNum(safeLin, 0, 1)
+      }));
+    }
+    points.sort((a, b) => a.timeSec - b.timeSec);
+  }
+
+  function evaluateGainDbAt(timeSec) {
+    if (!points.length) return 0.0;
+    const t = Number(timeSec);
+    if (!Number.isFinite(t) || t <= points[0].timeSec) return points[0].gainDb;
+    const last = points[points.length - 1];
+    if (t >= last.timeSec) return last.gainDb;
+
+    // Binary search for bracketing points [lo, hi] matching Kotlin AudioDuckingEngine
+    let lo = 0;
+    let hi = points.length - 1;
+    while (lo + 1 < hi) {
+      const mid = (lo + hi) >>> 1;
+      if (points[mid].timeSec <= t) lo = mid;
+      else hi = mid;
+    }
+    const a = points[lo];
+    const b = points[hi];
+    const span = b.timeSec - a.timeSec;
+    if (span <= 1e-9) return a.gainDb;
+    const u = clampNum((t - a.timeSec) / span, 0, 1);
+    return a.gainDb + (b.gainDb - a.gainDb) * u;
+  }
+
+  function evaluateGainLinearAt(timeSec) {
+    if (!points.length) return 1.0;
+    const db = evaluateGainDbAt(timeSec);
+    return clampNum(Math.pow(10, db / 20), 0, 1);
+  }
+
+  function sampleForTimelineDisplay(sampleCount) {
+    const n = Math.max(2, Math.floor(Number(sampleCount) || 64));
+    if (!points.length) {
+      const flat = [];
+      for (let i = 0; i < n; i++) flat.push({ timeSec: 0, gainDb: 0, gainLinear: 1 });
+      return flat;
+    }
+    const startT = points[0].timeSec;
+    const endT = points[points.length - 1].timeSec;
+    const span = Math.max(0, endT - startT);
+    const out = [];
+    for (let i = 0; i < n; i++) {
+      const t = startT + (span * i) / (n - 1);
+      const db = evaluateGainDbAt(t);
+      out.push({
+        timeSec: Number(t.toFixed(6)),
+        gainDb: Number(db.toFixed(4)),
+        gainLinear: Number(clampNum(Math.pow(10, db / 20), 0, 1).toFixed(6))
+      });
+    }
+    return out;
+  }
+
+  return Object.freeze({
+    hasCurve: validHeader && points.length > 0,
+    format: validHeader ? V12_DUCKING_CURVE_FORMAT : null,
+    sampleRate: curveDoc && Number.isFinite(Number(curveDoc.sampleRate)) ? Number(curveDoc.sampleRate) : 0,
+    analysisWindowMs: curveDoc && Number.isFinite(Number(curveDoc.analysisWindowMs)) ? Number(curveDoc.analysisWindowMs) : 10,
+    settings: Object.freeze(Object.assign({}, (curveDoc && curveDoc.settings) || {})),
+    pointCount: points.length,
+    getPoints: () => points.slice(),
+    evaluateGainDbAt,
+    evaluateGainLinearAt,
+    sampleForTimelineDisplay
+  });
+}
+
+// =============================================================================
+// AUTO-KARAOKE LINE GROUPING & SAFE-ZONE SUBTITLE ENGINE (Section 4)
+// =============================================================================
+
+const V12_DEFAULT_KARAOKE_STYLE = Object.freeze({
+  enabled: true,
+  fontFamily: "Inter, 'Plus Jakarta Sans', system-ui, sans-serif",
+  fontSize: 54,
+  fontWeight: 800,
+  lineSpacing: 1.24,
+  maxWordsPerLine: 5,
+  maxCharsPerLine: 30,
+  pauseBreakSec: 0.55,
+  highlightColor: "#FFE14D",
+  baseColor: "#FFFFFF",
+  spokenColor: "#D5DEEB",
+  backdropColor: "rgba(10, 14, 24, 0.78)",
+  pillColor: "rgba(255, 59, 92, 0.92)",
+  strokeColor: "rgba(0, 0, 0, 0.85)",
+  strokeWidth: 4,
+  position: "bottom", // "bottom" | "center" | "top" | { xNorm, yNorm }
+  animationStyle: "highlight", // "highlight" | "pop" | "pill" | "underline" | "fade"
+  safeZoneProfile: "auto", // "auto" | "tiktok_9x16" | "reels_9x16" | "shorts_9x16" | "youtube_16x9" | custom object
+  excludeFromPost: true // Always render in clean post-DOF 2D HUD layer
+});
+
+function groupV12KaraokeLines(words, styleOpts) {
+  const o = Object.assign({}, V12_DEFAULT_KARAOKE_STYLE, styleOpts || {});
+  const maxWords = Math.max(1, Math.min(14, Math.floor(Number(o.maxWordsPerLine) || 5)));
+  const maxChars = Math.max(8, Math.min(96, Math.floor(Number(o.maxCharsPerLine) || 30)));
+  const pauseBreakSec = Math.max(0.1, Number(o.pauseBreakSec) || 0.55);
+
+  if (!Array.isArray(words) || words.length === 0) return [];
+
+  const lines = [];
+  let current = [];
+  let currentChars = 0;
+
+  const flush = () => {
+    if (!current.length) return;
+    lines.push(Object.freeze({
+      lineIndex: lines.length,
+      startSec: current[0].startSec,
+      endSec: current[current.length - 1].endSec,
+      text: current.map((w) => w.word).join(" "),
+      words: Object.freeze(current.slice())
+    }));
+    current = [];
+    currentChars = 0;
+  };
+
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const tokenLen = String(w.word || "").length;
+    const prev = current.length > 0 ? current[current.length - 1] : null;
+    const gap = prev ? (w.startSec - prev.endSec) : 0;
+    const prevEndedSentence = prev ? /[.!?]["'\u201D\u2019)]*$/.test(String(prev.word || "")) : false;
+    const projectedChars = currentChars + (current.length > 0 ? 1 : 0) + tokenLen;
+
+    if (
+      current.length > 0 &&
+      (current.length >= maxWords || projectedChars > maxChars || gap >= pauseBreakSec || prevEndedSentence)
+    ) {
+      flush();
+    }
+    current.push(w);
+    currentChars += (current.length > 1 ? 1 : 0) + tokenLen;
+  }
+  flush();
+  return Object.freeze(lines);
+}
+
+function v12ResolveKaraokeSafeZone(profileSpec, width, height) {
+  const W = Math.max(2, Number(width) || 1080);
+  const H = Math.max(2, Number(height) || 1920);
+  if (!profileSpec || profileSpec === "auto") {
+    const key = W > H * 1.15 ? "youtube_16x9" : "tiktok_9x16";
+    if (typeof v12ResolveSafeZoneProfile === "function") {
+      return v12ResolveSafeZoneProfile(key);
+    }
+    return key === "youtube_16x9"
+      ? { id: "youtube_16x9", safeBounds: { xMin: 0.05, xMax: 0.95, yMin: 0.06, yMax: 0.88 } }
+      : { id: "tiktok_9x16", safeBounds: { xMin: 0.06, xMax: 0.84, yMin: 0.11, yMax: 0.79 } };
+  }
+  if (typeof v12ResolveSafeZoneProfile === "function") {
+    return v12ResolveSafeZoneProfile(profileSpec);
+  }
+  return { id: "default", safeBounds: { xMin: 0.06, xMax: 0.94, yMin: 0.08, yMax: 0.84 } };
+}
+
+/**
+ * Deterministic Auto-Karaoke Subtitle Engine (Section 4 & 9.2).
+ * Driven directly by `wordTimestamps.json` with zero manual SRT creation.
+ */
+function createV12AutoKaraokeSubtitles(wordTimestampsDoc, styleOptions) {
+  const validated = wordTimestampsDoc ? validateV12WordTimestampsDocument(wordTimestampsDoc) : null;
+  const words = validated && validated.document ? validated.document.words : [];
+  const style = Object.freeze(Object.assign({}, V12_DEFAULT_KARAOKE_STYLE, styleOptions || {}, {
+    excludeFromPost: true // Always protected from post-processing DoF blur
+  }));
+  const lines = groupV12KaraokeLines(words, style);
+
+  function evaluateAt(timeSec) {
+    const t = Number(timeSec);
+    if (!Number.isFinite(t) || !lines.length) {
+      return Object.freeze({
+        visible: false,
+        timeSec: Number.isFinite(t) ? t : 0,
+        lineIndex: -1,
+        line: null,
+        activeWordIndexInLine: -1,
+        activeWord: null,
+        wordProgress: 0,
+        words: Object.freeze([])
+      });
+    }
+
+    // Locate the active line deterministically at exact absolute timeSec (handles exact boundaries & backward scrubs)
+    let matchedLine = null;
+    for (let i = 0; i < lines.length; i++) {
+      const ln = lines[i];
+      if (t >= ln.startSec && t <= ln.endSec) {
+        matchedLine = ln;
+        break;
+      }
+    }
+    if (!matchedLine) {
+      return Object.freeze({
+        visible: false,
+        timeSec: t,
+        lineIndex: -1,
+        line: null,
+        activeWordIndexInLine: -1,
+        activeWord: null,
+        wordProgress: 0,
+        words: Object.freeze([])
+      });
+    }
+
+    let activeIdxInLine = -1;
+    let activeWord = null;
+    let activeProgress = 0;
+    const wordStates = [];
+
+    for (let i = 0; i < matchedLine.words.length; i++) {
+      const w = matchedLine.words[i];
+      const dur = Math.max(0, w.endSec - w.startSec);
+      let state = "upcoming";
+      let prog = 0;
+
+      if (t < w.startSec) {
+        state = "upcoming";
+        prog = 0;
+      } else if (t <= w.endSec) {
+        state = "active";
+        prog = dur > 1e-9 ? clampNum((t - w.startSec) / dur, 0, 1) : 1;
+        // If two adjacent words share an exact boundary (w[i].endSec === w[i+1].startSec),
+        // prefer the word whose startSec === t so boundary transitions snap forward cleanly.
+        if (activeIdxInLine === -1 || Math.abs(t - w.startSec) <= 1e-9) {
+          activeIdxInLine = i;
+          activeWord = w;
+          activeProgress = prog;
+        }
+      } else {
+        state = "spoken";
+        prog = 1;
+      }
+
+      wordStates.push(Object.freeze({
+        index: w.index,
+        word: w.word,
+        normalized: w.normalized,
+        startSec: w.startSec,
+        endSec: w.endSec,
+        confidence: w.confidence,
+        state,
+        progress: prog
+      }));
+    }
+
+    // Normalize state if exact boundary promoted the next word
+    if (activeIdxInLine >= 0) {
+      for (let i = 0; i < wordStates.length; i++) {
+        if (i < activeIdxInLine && wordStates[i].state === "active") {
+          wordStates[i] = Object.freeze(Object.assign({}, wordStates[i], { state: "spoken", progress: 1 }));
+        }
+      }
+    }
+
+    return Object.freeze({
+      visible: true,
+      timeSec: t,
+      lineIndex: matchedLine.lineIndex,
+      line: matchedLine,
+      activeWordIndexInLine: activeIdxInLine,
+      activeWord,
+      wordProgress: activeProgress,
+      words: Object.freeze(wordStates)
+    });
+  }
+
+  function computeSafeLayout(width, height, textForEstimate) {
+    const W = Math.max(2, Number(width) || 1080);
+    const H = Math.max(2, Number(height) || 1920);
+    const scale = Math.min(W, H) / 1080;
+    const profile = v12ResolveKaraokeSafeZone(style.safeZoneProfile, W, H);
+    const sb = profile.safeBounds;
+
+    const safeLeft = Math.round(W * sb.xMin);
+    const safeRight = Math.round(W * sb.xMax);
+    const safeTop = Math.round(H * sb.yMin);
+    const safeBottom = Math.round(H * sb.yMax);
+    const safeWidth = Math.max(64, safeRight - safeLeft);
+    const safeHeight = Math.max(48, safeBottom - safeTop);
+
+    // Scale fontSize proportionally to output resolution while keeping minimum legible size
+    let fontSizePx = Math.max(18, Math.round(Number(style.fontSize || 54) * scale));
+    const estChars = Math.max(1, String(textForEstimate || "").length);
+    const estWidth = estChars * fontSizePx * 0.58 + fontSizePx * 1.1;
+    if (estWidth > safeWidth) {
+      fontSizePx = Math.max(16, Math.floor(fontSizePx * (safeWidth / estWidth)));
+    }
+
+    const padX = Math.round(fontSizePx * 0.48);
+    const padY = Math.round(fontSizePx * 0.28);
+    const boxW = Math.min(safeWidth, Math.round(Math.min(safeWidth, estChars * fontSizePx * 0.58 + padX * 2)));
+    const boxH = Math.min(safeHeight, Math.round(fontSizePx * style.lineSpacing + padY * 2));
+
+    let anchorXNorm = (sb.xMin + sb.xMax) * 0.5;
+    let anchorYNorm = sb.yMax - (boxH / H) * 0.55;
+    if (style.position === "top") {
+      anchorYNorm = sb.yMin + (boxH / H) * 0.55;
+    } else if (style.position === "center") {
+      anchorYNorm = (sb.yMin + sb.yMax) * 0.5;
+    } else if (style.position && typeof style.position === "object") {
+      if (Number.isFinite(Number(style.position.xNorm))) anchorXNorm = Number(style.position.xNorm);
+      if (Number.isFinite(Number(style.position.yNorm))) anchorYNorm = Number(style.position.yNorm);
+    }
+
+    const rawCenterX = W * anchorXNorm;
+    const rawCenterY = H * anchorYNorm;
+    const boxX = clampNum(Math.round(rawCenterX - boxW * 0.5), safeLeft, Math.max(safeLeft, safeRight - boxW));
+    const boxY = clampNum(Math.round(rawCenterY - boxH * 0.5), safeTop, Math.max(safeTop, safeBottom - boxH));
+
+    return Object.freeze({
+      profileId: profile.id,
+      safeRect: Object.freeze({ x: safeLeft, y: safeTop, w: safeWidth, h: safeHeight }),
+      box: Object.freeze({ x: boxX, y: boxY, w: boxW, h: boxH }),
+      centerX: boxX + boxW * 0.5,
+      centerY: boxY + boxH * 0.5,
+      fontSizePx,
+      padX,
+      padY,
+      excludeFromPost: true
+    });
+  }
+
+  function getHudLintDescriptor(timeSec, width, height) {
+    const evalRes = evaluateAt(timeSec);
+    if (!evalRes.visible || !evalRes.line) return null;
+    const layout = computeSafeLayout(width, height, evalRes.line.text);
+    const contrast = typeof v12ComputeWcagContrastRatio === "function"
+      ? v12ComputeWcagContrastRatio(style.highlightColor, style.backdropColor)
+      : null;
+    return Object.freeze({
+      id: "auto_karaoke_subtitle_line_" + evalRes.lineIndex,
+      kind: "subtitle",
+      text: evalRes.line.text,
+      x: layout.box.x,
+      y: layout.box.y,
+      w: layout.box.w,
+      h: layout.box.h,
+      fontSize: layout.fontSizePx,
+      color: style.highlightColor,
+      baseColor: style.baseColor,
+      backgroundColor: style.backdropColor,
+      contrastRatio: contrast,
+      safeZoneProfile: layout.profileId,
+      excludeFromPost: true
+    });
+  }
+
+  function render(ctx, timeSec, width, height) {
+    if (!ctx || !style.enabled) return null;
+    const evalRes = evaluateAt(timeSec);
+    if (!evalRes.visible || !evalRes.line) return evalRes;
+
+    const layout = computeSafeLayout(width, height, evalRes.line.text);
+    const fontSpec = `${style.fontWeight} ${layout.fontSizePx}px ${style.fontFamily}`;
+
+    ctx.save();
+    ctx.font = fontSpec;
+    ctx.textBaseline = "middle";
+    ctx.textAlign = "left";
+
+    // Measure actual words on the Canvas 2D context for exact visual centering inside safe bounds
+    const spaceW = ctx.measureText ? ctx.measureText(" ").width : layout.fontSizePx * 0.30;
+    const wordWidths = [];
+    let totalTextW = 0;
+    for (let i = 0; i < evalRes.words.length; i++) {
+      const wTxt = evalRes.words[i].word;
+      const mw = ctx.measureText ? ctx.measureText(wTxt).width : wTxt.length * layout.fontSizePx * 0.56;
+      wordWidths.push(mw);
+      totalTextW += mw + (i > 0 ? spaceW : 0);
+    }
+
+    const maxInnerW = Math.max(32, layout.safeRect.w - layout.padX * 2);
+    const fitScale = totalTextW > maxInnerW ? (maxInnerW / totalTextW) : 1;
+    const finalW = Math.min(layout.safeRect.w, totalTextW * fitScale + layout.padX * 2);
+    const finalX = clampNum(
+      layout.centerX - finalW * 0.5,
+      layout.safeRect.x,
+      Math.max(layout.safeRect.x, layout.safeRect.x + layout.safeRect.w - finalW)
+    );
+    const finalY = layout.box.y;
+    const finalH = layout.box.h;
+
+    // 1. Readability backdrop plate (guarantees high contrast against any 3D background)
+    if (style.backdropColor && style.backdropColor !== "none" && style.backdropColor !== "transparent") {
+      const r = Math.min(18, finalH * 0.35);
+      ctx.fillStyle = style.backdropColor;
+      ctx.beginPath();
+      if (typeof ctx.roundRect === "function") {
+        ctx.roundRect(finalX, finalY, finalW, finalH, r);
+      } else {
+        ctx.rect(finalX, finalY, finalW, finalH);
+      }
+      ctx.fill();
+    }
+
+    // 2. Render each word with deterministic animationStyle
+    ctx.translate(finalX + layout.padX, finalY + finalH * 0.5);
+    if (fitScale < 1) ctx.scale(fitScale, fitScale);
+
+    let cursorX = 0;
+    for (let i = 0; i < evalRes.words.length; i++) {
+      const ws = evalRes.words[i];
+      const wWidth = wordWidths[i];
+      const isActive = ws.state === "active";
+      const isSpoken = ws.state === "spoken";
+
+      ctx.save();
+      if (isActive && style.animationStyle === "pill") {
+        const px = 8;
+        const py = Math.round(layout.fontSizePx * 0.58);
+        ctx.fillStyle = style.pillColor || "#FF3B5C";
+        ctx.beginPath();
+        if (typeof ctx.roundRect === "function") {
+          ctx.roundRect(cursorX - px, -py, wWidth + px * 2, py * 2, 10);
+        } else {
+          ctx.rect(cursorX - px, -py, wWidth + px * 2, py * 2);
+        }
+        ctx.fill();
+      }
+
+      if (isActive && style.animationStyle === "pop") {
+        // Deterministic pop envelope peaking at progress=0.25 and settling to 1.04
+        const popBump = 1 + 0.14 * Math.sin(Math.min(1, ws.progress * 2.2) * Math.PI) + 0.04;
+        ctx.translate(cursorX + wWidth * 0.5, 0);
+        ctx.scale(popBump, popBump);
+        ctx.translate(-(cursorX + wWidth * 0.5), 0);
+      }
+
+      if (style.animationStyle === "fade" && ws.state === "upcoming") {
+        ctx.globalAlpha = 0.45;
+      }
+
+      if (style.strokeWidth > 0 && style.strokeColor) {
+        ctx.lineWidth = style.strokeWidth;
+        ctx.lineJoin = "round";
+        ctx.strokeStyle = style.strokeColor;
+        ctx.strokeText(ws.word, cursorX, 0);
+      }
+
+      ctx.fillStyle = isActive
+        ? style.highlightColor
+        : (isSpoken ? style.spokenColor : style.baseColor);
+      ctx.fillText(ws.word, cursorX, 0);
+
+      if (isActive && style.animationStyle === "underline") {
+        const lineY = Math.round(layout.fontSizePx * 0.56);
+        ctx.fillStyle = style.highlightColor;
+        ctx.fillRect(cursorX, lineY, Math.max(2, wWidth * clampNum(ws.progress, 0.12, 1)), Math.max(3, Math.round(layout.fontSizePx * 0.08)));
+      }
+
+      ctx.restore();
+      cursorX += wWidth + spaceW;
+    }
+
+    ctx.restore();
+    return evalRes;
+  }
+
+  return Object.freeze({
+    enabled: style.enabled,
+    excludeFromPost: true,
+    style,
+    lines,
+    wordCount: words.length,
+    evaluateAt,
+    computeSafeLayout,
+    getHudLintDescriptor,
+    render
+  });
+}
+
+// =============================================================================
+// DETERMINISTIC AUDIO DIRECTOR & TIMELINE WORD TRIGGER RUNTIME (Section 5 & 9.1)
+// =============================================================================
+
+function createV12AudioDirectorRuntime(options) {
+  const opts = options || {};
+  const validatedDoc = opts.wordTimestamps ? validateV12WordTimestampsDocument(opts.wordTimestamps) : null;
+  const wordDoc = validatedDoc ? validatedDoc.document : null;
+  const words = wordDoc ? wordDoc.words : [];
+  const ducking = createV12DuckingCurveEvaluator(opts.duckingCurve || null);
+  const masteringResult = opts.masteringResult && typeof opts.masteringResult === "object"
+    ? opts.masteringResult
+    : null;
+  const defaultFps = Number(opts.fps) > 0 ? Number(opts.fps) : 30;
+  const subtitleController = opts.subtitlesConfig && opts.subtitlesConfig.enabled === false
+    ? null
+    : (wordDoc && words.length > 0 ? createV12AutoKaraokeSubtitles(wordDoc, opts.subtitlesConfig || {}) : null);
+
+  // Build normalized lookup index once: key -> array of word entries in chronological order
+  const wordIndexByKey = new Map();
+  for (let i = 0; i < words.length; i++) {
+    const w = words[i];
+    const key = w.normalized || v12NormalizeWordKey(w.word);
+    if (!key) continue;
+    let bucket = wordIndexByKey.get(key);
+    if (!bucket) {
+      bucket = [];
+      wordIndexByKey.set(key, bucket);
+    }
+    bucket.push(w);
+  }
+
+  let currentTimeSec = Number.isFinite(Number(opts.initialTimeSec)) ? Number(opts.initialTimeSec) : 0;
+
+  // Runtime-local trigger/event registry (NEVER serialized to project.json or native bridge)
+  const timelineRules = [];
+  const sfxCueMap = new Map(); // dedupe key -> canonical SFX cue
+  const triggerHistory = {
+    lastPlaybackTimeSec: null,
+    firedKeys: new Set()
+  };
+
+  function resolveTime(overrideTimeSec) {
+    if (overrideTimeSec !== undefined && Number.isFinite(Number(overrideTimeSec))) {
+      return Number(overrideTimeSec);
+    }
+    return currentTimeSec;
+  }
+
+  function findWordOccurrence(keyword, occurrenceIndex) {
+    const key = v12NormalizeWordKey(keyword);
+    if (!key) return null;
+    const occ = occurrenceIndex === undefined || occurrenceIndex === null ? 0 : Math.floor(Number(occurrenceIndex));
+    if (!Number.isFinite(occ) || occ < 0) return null;
+    const bucket = wordIndexByKey.get(key);
+    if (!bucket || occ >= bucket.length) return null;
+    return bucket[occ];
+  }
+
+  /**
+   * `audio.atWord(keyword, occurrenceIndex = 0)`
+   * Evaluates strictly at absolute timeSec. Never throws or invents timestamps.
+   */
+  function atWord(keyword, occurrenceIndex, overrideTimeSec) {
+    const t = resolveTime(overrideTimeSec);
+    const occ = occurrenceIndex === undefined || occurrenceIndex === null ? 0 : Math.floor(Number(occurrenceIndex));
+    const entry = findWordOccurrence(keyword, occ);
+    if (!entry) {
+      return Object.freeze({
+        hit: false,
+        localT: 0,
+        progress: 0,
+        startSec: 0,
+        endSec: 0,
+        word: "",
+        normalized: "",
+        index: -1,
+        occurrenceIndex: occ,
+        confidence: 0,
+        uncertain: false
+      });
+    }
+    const span = Math.max(0, entry.endSec - entry.startSec);
+    const hit = t >= entry.startSec && t <= entry.endSec;
+    const localT = hit ? Math.max(0, t - entry.startSec) : 0;
+    const progress = hit ? (span > 1e-9 ? clampNum((t - entry.startSec) / span, 0, 1) : 1) : 0;
+    return Object.freeze({
+      hit,
+      localT,
+      progress,
+      startSec: entry.startSec,
+      endSec: entry.endSec,
+      word: entry.word,
+      normalized: entry.normalized,
+      index: entry.index,
+      occurrenceIndex: occ,
+      confidence: entry.confidence,
+      uncertain: entry.uncertain
+    });
+  }
+
+  /**
+   * `audio.betweenWords(startWord, endWord, options?)`
+   * Deterministic occurrence selection:
+   * - `startOccurrence` (default 0) selects the matching `startWord`
+   * - `endOccurrence` (default 0) selects the Nth matching `endWord` occurring at or after `startWord`
+   * Evaluates strictly against absolute `timeSec` (scrub-order invariant).
+   */
+  function betweenWords(startWord, endWord, optionsOrTimeSec) {
+    let startOcc = 0;
+    let endOcc = 0;
+    let overrideTime;
+    if (typeof optionsOrTimeSec === "number") {
+      overrideTime = optionsOrTimeSec;
+    } else if (optionsOrTimeSec && typeof optionsOrTimeSec === "object") {
+      if (optionsOrTimeSec.startOccurrence !== undefined) startOcc = Math.floor(Number(optionsOrTimeSec.startOccurrence)) || 0;
+      if (optionsOrTimeSec.endOccurrence !== undefined) endOcc = Math.floor(Number(optionsOrTimeSec.endOccurrence)) || 0;
+      if (optionsOrTimeSec.timeSec !== undefined) overrideTime = Number(optionsOrTimeSec.timeSec);
+    }
+
+    const t = resolveTime(overrideTime);
+    const startEntry = findWordOccurrence(startWord, startOcc);
+    if (!startEntry) {
+      return Object.freeze({
+        active: false,
+        progress: 0,
+        localT: 0,
+        startSec: 0,
+        endSec: 0,
+        startIndex: -1,
+        endIndex: -1
+      });
+    }
+
+    const endKey = v12NormalizeWordKey(endWord);
+    const endBucket = endKey ? (wordIndexByKey.get(endKey) || []) : [];
+    const eligibleEnds = endBucket.filter((w) => w.index >= startEntry.index && w.endSec >= startEntry.startSec);
+    const endEntry = endOcc >= 0 && endOcc < eligibleEnds.length ? eligibleEnds[endOcc] : null;
+    if (!endEntry) {
+      return Object.freeze({
+        active: false,
+        progress: 0,
+        localT: 0,
+        startSec: 0,
+        endSec: 0,
+        startIndex: -1,
+        endIndex: -1
+      });
+    }
+
+    const startSec = startEntry.startSec;
+    const endSec = endEntry.endSec;
+    const span = Math.max(0, endSec - startSec);
+    const active = t >= startSec && t <= endSec;
+    const localT = active ? Math.max(0, t - startSec) : 0;
+    const progress = active ? (span > 1e-9 ? clampNum((t - startSec) / span, 0, 1) : 1) : 0;
+
+    return Object.freeze({
+      active,
+      progress,
+      localT,
+      startSec,
+      endSec,
+      startIndex: startEntry.index,
+      endIndex: endEntry.index
+    });
+  }
+
+  /**
+   * `timeline.atWord(keyword, options)`
+   * Registers deterministic absolute-time visual triggers (camPulse, highlightProp),
+   * deduplicated SFX timeline cues, and scrub-safe runtime-local `onTrigger` handlers.
+   */
+  function registerTimelineAtWord(keyword, ruleOptions) {
+    const o = ruleOptions && typeof ruleOptions === "object" ? ruleOptions : {};
+    const occ = o.occurrenceIndex !== undefined ? Math.floor(Number(o.occurrenceIndex)) : 0;
+    const entry = findWordOccurrence(keyword, occ);
+    const ruleId = String(o.id || ("word_rule_" + timelineRules.length + "_" + v12NormalizeWordKey(keyword) + "_" + occ));
+
+    const matched = !!entry;
+    const startSec = entry ? entry.startSec : 0;
+    const endSec = entry ? entry.endSec : 0;
+    const wordDur = Math.max(0.08, endSec - startSec);
+
+    // Register deterministic SFX cue once (never duplicated on repeated scrubs or re-evaluations)
+    let scheduledSfx = null;
+    if (matched && o.sfx) {
+      const sfxObj = typeof o.sfx === "string"
+        ? { id: o.sfx, gain: 0.9, pan: 0, pitch: 1.0, reverb: "none" }
+        : Object.assign({ id: "", gain: 0.9, pan: 0, pitch: 1.0, reverb: "none" }, o.sfx);
+      if (sfxObj.id) {
+        const dedupeKey = `${entry.index}|${sfxObj.id}|${startSec.toFixed(6)}`;
+        if (!sfxCueMap.has(dedupeKey)) {
+          sfxCueMap.set(dedupeKey, Object.freeze({
+            dedupeKey,
+            id: String(sfxObj.id),
+            word: entry.word,
+            wordIndex: entry.index,
+            startSec,
+            endSec,
+            gain: clampNum(Number(sfxObj.gain !== undefined ? sfxObj.gain : 0.9), 0, 1.5),
+            pan: clampNum(Number(sfxObj.pan !== undefined ? sfxObj.pan : 0), -1, 1),
+            pitch: clampNum(Number(sfxObj.pitch !== undefined ? sfxObj.pitch : 1.0), 0.5, 2.0),
+            reverb: String(sfxObj.reverb || "none")
+          }));
+        }
+        scheduledSfx = sfxCueMap.get(dedupeKey);
+      }
+    }
+
+    const camPulseSpec = o.camPulse
+      ? (typeof o.camPulse === "number"
+          ? { intensity: clampNum(o.camPulse, 0, 2), durationSec: Math.max(0.22, wordDur), fovDelta: -3.5 * clampNum(o.camPulse, 0, 2), shake: 0.04 * clampNum(o.camPulse, 0, 2) }
+          : Object.assign({
+              intensity: 1.0,
+              durationSec: Math.max(0.22, wordDur),
+              fovDelta: -3.5,
+              shake: 0.04
+            }, o.camPulse))
+      : null;
+
+    const highlightSpec = o.highlightProp
+      ? (typeof o.highlightProp === "string"
+          ? { propId: o.highlightProp, color: "#FFE14D", scaleBoost: 0.08, emissiveBoost: 0.65, durationSec: wordDur }
+          : Object.assign({
+              propId: "",
+              color: "#FFE14D",
+              scaleBoost: 0.08,
+              emissiveBoost: 0.65,
+              durationSec: wordDur
+            }, o.highlightProp))
+      : null;
+
+    const rule = {
+      id: ruleId,
+      matched,
+      keyword: String(keyword || ""),
+      occurrenceIndex: occ,
+      entry,
+      startSec,
+      endSec,
+      camPulse: camPulseSpec,
+      highlightProp: highlightSpec,
+      scheduledSfx,
+      // Runtime-local callback only — explicitly non-enumerable for JSON safety
+      onTrigger: typeof o.onTrigger === "function" ? o.onTrigger : null
+    };
+
+    // Deduplicate identical rule registrations across frame re-evaluations (e.g. legacy per-frame scripts)
+    const existingIdx = timelineRules.findIndex((r) => r.id === ruleId && r.startSec === startSec && r.keyword === rule.keyword);
+    if (existingIdx >= 0) {
+      timelineRules[existingIdx] = rule;
+    } else {
+      timelineRules.push(rule);
+    }
+
+    // Immediate absolute-time evaluation handle for caller convenience
+    const nowT = resolveTime();
+    const camNow = evaluateRuleCamPulseAt(rule, nowT);
+    const hlNow = evaluateRuleHighlightAt(rule, nowT);
+
+    return Object.freeze({
+      id: ruleId,
+      matched,
+      word: entry ? entry.word : "",
+      index: entry ? entry.index : -1,
+      startSec,
+      endSec,
+      active: matched && nowT >= startSec && nowT <= endSec,
+      camPulse: camNow,
+      highlight: hlNow,
+      sfx: scheduledSfx,
+      evaluateAt: (tSec) => Object.freeze({
+        matched,
+        active: matched && tSec >= startSec && tSec <= endSec,
+        camPulse: evaluateRuleCamPulseAt(rule, tSec),
+        highlight: evaluateRuleHighlightAt(rule, tSec)
+      })
+    });
+  }
+
+  function evaluateRuleCamPulseAt(rule, timeSec) {
+    if (!rule || !rule.matched || !rule.camPulse) {
+      return Object.freeze({ active: false, intensity: 0, fovDelta: 0, shakeX: 0, shakeY: 0, progress: 0 });
+    }
+    const dur = Math.max(0.05, Number(rule.camPulse.durationSec) || 0.25);
+    const dt = timeSec - rule.startSec;
+    if (dt < 0 || dt > dur) {
+      return Object.freeze({ active: false, intensity: 0, fovDelta: 0, shakeX: 0, shakeY: 0, progress: 0 });
+    }
+    const u = clampNum(dt / dur, 0, 1);
+    // Smooth deterministic attack-decay envelope (peaks early at u ~ 0.18, decays smoothly to 0 at u = 1)
+    const attack = Math.min(1, u / 0.18);
+    const decay = Math.pow(1 - u, 1.8);
+    const env = attack * decay * (Number(rule.camPulse.intensity) || 1);
+    const shakeAmp = (Number(rule.camPulse.shake) || 0) * env;
+    const phase = dt * 42.0 + (rule.entry ? rule.entry.index * 1.7 : 0);
+    return Object.freeze({
+      active: true,
+      intensity: Number(env.toFixed(6)),
+      fovDelta: Number(((Number(rule.camPulse.fovDelta) || -3.5) * env).toFixed(6)),
+      shakeX: Number((Math.sin(phase) * shakeAmp).toFixed(6)),
+      shakeY: Number((Math.cos(phase * 1.37) * shakeAmp).toFixed(6)),
+      progress: u
+    });
+  }
+
+  function evaluateRuleHighlightAt(rule, timeSec) {
+    if (!rule || !rule.matched || !rule.highlightProp || !rule.highlightProp.propId) {
+      return Object.freeze({ active: false, propId: "", intensity: 0, scaleBoost: 0, emissiveBoost: 0, color: "#FFE14D", progress: 0 });
+    }
+    const dur = Math.max(0.05, Number(rule.highlightProp.durationSec) || Math.max(0.08, rule.endSec - rule.startSec));
+    const dt = timeSec - rule.startSec;
+    if (dt < 0 || dt > dur) {
+      return Object.freeze({
+        active: false,
+        propId: rule.highlightProp.propId,
+        intensity: 0,
+        scaleBoost: 0,
+        emissiveBoost: 0,
+        color: rule.highlightProp.color || "#FFE14D",
+        progress: 0
+      });
+    }
+    const u = clampNum(dt / dur, 0, 1);
+    const env = Math.sin(u * Math.PI);
+    return Object.freeze({
+      active: true,
+      propId: rule.highlightProp.propId,
+      intensity: Number(env.toFixed(6)),
+      scaleBoost: Number(((Number(rule.highlightProp.scaleBoost) || 0.08) * env).toFixed(6)),
+      emissiveBoost: Number(((Number(rule.highlightProp.emissiveBoost) || 0.65) * env).toFixed(6)),
+      color: rule.highlightProp.color || "#FFE14D",
+      progress: u
+    });
+  }
+
+  function evaluateCombinedCamPulseAt(timeSec) {
+    const t = resolveTime(timeSec);
+    let active = false;
+    let intensity = 0;
+    let fovDelta = 0;
+    let shakeX = 0;
+    let shakeY = 0;
+    for (let i = 0; i < timelineRules.length; i++) {
+      const r = evaluateRuleCamPulseAt(timelineRules[i], t);
+      if (r.active) {
+        active = true;
+        intensity += r.intensity;
+        fovDelta += r.fovDelta;
+        shakeX += r.shakeX;
+        shakeY += r.shakeY;
+      }
+    }
+    return Object.freeze({
+      active,
+      intensity: Number(intensity.toFixed(6)),
+      fovDelta: Number(fovDelta.toFixed(6)),
+      shakeX: Number(shakeX.toFixed(6)),
+      shakeY: Number(shakeY.toFixed(6))
+    });
+  }
+
+  function evaluateHighlightForPropAt(propId, timeSec) {
+    const t = resolveTime(timeSec);
+    const targetId = String(propId || "");
+    let best = Object.freeze({ active: false, propId: targetId, intensity: 0, scaleBoost: 0, emissiveBoost: 0, color: "#FFE14D", progress: 0 });
+    if (!targetId) return best;
+    for (let i = 0; i < timelineRules.length; i++) {
+      const rule = timelineRules[i];
+      if (!rule.highlightProp || rule.highlightProp.propId !== targetId) continue;
+      const cur = evaluateRuleHighlightAt(rule, t);
+      if (cur.intensity > best.intensity) best = cur;
+    }
+    return best;
+  }
+
+  function getScheduledSfxCues(sampleRate) {
+    const sr = Number(sampleRate) > 0 ? Number(sampleRate) : 44100;
+    return Array.from(sfxCueMap.values())
+      .sort((a, b) => a.startSec - b.startSec || a.wordIndex - b.wordIndex)
+      .map((c) => Object.freeze(Object.assign({}, c, {
+        sampleIndex: Math.floor(c.startSec * sr)
+      })));
+  }
+
+  /**
+   * Scrub-safe runtime trigger evaluator.
+   * - In `mode === "scrub"` or `mode === "export"`: NEVER invokes side-effecting `onTrigger` callbacks
+   *   and resets monotonic playback cursor on backward scrub so no duplicate triggers occur.
+   * - In `mode === "playback"`: fires each rule's `onTrigger` at most once when monotonic forward
+   *   playback crosses `rule.startSec`.
+   */
+  function evaluateTriggersAt(timeSec, mode) {
+    const t = resolveTime(timeSec);
+    const evalMode = String(mode || "scrub").toLowerCase();
+    const fired = [];
+
+    if (evalMode !== "playback") {
+      // Scrub or export: never duplicate side effects; rewind playback tracking if scrubbed earlier
+      if (triggerHistory.lastPlaybackTimeSec !== null && t < triggerHistory.lastPlaybackTimeSec) {
+        triggerHistory.firedKeys.clear();
+      }
+      triggerHistory.lastPlaybackTimeSec = t;
+      return fired;
+    }
+
+    const prevT = triggerHistory.lastPlaybackTimeSec;
+    if (prevT !== null && t < prevT) {
+      // Backward seek resets history without firing triggers
+      triggerHistory.firedKeys.clear();
+      triggerHistory.lastPlaybackTimeSec = t;
+      return fired;
+    }
+
+    const windowStart = prevT === null ? (t - (1 / defaultFps)) : prevT;
+    for (let i = 0; i < timelineRules.length; i++) {
+      const rule = timelineRules[i];
+      if (!rule.matched || !rule.onTrigger) continue;
+      if (rule.startSec > windowStart && rule.startSec <= t && !triggerHistory.firedKeys.has(rule.id)) {
+        triggerHistory.firedKeys.add(rule.id);
+        const evt = Object.freeze({
+          ruleId: rule.id,
+          word: rule.entry.word,
+          wordIndex: rule.entry.index,
+          startSec: rule.startSec,
+          endSec: rule.endSec,
+          timeSec: t
+        });
+        fired.push(evt);
+        try {
+          rule.onTrigger(evt);
+        } catch (_) {}
+      }
+    }
+    triggerHistory.lastPlaybackTimeSec = t;
+    return fired;
+  }
+
+  function resetPlaybackTriggers() {
+    triggerHistory.lastPlaybackTimeSec = null;
+    triggerHistory.firedKeys.clear();
+  }
+
+  const wordsNamespace = Object.freeze({
+    get count() { return words.length; },
+    all: () => words.slice(),
+    atTime(timeSec) {
+      const t = resolveTime(timeSec);
+      for (let i = 0; i < words.length; i++) {
+        const w = words[i];
+        if (t >= w.startSec && t <= w.endSec) return w;
+      }
+      return null;
+    },
+    find(keyword) {
+      const key = v12NormalizeWordKey(keyword);
+      return key ? (wordIndexByKey.get(key) || []).slice() : [];
+    },
+    alignmentMethod: wordDoc ? wordDoc.alignmentMethod : null,
+    alignmentStatus: wordDoc ? wordDoc.alignmentStatus : null,
+    metadata: wordDoc ? wordDoc.metadata : null
+  });
+
+  const timelineApi = Object.freeze({
+    atWord: registerTimelineAtWord,
+    evaluateCamPulseAt: evaluateCombinedCamPulseAt,
+    evaluateHighlightAt: evaluateHighlightForPropAt,
+    getScheduledSfxCues,
+    evaluateTriggersAt,
+    resetPlaybackTriggers,
+    getRules: () => timelineRules.map((r) => Object.freeze({
+      id: r.id,
+      matched: r.matched,
+      keyword: r.keyword,
+      occurrenceIndex: r.occurrenceIndex,
+      startSec: r.startSec,
+      endSec: r.endSec,
+      hasCamPulse: !!r.camPulse,
+      hasHighlightProp: !!(r.highlightProp && r.highlightProp.propId),
+      hasSfx: !!r.scheduledSfx,
+      hasOnTrigger: !!r.onTrigger
+    }))
+  });
+
+  return Object.freeze({
+    setTime(timeSec) {
+      if (Number.isFinite(Number(timeSec))) {
+        currentTimeSec = Number(timeSec);
+      }
+    },
+    getTime: () => currentTimeSec,
+    atWord,
+    betweenWords,
+    words: wordsNamespace,
+    ducking,
+    subtitles: subtitleController,
+    timeline: timelineApi,
+    masteringResult,
+    wordDocument: wordDoc
+  });
+}
+
+// =============================================================================
+// HONEST PHASE 4 AUDIO LINT PROVIDER FOR PHASE 3 STUDIO LINTER (Section 5.6)
+// =============================================================================
+
+/**
+ * Creates a real Phase 4 audio lint provider compatible with `studio.registerAudioLintProvider(fn)`.
+ * Never fabricates LUFS, true peak, or ducking compliance when real measurements are absent.
+ */
+function createV12Phase4AudioLintProvider(sources) {
+  const src = sources && typeof sources === "object" ? sources : {};
+  const mastering = src.masteringResult && typeof src.masteringResult === "object" ? src.masteringResult : null;
+  const ducking = src.duckingCurve && typeof src.duckingCurve === "object" ? createV12DuckingCurveEvaluator(src.duckingCurve) : null;
+
+  return function phase4AudioLintProvider() {
+    const issues = [];
+    let integratedLoudnessLufs = "NOT_AVAILABLE";
+    let truePeakDbtp = "NOT_AVAILABLE";
+
+    if (mastering && mastering.measured && typeof mastering.measured === "object") {
+      const mLufs = mastering.measured.integratedLufs;
+      const mTp = mastering.measured.truePeakDbtp;
+      if (typeof mLufs === "number" && Number.isFinite(mLufs)) {
+        integratedLoudnessLufs = mLufs;
+        const targetLufs = mastering.target && Number.isFinite(Number(mastering.target.integratedLufs))
+          ? Number(mastering.target.integratedLufs)
+          : -14.0;
+        if (Math.abs(mLufs - targetLufs) > 1.5) {
+          issues.push({
+            severity: "WARNING",
+            code: "AUDIO_LOUDNESS_DEVIATION",
+            message: `Measured integrated loudness (${mLufs.toFixed(2)} LUFS) deviates from target (${targetLufs.toFixed(1)} LUFS).`,
+            evidence: { measuredIntegratedLufs: mLufs, targetIntegratedLufs: targetLufs },
+            suggestion: "Review master gain headroom or loud transients limiting normalization."
+          });
+        }
+      } else {
+        issues.push({
+          severity: "INFO",
+          code: "AUDIO_LOUDNESS_UNAVAILABLE",
+          message: "Integrated loudness could not be measured (silent or below -70 LKFS gating threshold).",
+          evidence: { measuredIntegratedLufs: null },
+          suggestion: "Ensure audible voiceover or audio stems are present before mastering."
+        });
+      }
+
+      if (typeof mTp === "number" && Number.isFinite(mTp)) {
+        truePeakDbtp = mTp;
+        const ceiling = mastering.target && Number.isFinite(Number(mastering.target.truePeakDbtp))
+          ? Number(mastering.target.truePeakDbtp)
+          : -1.0;
+        if (mTp > ceiling + 0.05) {
+          issues.push({
+            severity: "ERROR",
+            code: "AUDIO_TRUE_PEAK_EXCEEDED",
+            message: `Measured true peak (${mTp.toFixed(2)} dBTP) exceeds ceiling (${ceiling.toFixed(1)} dBTP).`,
+            evidence: { measuredTruePeakDbtp: mTp, ceilingDbtp: ceiling },
+            suggestion: "Enable the Phase 4 lookahead true-peak limiter before AAC export."
+          });
+        }
+      }
+    }
+
+    const duckingMeasured = !!(ducking && ducking.hasCurve);
+    const voBgmOverlapMeasured = duckingMeasured;
+    if (duckingMeasured) {
+      const pts = ducking.getPoints();
+      let minGainDb = 0;
+      for (let i = 0; i < pts.length; i++) {
+        if (pts[i].gainDb < minGainDb) minGainDb = pts[i].gainDb;
+      }
+      if (src.expectVoDucking && minGainDb > -0.5) {
+        issues.push({
+          severity: "WARNING",
+          code: "AUDIO_DUCKING_INACTIVE",
+          message: "Canonical ducking curve showed minimal attenuation during voiceover regions.",
+          evidence: { minGainDb, thresholdDb: ducking.settings.thresholdDb },
+          suggestion: "Lower ducking thresholdDb or increase duckAmountDb to keep dialogue clear over BGM."
+        });
+      }
+    }
+
+    return {
+      integratedLoudnessLufs,
+      truePeakDbtp,
+      duckingMeasured,
+      voBgmOverlapMeasured,
+      issues
+    };
+  };
+}
+
+// ===== scripts/worker_parts/04n8_v12_stage_gizmo_inspector.js =====
+// ============================================================================
+// PHASE 5 (v12.0) — STAGE RAYCASTING, TAP-TO-GIZMO, 2-FINGER CAMERA & INSPECTOR
+// ============================================================================
+
+function v12CloneVec3(v, defVal) {
+  var d = (typeof defVal === "number") ? defVal : 0;
+  return {
+    x: (v && typeof v.x === "number" && Number.isFinite(v.x)) ? v.x : d,
+    y: (v && typeof v.y === "number" && Number.isFinite(v.y)) ? v.y : d,
+    z: (v && typeof v.z === "number" && Number.isFinite(v.z)) ? v.z : d
+  };
+}
+
+function v12ReadTargetTransform(entry) {
+  if (!entry || !entry.target) {
+    return {
+      position: { x: 0, y: 0, z: 0 },
+      rotation: { x: 0, y: 0, z: 0 },
+      scale: { x: 1, y: 1, z: 1 }
+    };
+  }
+  var t = entry.target;
+  return {
+    position: v12CloneVec3(t.position, 0),
+    rotation: v12CloneVec3(t.rotation, 0),
+    scale: v12CloneVec3(t.scale, 1)
+  };
+}
+
+function v12ApplyTargetTransform(entry, transform) {
+  if (!entry || !entry.target || !transform) return;
+  var t = entry.target;
+  if (t.position && transform.position) {
+    if (typeof t.position.set === "function") {
+      t.position.set(transform.position.x, transform.position.y, transform.position.z);
+    } else {
+      t.position.x = transform.position.x;
+      t.position.y = transform.position.y;
+      t.position.z = transform.position.z;
+    }
+  }
+  if (t.rotation && transform.rotation) {
+    if (typeof t.rotation.set === "function") {
+      t.rotation.set(transform.rotation.x, transform.rotation.y, transform.rotation.z);
+    } else {
+      t.rotation.x = transform.rotation.x;
+      t.rotation.y = transform.rotation.y;
+      t.rotation.z = transform.rotation.z;
+    }
+  }
+  if (t.scale && transform.scale) {
+    if (typeof t.scale.set === "function") {
+      t.scale.set(transform.scale.x, transform.scale.y, transform.scale.z);
+    } else {
+      t.scale.x = transform.scale.x;
+      t.scale.y = transform.scale.y;
+      t.scale.z = transform.scale.z;
+    }
+  }
+}
+
+function createV12StageInteractionRuntime(opts) {
+  var options = opts || {};
+  var selectables = new Map(); // id -> { id, type, target, boundsFn }
+  var activeGizmoSession = null; // { requestId, objectId, baseRevision, preDragTransform, previewTransform }
+  var committedOverrides = {
+    projectId: options.projectId || "",
+    projectRevision: 1,
+    objects: {},
+    lookdev: {},
+    audio: {}
+  };
+  var cameraOverride = {
+    zoomFactor: 1.0,
+    orbitYawRad: 0.0,
+    orbitPitchRad: 0.0,
+    panX: 0.0,
+    panY: 0.0
+  };
+  var baseLookdevConfig = {
+    palette: "aether_obsidian",
+    lensMm: 50.0,
+    fStop: 2.8,
+    exposure: 0.0,
+    bloom: 28.0,
+    halation: 14.0,
+    duckAmountDb: 9.0
+  };
+  var sceneRef = options.scene || null;
+  var cameraRef = options.camera || null;
+
+  function setSceneContext(scene, camera) {
+    sceneRef = scene || null;
+    cameraRef = camera || null;
+  }
+
+  function registerSelectable(id, objectType, target, boundsFn) {
+    if (!id || typeof id !== "string") return false;
+    selectables.set(id, {
+      id: id,
+      type: String(objectType || "MESH").toUpperCase(),
+      target: target || null,
+      boundsFn: (typeof boundsFn === "function") ? boundsFn : null
+    });
+    return true;
+  }
+
+  function clearSelectables() {
+    selectables.clear();
+  }
+
+  function hitTest2DBounds(nx, ny, allowedTypes) {
+    var matched = null;
+    selectables.forEach(function (entry) {
+      if (allowedTypes.indexOf(entry.type) === -1) return;
+      if (typeof entry.boundsFn !== "function") return;
+      var b = entry.boundsFn();
+      if (!b) return;
+      var x0 = Number(b.x0 != null ? b.x0 : b.left);
+      var y0 = Number(b.y0 != null ? b.y0 : b.top);
+      var x1 = Number(b.x1 != null ? b.x1 : b.right);
+      var y1 = Number(b.y1 != null ? b.y1 : b.bottom);
+      if (Number.isFinite(x0) && Number.isFinite(y0) && Number.isFinite(x1) && Number.isFinite(y1)) {
+        if (nx >= x0 && nx <= x1 && ny >= y0 && ny <= y1) {
+          matched = entry;
+        }
+      }
+    });
+    return matched;
+  }
+
+  function hitTest3DMeshes(nx, ny) {
+    var THREE_NS = (typeof globalThis !== "undefined" && globalThis.THREE) ? globalThis.THREE : null;
+    if (THREE_NS && typeof THREE_NS.Raycaster === "function" && sceneRef && cameraRef) {
+      try {
+        var raycaster = new THREE_NS.Raycaster();
+        var ndc = { x: nx * 2.0 - 1.0, y: 1.0 - ny * 2.0 };
+        raycaster.setFromCamera(ndc, cameraRef);
+        var meshTargets = [];
+        var meshToEntry = new Map();
+        selectables.forEach(function (entry) {
+          if (entry.type === "MESH" && entry.target) {
+            meshTargets.push(entry.target);
+            meshToEntry.set(entry.target, entry);
+          }
+        });
+        if (meshTargets.length > 0) {
+          var hits = raycaster.intersectObjects(meshTargets, true);
+          if (hits && hits.length > 0) {
+            var cur = hits[0].object;
+            while (cur) {
+              if (meshToEntry.has(cur)) return meshToEntry.get(cur);
+              cur = cur.parent;
+            }
+          }
+        }
+      } catch (_) {
+        // Fall through to deterministic screen-projected bounds fallback for headless tests
+      }
+    }
+    return hitTest2DBounds(nx, ny, ["MESH"]);
+  }
+
+  function selectAtNormalized(requestEnvelope) {
+    var req = requestEnvelope || {};
+    var payload = req.payload || req;
+    var nx = Math.max(0, Math.min(1, Number(payload.normalizedX != null ? payload.normalizedX : 0.5)));
+    var ny = Math.max(0, Math.min(1, Number(payload.normalizedY != null ? payload.normalizedY : 0.5)));
+
+    // Priority: HUD_TEXT -> RIG2D_ACTOR / STAGE25D_LAYER -> 3D MESH raycast
+    var hit = hitTest2DBounds(nx, ny, ["HUD_TEXT"]) ||
+      hitTest2DBounds(nx, ny, ["RIG2D_ACTOR", "STAGE25D_LAYER"]) ||
+      hitTest3DMeshes(nx, ny);
+
+    if (!hit) {
+      return {
+        protocolVersion: 120,
+        type: "stage.select.result",
+        requestId: String(req.requestId || ""),
+        projectId: String(req.projectId || committedOverrides.projectId || ""),
+        ok: true,
+        payload: {
+          selected: false,
+          objectId: null,
+          objectType: null,
+          position: { x: 0, y: 0, z: 0 },
+          rotation: { x: 0, y: 0, z: 0 },
+          scale: { x: 1, y: 1, z: 1 }
+        },
+        error: null
+      };
+    }
+
+    var tr = v12ReadTargetTransform(hit);
+    return {
+      protocolVersion: 120,
+      type: "stage.select.result",
+      requestId: String(req.requestId || ""),
+      projectId: String(req.projectId || committedOverrides.projectId || ""),
+      ok: true,
+      payload: {
+        selected: true,
+        objectId: hit.id,
+        objectType: hit.type,
+        position: tr.position,
+        rotation: tr.rotation,
+        scale: tr.scale
+      },
+      error: null
+    };
+  }
+
+  function handleGizmoEvent(envelope) {
+    var env = envelope || {};
+    var type = String(env.type || "");
+    var payload = env.payload || {};
+    var objectId = String(payload.objectId || "");
+    var entry = selectables.get(objectId) || null;
+
+    if (type === "gizmo.interaction.started") {
+      var baseTr = entry
+        ? v12ReadTargetTransform(entry)
+        : { position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } };
+      activeGizmoSession = {
+        requestId: String(env.requestId || ""),
+        objectId: objectId,
+        baseRevision: Number(env.baseRevision || committedOverrides.projectRevision),
+        preDragTransform: {
+          position: v12CloneVec3(baseTr.position, 0),
+          rotation: v12CloneVec3(baseTr.rotation, 0),
+          scale: v12CloneVec3(baseTr.scale, 1)
+        },
+        previewTransform: null
+      };
+      return { ok: true, state: "STARTED", objectId: objectId, baseTransform: activeGizmoSession.preDragTransform };
+    }
+
+    if (type === "gizmo.interaction.updated") {
+      if (!activeGizmoSession || activeGizmoSession.objectId !== objectId) {
+        return { ok: false, error: "No active gizmo session for objectId '" + objectId + "'." };
+      }
+      var nextTr = {
+        position: v12CloneVec3(payload.position, 0),
+        rotation: v12CloneVec3(payload.rotation, 0),
+        scale: v12CloneVec3(payload.scale, 1)
+      };
+      activeGizmoSession.previewTransform = nextTr;
+      if (entry) v12ApplyTargetTransform(entry, nextTr);
+      return { ok: true, state: "UPDATED", objectId: objectId, previewTransform: nextTr };
+    }
+
+    if (type === "gizmo.interaction.committed") {
+      if (!activeGizmoSession || activeGizmoSession.objectId !== objectId) {
+        return { ok: false, error: "No active gizmo session to commit for '" + objectId + "'." };
+      }
+      var finalTr = {
+        position: v12CloneVec3(payload.position || (activeGizmoSession.previewTransform && activeGizmoSession.previewTransform.position), 0),
+        rotation: v12CloneVec3(payload.rotation || (activeGizmoSession.previewTransform && activeGizmoSession.previewTransform.rotation), 0),
+        scale: v12CloneVec3(payload.scale || (activeGizmoSession.previewTransform && activeGizmoSession.previewTransform.scale), 1)
+      };
+      if (entry) v12ApplyTargetTransform(entry, finalTr);
+      committedOverrides.objects[objectId] = {
+        position: finalTr.position,
+        rotation: finalTr.rotation,
+        scale: finalTr.scale
+      };
+      committedOverrides.projectRevision = Math.max(
+        committedOverrides.projectRevision + 1,
+        Number(payload.newRevision || (committedOverrides.projectRevision + 1))
+      );
+      var committedSession = activeGizmoSession;
+      activeGizmoSession = null;
+      return {
+        ok: true,
+        state: "COMMITTED",
+        objectId: objectId,
+        newRevision: committedOverrides.projectRevision,
+        previousTransform: committedSession.preDragTransform,
+        committedTransform: finalTr
+      };
+    }
+
+    if (type === "gizmo.interaction.cancelled") {
+      if (activeGizmoSession && activeGizmoSession.objectId === objectId) {
+        var restore = activeGizmoSession.preDragTransform;
+        if (entry) v12ApplyTargetTransform(entry, restore);
+        activeGizmoSession = null;
+        return { ok: true, state: "CANCELLED", objectId: objectId, restoredTransform: restore };
+      }
+      return { ok: true, state: "CANCELLED_NOOP", objectId: objectId };
+    }
+
+    return { ok: false, error: "Unknown gizmo event type: " + type };
+  }
+
+  function applyCameraGesture(payload) {
+    var p = payload || {};
+    if (p.reset) {
+      cameraOverride = { zoomFactor: 1.0, orbitYawRad: 0.0, orbitPitchRad: 0.0, panX: 0.0, panY: 0.0 };
+      return { ok: true, cameraOverride: Object.assign({}, cameraOverride) };
+    }
+    var zoomDelta = Number(p.zoomDelta || 0);
+    var orbitX = Number(p.orbitDeltaX || 0);
+    var orbitY = Number(p.orbitDeltaY || 0);
+    var panX = Number(p.panDeltaX || 0);
+    var panY = Number(p.panDeltaY || 0);
+    if (Number.isFinite(zoomDelta)) {
+      cameraOverride.zoomFactor = Math.max(0.25, Math.min(4.0, cameraOverride.zoomFactor * (1.0 + zoomDelta)));
+    }
+    if (Number.isFinite(orbitX)) {
+      cameraOverride.orbitYawRad = Math.max(-Math.PI, Math.min(Math.PI, cameraOverride.orbitYawRad + orbitX));
+    }
+    if (Number.isFinite(orbitY)) {
+      cameraOverride.orbitPitchRad = Math.max(-1.2, Math.min(1.2, cameraOverride.orbitPitchRad + orbitY));
+    }
+    if (Number.isFinite(panX)) cameraOverride.panX = Math.max(-10, Math.min(10, cameraOverride.panX + panX));
+    if (Number.isFinite(panY)) cameraOverride.panY = Math.max(-10, Math.min(10, cameraOverride.panY + panY));
+    return { ok: true, cameraOverride: Object.assign({}, cameraOverride) };
+  }
+
+  function syncInspectorOverrides(payload) {
+    var p = payload || {};
+    var incomingRev = Number(p.baseRevision || 0);
+    if (incomingRev > 0 && incomingRev < committedOverrides.projectRevision) {
+      return {
+        ok: false,
+        errorCode: "E_STALE_INSPECTOR_REVISION",
+        liveRevision: committedOverrides.projectRevision
+      };
+    }
+    var ov = p.overrides || {};
+    committedOverrides = {
+      projectId: String(p.projectId || ov.projectId || committedOverrides.projectId || ""),
+      projectRevision: Number(ov.projectRevision || incomingRev || committedOverrides.projectRevision),
+      objects: Object.assign({}, ov.objects || committedOverrides.objects),
+      lookdev: Object.assign({}, ov.lookdev || {}),
+      audio: Object.assign({}, ov.audio || {})
+    };
+    return { ok: true, projectRevision: committedOverrides.projectRevision, effective: getEffectiveInspectorValues() };
+  }
+
+  function setBaseLookdev(base) {
+    baseLookdevConfig = Object.assign({}, baseLookdevConfig, base || {});
+  }
+
+  function getEffectiveInspectorValues() {
+    var ld = committedOverrides.lookdev || {};
+    var au = committedOverrides.audio || {};
+    return {
+      base: Object.assign({}, baseLookdevConfig),
+      overrides: { lookdev: Object.assign({}, ld), audio: Object.assign({}, au) },
+      effective: {
+        palette: ld.palette != null ? ld.palette : baseLookdevConfig.palette,
+        lensMm: ld.lensMm != null ? ld.lensMm : baseLookdevConfig.lensMm,
+        fStop: ld.fStop != null ? ld.fStop : baseLookdevConfig.fStop,
+        exposure: ld.exposure != null ? ld.exposure : baseLookdevConfig.exposure,
+        bloom: ld.bloom != null ? ld.bloom : baseLookdevConfig.bloom,
+        halation: ld.halation != null ? ld.halation : baseLookdevConfig.halation,
+        duckAmountDb: au.duckAmountDb != null ? au.duckAmountDb : baseLookdevConfig.duckAmountDb
+      }
+    };
+  }
+
+  return {
+    setSceneContext: setSceneContext,
+    registerSelectable: registerSelectable,
+    clearSelectables: clearSelectables,
+    selectAtNormalized: selectAtNormalized,
+    handleGizmoEvent: handleGizmoEvent,
+    applyCameraGesture: applyCameraGesture,
+    syncInspectorOverrides: syncInspectorOverrides,
+    setBaseLookdev: setBaseLookdev,
+    getEffectiveInspectorValues: getEffectiveInspectorValues,
+    getCameraOverride: function () { return Object.assign({}, cameraOverride); },
+    getCommittedOverrides: function () { return JSON.parse(JSON.stringify(committedOverrides)); }
+  };
+}
+
+var _v12GlobalStageInteraction = createV12StageInteractionRuntime();
+
 // ===== scripts/worker_parts/05_studio_2d_entry.js =====
 // =======================================================
 // SOFTWARE 3D FALLBACK (d3), 2D MOTION PRO SUITE (ui, fx) & WORKER ENTRY
@@ -31247,11 +44388,28 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       "playful_toon_plucks"
     ]
   });
-  const audio = Object.freeze({
+  const v12AudioDirector = typeof createV12AudioDirectorRuntime === "function"
+    ? createV12AudioDirectorRuntime({
+        wordTimestamps: message && message.wordTimestamps ? message.wordTimestamps : null,
+        duckingCurve: message && message.duckingCurve ? message.duckingCurve : null,
+        masteringResult: message && message.masteringResult ? message.masteringResult : null,
+        subtitlesConfig: (message && (message.karaokeSubtitles || (message.subtitles && message.subtitles.karaoke))) || null,
+        fps,
+        initialTimeSec: t
+      })
+    : null;
+  const audio = Object.freeze(Object.assign({
     react: audioReactApi,
     sfx,
     music
-  });
+  }, v12AudioDirector ? {
+    atWord: v12AudioDirector.atWord,
+    betweenWords: v12AudioDirector.betweenWords,
+    words: v12AudioDirector.words,
+    ducking: v12AudioDirector.ducking,
+    subtitles: v12AudioDirector.subtitles,
+    timeline: v12AudioDirector.timeline
+  } : {}));
 
   // v4.0/v5.0 Deterministic Physics & Secondary Motion Runtime APIs
   const phys2D = typeof makePhysics2DApi === "function" ? makePhysics2DApi(t) : null;
@@ -31323,6 +44481,16 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       accent: subs.accentColor || "#FF3B5C",
       yRatio: subs.yRatio !== undefined ? subs.yRatio : 0.82
     });
+  } else if (
+    v12AudioDirector &&
+    v12AudioDirector.subtitles &&
+    v12AudioDirector.subtitles.enabled &&
+    message &&
+    message.wordTimestamps &&
+    !(message.karaokeSubtitles && message.karaokeSubtitles.autoRender === false)
+  ) {
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
+    v12AudioDirector.subtitles.render(targetCtx, t, W, H);
   }
 }
 
@@ -31442,6 +44610,77 @@ const StudioEngine = {
   layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
   vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
   opticalFx: typeof V115_OPTICAL_FX_EXTENSIONS !== "undefined" ? V115_OPTICAL_FX_EXTENSIONS : null,
+  // Phase 1 v12.0 Core Engine APIs (schemaVersion 120 persistent scene graph + dual-speed pipe)
+  V12_SCHEMA_VERSION: typeof V12_SCHEMA_VERSION !== "undefined" ? V12_SCHEMA_VERSION : 120,
+  V12_LIFECYCLE_STATES: typeof V12_LIFECYCLE_STATES !== "undefined" ? V12_LIFECYCLE_STATES : null,
+  V12_QUALITY_TIERS: typeof V12_QUALITY_TIERS !== "undefined" ? V12_QUALITY_TIERS : null,
+  V12_RENDER_MODES: typeof V12_RENDER_MODES !== "undefined" ? V12_RENDER_MODES : null,
+  threeR172Compat: typeof STUDIO3D_R172_COMPAT !== "undefined" ? STUDIO3D_R172_COMPAT : null,
+  detectRendererCapabilities: typeof detectV12RendererCapabilities === "function" ? detectV12RendererCapabilities : null,
+  validateV12FrameState: typeof validateV12FrameState === "function" ? validateV12FrameState : null,
+  validateV12RuntimeModeConfig: typeof validateV12RuntimeModeConfig === "function" ? validateV12RuntimeModeConfig : null,
+  computeV12TemporalSampleSchedule: typeof computeV12TemporalSampleSchedule === "function" ? computeV12TemporalSampleSchedule : null,
+  resolveV12AccumulationPlan: typeof resolveV12AccumulationPlan === "function" ? resolveV12AccumulationPlan : null,
+  createV12ResourceRegistry: typeof createV12ResourceRegistry === "function" ? createV12ResourceRegistry : null,
+  createV12ProceduralIbl: typeof createV12ProceduralIbl === "function" ? createV12ProceduralIbl : null,
+  createV12PmremCache: typeof createV12PmremCache === "function" ? createV12PmremCache : null,
+  createV12LookDevController: typeof createV12LookDevController === "function" ? createV12LookDevController : null,
+  createV12IblNamespace: typeof createV12IblNamespace === "function" ? createV12IblNamespace : null,
+  createV12MaterialNamespace: typeof createV12MaterialNamespace === "function" ? createV12MaterialNamespace : null,
+  createV12GeoFactory: typeof createV12GeoFactory === "function" ? createV12GeoFactory : null,
+  createV12MultiPassCompositor: typeof createV12MultiPassCompositor === "function" ? createV12MultiPassCompositor : null,
+  resolveCompositorCapabilities: typeof resolveCompositorCapabilities === "function" ? resolveCompositorCapabilities : null,
+  evaluateV12PostPassReference: typeof evaluateV12PostPassReference === "function" ? evaluateV12PostPassReference : null,
+  buildV12Phase2CapabilityReport: typeof buildV12Phase2CapabilityReport === "function" ? buildV12Phase2CapabilityReport : null,
+  v12DeterministicGrainHash: typeof v12DeterministicGrainHash === "function" ? v12DeterministicGrainHash : null,
+  createV12Stage25DNamespace: typeof createV12Stage25DNamespace === "function" ? createV12Stage25DNamespace : null,
+  createV12Rig2DNamespace: typeof createV12Rig2DNamespace === "function" ? createV12Rig2DNamespace : null,
+  createV12VaultNamespace: typeof createV12VaultNamespace === "function" ? createV12VaultNamespace : null,
+  validateV12VaultManifest: typeof validateV12VaultManifest === "function" ? validateV12VaultManifest : null,
+  createV12ModelNamespace: typeof createV12ModelNamespace === "function" ? createV12ModelNamespace : null,
+  parseV12GlbBinary: typeof parseV12GlbBinary === "function" ? parseV12GlbBinary : null,
+  V12_REQUIRED_IBL_PRESETS: typeof V12_REQUIRED_IBL_PRESETS !== "undefined" ? V12_REQUIRED_IBL_PRESETS : null,
+  v12Session: typeof __v12SessionController !== "undefined" ? __v12SessionController : null,
+  configureV12RuntimeMode: (cfg) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.configureRuntimeMode(cfg) : null),
+  getV12LifecycleState: () => (typeof __v12SessionController !== "undefined" ? __v12SessionController.getLifecycleState() : null),
+  getV12Telemetry: () => (typeof __v12SessionController !== "undefined" ? __v12SessionController.getLastTelemetry() : null),
+  getV12Phase2Capabilities: () => (typeof __v12SessionController !== "undefined" ? __v12SessionController.getPhase2Capabilities() : null),
+  syncV12VaultManifest: (manifest) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.syncVaultManifest(manifest) : null),
+  disposeV12Session: (reason) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.dispose(reason) : null),
+  // Phase 3 v12.0 AI Director APIs (Semantic Placement, LookDev Presets, Physical Camera Grammar, Modular Runner, Studio Linter)
+  V12_COORDINATE_CONTRACT: typeof V12_COORDINATE_CONTRACT !== "undefined" ? V12_COORDINATE_CONTRACT : null,
+  V12_LOOKDEV_PRESETS: typeof V12_LOOKDEV_PRESETS !== "undefined" ? V12_LOOKDEV_PRESETS : null,
+  V12_OPTICAL_SENSOR_CONTRACT: typeof V12_OPTICAL_SENSOR_CONTRACT !== "undefined" ? V12_OPTICAL_SENSOR_CONTRACT : null,
+  V12_CAMERA_SHOT_TYPES: typeof V12_CAMERA_SHOT_TYPES !== "undefined" ? V12_CAMERA_SHOT_TYPES : null,
+  V12_TRANSITION_TYPES: typeof V12_TRANSITION_TYPES !== "undefined" ? V12_TRANSITION_TYPES : null,
+  V12_SAFE_ZONE_PROFILES: typeof V12_SAFE_ZONE_PROFILES !== "undefined" ? V12_SAFE_ZONE_PROFILES : null,
+  V12_LINT_CATEGORIES: typeof V12_LINT_CATEGORIES !== "undefined" ? V12_LINT_CATEGORIES : null,
+  createV12PlaceNamespace: typeof createV12PlaceNamespace === "function" ? createV12PlaceNamespace : null,
+  createV12LookDevPresetDirector: typeof createV12LookDevPresetDirector === "function" ? createV12LookDevPresetDirector : null,
+  createV12CameraDirector: typeof createV12CameraDirector === "function" ? createV12CameraDirector : null,
+  createV12ModularProjectRunner: typeof createV12ModularProjectRunner === "function" ? createV12ModularProjectRunner : null,
+  validateV12ModularProject: typeof validateV12ModularProject === "function" ? validateV12ModularProject : null,
+  resolveV12TimelineAtFrame: typeof resolveV12TimelineAtFrame === "function" ? resolveV12TimelineAtFrame : null,
+  evaluateV12SceneTransitionPixels: typeof evaluateV12SceneTransitionPixels === "function" ? evaluateV12SceneTransitionPixels : null,
+  validateAndApplyV12Overrides: typeof validateAndApplyV12Overrides === "function" ? validateAndApplyV12Overrides : null,
+  createV12StudioLinter: typeof createV12StudioLinter === "function" ? createV12StudioLinter : null,
+  v12ComputeWcagContrastRatio: typeof v12ComputeWcagContrastRatio === "function" ? v12ComputeWcagContrastRatio : null,
+  runV12Lint: (opts) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.runLint(opts) : null),
+  revertV12LintFixes: (fixes) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.revertLintFixes(fixes) : null),
+  registerV12AudioLintProvider: (fn) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.registerAudioLintProvider(fn) : null),
+  // Phase 4 v12.0 Audio-First Director APIs (Word Timeline, Auto-Karaoke, Canonical Ducking, Honest Audio Lint Provider)
+  V12_WORD_TIMESTAMPS_FORMAT: typeof V12_WORD_TIMESTAMPS_FORMAT !== "undefined" ? V12_WORD_TIMESTAMPS_FORMAT : null,
+  V12_DUCKING_CURVE_FORMAT: typeof V12_DUCKING_CURVE_FORMAT !== "undefined" ? V12_DUCKING_CURVE_FORMAT : null,
+  V12_DEFAULT_KARAOKE_STYLE: typeof V12_DEFAULT_KARAOKE_STYLE !== "undefined" ? V12_DEFAULT_KARAOKE_STYLE : null,
+  v12NormalizeWordKey: typeof v12NormalizeWordKey === "function" ? v12NormalizeWordKey : null,
+  validateV12WordTimestampsDocument: typeof validateV12WordTimestampsDocument === "function" ? validateV12WordTimestampsDocument : null,
+  createV12DuckingCurveEvaluator: typeof createV12DuckingCurveEvaluator === "function" ? createV12DuckingCurveEvaluator : null,
+  groupV12KaraokeLines: typeof groupV12KaraokeLines === "function" ? groupV12KaraokeLines : null,
+  createV12AutoKaraokeSubtitles: typeof createV12AutoKaraokeSubtitles === "function" ? createV12AutoKaraokeSubtitles : null,
+  createV12AudioDirectorRuntime: typeof createV12AudioDirectorRuntime === "function" ? createV12AudioDirectorRuntime : null,
+  createV12Phase4AudioLintProvider: typeof createV12Phase4AudioLintProvider === "function" ? createV12Phase4AudioLintProvider : null,
+  createV12StageInteractionRuntime: typeof createV12StageInteractionRuntime === "function" ? createV12StageInteractionRuntime : null,
+  stageInteraction: typeof _v12GlobalStageInteraction !== "undefined" ? _v12GlobalStageInteraction : null,
   getV11ApiSurface() {
     const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
     return {
@@ -31474,6 +44713,24 @@ const StudioEngine = {
     const domStage = hasGetById ? document.getElementById("dom-stage") : null;
     const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
+
+    // Phase 1 v12.0 Persistent Scene Graph Dispatch (schemaVersion === 120)
+    // Legacy schemaVersion 1..115 remains strictly untouched below.
+    if (Number(message && message.schemaVersion) === 120 && typeof __v12SessionController !== "undefined") {
+      if (domStage && domStage.style) domStage.style.display = "none";
+      if (displayCanvas.style) displayCanvas.style.display = "block";
+      const v12Res = __v12SessionController.evaluateFrame(displayCanvas, dCtx, message, false);
+      const overlayMode12 = message && message.overlayExportMode
+        ? String(message.overlayExportMode).trim().toLowerCase()
+        : "normal";
+      const blank12 = v12Res.suspended
+        ? { blankFrame: false, blankReason: null }
+        : inspectCanvasBlankness(dCtx, W, H, overlayMode12);
+      return Object.assign({}, v12Res, {
+        blankFrame: blank12.blankFrame,
+        blankReason: blank12.blankReason
+      });
+    }
 
     // DOM-based modes: remotion-native & html-sandbox
     if (mode === "remotion-native" || mode === "html-sandbox") {
@@ -31603,6 +44860,12 @@ const StudioEngine = {
       ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
       : "studio-v6";
     const { c: expCanvas, c2d: expCtx } = ensureExportCanvas(W, H);
+
+    // Phase 1 v12.0 Persistent Scene Graph Export Dispatch (schemaVersion === 120)
+    if (Number(message && message.schemaVersion) === 120 && typeof __v12SessionController !== "undefined") {
+      if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
+      return __v12SessionController.evaluateFrame(expCanvas, expCtx, message, true);
+    }
 
     // DOM-based export (remotion-native & html-sandbox):
     // 1. Flush DOM state at canonical 1080p logical dimensions (`logicalW` x `logicalH`) and seek TimeVirtualizer

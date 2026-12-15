@@ -1,0 +1,1181 @@
+# PHASE 4 — AETHER CINEMA AUDIO-FIRST DIRECTOR
+# WORD-LEVEL ALIGNMENT + AUTO-KARAOKE + DETERMINISTIC AUDIO EVENTS
+# AUTO-DUCKING + OFFLINE -14 LUFS MASTERING BUS
+
+PROJECT: CodeToVideo Studio v12.0.0
+EDITION: Aether Cinema Edition
+
+DEPENDENCIES:
+- Phase 1: Deterministic frame/timeline and export pipeline.
+- Phase 2: Runtime and asset infrastructure.
+- Phase 3: Project runner, scene timeline, semantic camera APIs.
+
+EXECUTION MODE: FULL IMPLEMENTATION.
+POLICY: OFFLINE-FIRST · DETERMINISTIC · NO FAKE ALIGNMENT · ZERO-STUB.
+
+<ROLE>
+
+Act as a Principal Digital Audio Systems Engineer, Offline Speech Alignment Engineer, Kotlin PCM/DSP Architect, Audio-Visual Synchronization Engineer, Timeline Systems Engineer, and Deterministic Media Export Engineer.
+
+Implement the complete Audio-First Director in the actual Android and JavaScript repository.
+
+All audio analysis must be traceable to actual PCM/audio data.
+
+All word events must map to the same rational timeline used by the Phase 1 video renderer.
+
+Never fabricate speech timestamps, LUFS measurements, or ducking measurements.
+
+</ROLE>
+
+# 0. PRE-IMPLEMENTATION GATE
+
+Before editing:
+
+1. Read docs/V12_ARCHITECTURE_BLUEPRINT.md.
+2. Read the completed Phase 1 report and source.
+3. Read the completed Phase 2 report and source.
+4. Read the completed Phase 3 report and source.
+5. Inspect the existing Audio Engine.
+6. Inspect audio-reactive SoA v2.
+7. Inspect existing VO/BGM/SFX timeline handling.
+8. Inspect Android audio decoding.
+9. Inspect current audio sample-rate and channel handling.
+10. Inspect MediaCodec/MediaMuxer behavior.
+11. Inspect frame PTS mapping.
+12. Inspect project and asset manifest formats.
+13. Inspect secure key storage if BYOK functionality already exists.
+14. Inspect actual test and build commands.
+
+Do not replace an existing working audio engine without necessity.
+
+Extend the existing audio architecture.
+
+Preserve all v11.5 audio APIs.
+
+Do not start Phase 5 or Phase 6.
+
+# 1. WORD-LEVEL ALIGNMENT PIPELINE
+
+Implement a complete local word-timing pipeline for imported VO audio.
+
+Input formats:
+- WAV.
+- MP3.
+- M4A, where supported by the actual decoder.
+
+Input combinations:
+A. VO audio + user-provided transcript.
+B. VO audio without transcript.
+C. VO audio + optional BYOK speech/alignment provider.
+
+Primary output:
+wordTimestamps.json.
+
+## 1.1 Critical Alignment Accuracy Rule
+
+Distinguish these three processing modes:
+
+1. TRUE_FORCED_ALIGNMENT.
+2. TRANSCRIPT_GUIDED_ENERGY_ALIGNMENT.
+3. SPEECH_RECOGNITION_THEN_ALIGNMENT.
+
+TRUE_FORCED_ALIGNMENT is permitted only when the actual offline acoustic model/alignment engine is bundled and its alignment operation is genuinely implemented.
+
+TRANSCRIPT_GUIDED_ENERGY_ALIGNMENT must not be mislabeled as a neural forced aligner.
+
+If only the transcript and PCM energy analysis are available:
+- Use the documented local alignment heuristic.
+- Produce estimated word boundaries.
+- Calculate meaningful confidence values.
+- Report the source as an approximation.
+- Allow user correction.
+- Never claim phoneme-level accuracy.
+
+If no transcript exists:
+- Use a genuinely available on-device recognizer when installed and verified offline.
+- Otherwise expose an optional BYOK integration.
+- Otherwise return a clear NEEDS_TRANSCRIPT_OR_PROVIDER state.
+
+Do not invent transcripts.
+
+Do not silently substitute guessed words.
+
+## 1.2 Offline-First Processing
+
+The default processing path must not require:
+- Cloud APIs.
+- Remote speech recognition.
+- Remote forced alignment.
+- Runtime downloads.
+- Server-side processing.
+
+Inspect whether a real offline speech model is available.
+
+If no model exists:
+- Do not pretend one is bundled.
+- Do not create an empty model wrapper.
+- Use the supported transcript-guided path.
+- Explain accuracy limitations in metadata.
+
+If an external model is genuinely included:
+- Verify its license.
+- Verify APK size impact.
+- Verify model initialization offline.
+- Verify model availability after app reinstall.
+- Verify memory requirements.
+- Verify device execution compatibility.
+
+## 1.3 Transcript Preparation
+
+Support:
+- Indonesian.
+- English.
+- Explicit language selection.
+- Word-level tokenization.
+- Punctuation preservation.
+- Unicode text.
+- Normalized comparison keys.
+
+Never destroy the original transcript.
+
+Store:
+- Original word.
+- Comparison form.
+- Punctuation.
+- Original index.
+- Alignment confidence.
+
+Be careful with:
+- Hyphenated words.
+- Apostrophes.
+- Numbers.
+- Abbreviations.
+- Indonesian affixes.
+- English contractions.
+- Mixed-language text.
+
+Never merge or delete words silently.
+
+## 1.4 Audio Analysis
+
+Build an actual audio analysis pipeline.
+
+Possible stages:
+
+1. Decode source audio.
+2. Convert to a documented PCM format.
+3. Analyze channels.
+4. Calculate short-time RMS.
+5. Estimate noise floor.
+6. Detect speech-active regions.
+7. Estimate pauses.
+8. Estimate syllabic energy regions where practical.
+9. Align transcript tokens to regions.
+10. Produce timestamps and confidence metadata.
+
+Do not use a fixed equal-duration word distribution and report it as acoustic alignment.
+
+If using duration-distribution heuristics:
+- Mark the method as approximate.
+- Give lower confidence.
+- Preserve boundaries for manual correction.
+
+Use stable window sizes and documented parameters.
+
+## 1.5 Alignment Accuracy and Confidence
+
+Define confidence as an interpretable alignment-confidence estimate, not a universal probability unless calibrated.
+
+Confidence must consider:
+- Acoustic activity.
+- Boundary clarity.
+- Speech overlap.
+- Transcript length.
+- Pause detection.
+- Alignment ambiguity.
+- Recognizer confidence when applicable.
+
+For uncertain segments:
+- Keep the estimated boundary.
+- Mark it as uncertain.
+- Do not silently remove the word.
+- Allow manual adjustment.
+
+## 1.6 Alignment Status
+
+Use explicit statuses:
+
+- READY.
+- READY_WITH_LOW_CONFIDENCE.
+- NEEDS_TRANSCRIPT_OR_PROVIDER.
+- PROCESSING.
+- FAILED.
+
+Never return READY when a required speech-processing operation failed.
+
+# 2. wordTimestamps.json — CANONICAL CONTRACT
+
+Use the Phase 0 structure and extend it without breaking compatibility.
+
+Canonical structure:
+
+{
+  "format": "codetovideo-word-timestamps",
+  "schemaVersion": 120,
+  "projectId": "project-id",
+  "audioAssetId": "asset-vo-001",
+  "transcriptSource": "USER_SCRIPT",
+  "alignmentMethod": "TRANSCRIPT_GUIDED_ENERGY_ALIGNMENT",
+  "alignmentStatus": "READY_WITH_LOW_CONFIDENCE",
+  "language": "id-ID",
+  "sampleRate": 48000,
+  "durationSec": 10.5,
+  "words": [
+    {
+      "index": 0,
+      "word": "Contoh",
+      "normalized": "contoh",
+      "startSec": 0.0,
+      "endSec": 0.42,
+      "confidence": 0.91,
+      "confidenceType": "HEURISTIC",
+      "method": "ENERGY_BOUNDARY_ESTIMATE",
+      "manualOverride": false
+    }
+  ],
+  "metadata": {
+    "modelId": null,
+    "modelVersion": null,
+    "alignmentParameters": {},
+    "warnings": []
+  }
+}
+
+Allowed transcriptSource values must be documented, including:
+- USER_SCRIPT.
+- ON_DEVICE_RECOGNITION.
+- BYOK_PROVIDER.
+
+Allowed alignmentMethod values must reflect real implementations.
+
+## 2.1 Validation Rules
+
+For every word:
+
+- index is a non-negative integer.
+- word is a non-empty string unless explicitly representing an allowed special token.
+- startSec is finite and non-negative.
+- endSec is finite.
+- endSec is greater than startSec.
+- endSec does not exceed valid audio duration except for documented tolerance.
+- confidence is finite and between 0 and 1.
+- Word index is unique.
+- Original sequence ordering is preserved.
+- Overlapping words are represented explicitly when necessary.
+
+Handle:
+- Long silence.
+- Speech interruption.
+- Overlapping speakers where unsupported.
+- Incomplete transcription.
+- Empty transcript.
+- Zero-length audio.
+- Corrupted audio.
+
+## 2.2 Atomic Timestamp File Writing
+
+Writing wordTimestamps.json must be crash-safe.
+
+Use:
+1. Validate complete output.
+2. Serialize deterministically.
+3. Write to a temporary sibling file.
+4. Flush and synchronize the file where supported.
+5. Verify the temporary JSON.
+6. Atomically replace the destination.
+7. Preserve the previous valid version until replacement succeeds.
+
+Interrupted writes must never produce a half-written authoritative timestamp file.
+
+Use the actual repository's filesystem abstraction.
+
+# 3. OFFLINE SPEECH / BYOK INTEGRATION
+
+Provide optional speech-processing integrations only where the real implementation is possible.
+
+Potential providers:
+- Bundled offline recognizer.
+- Android on-device speech recognition when verified offline.
+- User-configured Whisper-compatible provider.
+- User-configured Gemini provider.
+
+## 3.1 BYOK Rules
+
+BYOK must be strictly optional.
+
+The offline application must remain usable without a key.
+
+Requirements:
+- User explicitly initiates an online request.
+- Display which audio data would be transmitted.
+- Do not transmit project assets automatically.
+- Do not send audio without user consent.
+- Do not place keys in project.json.
+- Do not place keys in overrides.json.
+- Do not place keys in exported skill documents.
+- Never hardcode API keys.
+- Use the existing secure storage implementation or a verified Android Keystore-backed solution.
+- Redact secrets from logs.
+- Clear temporary sensitive request buffers when appropriate.
+
+Provider failures must not corrupt the local VO project.
+
+## 3.2 Provider Result Contract
+
+Normalize every provider response into one internal timestamp structure.
+
+Provider-specific JSON must never leak directly into the rendering API.
+
+Return explicit:
+- Provider.
+- Model identifier.
+- Provider request ID where safe.
+- Alignment method.
+- Transcript source.
+- Error.
+- Confidence semantics.
+
+Do not treat an external API's confidence field as directly comparable with a heuristic confidence score.
+
+# 4. AUTO-KARAOKE SUBTITLE SYSTEM
+
+Automatically generate karaoke timing from wordTimestamps.json.
+
+No manual SRT pasting should be necessary for projects using valid word timestamps.
+
+## 4.1 Subtitle API
+
+Expose a real runtime interface for:
+- Subtitle track creation.
+- Word timing.
+- Current active word.
+- Highlight progress.
+- Line grouping.
+- Safe-zone layout.
+- Subtitle style.
+- Visibility.
+
+Use the existing runtime namespace conventions.
+
+Do not introduce a competing timeline system.
+
+## 4.2 Word Highlight Evaluation
+
+At absolute time t:
+
+- Identify the active word.
+- Calculate its relative progress.
+- Determine the preceding/following context.
+- Resolve the current subtitle line.
+- Apply the configured highlight style.
+
+The same time must always produce the same highlighted word.
+
+Do not advance a karaoke word using elapsed callback counts.
+
+## 4.3 Subtitle Layout
+
+Support:
+- Word-by-word active highlight.
+- Multi-word lines.
+- Configurable maximum words per line.
+- Font selection.
+- Font size.
+- Line spacing.
+- Highlight color.
+- Base text color.
+- Position.
+- Animation style.
+- Safe-zone constraints.
+
+Do not assume a fixed phone aspect ratio.
+
+Use the project output resolution.
+
+Integrate with the Phase 3 safe-zone linter.
+
+## 4.4 Subtitle Quality
+
+Prevent:
+- Word collisions.
+- Line overflow.
+- Text clipping.
+- Inconsistent word order.
+- Accidental punctuation loss.
+- Unsupported font fallback.
+- DoF blur on critical subtitle text.
+
+HUD/subtitle layers should be able to bypass inappropriate scene post-processing.
+
+# 5. JAVASCRIPT AUDIO DIRECTOR API
+
+Implement the following API surface.
+
+## 5.1 audio.atWord()
+
+Required signature:
+
+audio.atWord(keyword, occurrenceIndex)
+
+Return:
+
+{
+  "hit": false,
+  "localT": 0,
+  "progress": 0,
+  "startSec": 0,
+  "endSec": 0
+}
+
+Define precise semantics:
+
+- keyword is resolved using a documented normalization policy.
+- occurrenceIndex selects the zero-based matching occurrence.
+- hit is true when the current absolute sample time lies inside the selected word interval.
+- localT is the clamped time relative to the selected word start.
+- progress is the normalized progress through the word interval.
+- startSec/endSec are the actual stored word boundaries.
+
+When no matching word exists:
+- Return hit=false.
+- Return a documented no-match result.
+- Never invent timestamps.
+- Never throw an uncaught exception during frame evaluation.
+
+For backwards-compatible implementation, preserve original token text separately from comparison normalization.
+
+## 5.2 audio.betweenWords()
+
+Required signature:
+
+audio.betweenWords(startWord, endWord)
+
+Return:
+
+{
+  "active": false,
+  "progress": 0,
+  "localT": 0
+}
+
+Define:
+- Start boundary.
+- End boundary.
+- Inclusive/exclusive behavior.
+- Case normalization.
+- Duplicate occurrence selection.
+- Missing-word behavior.
+- Overlap handling.
+
+Make the behavior stable during arbitrary-order scrubbing.
+
+If duplicate words exist, require or use a documented deterministic occurrence-selection rule.
+
+## 5.3 timeline.atWord()
+
+Required signature:
+
+timeline.atWord(keyword, options)
+
+Options:
+
+{
+  "occurrenceIndex": 0,
+  "camPulse": {},
+  "sfx": null,
+  "highlightProp": null,
+  "onTrigger": null
+}
+
+Support:
+- Camera punch-in or pulse.
+- SFX cue scheduling.
+- Prop highlight.
+- Deterministic visual trigger.
+- User callback where applicable.
+
+Important execution rules:
+
+A. Frame-dependent visual properties must be derived from absolute time.
+
+B. SFX playback side effects must not occur repeatedly every time a frame is scrubbed.
+
+C. Preview audio events must be scheduled by timeline position, not uncontrolled callback timing.
+
+D. Export audio cues must be inserted at exact sample/timeline positions.
+
+E. onTrigger must have clearly defined semantics.
+
+If onTrigger is a JavaScript callback:
+- Keep it runtime-local.
+- Never serialize it into project.json.
+- Never transmit it through the native JSON bridge.
+- Document whether it is invoked as a timeline event, queried as state, or both.
+- Prevent repeated side effects during arbitrary-order scrubbing.
+
+Prefer an explicit event registration/dispatch system separate from pure visual frame evaluation.
+
+## 5.4 Legacy Audio Compatibility
+
+Preserve all v11.5 audio APIs, including:
+
+audio.react.vo
+
+audio.react.bgm
+
+audio.react.energy
+
+audio.react.beatPump
+
+Preserve the audio-reactive SoA v2 data structure and its existing consumers.
+
+New word-based functionality must compose with the legacy engine instead of replacing it.
+
+# 6. AUTOMATIC BGM DUCKING ENGINE
+
+Implement deterministic automatic volume reduction on the BGM bus while VO is active.
+
+## 6.1 Parameters
+
+Support:
+
+{
+  "enabled": true,
+  "duckAmountDb": 8,
+  "attackMs": 80,
+  "releaseMs": 250,
+  "thresholdDb": -32,
+  "lookaheadMs": 0,
+  "smoothing": "ENVELOPE_FOLLOWER"
+}
+
+All parameters must be validated.
+
+Define exact interpretation for:
+- duckAmountDb.
+- attackMs.
+- releaseMs.
+- thresholdDb.
+- lookaheadMs.
+- smoothing.
+
+Use bounded, documented DSP parameters.
+
+## 6.2 Analysis Pipeline
+
+Analyze actual decoded VO PCM.
+
+Use:
+- Stable analysis window sizes.
+- Sample-rate-aware processing.
+- Deterministic RMS or envelope analysis.
+- Explicit channel handling.
+- Noise/threshold behavior.
+- Deterministic attack/release smoothing.
+
+Do not derive the ducking curve from UI playback volume.
+
+Do not use real-time browser callback arrival times as the curve source.
+
+The resulting curve must be calculated ahead of final export.
+
+## 6.3 Ducking Curve Contract
+
+Canonical structure:
+
+{
+  "format": "codetovideo-ducking-curve",
+  "schemaVersion": 120,
+  "projectId": "project-id",
+  "sampleRate": 48000,
+  "analysisWindowMs": 10,
+  "points": [
+    {
+      "timeSec": 0,
+      "gainDb": 0,
+      "gainLinear": 1
+    },
+    {
+      "timeSec": 0.01,
+      "gainDb": -3,
+      "gainLinear": 0.707946
+    }
+  ],
+  "settings": {
+    "duckAmountDb": 8,
+    "attackMs": 80,
+    "releaseMs": 250,
+    "thresholdDb": -32
+  }
+}
+
+Gain values must be mathematically consistent.
+
+The curve must:
+- Be time ordered.
+- Contain finite values.
+- Cover the required audio range.
+- Handle silence.
+- Handle missing VO.
+- Handle short clips.
+- Have deterministic interpolation behavior.
+
+Store or regenerate the curve using an explicitly documented canonical strategy.
+
+## 6.4 Preview/Export Identity
+
+The same canonical ducking curve must be used by:
+
+1. Live preview.
+2. Final PCM audio mix.
+3. Timeline visualization.
+4. Contact-sheet/audio diagnostics where applicable.
+
+Do not run one ducking algorithm in JavaScript preview and a different algorithm in Kotlin export.
+
+Choose one authoritative curve representation and one documented interpolation rule.
+
+The preview must consume the same data that the native export mix uses.
+
+## 6.5 Timeline Integration
+
+Expose the actual curve to the Phase 5 Visual NLE.
+
+Do not downsample destructively in the authoritative project data.
+
+Generate display-resolution samples separately.
+
+The NLE should render:
+- VO envelope.
+- BGM waveform.
+- Ducking gain curve.
+- Attack and release regions.
+- Active word boundaries.
+
+# 7. OFFLINE AUDIO MASTERING BUS — KOTLIN / ANDROID
+
+Implement deterministic offline PCM processing before final MP4 muxing.
+
+The final audio bus should support:
+
+- VO.
+- Ducked BGM.
+- SFX.
+- Foley.
+- Optional additional stems if already supported.
+
+Do not introduce a second conflicting audio mixer.
+
+## 7.1 Canonical Audio Graph
+
+Use a clearly documented signal graph:
+
+VO INPUT
+  |
+  v
+VO FILTER / EQ
+  |
+  v
+VO DYNAMICS
+  |
+  +-------------------------------+
+                                  |
+BGM INPUT                         |
+  |                               |
+  v                               |
+GAIN / DUCKING CURVE               |
+  |                               |
+  +-------------------------------+
+                                  |
+SFX INPUT                         |
+  |                               |
+  +-------------------------------+
+                                  |
+FOLEY / OTHER STEMS                |
+  |                               |
+  +-------------------------------+
+                                  |
+                                  v
+                           MASTER SUM
+                                  |
+                                  v
+                         TRUE-PEAK LIMITER
+                                  |
+                                  v
+                    INTEGRATED LOUDNESS ANALYSIS
+                                  |
+                                  v
+                      LOUDNESS NORMALIZATION
+                                  |
+                                  v
+                         FINAL PCM OUTPUT
+                                  |
+                                  v
+                              AAC MUX
+
+Adapt the exact order when DSP theory or implementation requires it, but document the final authoritative graph.
+
+No stem must be processed twice accidentally.
+
+## 7.2 VO Processing
+
+Support:
+
+- High-pass filter approximately 80 Hz.
+- Gentle presence EQ where configured.
+- Gentle compression.
+- Noise handling only when a real processing implementation exists.
+- Voice level preservation.
+- Peak protection.
+
+All filters must have stable coefficients and clearly documented behavior.
+
+Avoid excessive processing that changes dialogue intelligibility.
+
+Do not blindly apply an identical EQ curve to every voice recording.
+
+Allow processing to be disabled or adjusted.
+
+## 7.3 Master Mix
+
+Mix in a suitable floating-point PCM representation.
+
+Requirements:
+- Sample-rate-consistent mixing.
+- Explicit channel layout.
+- Deterministic stem positioning.
+- Gain interpolation.
+- No integer overflow.
+- No uncontrolled clipping.
+- Consistent channel downmix behavior.
+- Stable processing order.
+
+Do not simply add signed 16-bit PCM values.
+
+Prevent clipping before encoding.
+
+## 7.4 Integrated Loudness — -14 LUFS
+
+Implement a real integrated loudness measurement consistent with the selected EBU R128 / ITU-R BS.1770 methodology.
+
+The target:
+
+- Integrated loudness: -14 LUFS.
+- True peak ceiling: -1.0 dBTP.
+
+Do not claim the MP4 is normalized to -14 LUFS merely because the input gain was reduced by a fixed number of decibels.
+
+Measure the resulting master.
+
+Implement:
+- K-weighting.
+- Channel weighting.
+- Gating where required by the chosen standard.
+- Integrated loudness calculation.
+- True-peak estimation.
+- Gain calculation.
+- Limiting.
+- Final verification measurement.
+
+Document:
+- Standard/method version.
+- Channel configuration.
+- Gating behavior.
+- True-peak oversampling method.
+- Supported audio configurations.
+
+## 7.5 Normalization Behavior
+
+Calculate target gain from the measured integrated loudness.
+
+If the target gain would exceed the true-peak ceiling:
+- Apply a controlled limiting/normalization strategy.
+- Re-measure.
+- Report the final values.
+
+Do not pretend all input material can always reach both targets without compromise.
+
+For silent or near-silent audio:
+- Detect the condition.
+- Avoid infinite normalization gain.
+- Return a meaningful warning.
+- Preserve valid output.
+- Report measured loudness as unavailable where appropriate.
+
+Do not report exact -14 LUFS if the measured final result differs.
+
+Return actual measured values.
+
+## 7.6 Mastering Result Contract
+
+Canonical result:
+
+{
+  "ok": true,
+  "target": {
+    "integratedLufs": -14,
+    "truePeakDbtp": -1
+  },
+  "measured": {
+    "integratedLufs": -14.1,
+    "truePeakDbtp": -1.0
+  },
+  "normalizationGainDb": 2.4,
+  "limiterActive": true,
+  "sampleRate": 48000,
+  "channels": 2,
+  "durationSamples": 504000,
+  "warnings": [],
+  "error": null
+}
+
+The example values are schema examples only.
+
+Never hardcode them.
+
+Every reported result must come from the actual processing output.
+
+# 8. AUDIO/VIDEO SYNCHRONIZATION
+
+Use the Phase 1 rational timeline as the single source of truth.
+
+Required:
+- Rational FPS.
+- Integer video frame index.
+- Integer audio sample index.
+- Explicit time-base conversion.
+- Stable audio origin.
+- Stable video origin.
+- Encoder delay/priming handling.
+- AAC frame-boundary handling.
+- Proper muxer finalization.
+- No dependence on wall-clock timestamps.
+
+For video:
+
+PTS_us(f) =
+floor(f * 1,000,000 * fpsDenominator / fpsNumerator)
+
+For audio, derive PTS from the corresponding sample/time-base representation.
+
+Do not synchronize audio against:
+- UI playback callbacks.
+- Delayed WebView bridge messages.
+- MediaCodec callback arrival times.
+- Wall-clock time.
+
+The logical timeline must remain stable.
+
+## 8.1 Sync Acceptance
+
+Define a measurable tolerance.
+
+Target:
+- Exact logical alignment at the source sample/frame timeline mapping.
+- Final muxed audio/video synchronization drift no greater than one video frame.
+- Preferably remain within 20 ms where codec and container behavior permit.
+
+Measure actual output.
+
+Do not claim zero drift without testing the produced media.
+
+Explicitly account for:
+- Audio encoder priming.
+- Padding.
+- Decoder delay.
+- Muxer time-base conversion.
+- Fractional frame rates.
+- Variable input audio sample rates.
+- Audio resampling.
+
+## 8.2 Export Failure Handling
+
+Handle:
+- Missing audio stem.
+- Corrupt VO.
+- Unsupported codec.
+- Resampling failure.
+- DSP allocation failure.
+- Muxer failure.
+- Encoder failure.
+- Interrupted export.
+- Insufficient storage.
+
+A failed audio-processing step must not produce a falsely successful MP4.
+
+If an audio stem is intentionally omitted, record that omission explicitly.
+
+# 9. CROSS-PHASE CONTRACTS
+
+Implement and document:
+
+## 9.1 Word Timeline API
+
+Exact signatures and semantics:
+
+audio.atWord(keyword, occurrenceIndex)
+
+audio.betweenWords(startWord, endWord)
+
+timeline.atWord(keyword, options)
+
+Document:
+- Matching rules.
+- Word indexing.
+- Duplicate handling.
+- Absolute-time evaluation.
+- No-match behavior.
+- Callback safety.
+
+## 9.2 Subtitle API
+
+Document exact interfaces for:
+- Transcript import.
+- Word timestamp loading.
+- Karaoke line grouping.
+- Active word evaluation.
+- Subtitle styling.
+- Safe-zone positioning.
+- Subtitle export/rendering.
+
+## 9.3 Audio Asset Contract
+
+Use local asset IDs from the Vault.
+
+Do not store absolute storage paths in project JSON.
+
+Audio references must resolve through the local manifest.
+
+## 9.4 Ducking Data Contract
+
+Expose the canonical curve and settings to:
+- JavaScript preview.
+- Kotlin master bus.
+- Phase 5 timeline.
+
+Do not maintain inconsistent copies.
+
+## 9.5 Mastering Event Contract
+
+Use protocolVersion 120.
+
+Logical events:
+
+audio.analysis.started
+audio.analysis.progress
+audio.analysis.completed
+audio.analysis.failed
+
+audio.alignment.started
+audio.alignment.progress
+audio.alignment.completed
+audio.alignment.failed
+
+audio.mastering.started
+audio.mastering.progress
+audio.mastering.completed
+audio.mastering.failed
+
+Every event must preserve projectId and requestId where applicable.
+
+# 10. PHASE 4 TESTING REQUIREMENTS
+
+## 10.1 Word Alignment Tests
+
+Use real recorded fixtures with verified transcripts.
+
+Include:
+- Indonesian speech.
+- English speech.
+- Pauses.
+- Short words.
+- Long words.
+- Numbers.
+- Punctuation.
+- Mixed-language speech.
+- Repeated words.
+- Background noise.
+- Silent regions.
+
+Verify:
+[ ] Every retained word has valid boundaries.
+[ ] Word sequence is preserved.
+[ ] No fake word is invented.
+[ ] Confidence metadata is valid.
+[ ] Approximate alignment is labeled correctly.
+[ ] Empty transcript is handled.
+[ ] User correction persists.
+[ ] Atomic writing survives failure.
+[ ] Missing model does not cause fake success.
+
+Compare against a manually verified timing reference.
+
+Use a measurable boundary error report.
+
+Do not promise a universal alignment accuracy.
+
+## 10.2 Karaoke Tests
+
+[ ] Correct active word at exact boundary.
+[ ] Correct word progress.
+[ ] Correct punctuation rendering.
+[ ] Duplicate word selection works.
+[ ] Safe-zone rendering works.
+[ ] Text remains readable.
+[ ] Scrubbing backwards produces correct word.
+[ ] Export matches preview timing.
+
+## 10.3 Timeline API Tests
+
+[ ] audio.atWord works.
+[ ] audio.betweenWords works.
+[ ] timeline.atWord works.
+[ ] Missing keyword returns correct result.
+[ ] Trigger timing is deterministic.
+[ ] Scrubbing does not duplicate SFX side effects.
+[ ] Camera pulses use absolute time.
+[ ] Highlighting works in legacy and modular projects.
+[ ] v11.5 audio-reactive SoA v2 remains functional.
+
+## 10.4 Ducking Tests
+
+Use a known VO fixture and BGM fixture.
+
+Verify:
+[ ] Threshold detection.
+[ ] Attack behavior.
+[ ] Release behavior.
+[ ] Gain reduction.
+[ ] Silence restoration.
+[ ] Duplicate curve evaluation.
+[ ] Curve monotonic time ordering.
+[ ] Preview and export use identical curve data.
+[ ] NLE curve matches the authoritative curve.
+[ ] No gain discontinuities beyond configured smoothing behavior.
+
+## 10.5 Mastering Tests
+
+Use controlled PCM fixtures.
+
+Include:
+- Silence.
+- Low-level voice.
+- High-level voice.
+- Loud transient SFX.
+- Dense BGM.
+- Multiple stems.
+- Different channel configurations.
+
+Verify:
+[ ] High-pass filter behavior.
+[ ] Compression behavior.
+[ ] Channel mixing.
+[ ] No integer overflow.
+[ ] Integrated LUFS measurement.
+[ ] True-peak measurement.
+[ ] Limiter behavior.
+[ ] Final re-measurement.
+[ ] Silent input handling.
+[ ] Actual result reporting.
+[ ] No fake -14 LUFS result.
+
+## 10.6 Audio/Video Sync Tests
+
+Generate test output with:
+- Known audio impulse positions.
+- Known video frame markers.
+- Multiple frame rates.
+- At least one fractional frame-rate configuration if supported.
+
+Verify final muxed timestamps and decoded output.
+
+[ ] Frame PTS are monotonic.
+[ ] Audio sample timeline is monotonic.
+[ ] Audio/video origin is correct.
+[ ] Encoder delay is accounted for.
+[ ] AAC padding is accounted for.
+[ ] Audio/video drift is measured.
+[ ] Final file decodes correctly.
+
+# 11. PHASE 4 DEFINITION OF DONE
+
+[ ] wordTimestamps.json exists with validated schema.
+[ ] Offline transcript-guided alignment works.
+[ ] Alignment method is honestly labeled.
+[ ] No fake neural forced alignment.
+[ ] Optional offline recognition works if genuinely available.
+[ ] Optional BYOK path works without mandatory internet.
+[ ] Secure key handling is verified.
+[ ] Auto-Karaoke works without manual SRT.
+[ ] audio.atWord exists.
+[ ] audio.betweenWords exists.
+[ ] timeline.atWord exists.
+[ ] Trigger behavior is scrub-safe.
+[ ] v11.5 audio-reactive SoA v2 remains intact.
+[ ] Automatic BGM ducking is implemented.
+[ ] Ducking curve is canonical.
+[ ] Preview and export share the same curve.
+[ ] Kotlin offline PCM mastering exists.
+[ ] High-pass and VO dynamics work.
+[ ] Integrated loudness measurement exists.
+[ ] True-peak limiter exists.
+[ ] -14 LUFS normalization target is enforced where physically achievable.
+[ ] Final measured loudness is reported honestly.
+[ ] -1 dBTP target is verified.
+[ ] Rational audio/video synchronization works.
+[ ] Encoder delay/padding is accounted for.
+[ ] Actual output sync tests pass.
+[ ] All relevant JS tests pass.
+[ ] Relevant Android tests pass.
+[ ] Gradle APK build succeeds.
+[ ] No mandatory cloud dependency was introduced.
+[ ] No TODO/stub remains.
+
+# 12. FINAL REPORT
+
+Provide:
+
+## A. Modified Files
+Exact paths.
+
+## B. Alignment Engine
+Actual alignment methods, supported languages, confidence semantics, accuracy test results.
+
+## C. wordTimestamps.json
+Final schema and validation rules.
+
+## D. Auto-Karaoke
+Rendering API, grouping, safe-zone behavior.
+
+## E. Audio APIs
+Exact audio.atWord, audio.betweenWords, timeline.atWord signatures.
+
+## F. Ducking
+Parameters, curve schema, preview/export identity.
+
+## G. Mastering Bus
+DSP architecture, LUFS algorithm, limiter, true-peak measurement.
+
+## H. Synchronization
+Rational time-base, AAC priming/padding, measured drift.
+
+## I. Tests and Build
+Actual commands and outputs.
+
+## J. Limitations
+Unsupported models, codecs, recognition modes, or device restrictions.
+
+## K. Next Phase Readiness
+READY / READY WITH DOCUMENTED LIMITATIONS / BLOCKED.
+
+Do not start Phase 5 automatically.

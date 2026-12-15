@@ -511,7 +511,7 @@ test("v5.0 Zero Docs-Drift: skill.md, MasterPromptV50.kt, and studio-engine.js d
     assert.ok(SKILL_MD.includes(tok), `skill.md missing v5.0 token: ${tok}`);
     assert.ok(MASTER_PROMPT_V50.includes(tok), `MasterPromptV50.kt missing v5.0 token: ${tok}`);
   }
-  assert.ok(SKILL_MD.includes("10.0"), "skill.md must declare v10.0");
+  assert.ok(SKILL_MD.includes("12.0"), "skill.md must declare v12.0");
   assert.ok(ENGINE_JS.includes("safeRect"), "studio-engine.js missing safeRect");
   assert.ok(ENGINE_JS.includes("matchCutZoom"), "studio-engine.js missing matchCutZoom");
   assert.ok(ENGINE_JS.includes("kineticSplit"), "studio-engine.js missing kineticSplit");
@@ -576,15 +576,20 @@ test("v5.0 Zero Ghost APIs: skill.md and MasterPromptV50.kt contain no non-exist
   }
 });
 
-test("v5.0+ canonical JS Golden Examples in skill.md execute cleanly and render non-blank frames", async () => {
-  const recipeSection = SKILL_MD.split("## 8. Canonical Golden Examples")[1] || "";
-  const codeBlockRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```js\n([\s\S]*?)```/g;
+test("v5.0+ canonical preserved JS Golden Examples execute cleanly and render non-blank frames", async () => {
+  const tplSrc = fs.readFileSync(
+    path.join(ROOT, "app/src/main/java/app/codetovideo/studio/core/StudioTemplatesV115.kt"),
+    "utf8"
+  );
+  const codeBlockRe = /val\s+(GOLDEN_0\d_[A-Z0-9_]+):\s*String\s*=\s*"""([\s\S]*?)"""\.trimIndent\(\)/g;
   const recipes = [];
   let m;
-  while ((m = codeBlockRe.exec(recipeSection)) !== null) {
-    recipes.push({ name: m[1].trim(), code: m[2].trim() });
+  while ((m = codeBlockRe.exec(tplSrc)) !== null) {
+    if (!m[1].includes("REMOTION_TSX")) {
+      recipes.push({ name: m[1].trim(), code: m[2].replace(/\$\{'\$'\}/g, "$").trim() });
+    }
   }
-  assert.ok(recipes.length >= 2, `Expected >= 2 JS Golden Examples in skill.md, got ${recipes.length}`);
+  assert.ok(recipes.length >= 2, `Expected >= 2 preserved JS Golden Examples in StudioTemplatesV115.kt, got ${recipes.length}`);
 
   const { sandbox, errors } = createV50Sandbox({ simulateBlackGl: true });
   for (const recipe of recipes) {

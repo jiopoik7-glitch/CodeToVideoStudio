@@ -41,19 +41,19 @@ class DocsDriftAndRegressionTest {
     }
 
     @Test
-    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1150() {
-        assertEquals("v11.5", AppVersion.DISPLAY)
-        assertEquals("v11.5.0", AppVersion.FULL)
+    fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1200() {
+        assertEquals("v12.0", AppVersion.DISPLAY)
+        assertEquals("v12.0.0", AppVersion.FULL)
 
         val gradleFile = resolveRepoFile("build.gradle.kts")
         val gradleText = gradleFile.readText()
         assertTrue(
-            "app/build.gradle.kts must declare versionName = \"11.5.0\"",
-            gradleText.contains("versionName = \"11.5.0\"")
+            "app/build.gradle.kts must declare versionName = \"12.0.0\"",
+            gradleText.contains("versionName = \"12.0.0\"")
         )
         assertTrue(
-            "app/build.gradle.kts must declare versionCode = 115",
-            Regex("""versionCode\s*=\s*115\b""").containsMatchIn(gradleText)
+            "app/build.gradle.kts must declare versionCode = 120",
+            Regex("""versionCode\s*=\s*120\b""").containsMatchIn(gradleText)
         )
         assertTrue(
             "app/build.gradle.kts must declare minSdk = 29",
@@ -76,8 +76,8 @@ class DocsDriftAndRegressionTest {
             skillText.contains(AppVersion.DISPLAY)
         )
         assertTrue(
-            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v11.5'",
-            skillText.contains("HYBRID ONLINE ASSET SYSTEM v11.5")
+            "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v12.0'",
+            skillText.contains("HYBRID ONLINE ASSET SYSTEM v12.0")
         )
     }
 
@@ -93,8 +93,8 @@ class DocsDriftAndRegressionTest {
         )
         val contractText = rootContract.readText()
         assertTrue(
-            "runtime-api-contract.json must declare contractVersion 11.5.0",
-            contractText.contains("\"contractVersion\": \"11.5.0\"")
+            "runtime-api-contract.json must declare contractVersion 12.0.0",
+            contractText.contains("\"contractVersion\": \"12.0.0\"")
         )
 
         val skillText = resolveRepoFile("src/main/assets/docs/skill.md").readText()
@@ -121,8 +121,8 @@ class DocsDriftAndRegressionTest {
             }
         }
         assertTrue(
-            "studio-engine.js must expose STUDIO_RUNTIME_VERSION 11.5.0",
-            engineText.contains("\"11.5.0\"")
+            "studio-engine.js must expose STUDIO_RUNTIME_VERSION 12.0.0",
+            engineText.contains("\"12.0.0\"")
         )
     }
 
@@ -313,7 +313,7 @@ class DocsDriftAndRegressionTest {
             selectedFeatureIds = setOf("safe_layout", "hybrid_v9_hdri_3d", "hybrid_v9_stock_fonts_icons"),
             networkAssetMode = "hybrid_v9"
         )
-        assertTrue(hybridWizardPrompt.contains("v11.5.0"))
+        assertTrue(hybridWizardPrompt.contains("v12.0.0"))
         assertTrue(hybridWizardPrompt.contains("onlineAssets"))
         assertTrue(hybridWizardPrompt.contains("loadHDRI"))
         assertTrue(hybridWizardPrompt.contains("online.photo"))

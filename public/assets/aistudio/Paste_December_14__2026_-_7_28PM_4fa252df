@@ -1,0 +1,1240 @@
+# PHASE 3 — AETHER CINEMA AI DIRECTOR
+# SEMANTIC DSL + RELATIONAL PLACEMENT + PHYSICAL CAMERA GRAMMAR
+# MODULAR MULTI-SCENE RUNNER + PRE-FLIGHT VISUAL ANTI-SLOP LINTER
+
+PROJECT: CodeToVideo Studio v12.0.0
+EDITION: Aether Cinema Edition
+DEPENDENCIES:
+- Phase 1: Persistent Scene Graph and Dual-Speed Renderer.
+- Phase 2: LookDev, Geometry, Post-Processing, stage25d, rig2d, Vault, GLB.
+
+EXECUTION MODE: FULL IMPLEMENTATION.
+POLICY: ZERO-STUB · ZERO-TODO · DETERMINISTIC · OFFLINE-FIRST · BUILDABLE CHECKPOINT.
+
+<ROLE>
+
+Act as a Principal Procedural Scene Architecture Engineer, Semantic Cinema DSL Architect, Computational Geometry Engineer, Cinematography Systems Engineer, Modular Timeline Architect, and Static/Runtime Validation Engineer.
+
+Build the AI Director layer on top of the actual Phase 1 and Phase 2 production implementations.
+
+The purpose is to allow an AI model to express creative intent using high-level semantic instructions instead of manually guessing raw mesh coordinates, lighting configurations, camera transforms, and rendering parameters.
+
+All semantic instructions must resolve into real, deterministic Three.js scene operations.
+
+Do not build a decorative API facade that merely stores configuration without affecting the actual scene.
+
+</ROLE>
+
+# 0. PRE-IMPLEMENTATION GATE
+
+Before editing:
+
+1. Read docs/V12_ARCHITECTURE_BLUEPRINT.md.
+2. Inspect the completed Phase 1 report and source code.
+3. Inspect the completed Phase 2 report and source code.
+4. Verify actual sc.geo.* signatures.
+5. Verify actual sc.mat.* signatures.
+6. Verify actual sc.ibl.* signatures.
+7. Verify actual sc.post.* interfaces.
+8. Verify stage25d.* and rig2d.* implementations.
+9. Inspect the persistent scene lifecycle.
+10. Inspect the GLB/model system.
+11. Inspect the project asset manifest.
+12. Inspect the current timeline and project-loading architecture.
+13. Inspect actual camera and geometry coordinate conventions.
+14. Identify the existing unit scale.
+15. Run the existing Android build before modification.
+
+Never invent APIs based on the original specification if the real implementation differs.
+
+Preserve all existing Phase 1 and Phase 2 contracts.
+
+Do not start Phase 4, Phase 5, or Phase 6.
+
+# 1. SEMANTIC SPATIAL PLACEMENT — sc.place.*
+
+Implement a relational scene placement engine that converts semantic object relationships into actual geometric transforms.
+
+Required API surface:
+
+sc.place(obj)
+
+Supported fluent operations:
+
+sc.place(obj).onTopOf(surfaceObj, options)
+
+sc.place(rig).standingOn(surfaceOrStairs, options)
+
+sc.place(items).clingingTo(targetMesh, options)
+
+sc.place(obj).nextTo(refObj, options)
+
+The API must operate on actual Three.js objects or valid object collections registered in the scene graph.
+
+## 1.1 Placement Engine Architecture
+
+Create a centralized spatial placement resolver.
+
+The resolver must:
+- Read the actual geometry bounds.
+- Update world matrices before measurement.
+- Account for parent transformations.
+- Account for object rotation.
+- Convert world-space and local-space transforms correctly.
+- Resolve object anchors.
+- Respect target surface orientation where requested.
+- Apply the final transform to the correct parent hierarchy.
+- Recompute world bounds after placement.
+- Return a measurable placement result.
+
+Do not calculate placement using only object position or manually guessed Y heights.
+
+Use:
+- THREE.Box3 where suitable.
+- Geometry bounding information.
+- Raycasting where surface sampling is needed.
+- Surface normals where orientation matters.
+- World/local matrix conversion.
+- Actual target mesh geometry.
+
+For rotated or irregular objects, use an appropriate geometric approximation beyond an untransformed axis-aligned box where required.
+
+## 1.2 Coordinate and Unit Contract
+
+Read the actual engine coordinate system and establish one canonical coordinate convention.
+
+The semantic placement API must document:
+
+- Up axis.
+- Forward axis.
+- Right axis.
+- World unit scale.
+- Distance units.
+- Angle units.
+- Anchor conventions.
+
+Do not silently switch coordinate systems.
+
+The target placement accuracy is:
+
+- Exact geometric contact within the numerical precision of the geometry/resolution method.
+- Configurable placement tolerance.
+- Default residual gap target: 0.00 mm as a geometric design objective.
+- Reported residual errors must use the repository's actual world-unit conversion.
+
+Floating-point arithmetic and imperfect collision geometry may require a documented numerical epsilon.
+
+Do not fake 0.00 mm by hardcoding the reported value.
+
+A placement operation must expose its actual residual estimate.
+
+## 1.3 onTopOf
+
+Required signature:
+
+sc.place(obj).onTopOf(surfaceObj, {
+  anchor: "BOTTOM_CENTER",
+  offsetX: 0,
+  offsetZ: 0,
+  rotateY: 0,
+  alignNormal: false
+});
+
+Requirements:
+
+1. Resolve object and surface world bounds.
+2. Determine the selected object anchor.
+3. Determine the target surface contact point.
+4. Calculate the transform required for geometric contact.
+5. Apply optional offsets after contact resolution.
+6. Respect rotation.
+7. Verify residual gap or penetration.
+8. Return the resolved placement result.
+
+Support reasonable anchors such as:
+- CENTER.
+- BOTTOM_CENTER.
+- TOP_CENTER.
+- FRONT_CENTER.
+- CUSTOM where supported.
+
+For non-horizontal surfaces, use target surface normal when alignNormal is enabled.
+
+Do not assume every surface is a horizontal plane.
+
+Return:
+
+{
+  "ok": true,
+  "operation": "onTopOf",
+  "objectId": "object-id",
+  "targetId": "surface-id",
+  "transform": {
+    "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    }
+  },
+  "residualGapMm": 0,
+  "penetrationMm": 0,
+  "diagnostics": []
+}
+
+Values must be measured from the actual resulting geometry.
+
+## 1.4 standingOn
+
+Required signature:
+
+sc.place(rig).standingOn(surfaceOrStairs, {
+  step: 0,
+  x: 0,
+  z: 0,
+  pose: "standing",
+  facing: "front"
+});
+
+Requirements:
+
+- Detect whether the target is a flat surface or stairs.
+- Support explicit step selection.
+- Determine valid foot contact.
+- Account for rig bounding dimensions.
+- Preserve character orientation.
+- Position the rig relative to the selected landing surface.
+- Prevent obvious floor penetration.
+- Avoid placing feet between stair steps.
+- Keep the existing rig hierarchy intact.
+
+When the target is stairs:
+- Read actual stair geometry.
+- Resolve the requested step.
+- Determine the relevant tread surface.
+- Validate the rig footprint.
+- Return a clear placement error when the selected step does not exist.
+
+Do not invent step heights.
+
+When no explicit step is supplied, use a deterministic, documented selection rule.
+
+## 1.5 clingingTo
+
+Required signature:
+
+sc.place(items).clingingTo(targetMesh, {
+  count: 12,
+  seed: 707,
+  normalOffset: 0.01,
+  scaleRange: [0.8, 1.2]
+});
+
+Requirements:
+
+- Use deterministic surface sampling.
+- Respect the requested count.
+- Use a stable seeded PRNG.
+- Sample actual target surface geometry.
+- Derive the surface normal.
+- Orient each instance appropriately.
+- Apply normalOffset.
+- Apply deterministic scale variation.
+- Use InstancedMesh when the object structure permits.
+- Keep individual instances addressable where required.
+
+Sampling must not depend on Math.random().
+
+Use a deterministic sampling algorithm suitable for the actual geometry.
+
+Reject:
+- Invalid seed.
+- Negative count.
+- Invalid scale ranges.
+- Missing target geometry.
+- Non-finite normal offsets.
+
+Repeated calls with identical inputs must produce identical instance transforms.
+
+## 1.6 nextTo
+
+Required signature:
+
+sc.place(obj).nextTo(refObj, {
+  side: "right",
+  gap: 0.1,
+  alignBottom: true
+});
+
+Support:
+- left.
+- right.
+- front.
+- back.
+
+Determine the relative placement using actual transformed bounds.
+
+Define the meaning of each side in the canonical world coordinate system.
+
+Prevent overlap unless an explicitly requested gap or collision tolerance permits it.
+
+## 1.7 Placement Result Contract
+
+All placement methods must use a consistent return shape.
+
+Canonical result:
+
+{
+  "ok": true,
+  "operation": "nextTo",
+  "objectId": "object-id",
+  "targetId": "reference-id",
+  "resolved": true,
+  "residualGapMm": 0,
+  "penetrationMm": 0,
+  "warnings": [],
+  "error": null
+}
+
+Failure:
+
+{
+  "ok": false,
+  "operation": "nextTo",
+  "objectId": "object-id",
+  "targetId": "reference-id",
+  "resolved": false,
+  "warnings": [],
+  "error": {
+    "code": "PLACEMENT_TARGET_INVALID",
+    "message": "Target geometry is unavailable",
+    "details": {}
+  }
+}
+
+Do not silently return success after failed geometric resolution.
+
+# 2. ONE-LINE CINEMATIC LOOKDEV — sc.lookdev.*
+
+Implement:
+
+sc.lookdev(preset, overrides)
+
+Required presets:
+
+1. blender_macro_botanical
+2. atelier_product_glass
+3. chiaroscuro_cinema
+4. golden_hour_story
+5. midnight_neon_editorial
+6. illustrated_25d_history
+
+The sixth preset must be specifically tuned for:
+- stage25d depth separation.
+- Warm-versus-cool visual contrast.
+- Atmospheric depth.
+- Volumetric doorway/window illumination.
+- Layered foreground/midground/background.
+- Dust-mote visual effects.
+- Controlled rim lighting.
+- 2.5D depth-aware DoF.
+
+## 2.1 Preset Composition
+
+Each preset must resolve into an actual unified LookDev configuration.
+
+It must coordinate:
+
+- AgX tone mapping.
+- Procedural Studio IBL.
+- Key light.
+- Fill light.
+- Rim light.
+- Ambient contribution.
+- Fog.
+- Physical material defaults.
+- GTAO/SSAO.
+- Depth-of-field.
+- God rays.
+- Halation.
+- Film grain.
+- Color balance.
+- Quality tier.
+
+Use only Phase 2 functionality that actually exists.
+
+Do not invent post-processing passes.
+
+## 2.2 Preset Configuration
+
+A preset must have stable defaults.
+
+Allow selective overrides.
+
+Example:
+
+sc.lookdev("atelier_product_glass", {
+  exposure: 1.0,
+  environmentIntensity: 1.2,
+  filmGrain: 0.08,
+  halation: 0.25
+});
+
+Validate all override properties.
+
+Unknown properties must either:
+- Be explicitly supported as extension values.
+- Or produce an actionable validation warning.
+
+Do not silently accept unsupported settings.
+
+## 2.3 Preset Resolution
+
+Canonical return:
+
+{
+  "ok": true,
+  "preset": "atelier_product_glass",
+  "configuration": {},
+  "activeFeatures": [],
+  "degradedFeatures": [],
+  "warnings": [],
+  "error": null
+}
+
+The configuration must be applied to the real renderer and scene.
+
+Do not merely return a JSON configuration without activating it.
+
+## 2.4 Preset Quality Adaptation
+
+Each preset must account for:
+- VIEWPORT_PREVIEW.
+- CINEMA_EXPORT.
+- Actual GPU capability tier.
+- Active post-processing availability.
+
+If a preset requests god rays but the device cannot execute the relevant Phase 2 pass:
+- Keep the rest of the preset operational.
+- Report the missing feature.
+- Use the documented fallback if one exists.
+- Never claim the full preset is active without qualification.
+
+# 3. PHYSICAL CINEMATOGRAPHY GRAMMAR — sc.cam.direct.*
+
+Implement:
+
+sc.cam.direct(config)
+
+Required shots:
+
+- macro_orbit_reveal.
+- dolly_push.
+- crane_rise.
+- handheld_intimate.
+- whip_pan_cut.
+- multiplane_drift.
+- rack_focus_dialogue.
+
+## 3.1 Configuration Contract
+
+Canonical input:
+
+{
+  "shot": "dolly_push",
+  "lensMM": 50,
+  "fStop": 2.8,
+  "focusTarget": "object-id",
+  "handheldMicro": {
+    "enabled": false,
+    "amplitude": 0.01,
+    "frequency": 1.0,
+    "seed": 707
+  },
+  "clearObstacles": true,
+  "durationInFrames": 90,
+  "easing": "cinematic_smooth"
+}
+
+All time-varying movement must be evaluated using the absolute frame state supplied by Phase 1.
+
+Never incrementally move the camera using the previously rendered position.
+
+## 3.2 Physical Lens Configuration
+
+Support:
+
+- lensMM.
+- fStop.
+- focusTarget.
+- Focus distance.
+- Camera focal parameters.
+- Depth-of-field integration.
+- Optional exposure adjustments.
+- Camera motion path.
+
+The implementation must correctly translate optical parameters into the repository's actual camera/DoF conventions.
+
+A nominal 85 mm lens must not be implemented merely by changing an unrelated camera zoom value without defining the optical mapping.
+
+Document the projection assumptions.
+
+For PerspectiveCamera:
+- Preserve aspect ratio.
+- Preserve valid FOV behavior.
+- Define the mapping between focal length and camera sensor assumptions.
+- Ensure target framing remains deterministic.
+
+## 3.3 Shot Implementations
+
+Each shot must have a real parameterized trajectory.
+
+macro_orbit_reveal:
+- Deterministic orbit path.
+- Subject framing.
+- Focus tracking.
+- Controlled camera distance.
+
+dolly_push:
+- Deterministic forward movement.
+- Stable focal target.
+- Smooth easing.
+
+crane_rise:
+- Vertical camera translation.
+- Controlled orientation.
+- Valid ground clearance.
+
+handheld_intimate:
+- Small deterministic noise motion.
+- Seeded profile.
+- Bounded angular and positional amplitude.
+- No random per-frame state.
+
+whip_pan_cut:
+- Deterministic rotation profile.
+- Bounded motion.
+- Designed transition compatibility.
+- No unbounded camera velocity.
+
+multiplane_drift:
+- Camera motion calibrated for stage25d layers.
+- Controlled parallax.
+- Stable perspective.
+- No unintended near-plane clipping.
+
+rack_focus_dialogue:
+- Camera transforms remain stable.
+- Focus distance moves deterministically between targets.
+- DoF integration uses the Phase 2 depth-aware pipeline.
+- The focus transition is not a generic screen blur.
+
+## 3.4 Handheld Noise
+
+Use seeded deterministic noise, such as the repository's available Perlin/Simplex implementation.
+
+Input must include:
+- Stable seed.
+- Absolute sampleTimeSec.
+- Frequency.
+- Amplitude.
+- Optional axis weighting.
+
+Same seed and same time must produce identical motion.
+
+Never use Math.random().
+
+## 3.5 clearObstacles
+
+Implement a practical camera clearance system using actual scene geometry.
+
+Where possible:
+- Raycast or sweep from camera target to camera position.
+- Detect relevant walls, floors, stairs, and blocking props.
+- Resolve camera position to a valid non-penetrating region.
+- Apply a configurable clearance margin.
+
+Exclude:
+- Decorative particles when appropriate.
+- HUD layers.
+- Explicitly ignored objects.
+- Non-collidable meshes.
+
+Do not claim a complete physical collision engine.
+
+When valid clearance cannot be resolved:
+- Return a warning.
+- Preserve a safe camera fallback.
+- Never create NaN transforms.
+
+## 3.6 Camera Return Contract
+
+Return a camera controller handle with a documented interface.
+
+Logical contract:
+
+{
+  "ok": true,
+  "shot": "dolly_push",
+  "cameraId": "main-camera",
+  "durationInFrames": 90,
+  "active": true,
+  "warnings": [],
+  "error": null
+}
+
+The actual object may expose internal methods, but external project JSON must only store serializable configuration.
+
+# 4. MODULAR MULTI-SCENE PROJECT RUNNER
+
+Implement:
+
+project.json
+lookdev.js
+scenes/scene_01.js
+scenes/scene_02.js
+...
+overrides.json
+
+Preserve full compatibility with existing single-file projects.
+
+## 4.1 Project Structure
+
+Use:
+
+project.json
+lookdev.js
+overrides.json
+assets/
+  manifest.json
+scenes/
+  scene_01.js
+  scene_02.js
+  scene_03.js
+
+The actual project structure may include additional validated assets and metadata.
+
+## 4.2 project.json Schema
+
+Use a canonical structure compatible with the Phase 0 blueprint:
+
+{
+  "format": "codetovideo-project",
+  "schemaVersion": 120,
+  "projectId": "project-uuid",
+  "name": "Aether Cinema Project",
+  "settings": {
+    "width": 1080,
+    "height": 1920,
+    "fps": {
+      "numerator": 30,
+      "denominator": 1
+    },
+    "durationInFrames": 300,
+    "colorSpace": "srgb",
+    "renderMode": "CINEMA_EXPORT",
+    "qualityTier": "MOBILE_BALANCED"
+  },
+  "entry": "scenes/scene_01.js",
+  "lookdev": "lookdev.js",
+  "scenes": [
+    {
+      "id": "scene_01",
+      "source": "scenes/scene_01.js",
+      "startFrame": 0,
+      "durationInFrames": 120,
+      "transitionOut": {
+        "type": "crossfade",
+        "durationInFrames": 12
+      }
+    },
+    {
+      "id": "scene_02",
+      "source": "scenes/scene_02.js",
+      "startFrame": 108,
+      "durationInFrames": 120,
+      "transitionOut": {
+        "type": "match_cut_zoom",
+        "durationInFrames": 12
+      }
+    }
+  ],
+  "assetsManifest": "assets/manifest.json",
+  "overrides": "overrides.json"
+}
+
+Use the project timeline and transition model established in the architecture blueprint.
+
+Do not accidentally double-count transition duration.
+
+Document whether scene start frames represent:
+- Independent scene start.
+- Overlap start.
+- Or transition boundary.
+
+Choose one canonical model and validate it consistently.
+
+## 4.3 Scene Module Contract
+
+Every v12 scene must have a documented lifecycle.
+
+Suggested structure:
+
+export const sceneMeta = {
+  id: "scene_01",
+  schemaVersion: 120
+};
+
+export function setup(sceneContext) {
+  // Create scene-owned resources.
+}
+
+export function onFrame(state) {
+  // Evaluate absolute local frame/time.
+}
+
+export function dispose(sceneContext) {
+  // Release scene-owned resources.
+}
+
+If the Phase 1 lifecycle only provides setup(studio) and onFrame(state), implement a controlled scene adapter instead of creating an incompatible second lifecycle.
+
+Define how sceneContext maps to the global studio context.
+
+A scene must never access another scene's private GPU handles.
+
+## 4.4 Global and Local Timeline
+
+Define:
+
+globalFrame.
+sceneLocalFrame.
+globalTimeSec.
+localTimeSec.
+transitionProgress.
+
+Use rational FPS and integer frame indexes.
+
+Example:
+
+sceneLocalFrame = globalFrame - sceneStartFrame
+
+Clamp only where required by the declared transition model.
+
+Never use floating-point accumulated frame counters.
+
+## 4.5 GPU-Accelerated Scene Transitions
+
+Required:
+
+- crossfade.
+- whip_pan.
+- match_cut_zoom.
+- iris_wipe.
+- light_leak_flash.
+
+Each transition must:
+- Operate on actual scene outputs.
+- Use deterministic global-frame progress.
+- Have a defined duration.
+- Work during scrubbing.
+- Work in export.
+- Preserve color-space consistency.
+- Avoid FBO feedback loops.
+- Respect memory limits.
+
+If rendering both scenes simultaneously exceeds the device capability:
+- Use a lower-resolution transition target where valid.
+- Or use a documented sequential fallback.
+- Never silently skip required scene content.
+
+All transitions must have a controlled fallback.
+
+## 4.6 Scene Loading and Isolation
+
+Handle:
+- Missing scene files.
+- Invalid module exports.
+- Setup failure.
+- Runtime frame exception.
+- Invalid transition.
+- Missing assets.
+- Project reload.
+- Scene disposal.
+
+A failed scene must not corrupt another scene's renderer state.
+
+On project reload:
+- Invalidate previous scene handles.
+- Dispose old scene-owned resources safely.
+- Reuse shared resources only where ownership permits.
+- Initialize the new project under a new project/revision scope.
+
+## 4.7 overrides.json Integration
+
+Apply overrides after scene construction but before the requested frame render, following the actual architecture.
+
+Override application must:
+- Validate object IDs.
+- Validate property types.
+- Preserve source scripts.
+- Use stable object identity.
+- Apply deterministically.
+- Reject stale project revisions.
+- Avoid changing base scene definitions.
+
+# 5. PRE-FLIGHT VISUAL ANTI-SLOP LINTER — studio.lint()
+
+Implement:
+
+studio.lint(options)
+
+This must be a genuine analysis system, not a collection of hardcoded warnings.
+
+It must inspect the actual project and scene objects.
+
+## 5.1 Linter Contract
+
+Canonical call:
+
+const result = studio.lint({
+  autoFix: false,
+  categories: [
+    "geometry",
+    "materials",
+    "placement",
+    "readability",
+    "safeZone",
+    "audio",
+    "performance"
+  ]
+});
+
+Canonical result:
+
+{
+  "ok": true,
+  "projectId": "project-id",
+  "revision": 1,
+  "summary": {
+    "errorCount": 0,
+    "warningCount": 0,
+    "infoCount": 0,
+    "autoFixCount": 0
+  },
+  "issues": [],
+  "autoFixes": [],
+  "capabilities": {},
+  "error": null
+}
+
+Each issue must contain:
+
+{
+  "id": "issue-001",
+  "severity": "WARNING",
+  "category": "geometry",
+  "code": "UNBEVELED_PRIMITIVE",
+  "objectId": "object-id",
+  "message": "Primitive has no visible edge bevel",
+  "evidence": {},
+  "suggestion": "Use the appropriate sc.geo factory",
+  "autoFixAvailable": false
+}
+
+Severity:
+- ERROR.
+- WARNING.
+- INFO.
+
+Do not generate findings without an identifiable technical basis.
+
+## 5.2 Geometry and Material Audit
+
+Detect:
+- Generic primitive geometry used as a prominent hero asset.
+- Missing bevel treatment when visually relevant.
+- Materials missing required physical properties.
+- Invalid material parameters.
+- Duplicate excessive material instances.
+- Excessive segment counts.
+- Missing geometry ownership/disposal information.
+- Unintended basic/unlit materials in a LookDev scene.
+
+Do not flag every primitive as an error.
+
+Some primitives are intentionally simple.
+
+Use scene role, metadata, and actual geometry/material properties.
+
+Allow explicit exemptions.
+
+## 5.3 Bounding Box and Placement Audit
+
+Detect:
+
+- Floating objects.
+- Severe floor penetration.
+- Misaligned placement.
+- Overlapping hero objects.
+- Unintended clipping.
+- Objects outside the valid camera frame.
+
+Use actual transformed bounds.
+
+Ground penetration threshold must be configurable.
+
+Default warning:
+- Residual gap greater than 2 mm.
+- Meaningful floor penetration.
+- Invalid/unknown surface contact.
+
+Report measured values.
+
+Do not infer ground contact from only object.position.y.
+
+For unsupported or irregular geometry:
+- Mark the result uncertain.
+- Explain the limitation.
+- Do not generate false PASS results.
+
+## 5.4 HUD Legibility Audit
+
+Evaluate:
+- Text/background contrast.
+- Font size.
+- Safe-zone placement.
+- Excessive overlapping HUD elements.
+- Text clipping.
+- Text visibility against dynamic backgrounds where measurable.
+
+Use a defined color-contrast calculation for known foreground/background colors.
+
+When the background is scene-dependent:
+- Sample actual rendered regions if a reliable method exists.
+- Otherwise report UNKNOWN or REQUIRES_VISUAL_REVIEW.
+
+Do not fabricate contrast scores.
+
+## 5.5 TikTok / Reels / Shorts Safe-Zone Audit
+
+Use configurable project safe-zone profiles.
+
+Do not hardcode one platform-specific assumption into the entire runtime.
+
+A profile should define:
+- Normalized X/Y safe bounds.
+- Reserved UI areas.
+- Text exclusion margins.
+- Aspect ratio.
+- Optional custom critical rectangles.
+
+Check all eligible HUD and subtitle bounding regions.
+
+Return:
+- Object ID.
+- Bounding region.
+- Safe-region bounds.
+- Overflow amount.
+- Severity.
+
+If content is clipped:
+- Identify the exact element.
+- Suggest a corrected region.
+- Auto-fix only if the transform is unambiguous.
+
+## 5.6 Audio Compliance Audit
+
+Phase 4 introduces the complete Audio-First Director.
+
+Prepare the linter integration so it can inspect the real Phase 4 audio state.
+
+Required checks when those capabilities exist:
+- BGM ducking configuration.
+- Ducking curve availability.
+- VO/BGM overlap.
+- Mastering target configuration.
+- Measured integrated loudness.
+- True peak compliance.
+
+Do not calculate or report measured loudness before the Phase 4 measurement pipeline exists.
+
+Until verified Phase 4 measurement is available, report the measurement as NOT_AVAILABLE rather than guessing.
+
+The Phase 4 audio extension must register a genuine linter provider.
+
+## 5.7 Performance Audit
+
+Analyze:
+- Excessive draw calls where measurable.
+- Excessive geometry count.
+- Excessive texture dimensions.
+- Unnecessary full-resolution post-processing.
+- Excessive transparent layers.
+- Too many simultaneous refractive objects.
+- Expensive shadow settings.
+- Oversized asset files.
+- Missing low-quality fallback.
+
+Use actual renderer telemetry and object properties.
+
+Separate measurable issues from estimated risks.
+
+## 5.8 Safe Auto-Fix
+
+Auto-fix must be optional.
+
+Default:
+autoFix = false.
+
+Possible safe fixes:
+- Normalize invalid supported numeric ranges.
+- Apply validated placement correction.
+- Add a compatible material default where unambiguous.
+- Move a known HUD element into the safe region where the correction is unambiguous.
+- Disable a feature that is explicitly unsupported when the user's configuration allows automatic fallback.
+
+Never:
+- Replace scene source code automatically without explicit permission.
+- Delete imported assets.
+- Rewrite unknown object properties.
+- Alter project duration.
+- Change narrative sequencing.
+- Silently modify artistic color direction.
+- Override a user-selected camera shot without approval.
+
+Every auto-fix must:
+- Be reported.
+- Identify the affected object/property.
+- Preserve a reversible before-state.
+- Update project revision.
+- Be safe under arbitrary render order.
+
+# 6. CROSS-PHASE CONTRACTS
+
+Implement and document:
+
+## 6.1 Semantic Director Contract
+
+Document exact signatures for:
+- sc.place().
+- Placement fluent methods.
+- sc.lookdev().
+- sc.cam.direct().
+- studio.lint().
+
+Include:
+- Input object types.
+- Required options.
+- Optional options.
+- Return type.
+- Failure shape.
+- Error codes.
+- Deterministic behavior.
+
+## 6.2 Project Runner Events
+
+Use protocolVersion 120.
+
+Logical events:
+
+project.load.request
+project.load.started
+project.load.progress
+project.load.completed
+project.load.failed
+project.scene.changed
+project.unload.completed
+
+Each event must include:
+- requestId where applicable.
+- projectId.
+- projectRevision.
+- payload.
+- structured error when applicable.
+
+## 6.3 Linter Event Contract
+
+Logical message:
+
+studio.lint.completed
+
+Payload must contain the canonical linter result.
+
+The UI must consume the actual linter data, not reconstruct warnings independently.
+
+## 6.4 Serialization Rules
+
+Never serialize:
+- THREE.Object3D references.
+- THREE.Material instances.
+- WebGL handles.
+- Functions.
+- Circular references.
+- Runtime controller instances.
+
+Serialize only:
+- Stable IDs.
+- Asset references.
+- Validated configuration.
+- Timeline metadata.
+- Semantic parameters.
+- Project settings.
+
+# 7. PHASE 3 TESTING REQUIREMENTS
+
+Add actual automated tests.
+
+## 7.1 Placement Tests
+
+[ ] onTopOf resolves actual contact.
+[ ] Rotated bounding boxes are handled appropriately.
+[ ] World/local transform conversion works.
+[ ] Parent-transformed objects are handled.
+[ ] Non-horizontal surfaces use valid normal alignment.
+[ ] standingOn selects the correct stair tread.
+[ ] Invalid stair step returns an error.
+[ ] clingingTo produces stable deterministic transforms.
+[ ] Repeated same-seed placement matches exactly.
+[ ] nextTo respects side and gap.
+[ ] Residual measurements reflect actual geometry.
+
+## 7.2 LookDev Tests
+
+[ ] All six presets exist.
+[ ] Each preset activates its actual renderer configuration.
+[ ] Overrides are validated.
+[ ] Unsupported effects are reported.
+[ ] Preview/export configuration remains valid.
+[ ] No unsupported Phase 2 functionality is falsely advertised.
+
+## 7.3 Camera Tests
+
+[ ] All seven shots exist.
+[ ] Lens configuration produces documented projection behavior.
+[ ] Focus tracking works.
+[ ] fStop maps to the actual DoF pipeline.
+[ ] Absolute-time camera movement is deterministic.
+[ ] Handheld motion uses a stable seed.
+[ ] Whip pan is bounded.
+[ ] Multiplane drift respects layer depth.
+[ ] clearObstacles returns warnings on unresolved collisions.
+[ ] Camera evaluation is independent of previous frame order.
+
+## 7.4 Project Runner Tests
+
+Use at least three test scenes.
+
+[ ] project.json validates.
+[ ] Scene files resolve locally.
+[ ] Scene local time is correct.
+[ ] Global time is correct.
+[ ] Transition duration is correct.
+[ ] Crossfade works in arbitrary-order scrubbing.
+[ ] whip_pan works deterministically.
+[ ] match_cut_zoom works deterministically.
+[ ] iris_wipe works deterministically.
+[ ] light_leak_flash works deterministically.
+[ ] Scene failure does not corrupt another scene.
+[ ] Project reload disposes old resources.
+[ ] Legacy single-file scripts still load.
+
+## 7.5 Linter Tests
+
+[ ] Unbeveled primitive detection.
+[ ] Material validation.
+[ ] Floating-object detection.
+[ ] Floor-penetration detection.
+[ ] HUD contrast calculation.
+[ ] Safe-zone overflow detection.
+[ ] Missing feature capability reporting.
+[ ] Audio provider integration contract.
+[ ] Auto-fix preview.
+[ ] Auto-fix revision update.
+[ ] Auto-fix reversibility.
+[ ] No source modification when autoFix=false.
+
+## 7.6 Determinism
+
+Render representative frames in random order.
+
+Verify:
+- Placement results.
+- Camera paths.
+- LookDev parameters.
+- Scene transitions.
+- Linter output where scene state is unchanged.
+
+Do not let previous frame execution change any semantic result.
+
+# 8. PHASE 3 DEFINITION OF DONE
+
+[ ] sc.place() is implemented and connected to real geometry.
+[ ] onTopOf works.
+[ ] standingOn works.
+[ ] clingingTo works with deterministic sampling.
+[ ] nextTo works.
+[ ] Placement residuals are genuinely measured.
+[ ] Six sc.lookdev presets exist.
+[ ] Presets apply actual Phase 2 rendering functionality.
+[ ] sc.cam.direct exists.
+[ ] Seven required shot grammars work.
+[ ] Physical lens assumptions are documented.
+[ ] Camera focus integrates with Phase 2 DoF.
+[ ] clearObstacles has a real collision-clearance path.
+[ ] Modular project.json loading works.
+[ ] Modular scene modules work.
+[ ] lookdev.js works.
+[ ] overrides.json applies non-destructively.
+[ ] Global/local timelines are deterministic.
+[ ] Five required GPU transition types work.
+[ ] Legacy single-file projects remain compatible.
+[ ] studio.lint() exists.
+[ ] Geometry/material audit works.
+[ ] Placement audit works.
+[ ] HUD/safe-zone audit works.
+[ ] Audio lint integration is prepared without fabricated measurements.
+[ ] Auto-fix is safe and reversible.
+[ ] Cross-phase contracts are documented.
+[ ] All relevant JavaScript tests pass.
+[ ] Relevant Android build/tests pass.
+[ ] Gradle APK build succeeds.
+[ ] No TODO/stub remains.
+[ ] No Phase 4/5/6 functionality is falsely documented as completed.
+
+# 9. FINAL REPORT
+
+Provide:
+
+## A. Files
+Exact repository paths.
+
+## B. Placement APIs
+Exact signatures, actual measurement method, tolerances, test results.
+
+## C. LookDev APIs
+Six presets, real active features, degraded capabilities.
+
+## D. Camera Grammar
+Seven shot implementations and physical lens mapping.
+
+## E. Multi-Scene Runner
+Project schema, local/global timeline, transitions, scene ownership.
+
+## F. Linter
+Output schema, detection algorithms, safe auto-fixes, limitations.
+
+## G. Compatibility
+Legacy single-file and v11.5 verification.
+
+## H. Test and Build Results
+Actual commands and results.
+
+## I. Next Phase Readiness
+READY / READY WITH DOCUMENTED LIMITATIONS / BLOCKED.
+
+Do not start Phase 4 automatically.

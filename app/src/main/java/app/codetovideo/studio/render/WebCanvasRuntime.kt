@@ -239,7 +239,7 @@ object AiDebugBundleBuilder {
             appendLine("7. NOMOR FRAME:")
             appendLine("   Frame ${error.frame ?: 0}")
             appendLine()
-            appendLine("8. SIGNATURE API v11.5 TERVERIFIKASI YANG RELEVAN:")
+            appendLine("8. SIGNATURE API v12.0 TERVERIFIKASI YANG RELEVAN:")
             appendLine(relevantApis)
             appendLine()
             appendLine("9. PERILAKU DIHARAPKAN VS AKTUAL:")
@@ -252,7 +252,7 @@ object AiDebugBundleBuilder {
             appendLine(reproSteps)
             appendLine()
             appendLine("INSTRUKSI UNTUK AI:")
-            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v11.5 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
+            append("Perbaiki hanya bagian yang bermasalah mengikuti SKILL.md v12.0 dan runtime-api-contract.json. Kembalikan skrip lengkap yang berjalan deterministik di Mode Offline 100% maupun Hybrid Online tanpa fetch() langsung.")
         }
         return SecureKeyVault.redactSecrets(rawBundle)
     }
@@ -330,7 +330,7 @@ object WebViewSandboxPolicy {
             "base-uri 'none'; " +
             "form-action 'none';"
 
-    private val ALLOWED_PATH_PREFIXES = listOf("/assets/", "/libs/", "/fonts/", "/media/", "/vault/")
+    private val ALLOWED_PATH_PREFIXES = listOf("/assets/", "/libs/", "/fonts/", "/media/", "/vault/", "/project-vault/")
     private val ALLOWED_BRIDGE_MESSAGE_TYPES = setOf(
         "initProgress",
         "ready",
@@ -339,8 +339,42 @@ object WebViewSandboxPolicy {
         "frame",
         "preFlightResult",
         "userError",
-        "error"
-    )
+        "error",
+        "render.telemetry",
+        "runtime.contextLost",
+        "runtime.contextRestored",
+        "runtime.contextRestoreFailed",
+        "vault.import.request",
+        "vault.import.progress",
+        "vault.import.completed",
+        "vault.import.failed",
+        "vault.asset.deleted",
+        "vault.asset.resolve",
+        "cutout.start",
+        "cutout.progress",
+        "cutout.completed",
+        "cutout.failed",
+        "project.load.request",
+        "project.load.started",
+        "project.load.progress",
+        "project.load.completed",
+        "project.load.failed",
+        "project.scene.changed",
+        "project.unload.completed",
+        "studio.lint.completed",
+        "audio.analysis.started",
+        "audio.analysis.progress",
+        "audio.analysis.completed",
+        "audio.analysis.failed",
+        "audio.alignment.started",
+        "audio.alignment.progress",
+        "audio.alignment.completed",
+        "audio.alignment.failed",
+        "audio.mastering.started",
+        "audio.mastering.progress",
+        "audio.mastering.completed",
+        "audio.mastering.failed"
+    ) + Phase5BridgeEventV12.ALL_PHASE5_EVENT_TYPES
     private val SAFE_RELATIVE_PATH_REGEX = Regex("""^[A-Za-z0-9._\-/]+$""")
 
     private val blockedEgressCounter = AtomicInteger(0)
@@ -445,6 +479,7 @@ object WebViewSandboxPolicy {
             lower.endsWith(".webp") -> "image/webp"
             lower.endsWith(".wav") -> "audio/wav"
             lower.endsWith(".mp3") -> "audio/mpeg"
+            lower.endsWith(".m4a") -> "audio/mp4"
             lower.endsWith(".mp4") -> "video/mp4"
             lower.endsWith(".bin") -> "application/octet-stream"
             else -> "application/octet-stream"
@@ -567,6 +602,94 @@ class WebCanvasRuntime(private val context: Context) {
     private val _runtimeTelemetryFlow = MutableStateFlow(RuntimeTelemetryEvent())
     val runtimeTelemetryFlow: StateFlow<RuntimeTelemetryEvent> = _runtimeTelemetryFlow.asStateFlow()
 
+    val stageSelectionTracker: StageSelectionTracker = StageSelectionTracker()
+    private val _stageSelectionResult = MutableStateFlow<Phase5BridgeEventV12.StageSelectResult?>(null)
+    val stageSelectionResult: StateFlow<Phase5BridgeEventV12.StageSelectResult?> = _stageSelectionResult.asStateFlow()
+
+    fun clearStageSelection() {
+        stageSelectionTracker.invalidate()
+        _stageSelectionResult.value = null
+    }
+
+    fun requestStageSelection(
+        projectId: String,
+        normalizedX: Double,
+        normalizedY: Double,
+        frameIndex: Int
+    ): String {
+        val reqId = stageSelectionTracker.beginSelection(projectId, frameIndex)
+        val env = Phase5BridgeEventV12.StageSelectRequest(
+            projectId = projectId,
+            requestId = reqId,
+            normalizedX = normalizedX,
+            normalizedY = normalizedY,
+            frameIndex = frameIndex
+        ).toEnvelopeJson().toString()
+        main.post {
+            webView?.evaluateJavascript(
+                "window.studioV12 && window.studioV12.selectStageObject && window.studioV12.selectStageObject($env)",
+                null
+            )
+        }
+        return reqId
+    }
+
+    fun dispatchGizmoInteraction(event: Phase5BridgeEventV12) {
+        val env = event.toEnvelopeJson().toString()
+        main.post {
+            webView?.evaluateJavascript(
+                "window.studioV12 && window.studioV12.handleGizmoEvent && window.studioV12.handleGizmoEvent($env)",
+                null
+            )
+        }
+    }
+
+    fun dispatchCameraGesture(
+        projectId: String,
+        zoomDelta: Double,
+        orbitDeltaX: Double,
+        orbitDeltaY: Double,
+        panDeltaX: Double = 0.0,
+        panDeltaY: Double = 0.0,
+        reset: Boolean = false
+    ) {
+        val payload = JSONObject().apply {
+            put("protocolVersion", BridgeProtocolV12.PROTOCOL_VERSION)
+            put("projectId", projectId)
+            put("zoomDelta", zoomDelta)
+            put("orbitDeltaX", orbitDeltaX)
+            put("orbitDeltaY", orbitDeltaY)
+            put("panDeltaX", panDeltaX)
+            put("panDeltaY", panDeltaY)
+            put("reset", reset)
+        }.toString()
+        main.post {
+            webView?.evaluateJavascript(
+                "window.studioV12 && window.studioV12.applyCameraGesture && window.studioV12.applyCameraGesture($payload)",
+                null
+            )
+        }
+    }
+
+    fun dispatchInspectorOverride(
+        projectId: String,
+        baseRevision: Int,
+        overridesJson: JSONObject
+    ) {
+        val payload = JSONObject().apply {
+            put("protocolVersion", BridgeProtocolV12.PROTOCOL_VERSION)
+            put("projectId", projectId)
+            put("baseRevision", baseRevision)
+            put("overrides", overridesJson)
+        }.toString()
+        main.post {
+            webView?.evaluateJavascript(
+                "window.studioV12 && window.studioV12.syncInspectorOverrides && window.studioV12.syncInspectorOverrides($payload)",
+                null
+            )
+        }
+    }
+
     private fun emitTelemetry() {
         _runtimeTelemetryFlow.value = RuntimeTelemetryEvent(
             ready = ready,
@@ -645,9 +768,16 @@ class WebCanvasRuntime(private val context: Context) {
         val token: String,
         val sessionId: String,
         val future: CompletableFuture<ByteArray>,
-        var metadataReceived: Boolean = false
+        var metadataReceived: Boolean = false,
+        var verticalFlipped: Boolean = false
     )
     @Volatile private var pending: PendingFrame? = null
+
+    private val _telemetryV12 = MutableStateFlow<RenderTelemetryV12?>(null)
+    val telemetryV12: StateFlow<RenderTelemetryV12?> = _telemetryV12.asStateFlow()
+
+    @Volatile var lastExportFrameVerticalFlipped: Boolean = false
+        private set
 
     fun setPreviewProfile(profile: PreviewProfile) {
         activePreviewProfile = profile
@@ -716,6 +846,7 @@ class WebCanvasRuntime(private val context: Context) {
         runCatching { WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG) }
 
         val vaultDir = File(context.cacheDir, WebViewSandboxPolicy.VAULT_DIR_NAME).apply { mkdirs() }
+        val projectsVaultRoot = File(context.filesDir, "projects").apply { mkdirs() }
         val loader = WebViewAssetLoader.Builder()
             .setDomain(WebViewSandboxPolicy.ALLOWED_HOST)
             .addPathHandler("/assets/", SecureStudioAssetHandler(context, "web"))
@@ -723,6 +854,7 @@ class WebCanvasRuntime(private val context: Context) {
             .addPathHandler("/fonts/", SecureStudioAssetHandler(context, "fonts"))
             .addPathHandler("/media/", LocalMediaAssetHandler(context))
             .addPathHandler("/vault/", VaultAssetHandler(vaultDir))
+            .addPathHandler("/project-vault/", ProjectVaultAssetHandler(projectsVaultRoot))
             .build()
 
         // Lock down ServiceWorker requests to local origin only if supported by device WebView
@@ -1272,6 +1404,8 @@ class WebCanvasRuntime(private val context: Context) {
                         if (!matches) clearPending(IllegalStateException("Frame index atau job token tidak cocok."))
                         else {
                             current.metadataReceived = true
+                            current.verticalFlipped = json.optBoolean("verticalFlipped", false)
+                            lastExportFrameVerticalFlipped = current.verticalFlipped
                             lastRenderMs = json.optDouble("renderMs", lastRenderMs)
                             val cbGen = json.optLong("generation", 0L)
                             if (executionCoordinator.markHealthy(cbGen, current.frame, "export", null)) {
@@ -1279,6 +1413,53 @@ class WebCanvasRuntime(private val context: Context) {
                             }
                             emitTelemetry()
                         }
+                    }
+                    "render.telemetry" -> {
+                        val snap = runCatching { RenderTelemetryV12.fromJson(json) }.getOrNull()
+                        if (snap != null) {
+                            _telemetryV12.value = snap
+                        }
+                    }
+                    "stage.select.result" -> {
+                        val reqId = json.optString("requestId", "")
+                        val pid = json.optString("projectId", "")
+                        if (stageSelectionTracker.isResponseFresh(reqId, pid)) {
+                            val payload = json.optJSONObject("payload") ?: JSONObject()
+                            val ok = json.optBoolean("ok", payload.optBoolean("ok", false))
+                            val sel = payload.optBoolean("selected", false)
+                            _stageSelectionResult.value = Phase5BridgeEventV12.StageSelectResult(
+                                projectId = pid,
+                                requestId = reqId,
+                                ok = ok,
+                                selected = sel,
+                                objectId = payload.optString("objectId", "").takeIf { it.isNotBlank() && it != "null" },
+                                objectType = payload.optString("objectType", "").takeIf { it.isNotBlank() && it != "null" },
+                                position = Vec3V12.fromJson(payload.optJSONObject("position"), 0.0),
+                                rotation = Vec3V12.fromJson(payload.optJSONObject("rotation"), 0.0),
+                                scale = Vec3V12.fromJson(payload.optJSONObject("scale"), 1.0),
+                                error = json.optString("error", "").takeIf { it.isNotBlank() && it != "null" }
+                            )
+                        }
+                    }
+                    "runtime.contextLost" -> {
+                        lifecycleManager.transitionTo(
+                            RuntimeLifecycleState.Recovering,
+                            stageMessage = "WebGL context lost — memulihkan scene…"
+                        )
+                        emitTelemetry()
+                    }
+                    "runtime.contextRestored" -> {
+                        lifecycleManager.transitionTo(
+                            RuntimeLifecycleState.Ready,
+                            stageMessage = "WebGL context pulih"
+                        )
+                        emitTelemetry()
+                    }
+                    "runtime.contextRestoreFailed" -> {
+                        val errMsg = json.optJSONObject("payload")?.optString("error", "Pemulihan WebGL context gagal.")
+                            ?: "Pemulihan WebGL context gagal."
+                        lifecycleManager.transitionTo(RuntimeLifecycleState.Failed, stageMessage = errMsg)
+                        emitTelemetry()
                     }
                     "preFlightResult" -> {
                         val tok = json.optString("token", "")
@@ -1373,10 +1554,15 @@ class WebCanvasRuntime(private val context: Context) {
                 }
             }
             WebMessageCompat.TYPE_ARRAY_BUFFER -> {
-                val current = synchronized(this) { pending } ?: return
-                if (!current.metadataReceived) {
-                    clearPending(IllegalStateException("Data frame diterima tanpa metadata frame."))
-                    return
+                val current = synchronized(this) {
+                    val c = pending ?: return
+                    if (!c.metadataReceived) {
+                        pending = null
+                        c.future.completeExceptionally(IllegalStateException("Data frame diterima tanpa metadata frame."))
+                        return
+                    }
+                    pending = null
+                    c
                 }
                 val bytes = message.arrayBuffer
                 current.future.complete(bytes)
@@ -1464,8 +1650,11 @@ class WebCanvasRuntime(private val context: Context) {
         syncedSessionKey = fullKey
         lifecycleManager.updateMetadata(projectSessionId = nextSessionId)
 
+        val metaParsed = ProjectMetadataParser.parse(project.sourceBody)
         val sessionPayload = JSONObject().apply {
             put("projectSessionId", nextSessionId)
+            put("projectId", project.projectId)
+            put("schemaVersion", metaParsed.schemaVersion)
             put("sourceBody", project.sourceBody)
             put("fps", project.renderSettings.fps)
             put("D", project.renderSettings.durationSeconds)
@@ -1479,6 +1668,8 @@ class WebCanvasRuntime(private val context: Context) {
             put("overlayExportMode", project.renderSettings.overlayExportMode)
             put("audioReact", session.audioReactJson)
             put("onlineAssetMap", session.onlineAssetMapJson)
+            put("temporalSampleCount", project.renderSettings.temporalSampleCount)
+            put("shutterAngle", project.renderSettings.shutterAngle.toDouble())
         }
         val envelope = BridgeProtocolV2.buildSessionEnvelope(
             projectSessionId = nextSessionId,
@@ -1669,3 +1860,28 @@ internal class VaultAssetHandler(private val vaultRootDir: File) : WebViewAssetL
         }.getOrNull()
     }
 }
+
+/**
+ * Serves project-scoped Local Asset Vault blobs from `<filesDir>/projects/<projectId>/assets/blobs/<blob>`
+ * at `https://appassets.androidplatform.net/project-vault/<projectId>/assets/blobs/<blob>`.
+ * Rejects path traversal, arbitrary project files outside `assets/blobs/`, and cross-project escapes.
+ */
+internal class ProjectVaultAssetHandler(private val projectsRootDir: File) : WebViewAssetLoader.PathHandler {
+    override fun handle(path: String): WebResourceResponse? {
+        val clean = path.replace('\\', '/').trim()
+        if (!WebViewSandboxPolicy.isSafeRelativePath(clean)) return null
+        val parts = clean.split('/')
+        // Strictly enforce: <projectId>/assets/blobs/<filename>
+        if (parts.size != 4 || parts[1] != "assets" || parts[2] != "blobs") {
+            return null
+        }
+        val projectBlobsDir = File(File(File(projectsRootDir, parts[0]), "assets"), "blobs")
+        val resolvedFile = WebViewSandboxPolicy.resolveSafeFileInDirectory(projectBlobsDir, parts[3]) ?: return null
+        val mime = WebViewSandboxPolicy.resolveMimeType(resolvedFile.name)
+        val headers = WebViewSandboxPolicy.buildSecurityHeaders()
+        return runCatching {
+            WebResourceResponse(mime, null, 200, "OK", headers, FileInputStream(resolvedFile))
+        }.getOrNull()
+    }
+}
+

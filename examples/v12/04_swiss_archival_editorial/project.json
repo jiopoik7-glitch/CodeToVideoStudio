@@ -1,0 +1,28 @@
+{
+  "format": "codetovideo-project",
+  "schemaVersion": 120,
+  "projectId": "v12_golden_04_swiss_archival_editorial",
+  "name": "Swiss Archival Editorial + Liquid Glass HUD",
+  "revision": 1,
+  "settings": {
+    "width": 1080,
+    "height": 1920,
+    "fps": { "numerator": 30, "denominator": 1 },
+    "durationInFrames": 180,
+    "colorSpace": "srgb",
+    "renderMode": "VIEWPORT_PREVIEW",
+    "qualityTier": "MOBILE_BALANCED",
+    "seed": 12004
+  },
+  "lookdev": "lookdev.js",
+  "overrides": "overrides.json",
+  "assetsManifest": "assets/manifest.json",
+  "scenes": [
+    {
+      "id": "scene_01",
+      "source": "scenes/scene_01.js",
+      "startFrame": 0,
+      "durationInFrames": 180
+    }
+  ]
+}

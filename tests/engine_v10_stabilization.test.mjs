@@ -653,22 +653,28 @@ test("v10.0 ALL 5 built-in Remotion TSX templates transpile via Sucrase and eval
   }
 });
 
-test("v10.0/v11.5 SKILL.md Golden Examples: all canonical examples execute cleanly with zero external URLs or ghost APIs", async () => {
+test("v10.0/v11.5/v12.0 SKILL.md & Preserved Golden Examples: all canonical examples execute cleanly with zero external URLs or ghost APIs", async () => {
   const skillMd = fs.readFileSync(path.join(ROOT, "app/src/main/assets/docs/skill.md"), "utf8");
-  assert.ok(skillMd.includes("v11.5.0"), "SKILL.md must declare v11.5.0");
+  assert.ok(skillMd.includes("v12.0.0"), "SKILL.md must declare v12.0.0");
   assert.ok(!/https?:\/\/[a-zA-Z0-9]/.test(skillMd), "SKILL.md must contain zero external URLs");
 
-  const section = skillMd.split("## 8. Canonical Golden Examples")[1] || "";
-  const jsRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```js\n([\s\S]*?)```/g;
-  const tsxRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```tsx\n([\s\S]*?)```/g;
+  const tplSrc = fs.readFileSync(
+    path.join(ROOT, "app/src/main/java/app/codetovideo/studio/core/StudioTemplatesV115.kt"),
+    "utf8"
+  );
+  const tplRe = /val\s+(GOLDEN_0\d_[A-Z0-9_]+):\s*String\s*=\s*"""([\s\S]*?)"""\.trimIndent\(\)/g;
   const jsExamples = [];
   const tsxExamples = [];
   let m;
-  while ((m = jsRe.exec(section)) !== null) jsExamples.push({ name: m[1].trim(), code: m[2].trim() });
-  while ((m = tsxRe.exec(section)) !== null) tsxExamples.push({ name: m[1].trim(), code: m[2].trim() });
+  while ((m = tplRe.exec(tplSrc)) !== null) {
+    const name = m[1].trim();
+    const code = m[2].replace(/\$\{'\$'\}/g, "$").trim();
+    if (name.includes("REMOTION_TSX")) tsxExamples.push({ name, code });
+    else jsExamples.push({ name, code });
+  }
 
-  assert.ok(jsExamples.length >= 3, `Expected >= 3 JS Golden Examples in SKILL.md, found ${jsExamples.length}`);
-  assert.equal(tsxExamples.length, 1, "Expected 1 Remotion TSX Golden Example in SKILL.md");
+  assert.ok(jsExamples.length >= 4, `Expected >= 4 preserved JS Golden Examples in StudioTemplatesV115.kt, found ${jsExamples.length}`);
+  assert.equal(tsxExamples.length, 1, "Expected 1 preserved Remotion TSX Golden Example in StudioTemplatesV115.kt");
 
   const sandbox = createStudioSandbox();
   const engine = sandbox.window.StudioEngine;

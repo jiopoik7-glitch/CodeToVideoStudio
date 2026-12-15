@@ -55,12 +55,15 @@ jobs:
           echo "assets runtime-api-contract.json: $ASSETS_SHA"
           test "$ROOT_SHA" = "$ASSETS_SHA"
 
-      - name: 9. Verify SKILL.md SHA-256 parity
+      - name: 9. Verify SKILL.md & render-video-code-skill-v12.0.md SHA-256 parity
         run: |
+          V12_SHA=$(sha256sum render-video-code-skill-v12.0.md | awk '{print $1}')
           ROOT_SHA=$(sha256sum SKILL.md | awk '{print $1}')
           ASSETS_SHA=$(sha256sum app/src/main/assets/docs/skill.md | awk '{print $1}')
-          echo "root   SKILL.md:                   $ROOT_SHA"
-          echo "assets app/.../assets/docs/skill.md: $ASSETS_SHA"
+          echo "v12    render-video-code-skill-v12.0.md: $V12_SHA"
+          echo "root   SKILL.md:                         $ROOT_SHA"
+          echo "assets app/.../assets/docs/skill.md:     $ASSETS_SHA"
+          test "$V12_SHA" = "$ROOT_SHA"
           test "$ROOT_SHA" = "$ASSETS_SHA"
 
       - name: 9b. Verify contract, docs, prompt & engine parity (Phase 6)

@@ -1551,11 +1551,28 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       "playful_toon_plucks"
     ]
   });
-  const audio = Object.freeze({
+  const v12AudioDirector = typeof createV12AudioDirectorRuntime === "function"
+    ? createV12AudioDirectorRuntime({
+        wordTimestamps: message && message.wordTimestamps ? message.wordTimestamps : null,
+        duckingCurve: message && message.duckingCurve ? message.duckingCurve : null,
+        masteringResult: message && message.masteringResult ? message.masteringResult : null,
+        subtitlesConfig: (message && (message.karaokeSubtitles || (message.subtitles && message.subtitles.karaoke))) || null,
+        fps,
+        initialTimeSec: t
+      })
+    : null;
+  const audio = Object.freeze(Object.assign({
     react: audioReactApi,
     sfx,
     music
-  });
+  }, v12AudioDirector ? {
+    atWord: v12AudioDirector.atWord,
+    betweenWords: v12AudioDirector.betweenWords,
+    words: v12AudioDirector.words,
+    ducking: v12AudioDirector.ducking,
+    subtitles: v12AudioDirector.subtitles,
+    timeline: v12AudioDirector.timeline
+  } : {}));
 
   // v4.0/v5.0 Deterministic Physics & Secondary Motion Runtime APIs
   const phys2D = typeof makePhysics2DApi === "function" ? makePhysics2DApi(t) : null;
@@ -1627,6 +1644,16 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       accent: subs.accentColor || "#FF3B5C",
       yRatio: subs.yRatio !== undefined ? subs.yRatio : 0.82
     });
+  } else if (
+    v12AudioDirector &&
+    v12AudioDirector.subtitles &&
+    v12AudioDirector.subtitles.enabled &&
+    message &&
+    message.wordTimestamps &&
+    !(message.karaokeSubtitles && message.karaokeSubtitles.autoRender === false)
+  ) {
+    if (typeof __studioLayerState !== "undefined") __studioLayerState.markCaptions();
+    v12AudioDirector.subtitles.render(targetCtx, t, W, H);
   }
 }
 
@@ -1746,6 +1773,77 @@ const StudioEngine = {
   layout: typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null,
   vec2d: typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null,
   opticalFx: typeof V115_OPTICAL_FX_EXTENSIONS !== "undefined" ? V115_OPTICAL_FX_EXTENSIONS : null,
+  // Phase 1 v12.0 Core Engine APIs (schemaVersion 120 persistent scene graph + dual-speed pipe)
+  V12_SCHEMA_VERSION: typeof V12_SCHEMA_VERSION !== "undefined" ? V12_SCHEMA_VERSION : 120,
+  V12_LIFECYCLE_STATES: typeof V12_LIFECYCLE_STATES !== "undefined" ? V12_LIFECYCLE_STATES : null,
+  V12_QUALITY_TIERS: typeof V12_QUALITY_TIERS !== "undefined" ? V12_QUALITY_TIERS : null,
+  V12_RENDER_MODES: typeof V12_RENDER_MODES !== "undefined" ? V12_RENDER_MODES : null,
+  threeR172Compat: typeof STUDIO3D_R172_COMPAT !== "undefined" ? STUDIO3D_R172_COMPAT : null,
+  detectRendererCapabilities: typeof detectV12RendererCapabilities === "function" ? detectV12RendererCapabilities : null,
+  validateV12FrameState: typeof validateV12FrameState === "function" ? validateV12FrameState : null,
+  validateV12RuntimeModeConfig: typeof validateV12RuntimeModeConfig === "function" ? validateV12RuntimeModeConfig : null,
+  computeV12TemporalSampleSchedule: typeof computeV12TemporalSampleSchedule === "function" ? computeV12TemporalSampleSchedule : null,
+  resolveV12AccumulationPlan: typeof resolveV12AccumulationPlan === "function" ? resolveV12AccumulationPlan : null,
+  createV12ResourceRegistry: typeof createV12ResourceRegistry === "function" ? createV12ResourceRegistry : null,
+  createV12ProceduralIbl: typeof createV12ProceduralIbl === "function" ? createV12ProceduralIbl : null,
+  createV12PmremCache: typeof createV12PmremCache === "function" ? createV12PmremCache : null,
+  createV12LookDevController: typeof createV12LookDevController === "function" ? createV12LookDevController : null,
+  createV12IblNamespace: typeof createV12IblNamespace === "function" ? createV12IblNamespace : null,
+  createV12MaterialNamespace: typeof createV12MaterialNamespace === "function" ? createV12MaterialNamespace : null,
+  createV12GeoFactory: typeof createV12GeoFactory === "function" ? createV12GeoFactory : null,
+  createV12MultiPassCompositor: typeof createV12MultiPassCompositor === "function" ? createV12MultiPassCompositor : null,
+  resolveCompositorCapabilities: typeof resolveCompositorCapabilities === "function" ? resolveCompositorCapabilities : null,
+  evaluateV12PostPassReference: typeof evaluateV12PostPassReference === "function" ? evaluateV12PostPassReference : null,
+  buildV12Phase2CapabilityReport: typeof buildV12Phase2CapabilityReport === "function" ? buildV12Phase2CapabilityReport : null,
+  v12DeterministicGrainHash: typeof v12DeterministicGrainHash === "function" ? v12DeterministicGrainHash : null,
+  createV12Stage25DNamespace: typeof createV12Stage25DNamespace === "function" ? createV12Stage25DNamespace : null,
+  createV12Rig2DNamespace: typeof createV12Rig2DNamespace === "function" ? createV12Rig2DNamespace : null,
+  createV12VaultNamespace: typeof createV12VaultNamespace === "function" ? createV12VaultNamespace : null,
+  validateV12VaultManifest: typeof validateV12VaultManifest === "function" ? validateV12VaultManifest : null,
+  createV12ModelNamespace: typeof createV12ModelNamespace === "function" ? createV12ModelNamespace : null,
+  parseV12GlbBinary: typeof parseV12GlbBinary === "function" ? parseV12GlbBinary : null,
+  V12_REQUIRED_IBL_PRESETS: typeof V12_REQUIRED_IBL_PRESETS !== "undefined" ? V12_REQUIRED_IBL_PRESETS : null,
+  v12Session: typeof __v12SessionController !== "undefined" ? __v12SessionController : null,
+  configureV12RuntimeMode: (cfg) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.configureRuntimeMode(cfg) : null),
+  getV12LifecycleState: () => (typeof __v12SessionController !== "undefined" ? __v12SessionController.getLifecycleState() : null),
+  getV12Telemetry: () => (typeof __v12SessionController !== "undefined" ? __v12SessionController.getLastTelemetry() : null),
+  getV12Phase2Capabilities: () => (typeof __v12SessionController !== "undefined" ? __v12SessionController.getPhase2Capabilities() : null),
+  syncV12VaultManifest: (manifest) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.syncVaultManifest(manifest) : null),
+  disposeV12Session: (reason) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.dispose(reason) : null),
+  // Phase 3 v12.0 AI Director APIs (Semantic Placement, LookDev Presets, Physical Camera Grammar, Modular Runner, Studio Linter)
+  V12_COORDINATE_CONTRACT: typeof V12_COORDINATE_CONTRACT !== "undefined" ? V12_COORDINATE_CONTRACT : null,
+  V12_LOOKDEV_PRESETS: typeof V12_LOOKDEV_PRESETS !== "undefined" ? V12_LOOKDEV_PRESETS : null,
+  V12_OPTICAL_SENSOR_CONTRACT: typeof V12_OPTICAL_SENSOR_CONTRACT !== "undefined" ? V12_OPTICAL_SENSOR_CONTRACT : null,
+  V12_CAMERA_SHOT_TYPES: typeof V12_CAMERA_SHOT_TYPES !== "undefined" ? V12_CAMERA_SHOT_TYPES : null,
+  V12_TRANSITION_TYPES: typeof V12_TRANSITION_TYPES !== "undefined" ? V12_TRANSITION_TYPES : null,
+  V12_SAFE_ZONE_PROFILES: typeof V12_SAFE_ZONE_PROFILES !== "undefined" ? V12_SAFE_ZONE_PROFILES : null,
+  V12_LINT_CATEGORIES: typeof V12_LINT_CATEGORIES !== "undefined" ? V12_LINT_CATEGORIES : null,
+  createV12PlaceNamespace: typeof createV12PlaceNamespace === "function" ? createV12PlaceNamespace : null,
+  createV12LookDevPresetDirector: typeof createV12LookDevPresetDirector === "function" ? createV12LookDevPresetDirector : null,
+  createV12CameraDirector: typeof createV12CameraDirector === "function" ? createV12CameraDirector : null,
+  createV12ModularProjectRunner: typeof createV12ModularProjectRunner === "function" ? createV12ModularProjectRunner : null,
+  validateV12ModularProject: typeof validateV12ModularProject === "function" ? validateV12ModularProject : null,
+  resolveV12TimelineAtFrame: typeof resolveV12TimelineAtFrame === "function" ? resolveV12TimelineAtFrame : null,
+  evaluateV12SceneTransitionPixels: typeof evaluateV12SceneTransitionPixels === "function" ? evaluateV12SceneTransitionPixels : null,
+  validateAndApplyV12Overrides: typeof validateAndApplyV12Overrides === "function" ? validateAndApplyV12Overrides : null,
+  createV12StudioLinter: typeof createV12StudioLinter === "function" ? createV12StudioLinter : null,
+  v12ComputeWcagContrastRatio: typeof v12ComputeWcagContrastRatio === "function" ? v12ComputeWcagContrastRatio : null,
+  runV12Lint: (opts) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.runLint(opts) : null),
+  revertV12LintFixes: (fixes) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.revertLintFixes(fixes) : null),
+  registerV12AudioLintProvider: (fn) => (typeof __v12SessionController !== "undefined" ? __v12SessionController.registerAudioLintProvider(fn) : null),
+  // Phase 4 v12.0 Audio-First Director APIs (Word Timeline, Auto-Karaoke, Canonical Ducking, Honest Audio Lint Provider)
+  V12_WORD_TIMESTAMPS_FORMAT: typeof V12_WORD_TIMESTAMPS_FORMAT !== "undefined" ? V12_WORD_TIMESTAMPS_FORMAT : null,
+  V12_DUCKING_CURVE_FORMAT: typeof V12_DUCKING_CURVE_FORMAT !== "undefined" ? V12_DUCKING_CURVE_FORMAT : null,
+  V12_DEFAULT_KARAOKE_STYLE: typeof V12_DEFAULT_KARAOKE_STYLE !== "undefined" ? V12_DEFAULT_KARAOKE_STYLE : null,
+  v12NormalizeWordKey: typeof v12NormalizeWordKey === "function" ? v12NormalizeWordKey : null,
+  validateV12WordTimestampsDocument: typeof validateV12WordTimestampsDocument === "function" ? validateV12WordTimestampsDocument : null,
+  createV12DuckingCurveEvaluator: typeof createV12DuckingCurveEvaluator === "function" ? createV12DuckingCurveEvaluator : null,
+  groupV12KaraokeLines: typeof groupV12KaraokeLines === "function" ? groupV12KaraokeLines : null,
+  createV12AutoKaraokeSubtitles: typeof createV12AutoKaraokeSubtitles === "function" ? createV12AutoKaraokeSubtitles : null,
+  createV12AudioDirectorRuntime: typeof createV12AudioDirectorRuntime === "function" ? createV12AudioDirectorRuntime : null,
+  createV12Phase4AudioLintProvider: typeof createV12Phase4AudioLintProvider === "function" ? createV12Phase4AudioLintProvider : null,
+  createV12StageInteractionRuntime: typeof createV12StageInteractionRuntime === "function" ? createV12StageInteractionRuntime : null,
+  stageInteraction: typeof _v12GlobalStageInteraction !== "undefined" ? _v12GlobalStageInteraction : null,
   getV11ApiSurface() {
     const top = typeof makeV11TopLevelScController === "function" ? makeV11TopLevelScController() : {};
     return {
@@ -1778,6 +1876,24 @@ const StudioEngine = {
     const domStage = hasGetById ? document.getElementById("dom-stage") : null;
     const dCtx = displayCanvas.getContext("2d", { alpha: true, willReadFrequently: true });
     if (!dCtx) throw new Error("Canvas 2D context tidak tersedia.");
+
+    // Phase 1 v12.0 Persistent Scene Graph Dispatch (schemaVersion === 120)
+    // Legacy schemaVersion 1..115 remains strictly untouched below.
+    if (Number(message && message.schemaVersion) === 120 && typeof __v12SessionController !== "undefined") {
+      if (domStage && domStage.style) domStage.style.display = "none";
+      if (displayCanvas.style) displayCanvas.style.display = "block";
+      const v12Res = __v12SessionController.evaluateFrame(displayCanvas, dCtx, message, false);
+      const overlayMode12 = message && message.overlayExportMode
+        ? String(message.overlayExportMode).trim().toLowerCase()
+        : "normal";
+      const blank12 = v12Res.suspended
+        ? { blankFrame: false, blankReason: null }
+        : inspectCanvasBlankness(dCtx, W, H, overlayMode12);
+      return Object.assign({}, v12Res, {
+        blankFrame: blank12.blankFrame,
+        blankReason: blank12.blankReason
+      });
+    }
 
     // DOM-based modes: remotion-native & html-sandbox
     if (mode === "remotion-native" || mode === "html-sandbox") {
@@ -1907,6 +2023,12 @@ const StudioEngine = {
       ? detectOmniRuntimeMode(message.sourceBody, message.runtimeMode)
       : "studio-v6";
     const { c: expCanvas, c2d: expCtx } = ensureExportCanvas(W, H);
+
+    // Phase 1 v12.0 Persistent Scene Graph Export Dispatch (schemaVersion === 120)
+    if (Number(message && message.schemaVersion) === 120 && typeof __v12SessionController !== "undefined") {
+      if (myCancel !== __renderCancelToken) throw new Error("Render dibatalkan.");
+      return __v12SessionController.evaluateFrame(expCanvas, expCtx, message, true);
+    }
 
     // DOM-based export (remotion-native & html-sandbox):
     // 1. Flush DOM state at canonical 1080p logical dimensions (`logicalW` x `logicalH`) and seek TimeVirtualizer

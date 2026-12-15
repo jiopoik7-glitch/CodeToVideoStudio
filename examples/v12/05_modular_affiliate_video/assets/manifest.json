@@ -1,0 +1,19 @@
+{
+  "format": "codetovideo-assets",
+  "schemaVersion": 120,
+  "projectId": "v12_golden_05_modular_affiliate_video",
+  "assets": [
+    {
+      "id": "asset_serum_cutout",
+      "alias": "serum_cutout",
+      "type": "cutout",
+      "relativePath": "assets/product_serum_cutout.png",
+      "mimeType": "image/png",
+      "sizeBytes": 629,
+      "width": 128,
+      "height": 256,
+      "sourceType": "LOCAL_CUTOUT",
+      "sha256": "4cd55ca30232d882ce8473257fb09d4ff00ca4e6576cfd8e974e68a41283d78a"
+    }
+  ]
+}

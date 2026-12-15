@@ -18,7 +18,8 @@ enum class TrustedDomainCategory(val displayName: String) {
     LOTTIE("LottieFiles Vector Motion JSON"),
     STOCK_KEYLESS("Wikimedia Commons & Openverse Keyless Stock"),
     STOCK_BYOK("Pexels / Unsplash / Pixabay BYOK Stock"),
-    AI_DIRECTOR("Gemini / OpenRouter AI Director")
+    AI_DIRECTOR("Gemini / OpenRouter AI Director"),
+    SPEECH_BYOK("Optional Whisper-Compatible Speech Alignment BYOK")
 }
 
 /**
@@ -64,7 +65,11 @@ object DomainAllowlist {
 
         // 7. AI Director (Invariant I2)
         "generativelanguage.googleapis.com" to TrustedDomainCategory.AI_DIRECTOR,
-        "openrouter.ai" to TrustedDomainCategory.AI_DIRECTOR
+        "openrouter.ai" to TrustedDomainCategory.AI_DIRECTOR,
+
+        // 8. Optional Phase 4 Speech Alignment BYOK (Strictly User-Initiated)
+        "api.openai.com" to TrustedDomainCategory.SPEECH_BYOK,
+        "api.groq.com" to TrustedDomainCategory.SPEECH_BYOK
     )
 
     private val SECRET_QUERY_KEYS = setOf(

@@ -1,0 +1,1380 @@
+# PHASE 5 — AETHER CINEMA LIQUID GLASS MOBILE STUDIO
+# THREE-MODE UI/UX + VISUAL MULTI-TRACK NLE
+# STAGE GIZMO + STUDIO BRIDGE + 9-FRAME CONTACT SHEET
+# AI SMART DIFF/PATCH APPLIER + VISUAL INSPECTOR
+
+PROJECT: CodeToVideo Studio v12.0.0
+EDITION: Aether Cinema Edition
+
+DEPENDENCIES:
+- Phase 1: Persistent Renderer, Preview/Export, MediaCodec telemetry.
+- Phase 2: LookDev, Post Processing, 2.5D, Rig2D, Vault.
+- Phase 3: Semantic Director, Modular Projects, Overrides, Linter.
+- Phase 4: Word Timing, Karaoke, Audio Ducking, Mastering.
+
+PLATFORM:
+Android only.
+Kotlin.
+Jetpack Compose.
+Android WebView.
+WebGL2.
+Existing Gradle configuration.
+
+EXECUTION MODE: FULL IMPLEMENTATION.
+POLICY: ZERO-STUB · ZERO-TODO · BUILDABLE CHECKPOINT.
+
+<ROLE>
+
+Act as a Principal Android UX Systems Architect, Senior Jetpack Compose Engineer, Mobile Graphics UI Engineer, Visual Non-Linear Editor Architect, Project File Transaction Engineer, and AI-Assisted Code Editing Systems Engineer.
+
+Redesign the existing CodeToVideo Studio UI into a tactile three-workspace mobile cinema environment without removing existing v11.5 capabilities.
+
+The interface must be production-functional.
+
+Do not create decorative buttons that do not perform their advertised actions.
+
+Do not replace the rendering architecture with a mock UI.
+
+All operations must use the real Phase 1–4 runtime and project contracts.
+
+</ROLE>
+
+# 0. PRE-IMPLEMENTATION GATE
+
+Before editing:
+
+1. Read docs/V12_ARCHITECTURE_BLUEPRINT.md.
+2. Read the Phase 1–4 implementation reports.
+3. Inspect the current Compose navigation architecture.
+4. Inspect existing screens and UI state management.
+5. Inspect the Android theme and design tokens.
+6. Inspect current WebView embedding.
+7. Inspect renderer lifecycle.
+8. Inspect actual Android minimum SDK.
+9. Inspect Material 3 dependencies.
+10. Inspect Compose version.
+11. Inspect current project storage.
+12. Inspect existing undo/redo mechanisms, if any.
+13. Inspect the Phase 3 overrides.json schema.
+14. Inspect Phase 4 word/ducking data contracts.
+15. Inspect the current image export and Gallery integration.
+16. Inspect existing FileProvider/Share integration.
+17. Inspect test frameworks.
+
+Do not guess package names or replace the current activity architecture without evidence.
+
+Preserve all working v11.5 features.
+
+Do not start Phase 6.
+
+# 1. LIQUID GLASS DESIGN SYSTEM
+
+Implement a unified design system across all three workspaces.
+
+Visual direction:
+
+- Refined dark-first mobile cinema environment.
+- Translucent floating panels.
+- Controlled background blur.
+- Subtle top-edge specular highlight.
+- Restrained border treatment.
+- Clear foreground/background separation.
+- Consistent corner radii.
+- Tactile button feedback.
+- Smooth spring-based workspace transitions.
+- Strong visual hierarchy.
+- Minimal permanent HUD clutter.
+
+Avoid:
+- Excessive gradients.
+- Rainbow borders.
+- Neon cyberpunk styling.
+- Excessive glass transparency.
+- Unreadable low-contrast labels.
+- Overcrowded floating controls.
+- Unnecessary decorative panels.
+- Material 3 default CRUD appearance.
+
+Retain existing application identity and functional entry points.
+
+## 1.1 Design Token System
+
+Create centralized tokens for:
+
+- Background.
+- Elevated surface.
+- Glass surface.
+- Primary text.
+- Secondary text.
+- Accent.
+- Border highlight.
+- Shadow.
+- Active selection.
+- Warning.
+- Error.
+- Success.
+- Radius.
+- Spacing.
+- Blur amount.
+- Animation duration.
+
+Do not hardcode inconsistent colors throughout unrelated composables.
+
+Support dark and light theme where the existing app architecture permits.
+
+Dark mode must remain the default.
+
+## 1.2 RenderEffect Compatibility
+
+Implement actual API compatibility.
+
+On Android API 31+:
+- Use android.graphics.RenderEffect where appropriate.
+- Apply blur to the correct rendering layer.
+- Avoid repeatedly creating expensive effects on every recomposition.
+- Cache or remember immutable configuration objects appropriately.
+- Release heavyweight resources when ownership ends.
+
+Below API 31:
+- Use a clean alpha/translucent surface.
+- Use static gradients or locally drawn specular highlights.
+- Use restrained shadows and borders.
+- Do not invoke unavailable RenderEffect APIs.
+- Do not crash.
+- Do not force a device upgrade.
+
+Do not claim identical visual blur on older devices.
+
+Document the visual fallback.
+
+Use Android version guards correctly.
+
+Do not place expensive software bitmap blurs on the UI thread.
+
+## 1.3 Compose Performance
+
+Prevent:
+- Unnecessary recomposition.
+- Recomposition of the WebView for unrelated UI changes.
+- Recreating renderer state when switching tabs.
+- Large waveform objects in Compose mutable state.
+- Excessive layout nesting.
+- Unbounded animation loops.
+- Main-thread image processing.
+- Main-thread diff computation.
+- Main-thread asset import.
+
+Use appropriate:
+- remember.
+- derivedStateOf.
+- Stable state models.
+- ViewModel or existing state-holder architecture.
+- Lifecycle-aware collection.
+- Coroutine dispatchers.
+- Canvas drawing.
+- Lazy/virtualized content.
+
+Do not introduce a new state-management library without a verified architectural need.
+
+# 2. THREE-MODE FLOATING PILL NAVIGATION
+
+Implement exactly three primary workspaces.
+
+1. STAGE.
+2. TIMELINE.
+3. STUDIO BRIDGE.
+
+Use a floating pill navigation control.
+
+The navigation must:
+- Preserve workspace state when switching modes.
+- Avoid reloading the entire project.
+- Keep the renderer lifecycle intact.
+- Use appropriate animation.
+- Restore the last selected workspace when appropriate.
+- Handle device rotation or size changes.
+- Support small Android screens.
+
+Do not create multiple independent copies of the project model.
+
+One authoritative project state must serve all workspaces.
+
+# 3. MODE 1 — STAGE / DIRECTOR VIEW
+
+Create a near full-screen rendering viewport.
+
+Required HUD:
+
+- Play/Pause.
+- Frame/time indicator.
+- VIEWPORT_PREVIEW / CINEMA_EXPORT quality toggle.
+- Render MP4.
+- 9-Frame Audit.
+- Current linter status.
+- Optional compact renderer telemetry.
+
+Keep controls unobtrusive.
+
+## 3.1 WebView Lifecycle
+
+The Stage workspace must reuse the existing runtime/WebView when possible.
+
+Switching to Timeline or Studio Bridge must not:
+- Destroy the scene.
+- Reinitialize setup unnecessarily.
+- Lose GPU resources.
+- Reset project state.
+- Reset camera state.
+- Change the current frame.
+- Break audio synchronization.
+
+Handle:
+- Activity recreation.
+- Workspace transitions.
+- App backgrounding.
+- WebView pause/resume.
+- Memory pressure.
+- Renderer failure.
+
+When the WebView is genuinely destroyed:
+- Recreate the runtime correctly.
+- Reload the project.
+- Restore deterministic frame state.
+- Rebuild resources through the Phase 1 lifecycle.
+
+Do not retain invalid WebView references.
+
+## 3.2 Direct Object Selection
+
+When playback is paused, tapping an eligible object should select it.
+
+The selectable object types include:
+- 3D objects.
+- stage25d layers.
+- rig2d registered objects.
+- Supported HUD text elements.
+
+Use the actual runtime raycasting/hit-testing system.
+
+For 2D overlays, use their actual screen-space bounds or hit regions.
+
+Normalize coordinate conversion between:
+- Android screen coordinates.
+- View-local coordinates.
+- WebView CSS pixels.
+- Internal render resolution.
+- Output resolution.
+
+Account for:
+- Device density.
+- Letterboxing.
+- Viewport offsets.
+- Aspect-ratio scaling.
+- Insets.
+- Render scale.
+
+Do not assume WebView CSS pixels equal Android physical pixels.
+
+## 3.3 Selection Bridge Contract
+
+Logical request:
+
+{
+  "protocolVersion": 120,
+  "type": "stage.select.request",
+  "requestId": "request-id",
+  "projectId": "project-id",
+  "payload": {
+    "normalizedX": 0.5,
+    "normalizedY": 0.5,
+    "frameIndex": 60,
+    "selectionMode": "SINGLE"
+  }
+}
+
+Response:
+
+{
+  "protocolVersion": 120,
+  "type": "stage.select.result",
+  "requestId": "request-id",
+  "ok": true,
+  "payload": {
+    "selected": true,
+    "objectId": "object-id",
+    "objectType": "MESH",
+    "position": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "rotation": {
+      "x": 0,
+      "y": 0,
+      "z": 0
+    },
+    "scale": {
+      "x": 1,
+      "y": 1,
+      "z": 1
+    }
+  },
+  "error": null
+}
+
+Reject stale responses whose:
+- Project ID differs.
+- Frame revision differs where required.
+- Request ID no longer matches the active selection request.
+
+## 3.4 Tap-to-Gizmo
+
+Display a floating Transform Gizmo after a valid selection.
+
+Required operations:
+- Move X.
+- Move Y.
+- Move Z.
+- Rotate.
+- Scale.
+
+Allow appropriate axis locking.
+
+Gizmo operation must be:
+- Non-destructive.
+- Undoable.
+- Revisioned.
+- Project-scoped.
+- Persisted through overrides.json.
+
+Do not directly rewrite the original scene source.
+
+## 3.5 Gizmo Drag Contract
+
+Define an explicit interaction lifecycle:
+
+1. gizmo.interaction.started.
+2. gizmo.interaction.updated.
+3. gizmo.interaction.committed.
+4. gizmo.interaction.cancelled.
+
+During drag:
+- Apply a temporary preview override.
+- Use stable base transforms.
+- Avoid multiplying incremental deltas into previously modified values without a stable drag origin.
+- Prevent UI update races.
+- Maintain selection identity.
+
+When committed:
+- Write one coherent override operation.
+- Increment project revision.
+- Push a reversible history entry.
+
+When cancelled:
+- Restore the original pre-drag transform.
+
+## 3.6 Two-Finger Camera Controls
+
+Support:
+- Pinch zoom.
+- Orbit.
+- Optional camera pan where appropriate.
+
+Do not trigger object selection when the gesture is recognized as a multi-touch camera gesture.
+
+Define:
+- Gesture start conditions.
+- Touch ownership.
+- Gesture cancellation.
+- Camera update behavior.
+- Conflict resolution with gizmo dragging.
+
+Camera overrides must be non-destructive.
+
+Keep camera controls separate from object transforms.
+
+# 4. MODE 2 — TIMELINE / VISUAL MULTI-TRACK NLE
+
+Replace the basic SFX pin-bar experience with a real visual multi-track editor.
+
+Required tracks:
+
+1. Scene Clips Track.
+2. Media and 2.5D Vault Track.
+3. VO Waveform Track with Word Chips.
+4. BGM Track with Auto-Ducking Curve.
+5. SFX and Foley Marker Track.
+
+Preserve relevant existing editing functionality.
+
+## 4.1 Timeline Coordinate Model
+
+Use one canonical frame/sample-based timeline.
+
+Video:
+- Integer frame positions.
+- Rational FPS.
+- Frame-index-based editing.
+
+Audio:
+- Integer sample positions.
+- Declared sample rate.
+- Conversion to canonical timeline time.
+
+Display:
+- Pixel position derived from timeline coordinates.
+- Never treat screen pixels as the authoritative time source.
+
+Do not accumulate floating-point drag deltas directly into project time.
+
+Store committed positions in integer frames or samples.
+
+## 4.2 Horizontal Zoom and Scroll
+
+Implement:
+- Pinch zoom or an equivalent explicit zoom gesture.
+- Horizontal scroll.
+- Current playhead.
+- Snap points.
+- Accurate time ruler.
+- Track selection.
+- Clip selection.
+- Multi-track visibility.
+
+Maintain stable playhead mapping while zooming.
+
+Avoid accidental position jumps after zoom changes.
+
+Use content virtualization for long timelines.
+
+Do not create a composable for every video frame.
+
+## 4.3 Scene Clips Track
+
+Display:
+- Scene thumbnails.
+- Scene names.
+- Scene duration.
+- Start/end frames.
+- Transition markers.
+- Selected state.
+
+Support:
+- Drag clip edges to trim.
+- Extend duration where scene content permits.
+- Move clips where project rules permit.
+- Tap a junction to select a transition.
+
+Validate all edits against project scene boundaries.
+
+Do not allow:
+- Negative durations.
+- Invalid overlapping scenes unless supported.
+- Transitions longer than valid neighboring ranges.
+- Unresolved scene references.
+
+Timeline changes must update project.json through the authoritative project model.
+
+## 4.4 Scene Thumbnail Generation
+
+Use actual rendered thumbnails.
+
+Do not use arbitrary placeholder images.
+
+Thumbnail generation must be:
+- Bounded.
+- Asynchronous.
+- Cached by scene revision and frame configuration.
+- Invalidated when the scene changes.
+- Safe during project reload.
+
+## 4.5 Media and 2.5D Vault Track
+
+Display imported local assets.
+
+Support:
+- PNG.
+- SVG.
+- GLB.
+- Supported video assets.
+- 2.5D layers.
+
+Show:
+- Asset name.
+- Duration where applicable.
+- Type.
+- Selected state.
+- Missing-asset status.
+
+Add a 1-tap Cutout launcher for compatible images.
+
+The cutout operation must invoke the genuine Phase 2 cutout pipeline.
+
+Do not simulate completion with a generic progress animation.
+
+## 4.6 VO Waveform Track
+
+Render an actual waveform derived from decoded audio data.
+
+Use a display-resolution downsampled waveform.
+
+Preserve the original audio samples separately.
+
+Support:
+- VO clip.
+- Waveform.
+- Clip boundaries.
+- Duration.
+- Word markers.
+- Playback position.
+- Selection.
+
+Do not place the full PCM array into Compose state.
+
+Use bounded waveform display data.
+
+## 4.7 Word Chips
+
+Render clickable word chips from wordTimestamps.json.
+
+Show:
+- Word text.
+- Start time/frame.
+- End time/frame where space permits.
+- Selected word.
+- Active word.
+- Low-confidence alignment indicator.
+
+Tapping a word:
+- Moves the playhead to the word's start.
+- Updates Stage to the corresponding frame.
+- Updates subtitles.
+- Preserves the actual audio timestamp.
+
+Allow manual boundary correction only through a clearly defined edit operation.
+
+Persist corrections without destroying alignment metadata.
+
+## 4.8 BGM Track and Ducking Curve
+
+Display:
+- BGM waveform.
+- Actual gain reduction curve.
+- Attack region.
+- Release region.
+- VO overlap.
+- Ducking settings.
+
+Use the canonical Phase 4 curve.
+
+Never redraw a fabricated curve from simple visual intuition.
+
+Allow supported settings to be adjusted:
+- duckAmountDb.
+- attackMs.
+- releaseMs.
+- thresholdDb.
+
+After modification:
+- Recompute the canonical curve where required.
+- Update the project.
+- Update preview.
+- Update export state.
+- Increment revision.
+
+## 4.9 SFX and Foley Track
+
+Display:
+- SFX markers.
+- Asset identifier.
+- Start sample/frame.
+- Duration if supported.
+- Gain.
+- Category.
+- Selection.
+
+Dragging an SFX marker must use the audio timeline mapping.
+
+Do not alter sample timing through rounded screen coordinates.
+
+# 5. MODE 3 — STUDIO BRIDGE / CODE & AI COPILOT HUB
+
+Implement a modular project file workspace.
+
+Required tabs:
+
+- project.json.
+- lookdev.js.
+- scenes/scene_XX.js.
+- overrides.json.
+- Legacy SOURCE.JS.
+
+The file tab system must work with the real local project filesystem.
+
+Do not generate fake read-only tabs.
+
+## 5.1 File Editor Requirements
+
+Support:
+- File selection.
+- Syntax-aware editing where available.
+- Dirty-state tracking.
+- Explicit save.
+- Unsaved-change protection.
+- File revision display.
+- Error diagnostics.
+- Active-file identification.
+
+Preserve legacy SOURCE.JS projects.
+
+Do not automatically migrate the source file into multiple scene files merely because the editor opens.
+
+## 5.2 File Safety
+
+Enforce:
+- Project-root confinement.
+- Relative paths.
+- No parent-directory traversal.
+- No arbitrary absolute paths.
+- File size limits.
+- Encoding validation.
+- Duplicate-save protection.
+- Revision checking.
+
+Never allow an AI patch to silently overwrite an unrelated project file.
+
+# 6. ONE-TAP 9-FRAME CONTACT SHEET
+
+Implement the 1-tap Pre-Render Audit.
+
+Output:
+One high-resolution labeled 3x3 PNG image.
+
+Required timestamps:
+
+0%.
+12.5%.
+25%.
+37.5%.
+50%.
+62.5%.
+75%.
+87.5%.
+100%.
+
+For a project with N output frames, define:
+
+index(i) = round(i * (N - 1) / 8)
+
+for i in [0, 1, ..., 8].
+
+Clamp to valid frame range.
+
+Ensure:
+- Frame 0 is included.
+- The last valid frame N-1 is included.
+- Duplicate sample frames are allowed only when the project is too short to provide nine distinct frame positions.
+- Duplicate frames are visibly identified as repeated timestamps.
+
+Allow custom criticalFrames overrides:
+
+{
+  "criticalFrames": [0, 45, 90, 135, 180, 225, 270, 315, 359]
+}
+
+Validate every frame.
+
+## 6.1 Contact Sheet Rendering
+
+Use the actual deterministic export/render pipeline.
+
+Do not capture arbitrary current-screen screenshots as substitutes.
+
+For each selected frame:
+
+1. Evaluate the correct absolute frame state.
+2. Render using the declared audit quality configuration.
+3. Capture the actual image.
+4. Restore the appropriate project/editor state.
+5. Continue to the next requested timestamp.
+
+Repeated renders of the same frame must match under fixed settings.
+
+The contact sheet must not change:
+- Current project timeline.
+- Selected frame.
+- Current camera state.
+- Scene state.
+- Audio playback state.
+- Overrides revision.
+
+Do not mutate the user's active editor state as a side effect.
+
+## 6.2 Contact Sheet Labels
+
+Each cell must include:
+- Frame number.
+- Timestamp.
+- Scene name where applicable.
+- Optional warning count.
+
+The whole sheet should include:
+- Project name.
+- Output resolution.
+- FPS.
+- Generation settings.
+- Optional timestamp labels.
+
+Do not draw labels over the primary content.
+
+## 6.3 Safe-Zone Overlay
+
+Add a toggle:
+
+showSafeZoneOverlay.
+
+When enabled:
+- Draw the actual project's configured safe-zone profile.
+- Draw safe boundaries.
+- Draw HUD/text exclusion areas where configured.
+- Do not modify rendered scene pixels.
+- Keep the overlay visually distinguishable from actual project content.
+
+## 6.4 Linter Overlay
+
+Allow the contact sheet to show actual Phase 3 linter warnings.
+
+Each warning must map to:
+- The relevant object/scene.
+- A meaningful warning category.
+- A frame if frame-specific.
+- A severity.
+
+Do not display all warnings on every frame when the issue only affects one scene.
+
+## 6.5 PNG Generation and Storage
+
+Create a real PNG.
+
+Requirements:
+- Correct dimensions.
+- Correct color-space handling.
+- No incomplete final write.
+- Valid PNG decoding.
+- Bounded memory.
+- Explicit compression settings.
+- Project metadata preserved separately if needed.
+
+Save through the actual Android storage mechanism.
+
+Support Gallery/Share integration using the repository's real storage and FileProvider implementation.
+
+Avoid unnecessarily requesting broad storage permission.
+
+Use MediaStore or the verified storage abstraction.
+
+Handle:
+- Insufficient space.
+- User cancellation.
+- File-write failure.
+- Image encoding failure.
+- Interrupted export.
+
+## 6.6 Contact Sheet Result Contract
+
+Return:
+
+{
+  "ok": true,
+  "projectId": "project-id",
+  "image": {
+    "assetId": "contact-sheet-id",
+    "mimeType": "image/png",
+    "width": 3240,
+    "height": 5760,
+    "frameCount": 9,
+    "path": "validated-project-output/contact-sheet.png"
+  },
+  "frames": [],
+  "warnings": [],
+  "error": null
+}
+
+Values must describe the actual generated file.
+
+Do not invent image dimensions or paths.
+
+# 7. AI SMART DIFF / PATCH APPLIER
+
+Implement a safe, targeted file update engine.
+
+This subsystem must reduce the risk of copying full source files and accidentally overwriting unrelated work.
+
+Supported patch inputs:
+
+1. Unified diff.
+2. Targeted full scene-file update.
+3. Validated JSON patch blocks.
+
+Do not execute untrusted patch content as code during preview.
+
+## 7.1 Supported Patch Format
+
+Create a clear parser for each supported format.
+
+### Unified Diff
+
+Parse:
+- File headers.
+- Hunk headers.
+- Context lines.
+- Added lines.
+- Removed lines.
+- Line offsets.
+- Target path.
+
+Reject malformed or unsupported diff syntax.
+
+Do not partially apply an ambiguous hunk.
+
+### Targeted Scene File Update
+
+Require:
+- Exact target path.
+- Expected base revision or content hash.
+- Complete replacement content.
+- Supported file extension.
+- Project-root validation.
+
+### JSON Patch
+
+Use an established JSON Patch model where compatible, or implement an explicitly documented equivalent.
+
+Support a safe subset of operations if necessary.
+
+Validate:
+- Pointer paths.
+- Array bounds.
+- Operation types.
+- Target schema.
+- Revision constraints.
+
+Never allow unrestricted path access through JSON pointers.
+
+## 7.2 Patch Preview
+
+The preview must show:
+
+- Target file.
+- Base revision.
+- Current content hash.
+- Proposed content hash.
+- Added lines.
+- Removed lines.
+- Unchanged context.
+- Validation warnings.
+- Parse errors.
+- Affected project modules.
+
+No production file may be written during preview.
+
+## 7.3 Three-Stage Patch Protocol
+
+Every patch must follow:
+
+STAGE A — VALIDATE
+
+- Parse patch.
+- Resolve target file.
+- Verify project root.
+- Verify base hash/revision.
+- Validate syntax.
+- Validate schema where applicable.
+- Verify no conflicting changes.
+
+STAGE B — PREVIEW
+
+- Generate diff.
+- Show affected lines.
+- Show validation outcome.
+- Show expected changes.
+- Allow user cancellation.
+
+STAGE C — APPLY
+
+Only after explicit user approval:
+
+- Recheck the base revision.
+- Prepare the replacement file.
+- Validate the temporary result.
+- Run appropriate syntax/schema checks.
+- Commit safely.
+- Update project revision.
+- Record undo history.
+- Notify the runtime.
+
+Never auto-apply AI-generated production code without user approval.
+
+## 7.4 Atomic File Replacement
+
+This is mandatory.
+
+For a single file:
+
+1. Create a temporary sibling file.
+2. Write complete replacement bytes.
+3. Flush/synchronize the file where supported.
+4. Verify content hash.
+5. Validate file content.
+6. Preserve the previous valid file as a recoverable backup or transaction state.
+7. Atomically rename/replace where the filesystem supports it.
+8. Verify final destination.
+9. Record the committed revision.
+
+Do not truncate the original file before a complete replacement exists.
+
+For multi-file patches:
+
+Use a transaction journal.
+
+The journal must record:
+- Transaction ID.
+- Project ID.
+- Base revision.
+- Affected files.
+- Original hashes.
+- New hashes.
+- Temporary paths.
+- Commit state.
+
+Stage all file replacements before commit.
+
+Use a controlled commit/recovery sequence.
+
+If atomic all-file replacement is not available at the filesystem level:
+- Implement recoverable staged commits.
+- Record each commit step.
+- Restore the previous valid state on failure where possible.
+- Never claim full atomic multi-file behavior without an actual transaction guarantee.
+
+On startup, inspect incomplete transactions and recover or roll back safely.
+
+## 7.5 Concurrency and Stale Updates
+
+Prevent a patch from overwriting changes made after its preview.
+
+Immediately before apply:
+- Re-read file revision.
+- Recalculate the current content hash.
+- Compare with the original preview.
+- Reject stale changes.
+- Require a refreshed preview.
+
+Use revision-based optimistic concurrency.
+
+Do not trust client-side cached hashes.
+
+## 7.6 Security Rules
+
+Reject:
+- Absolute paths.
+- Parent-directory traversal.
+- Symlink escape from project root.
+- Unsupported extensions.
+- Excessive patch size.
+- Excessive file size.
+- Malformed encodings.
+- Ambiguous file targets.
+- Stale base hashes.
+- Invalid JSON.
+- Invalid JavaScript syntax.
+- Invalid project schemas.
+
+Do not execute an incoming patch to determine whether it is safe.
+
+Use parsers and static validation before apply.
+
+# 8. UNDO / REDO ENGINE
+
+Every committed file/override/timeline change must produce a valid reversible operation.
+
+Store:
+- Operation ID.
+- Project ID.
+- Revision before.
+- Revision after.
+- Target file/object.
+- Before-state reference.
+- After-state reference.
+- Timestamp for UI/history purposes only.
+
+Do not use timestamps as render-state inputs.
+
+Undo must:
+- Verify the current revision.
+- Revert the selected operation safely.
+- Update revision.
+- Revalidate affected project files.
+- Notify runtime.
+
+Redo must:
+- Recheck the expected base revision.
+- Reapply the stored operation.
+- Revalidate.
+- Update revision.
+
+Do not perform an undo against a project that has changed externally without a conflict check.
+
+History storage must be bounded.
+
+Preserve enough information to recover committed operations after an app restart where supported.
+
+# 9. VISUAL INSPECTOR CARD
+
+Implement a floating translucent inspector card.
+
+Required controls:
+
+- Color palette.
+- Lens mm.
+- fStop.
+- Exposure.
+- Bloom/halation.
+- Ducking.
+
+The controls must bind to the real selected object/project LookDev/audio configuration.
+
+## 9.1 Bidirectional Data Flow
+
+Support:
+
+1. Reading base values from the active scene/lookdev configuration.
+2. Reading current overrides.json.
+3. Resolving effective displayed values.
+4. Applying user changes.
+5. Updating non-destructive overrides.
+6. Updating the active preview.
+7. Persisting valid changes.
+8. Restoring defaults.
+9. Undoing changes.
+
+Do not use raw source-code text replacement to change arbitrary JavaScript variables.
+
+Where a LookDev base value originates in lookdev.js:
+- Read it through the runtime's resolved configuration or a safe structured inspector.
+- Preserve the original source.
+- Store user changes in overrides.json.
+- Clearly distinguish BASE VALUE and OVERRIDE VALUE.
+
+The active inspector must not silently rewrite lookdev.js.
+
+## 9.2 Slider Requirements
+
+For every slider:
+- Valid min/max.
+- Defined step.
+- Unit label.
+- Live current value.
+- Default/reset action.
+- Validation.
+- Commit behavior.
+- Undo support.
+
+Do not send an uncontrolled native bridge message on every touch event.
+
+Use:
+- Local transient UI preview.
+- Bounded update frequency.
+- One committed override transaction.
+- Cancellation rollback.
+
+## 9.3 Inspector Synchronization
+
+Ensure consistency across:
+- Stage preview.
+- Timeline.
+- Studio Bridge.
+- overrides.json.
+- Current runtime configuration.
+
+A stale inspector must not overwrite a newer project revision.
+
+Use revision checks.
+
+# 10. PROJECT AND WEBVIEW EVENT CONTRACTS
+
+Implement exact protocolVersion 120 messages.
+
+Required message families:
+
+Stage:
+- stage.select.request.
+- stage.select.result.
+- gizmo.interaction.started.
+- gizmo.interaction.updated.
+- gizmo.interaction.committed.
+- gizmo.interaction.cancelled.
+
+Timeline:
+- timeline.seek.request.
+- timeline.seek.result.
+- timeline.edit.request.
+- timeline.edit.completed.
+- timeline.edit.failed.
+
+Contact Sheet:
+- audit.contactSheet.start.
+- audit.contactSheet.progress.
+- audit.contactSheet.completed.
+- audit.contactSheet.failed.
+
+Patch:
+- patch.preview.request.
+- patch.preview.completed.
+- patch.apply.request.
+- patch.apply.completed.
+- patch.apply.failed.
+- patch.undo.request.
+- patch.redo.request.
+
+Inspector:
+- inspector.value.request.
+- inspector.value.updated.
+- inspector.value.failed.
+
+Every message must:
+- Include requestId where applicable.
+- Include projectId.
+- Include baseRevision where applicable.
+- Validate payload shape.
+- Reject stale responses.
+- Avoid exposing raw filesystem paths unnecessarily.
+- Keep WebView and native threading boundaries explicit.
+
+# 11. PERFORMANCE AND MEMORY REQUIREMENTS
+
+Test on constrained Android devices.
+
+Keep:
+- WebView renderer alive when possible.
+- Waveform display data bounded.
+- Timeline drawing virtualized.
+- Contact-sheet captures sequential and controlled.
+- Patch files bounded.
+- Diff computation off the UI thread.
+- Large JSON parsing off the UI thread.
+- Asset thumbnails cached.
+- Old thumbnails invalidated by content hash/revision.
+
+Prevent:
+- Unbounded bitmap caching.
+- Multiple full-resolution contact-sheet buffers in memory.
+- Excessive recomposition.
+- Accidental renderer recreation.
+- Large PCM arrays in Compose state.
+- UI thread I/O.
+- UI thread shader compilation.
+- Main-thread project serialization for huge projects.
+
+When the app is under memory pressure:
+- Release disposable thumbnails.
+- Release temporary contact-sheet frames.
+- Preserve the active authoritative project.
+- Keep recovery information for incomplete file transactions.
+
+# 12. TESTING REQUIREMENTS
+
+## 12.1 Compose UI Tests
+
+[ ] Three workspace modes are accessible.
+[ ] Navigation preserves project state.
+[ ] Selected workspace state is stable.
+[ ] RenderEffect API 31+ works.
+[ ] Pre-API 31 fallback works.
+[ ] No unsupported API invocation on older devices.
+[ ] Buttons execute their advertised actions.
+[ ] Selection state is visible.
+[ ] Stage HUD is readable.
+[ ] Small-screen layout works.
+[ ] System insets are respected.
+[ ] Light/dark token behavior is valid.
+
+## 12.2 Stage/Gizmo Tests
+
+[ ] Tap selection maps correct coordinates.
+[ ] WebView and Compose coordinate conversion is correct.
+[ ] 3D mesh selection works.
+[ ] 2.5D layer selection works.
+[ ] HUD selection works where supported.
+[ ] Gizmo axis operation works.
+[ ] Drag cancellation restores base state.
+[ ] Commit writes correct override.
+[ ] Undo restores prior transform.
+[ ] Pinch gesture does not accidentally select an object.
+[ ] Camera gestures do not corrupt object transforms.
+
+## 12.3 Timeline Tests
+
+[ ] Scene clips display real project data.
+[ ] Clip edge trimming works.
+[ ] Scene duration validation works.
+[ ] Transition junction editing works.
+[ ] Vault media assets display correctly.
+[ ] VO waveform derives from real audio.
+[ ] Word Chips match wordTimestamps.json.
+[ ] Word tap seeks to correct timing.
+[ ] Ducking curve uses Phase 4 data.
+[ ] SFX markers use correct sample/frame mapping.
+[ ] Zoom preserves time coordinates.
+[ ] Long timeline remains responsive.
+
+## 12.4 Contact Sheet Tests
+
+[ ] Exactly nine logical timestamps are selected.
+[ ] First frame is included.
+[ ] Last valid frame is included.
+[ ] Actual renderer output is captured.
+[ ] Contact sheet contains 3x3 cells.
+[ ] Labels match actual frame/time values.
+[ ] Safe-zone overlay is correct.
+[ ] Linter warnings correspond to actual scene issues.
+[ ] Contact sheet generation does not alter the active timeline.
+[ ] PNG file decodes successfully.
+[ ] Gallery saving works.
+[ ] Share intent works.
+[ ] Interrupted export does not leave a false completed file.
+
+## 12.5 Patch Applier Tests
+
+Use real patch fixtures.
+
+Include:
+- Valid unified diff.
+- Invalid unified diff.
+- Valid targeted file update.
+- Stale targeted file update.
+- Valid JSON patch.
+- Invalid JSON patch.
+- Path traversal attempt.
+- Absolute path attempt.
+- Unsupported file extension.
+- Invalid JavaScript.
+- Malformed JSON.
+- Large patch.
+- Concurrent file update.
+- Interrupted atomic replacement.
+- Interrupted multi-file commit.
+- Recovery after app restart.
+
+Verify:
+[ ] Preview makes no production changes.
+[ ] Target file is exact.
+[ ] Hash check works.
+[ ] Stale changes are rejected.
+[ ] Atomic single-file replacement works.
+[ ] Multi-file recovery is safe.
+[ ] Undo restores original bytes.
+[ ] Redo reapplies intended bytes.
+[ ] No unrelated file changes.
+[ ] Project revision increments correctly.
+
+## 12.6 Visual Inspector Tests
+
+[ ] Base value loads.
+[ ] Override value loads.
+[ ] Slider validation works.
+[ ] Preview reflects changes.
+[ ] overrides.json updates.
+[ ] Original lookdev.js remains intact.
+[ ] Undo works.
+[ ] Reset works.
+[ ] Stale revision is rejected.
+
+# 13. PHASE 5 DEFINITION OF DONE
+
+[ ] Liquid Glass design system exists.
+[ ] API 31+ RenderEffect integration works.
+[ ] Pre-API 31 fallback works.
+[ ] Exactly three primary workspace modes exist.
+[ ] Stage workspace works with the real renderer.
+[ ] WebView lifecycle survives workspace switching.
+[ ] Tap-to-Gizmo works with registered objects.
+[ ] 2-finger camera interaction works.
+[ ] Gizmo edits use non-destructive overrides.
+[ ] Undo/redo works.
+[ ] Timeline has all five required track categories.
+[ ] Timeline uses frame/sample-based coordinates.
+[ ] Scene trim/extend functionality works.
+[ ] Vault media track works.
+[ ] On-device cutout launcher calls the genuine pipeline.
+[ ] VO waveform uses real audio data.
+[ ] Word Chips use Phase 4 data.
+[ ] BGM curve uses the canonical ducking curve.
+[ ] SFX/Foley markers work.
+[ ] Studio Bridge has modular file tabs.
+[ ] Legacy SOURCE.JS remains accessible.
+[ ] 9-frame contact sheet generates real PNG.
+[ ] Contact sheet contains actual rendered frames.
+[ ] Safe-zone overlay works.
+[ ] Linter warning overlay works.
+[ ] Gallery/Share integration works.
+[ ] Unified diff parser works.
+[ ] Targeted file update works.
+[ ] JSON patch parser works.
+[ ] Patch preview is non-destructive.
+[ ] Atomic file replacement works.
+[ ] Multi-file recovery is implemented.
+[ ] Patch undo/redo works.
+[ ] Visual Inspector sliders work.
+[ ] Inspector sync is revision-safe.
+[ ] No source file is silently overwritten.
+[ ] No TODO/stub remains.
+[ ] Relevant Compose/UI tests pass.
+[ ] Relevant runtime tests pass.
+[ ] Gradle APK build passes.
+[ ] Existing v11.5 capabilities remain accessible.
+
+# 14. FINAL REPORT
+
+Provide:
+
+## A. Files
+Exact modified/created paths.
+
+## B. Design System
+Tokens, RenderEffect behavior, compatibility fallback.
+
+## C. Three Workspaces
+Implemented navigation and verified behavior.
+
+## D. Stage
+Selection, coordinate conversion, Gizmo, camera gestures.
+
+## E. Timeline
+Tracks, edit operations, synchronization model.
+
+## F. Studio Bridge
+File tabs, project revision model, legacy support.
+
+## G. Contact Sheet
+Actual rendering method, PNG dimensions, output verification.
+
+## H. AI Patch Applier
+Patch parsers, preview, hash verification, atomic write, journal, recovery, undo/redo.
+
+## I. Visual Inspector
+Slider contracts and override synchronization.
+
+## J. UI/Runtime Performance
+Memory and responsiveness findings.
+
+## K. Tests and Build
+Actual commands and results.
+
+## L. Known Limitations
+Explicit device/UI constraints.
+
+## M. Phase 6 Readiness
+READY / READY WITH DOCUMENTED LIMITATIONS / BLOCKED.
+
+Do not start Phase 6 automatically.

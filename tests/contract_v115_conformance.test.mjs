@@ -142,8 +142,8 @@ test("v11.5 Canonical Contract & Docs Parity: SHA-256 identical root vs Android 
     assert.equal(h1, h2, `${rootRel} and ${assetRel} must be byte-identical`);
   }
   const contract = JSON.parse(fs.readFileSync(path.join(ROOT, "runtime-api-contract.json"), "utf8"));
-  assert.equal(contract.contractVersion, "11.5.0");
-  assert.equal(contract.runtimeCompatibility.targetRuntimeVersion, "11.5.0");
+  assert.equal(contract.contractVersion, "12.0.0");
+  assert.equal(contract.runtimeCompatibility.targetRuntimeVersion, "12.0.0");
   assert.ok(contract.v11Namespaces.rig.methods.lockFootToGround, "Contract must declare sc.rig.lockFootToGround");
   assert.equal(contract.audioEnvelopeSoaV2.version, 2);
   assert.equal(contract.audioEnvelopeSoaV2.format, "soa");

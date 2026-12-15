@@ -230,12 +230,12 @@ class Phase8FailureInjectionAndReleaseTest {
     fun releaseGate_versionLockGoldenGalleryAndZeroEmojiPolicy() {
         val root = findRepoRoot()
 
-        // Version Lock: 11.5.0 / 115 / minSdk=29
-        assertEquals("v11.5.0", AppVersion.FULL)
-        assertEquals("Auteur Cinema & Editorial Masterpiece Edition", AppVersion.EDITION)
+        // Version Lock: 12.0.0 / 120 / minSdk=29
+        assertEquals("v12.0.0", AppVersion.FULL)
+        assertEquals("Aether Cinema Edition", AppVersion.EDITION)
         val gradle = File(root, "app/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionName = \"11.5.0\""))
-        assertTrue(gradle.contains("versionCode = 115"))
+        assertTrue(gradle.contains("versionName = \"12.0.0\""))
+        assertTrue(gradle.contains("versionCode = 120"))
         assertTrue(gradle.contains("minSdk = 29"))
 
         // 5 Golden Masterpiece templates present with schemaVersion 115
@@ -261,7 +261,7 @@ class Phase8FailureInjectionAndReleaseTest {
         // Contract loads all 13 v11Namespaces + 4 editorial2dNamespaces
         val contractText = File(root, "runtime-api-contract.json").readText()
         val manifest = CapabilityManifestLoader.fromJson(contractText)
-        assertEquals("11.5.0", manifest.contractVersion)
+        assertEquals("12.0.0", manifest.contractVersion)
         assertEquals(13, manifest.v11Namespaces.size)
         assertEquals(4, manifest.editorial2dNamespaces.size)
 

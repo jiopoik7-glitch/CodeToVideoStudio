@@ -81,6 +81,8 @@
       throw new Error('BridgeProtocolV2: Stale projectSessionId ditolak.');
     }
     return {
+      projectId: activeSession.projectId,
+      schemaVersion: activeSession.schemaVersion,
       sourceBody: activeSession.sourceBody,
       props: activeSession.props,
       mediaAssets: activeSession.mediaAssets,
@@ -94,6 +96,9 @@
       seed: activeSession.seed,
       runtimeMode: activeSession.runtimeMode,
       overlayExportMode: activeSession.overlayExportMode,
+      temporalSampleCount: activeSession.temporalSampleCount,
+      shutterAngle: activeSession.shutterAngle,
+      vaultManifest: activeSession.vaultManifest || null,
       ...input,
       projectSessionId: activeSession.projectSessionId
     };
@@ -155,6 +160,18 @@
         threeLoaded,
         softwareGpu
       });
+
+      if (engine && engine.v12Session && typeof engine.v12Session.setBridgeEventListener === 'function') {
+        engine.v12Session.setBridgeEventListener((ev) => {
+          if (!ev || !ev.type) return;
+          postNative({
+            protocolVersion: 120,
+            channel: ev.type === 'render.telemetry' ? 'telemetry' : 'lifecycle',
+            type: ev.type,
+            payload: ev.payload || {}
+          });
+        });
+      }
 
       if (latestPreview && !isRenderingPreview) {
         drainPreviewQueue();
@@ -275,6 +292,8 @@
     if (!sessionId || typeof data.sourceBody !== 'string') return false;
     activeSession = {
       projectSessionId: sessionId,
+      projectId: String(data.projectId || sessionId),
+      schemaVersion: Number(data.schemaVersion || 115),
       sourceBody: data.sourceBody,
       props: data.props || {},
       mediaAssets: Array.isArray(data.mediaAssets) ? data.mediaAssets : [],
@@ -287,10 +306,16 @@
       totalFrames: Number(data.totalFrames || 150),
       seed: Number(data.seed || 42),
       runtimeMode: String(data.runtimeMode || 'auto'),
-      overlayExportMode: String(data.overlayExportMode || 'normal')
+      overlayExportMode: String(data.overlayExportMode || 'normal'),
+      temporalSampleCount: Number(data.temporalSampleCount || 1),
+      shutterAngle: Number(data.shutterAngle !== undefined ? data.shutterAngle : 180),
+      vaultManifest: data.vaultManifest || null
     };
     if (engine && typeof engine.invalidateSandboxSession === 'function') {
       engine.invalidateSandboxSession(sessionId);
+    }
+    if (activeSession.vaultManifest && engine && typeof engine.syncV12VaultManifest === 'function') {
+      try { engine.syncV12VaultManifest(activeSession.vaultManifest); } catch (_) {}
     }
     return true;
   };
@@ -301,11 +326,64 @@
     if (engine && typeof engine.invalidateSandboxSession === 'function') {
       engine.invalidateSandboxSession('');
     }
+    if (engine && typeof engine.disposeV12Session === 'function') {
+      engine.disposeV12Session('invalidateProjectSession');
+    }
     return true;
   };
 
+  window.studioBridgeV12 = Object.freeze({
+    protocolVersion: 120,
+    configureRuntimeMode: (cfg) => (engine && typeof engine.configureV12RuntimeMode === 'function' ? engine.configureV12RuntimeMode(cfg) : null),
+    getLifecycleState: () => (engine && typeof engine.getV12LifecycleState === 'function' ? engine.getV12LifecycleState() : null),
+    getTelemetry: () => (engine && typeof engine.getV12Telemetry === 'function' ? engine.getV12Telemetry() : null),
+    getCapabilities: () => (engine && typeof engine.getV12Phase2Capabilities === 'function' ? engine.getV12Phase2Capabilities() : null),
+    syncVaultManifest: (manifest) => {
+      if (activeSession) activeSession.vaultManifest = manifest || null;
+      return engine && typeof engine.syncV12VaultManifest === 'function' ? engine.syncV12VaultManifest(manifest) : null;
+    },
+    runLint: (opts) => (engine && typeof engine.runV12Lint === 'function' ? engine.runV12Lint(opts) : null),
+    revertLintFixes: (fixes) => (engine && typeof engine.revertV12LintFixes === 'function' ? engine.revertV12LintFixes(fixes) : null),
+    disposeSession: (reason) => (engine && typeof engine.disposeV12Session === 'function' ? engine.disposeV12Session(reason) : null),
+    selectStageObject: (reqEnvelope) => {
+      const interaction = engine && engine.stageInteraction;
+      const result = interaction && typeof interaction.selectAtNormalized === 'function'
+        ? interaction.selectAtNormalized(reqEnvelope)
+        : {
+            protocolVersion: 120,
+            type: 'stage.select.result',
+            requestId: (reqEnvelope && reqEnvelope.requestId) || '',
+            projectId: (reqEnvelope && reqEnvelope.projectId) || '',
+            ok: true,
+            payload: { selected: false, objectId: null, objectType: null, position: { x: 0, y: 0, z: 0 }, rotation: { x: 0, y: 0, z: 0 }, scale: { x: 1, y: 1, z: 1 } },
+            error: null
+          };
+      postNative(result);
+      return result;
+    },
+    handleGizmoEvent: (env) => {
+      const interaction = engine && engine.stageInteraction;
+      return interaction && typeof interaction.handleGizmoEvent === 'function'
+        ? interaction.handleGizmoEvent(env)
+        : null;
+    },
+    applyCameraGesture: (payload) => {
+      const interaction = engine && engine.stageInteraction;
+      return interaction && typeof interaction.applyCameraGesture === 'function'
+        ? interaction.applyCameraGesture(payload)
+        : null;
+    },
+    syncInspectorOverrides: (payload) => {
+      const interaction = engine && engine.stageInteraction;
+      return interaction && typeof interaction.syncInspectorOverrides === 'function'
+        ? interaction.syncInspectorOverrides(payload)
+        : null;
+    }
+  });
+
   window.studioRuntimeStatus = () => ({
     protocolVersion: 2,
+    protocolVersionV12: 120,
     workerSupported: true,
     exportSupported: !!engine && !!nativeBridge,
     engineReady,
@@ -357,7 +435,8 @@
           generation: (payload && payload.generation) || 0,
           frame: effective.frame,
           token: payload.token,
-          renderMs: res.renderMs || 0
+          renderMs: res.renderMs || 0,
+          verticalFlipped: !!res.verticalFlipped
         });
         nativeBridge.postMessage(res.buffer);
       } catch (err) {

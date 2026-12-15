@@ -365,13 +365,22 @@ function createPixelCanvas(width = 360, height = 640) {
       texParameterf() {},
       texImage2D() {},
       texSubImage2D() {},
+      texImage3D() {},
+      texSubImage3D() {},
+      texStorage2D() {},
+      texStorage3D() {},
       compressedTexImage2D() {},
+      compressedTexImage3D() {},
       generateMipmap() {},
       deleteTexture() {},
       createFramebuffer() { return {}; },
       bindFramebuffer() {},
       framebufferTexture2D() {},
+      framebufferTextureLayer() {},
       framebufferRenderbuffer() {},
+      drawBuffers() {},
+      readBuffer() {},
+      blitFramebuffer() {},
       checkFramebufferStatus() { return 0x8cd5; },
       deleteFramebuffer() {},
       createRenderbuffer() { return {}; },
@@ -546,8 +555,8 @@ test("Phase 7.1 + 7.2 Contract Conformance: all 13 sc.* and 4 editorial 2D APIs,
   const engine = sandbox.StudioEngine;
   const THREE = sandbox.THREE;
 
-  assert.equal(engine.VERSION, "11.5.0");
-  assert.equal(engine.CONTRACT_VERSION, "11.5.0");
+  assert.equal(engine.VERSION, "12.0.0");
+  assert.equal(engine.CONTRACT_VERSION, "12.0.0");
 
   // 1a. Verify every namespace & method in runtime-api-contract.json exists at runtime
   const topSc = engine.getTopLevelSc();
@@ -762,18 +771,20 @@ test("Phase 8 Functional Execution: DEFAULT_SOURCE and ALL 5 Golden Masterpiece 
   assert.ok(defMatch, "DEFAULT_SOURCE must exist in StudioProject.kt");
   const defaultSource = defMatch[1].trim();
 
-  // Extract all 5 Golden Examples from SKILL.md (4 JS + 1 Remotion TSX)
-  const section = SKILL_MD.split("## 8. Canonical Golden Examples")[1] || "";
-  const jsRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```js\n([\s\S]*?)```/g;
-  const tsxRe = /###\s+(Golden Example\s+\d+[^\n]*)\n\n```tsx\n([\s\S]*?)```/g;
+  // Extract all 5 preserved v11.5 Golden Examples from StudioTemplatesV115.kt (4 JS + 1 Remotion TSX)
+  const tplRe = /val\s+(GOLDEN_0\d_[A-Z0-9_]+):\s*String\s*=\s*"""([\s\S]*?)"""\.trimIndent\(\)/g;
   const jsGoldens = [];
   const tsxGoldens = [];
   let m;
-  while ((m = jsRe.exec(section)) !== null) jsGoldens.push({ name: m[1].trim(), code: m[2].trim() });
-  while ((m = tsxRe.exec(section)) !== null) tsxGoldens.push({ name: m[1].trim(), code: m[2].trim() });
+  while ((m = tplRe.exec(TEMPLATES_V115_KT)) !== null) {
+    const name = m[1].trim();
+    const code = m[2].replace(/\$\{'\$'\}/g, "$").trim();
+    if (name.includes("REMOTION_TSX")) tsxGoldens.push({ name, code });
+    else jsGoldens.push({ name, code });
+  }
 
-  assert.equal(jsGoldens.length, 4, "Expected 4 JS Golden Masterpiece Examples in SKILL.md");
-  assert.equal(tsxGoldens.length, 1, "Expected 1 Remotion TSX Golden Masterpiece Example in SKILL.md");
+  assert.equal(jsGoldens.length, 4, "Expected 4 preserved JS Golden Masterpiece Examples in StudioTemplatesV115.kt");
+  assert.equal(tsxGoldens.length, 1, "Expected 1 preserved Remotion TSX Golden Masterpiece Example in StudioTemplatesV115.kt");
 
   // Also verify StudioTemplatesV115.kt contains all 5 Golden templates
   assert.ok(TEMPLATES_V115_KT.includes("GOLDEN_01_EDITORIAL_SWISS_KINETIC"));

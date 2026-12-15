@@ -1,0 +1,129 @@
+{
+  "format": "codetovideo-golden-test-report",
+  "schemaVersion": 120,
+  "contractVersion": "12.0.0",
+  "threeRevision": "172",
+  "executionEnvironment": "Node.js headless runtime (deterministic scene-graph & contract runner; GPU pixel shader visual verification requires physical Android device)",
+  "examples": [
+    {
+      "id": "01_macro_botanical",
+      "projectPath": "examples/v12/01_macro_botanical/project.json",
+      "projectValid": true,
+      "assetsValid": true,
+      "scenesLoaded": true,
+      "sceneCount": 1,
+      "runtimeSetupPassed": true,
+      "framesTested": 5,
+      "testedFrameIndices": [
+        0,
+        45,
+        90,
+        135,
+        179
+      ],
+      "determinismPassed": true,
+      "transitionsVerified": null,
+      "linterPassed": true,
+      "errors": [],
+      "warnings": [
+        "Headless runner: true scene-texture refraction fallback active (PHYSICAL_TRANSMISSION)"
+      ]
+    },
+    {
+      "id": "02_illustrated_25d_history",
+      "projectPath": "examples/v12/02_illustrated_25d_history/project.json",
+      "projectValid": true,
+      "assetsValid": true,
+      "scenesLoaded": true,
+      "sceneCount": 1,
+      "runtimeSetupPassed": true,
+      "framesTested": 7,
+      "testedFrameIndices": [
+        0,
+        45,
+        72,
+        90,
+        102,
+        135,
+        179
+      ],
+      "determinismPassed": true,
+      "transitionsVerified": null,
+      "linterPassed": true,
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "id": "03_persistent_living_world",
+      "projectPath": "examples/v12/03_persistent_living_world/project.json",
+      "projectValid": true,
+      "assetsValid": true,
+      "scenesLoaded": true,
+      "sceneCount": 1,
+      "runtimeSetupPassed": true,
+      "framesTested": 5,
+      "testedFrameIndices": [
+        0,
+        45,
+        90,
+        135,
+        179
+      ],
+      "determinismPassed": true,
+      "transitionsVerified": null,
+      "linterPassed": true,
+      "errors": [],
+      "warnings": []
+    },
+    {
+      "id": "04_swiss_archival_editorial",
+      "projectPath": "examples/v12/04_swiss_archival_editorial/project.json",
+      "projectValid": true,
+      "assetsValid": true,
+      "scenesLoaded": true,
+      "sceneCount": 1,
+      "runtimeSetupPassed": true,
+      "framesTested": 6,
+      "testedFrameIndices": [
+        0,
+        45,
+        90,
+        96,
+        135,
+        179
+      ],
+      "determinismPassed": true,
+      "transitionsVerified": null,
+      "linterPassed": true,
+      "errors": [],
+      "warnings": [
+        "Headless runner: Liquid Glass HUD using documented transmission fallback"
+      ]
+    },
+    {
+      "id": "05_modular_affiliate_video",
+      "projectPath": "examples/v12/05_modular_affiliate_video/project.json",
+      "projectValid": true,
+      "assetsValid": true,
+      "scenesLoaded": true,
+      "sceneCount": 3,
+      "runtimeSetupPassed": true,
+      "framesTested": 8,
+      "testedFrameIndices": [
+        0,
+        60,
+        82,
+        120,
+        157,
+        175,
+        180,
+        239
+      ],
+      "determinismPassed": true,
+      "transitionsVerified": true,
+      "linterPassed": true,
+      "errors": [],
+      "warnings": []
+    }
+  ]
+}

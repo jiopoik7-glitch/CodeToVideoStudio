@@ -57,7 +57,11 @@ data class RenderSettings(
     val showSafeZone: Boolean = false,
     val colorGradePreset: String = "none",
     val overlayExportMode: String = "normal", // normal | pure_black | chroma_green
-    val runtimeMode: String = "auto" // auto | remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
+    val runtimeMode: String = "auto", // auto | remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
+    val temporalSampleCount: Int = 1, // v12.0 Cinema Export temporal accumulation: 1, 4, or 8
+    val shutterAngle: Float = 180f, // v12.0 shutter angle in degrees (0..360)
+    val fpsNumerator: Long = 0L, // Optional rational FPS numerator (e.g. 30000 for 29.97); 0 = use integer fps
+    val fpsDenominator: Long = 1L // Optional rational FPS denominator (e.g. 1001 for 29.97)
 ) {
     /**
      * v3.0/v4.0 True Standard Video Resolution Tiers (Short-Edge Standard):

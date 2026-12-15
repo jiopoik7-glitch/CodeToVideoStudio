@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<paths>
+    <files-path
+        name="project_exports"
+        path="modular_projects/" />
+    <files-path
+        name="studio_contact_sheets"
+        path="contact_sheets/" />
+    <cache-path
+        name="cache_exports"
+        path="contact_sheets/" />
+</paths>

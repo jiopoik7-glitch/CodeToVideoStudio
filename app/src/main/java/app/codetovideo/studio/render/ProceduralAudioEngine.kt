@@ -326,6 +326,186 @@ object ProceduralAudioEngine {
         )
     }
 
+    data class MasteredEncodedAudioResult(
+        val encodedTrack: EncodedAudioTrack,
+        val masteringResult: MasteringResult,
+        val duckingCurve: DuckingCurveDocument?,
+        val syncSchedule: AudioVideoSyncEngine.AacSyncSchedule,
+        val omittedStems: List<AudioVideoSyncEngine.OmittedAudioStemRecord>
+    )
+
+    /**
+     * Phase 4 Audio-First Director mastering & AAC encoding pipeline.
+     *
+     * Connects:
+     * 1. Canonical BGM ducking curve ([AudioDuckingEngine]) — shared with preview & timeline
+     * 2. Offline -14 LUFS / -1.0 dBTP mastering bus ([LoudnessMasterProcessor])
+     * 3. Rational sample-index AAC-LC frame-boundary & priming schedule ([AudioVideoSyncEngine])
+     *
+     * Existing [synthesizeAndEncode] remains 100% unchanged for legacy v11.5 projects.
+     */
+    fun synthesizeMasteredAndEncode(
+        context: Context,
+        durationSeconds: Int,
+        seed: Int,
+        config: StudioAudioConfig,
+        projectId: String = "",
+        requestId: String? = null,
+        sfxMasterGain: Float = 1.0f,
+        ambienceMasterGain: Float = 0.85f,
+        voiceoverUri: String = "",
+        voiceoverGain: Float = 1.0f,
+        voiceoverOffsetSec: Float = 0.0f,
+        bgmPreset: String = "none",
+        bgmUri: String = "",
+        bgmGain: Float = 0.75f,
+        bgmLoop: Boolean = true,
+        duckingSettings: DuckingSettings = DuckingSettings(),
+        precomputedDuckingCurve: DuckingCurveDocument? = null,
+        masteringConfig: MasteringConfig = MasteringConfig(),
+        onEvent: ((AudioEventV12) -> Unit)? = null,
+        isCancelled: () -> Boolean = { false }
+    ): MasteredEncodedAudioResult {
+        if (isCancelled()) throw AudioVideoSyncEngine.AudioExportException.Interrupted()
+        val dur = durationSeconds.coerceIn(1, 180)
+        val totalFrames = dur * SAMPLE_RATE
+        val omitted = mutableListOf<AudioVideoSyncEngine.OmittedAudioStemRecord>()
+
+        // 1. Decode VO stem if configured
+        val voPcm: FloatArray? = if (voiceoverUri.isNotBlank() && voiceoverGain > 0.01f) {
+            decodeAudioUriWithOffsetAndLoop(context, voiceoverUri, totalFrames, voiceoverOffsetSec, false)
+                ?: throw AudioVideoSyncEngine.AudioExportException.CorruptAudio(voiceoverUri, "Voiceover file could not be decoded.")
+        } else {
+            omitted += AudioVideoSyncEngine.OmittedAudioStemRecord("voiceover", "No voiceover configured or gain muted.")
+            null
+        }
+        val voSource: StreamingPcmSource? = voPcm?.let {
+            ArrayStreamingPcmSource(samples = it, channels = CHANNELS, offsetFrames = 0, loop = false, gain = voiceoverGain.coerceIn(0f, 2.0f))
+        }
+
+        // 2. Resolve canonical ducking curve (reuse precomputed curve when provided so preview === export)
+        val duckingCurve: DuckingCurveDocument? = when {
+            precomputedDuckingCurve != null -> precomputedDuckingCurve
+            duckingSettings.enabled -> AudioDuckingEngine.generateDuckingCurve(
+                projectId = projectId,
+                voPcm = voPcm?.let { stereo ->
+                    val mono = FloatArray(stereo.size / 2) { i -> 0.5f * (stereo[i * 2] + stereo[i * 2 + 1]) }
+                    DecodedAudioPcm(SAMPLE_RATE, CHANNELS, mono, stereo, "vo_decoded")
+                },
+                totalDurationSec = dur.toDouble(),
+                sampleRate = SAMPLE_RATE,
+                settings = duckingSettings
+            )
+            else -> null
+        }
+
+        // 3. Build BGM + Ambience bed stem (un-ducked; LoudnessMasterProcessor applies canonical duckingCurve once)
+        val effBgmPreset = if (bgmPreset != "none" && bgmPreset.isNotBlank()) bgmPreset else config.bgmPreset
+        val effBgmVol = (config.bgmVolume * bgmGain).coerceIn(0f, 1.2f)
+        val bgmStereo: FloatArray? = when {
+            bgmUri.isNotBlank() && bgmGain > 0.005f -> {
+                val rawBgm = decodeAudioUriWithOffsetAndLoop(context, bgmUri, totalFrames, 0f, bgmLoop)
+                    ?: throw AudioVideoSyncEngine.AudioExportException.CorruptAudio(bgmUri, "BGM file could not be decoded.")
+                for (i in rawBgm.indices) rawBgm[i] *= bgmGain.coerceIn(0f, 1.4f)
+                rawBgm
+            }
+            effBgmPreset != "none" && effBgmVol > 0.005f -> {
+                val dry = FloatArray(totalFrames * CHANNELS)
+                val rev = FloatArray(totalFrames * CHANNELS)
+                val gen = createStreamingProceduralBgmGenerator(dur.toDouble(), effBgmPreset, effBgmVol, seed * 53 + 11)
+                gen.renderChunk(0, totalFrames, totalFrames, dry, rev)
+                for (i in dry.indices) dry[i] += rev[i] * 0.25f
+                dry
+            }
+            else -> {
+                omitted += AudioVideoSyncEngine.OmittedAudioStemRecord("bgm", "No BGM URI or procedural BGM preset enabled.")
+                null
+            }
+        }
+        val bgmSource: StreamingPcmSource? = bgmStereo?.let {
+            ArrayStreamingPcmSource(samples = it, channels = CHANNELS, offsetFrames = 0, loop = false, gain = 1.0f)
+        }
+
+        // 4. Ambience stem (foley/bed)
+        val effAmbVol = (config.ambienceVolume * ambienceMasterGain).coerceIn(0f, 1.2f)
+        val ambSource: StreamingPcmSource? = if (config.ambience != "none" && effAmbVol > 0.005f) {
+            val dry = FloatArray(totalFrames * CHANNELS)
+            val rev = FloatArray(totalFrames * CHANNELS)
+            val gen = createStreamingAmbienceGenerator(dur.toDouble(), config.ambience, effAmbVol, seed * 31 + 17)
+            gen.renderChunk(0, totalFrames, totalFrames, dry, rev)
+            for (i in dry.indices) dry[i] += rev[i] * 0.25f
+            ArrayStreamingPcmSource(samples = dry, channels = CHANNELS, offsetFrames = 0, loop = false, gain = 1.0f)
+        } else {
+            omitted += AudioVideoSyncEngine.OmittedAudioStemRecord("ambience", "Ambience bed disabled.")
+            null
+        }
+
+        // 5. SFX stem
+        val sfxSource: StreamingPcmSource? = if (sfxMasterGain > 0.005f && config.cues.isNotEmpty()) {
+            val sfxBuf = FloatArray(totalFrames * CHANNELS)
+            val sfxProvider = createLazySfxWindowProvider(context, dur.toDouble(), totalFrames, seed, config, sfxMasterGain)
+            val windows = sfxProvider(0, totalFrames)
+            for (w in windows) {
+                for (f in 0 until w.frames) {
+                    val dst = w.startFrame + f
+                    if (dst in 0 until totalFrames) {
+                        val sIdx = f * CHANNELS
+                        val dIdx = dst * CHANNELS
+                        sfxBuf[dIdx] += w.dryStereo[sIdx] + w.revStereo[sIdx] * 0.25f
+                        sfxBuf[dIdx + 1] += w.dryStereo[sIdx + 1] + w.revStereo[sIdx + 1] * 0.25f
+                    }
+                }
+            }
+            ArrayStreamingPcmSource(samples = sfxBuf, channels = CHANNELS, offsetFrames = 0, loop = false, gain = 1.0f)
+        } else {
+            omitted += AudioVideoSyncEngine.OmittedAudioStemRecord("sfx", "No SFX cues configured or SFX gain muted.")
+            null
+        }
+
+        if (isCancelled()) throw AudioVideoSyncEngine.AudioExportException.Interrupted()
+
+        // 6. Run canonical offline -14 LUFS / -1.0 dBTP mastering bus
+        val mastered = LoudnessMasterProcessor.masterStems(
+            totalFrames = totalFrames,
+            sampleRate = SAMPLE_RATE,
+            voSource = voSource,
+            bgmSource = bgmSource,
+            sfxSource = sfxSource,
+            foleySource = ambSource,
+            duckingCurve = duckingCurve,
+            config = masteringConfig,
+            onEvent = onEvent,
+            projectId = projectId,
+            requestId = requestId
+        )
+
+        if (isCancelled()) throw AudioVideoSyncEngine.AudioExportException.Interrupted()
+
+        // 7. Pad cleanly to AAC-LC 1024-sample frame boundary and compute rational A/V sync schedule
+        val paddedStereo = AudioVideoSyncEngine.padStereoForAacBoundary(mastered.masteredStereoFloat)
+        val paddedPcm16 = LoudnessMasterProcessor.floatStereoToPcm16(paddedStereo)
+        val syncSchedule = AudioVideoSyncEngine.buildAacSyncSchedule(
+            totalLogicalSamples = totalFrames.toLong(),
+            sampleRate = SAMPLE_RATE,
+            channels = CHANNELS
+        )
+
+        val encodedTrack = try {
+            encodePcmToAac(paddedPcm16)
+        } catch (e: Exception) {
+            onEvent?.invoke(AudioEventV12.MasteringFailed(projectId, requestId, "E_AUDIO_ENCODER_FAILED", e.message ?: "AAC encode failed"))
+            throw AudioVideoSyncEngine.AudioExportException.EncoderFailure(e.message ?: "AAC encode failed", e)
+        }
+
+        return MasteredEncodedAudioResult(
+            encodedTrack = encodedTrack,
+            masteringResult = mastered.result,
+            duckingCurve = duckingCurve,
+            syncSchedule = syncSchedule,
+            omittedStems = omitted
+        )
+    }
+
     private fun trimTrailingSilenceForLoop(raw: FloatArray, totalFrames: Int): FloatArray {
         var lastNonZero = totalFrames - 1
         while (lastNonZero > 2000 && abs(raw[lastNonZero * 2]) < 0.0002f && abs(raw[lastNonZero * 2 + 1]) < 0.0002f) {
