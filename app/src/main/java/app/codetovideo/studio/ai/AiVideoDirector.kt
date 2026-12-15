@@ -1,57 +1,123 @@
 package app.codetovideo.studio.ai
 
 import android.content.Context
+import android.graphics.Bitmap
 import app.codetovideo.studio.core.HealthSeverity
 import app.codetovideo.studio.core.ProjectMetadataParser
+import app.codetovideo.studio.core.ScriptAutoSanitizer
 import app.codetovideo.studio.core.ScriptHealthValidator
 import app.codetovideo.studio.core.StudioProject
-import app.codetovideo.studio.net.HttpStatusException
-import app.codetovideo.studio.net.SecureAssetDownloader
+import app.codetovideo.studio.render.ContactSheetLinterWarningV12
+import app.codetovideo.studio.render.RuntimeErrorInfo
 import app.codetovideo.studio.security.ApiKeyProvider
 import app.codetovideo.studio.security.ScriptSecurityScanner
 import app.codetovideo.studio.security.SecureKeyVault
+import com.google.firebase.ai.type.Schema
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
-import org.json.JSONArray
 import org.json.JSONObject
-import java.net.URLEncoder
 
 enum class ByokProvider { GEMINI, OPENROUTER }
 
 /**
- * Explicit structured pipeline stages for the v11.5 Auteur AI Director.
+ * Explicit structured pipeline stages for the Auteur AI Director.
  */
 enum class AiDirectorStage(val label: String) {
-    BRIEF_AND_INTENT("Brief & Intent"),
-    CAPABILITY_AND_PROMPT_BUDGET("Capability & Budget"),
-    CODE_GENERATION("Code Generation"),
-    SYNTAX_AND_SECURITY_CHECK("Syntax & Security"),
-    CONTRACT_AND_PREFLIGHT_CHECK("Contract & Preflight"),
-    DIAGNOSTIC_TARGETED_REPAIR("Targeted Repair"),
-    FINAL_VALIDATION("Final Validation")
+    BRIEF_AND_INTENT("Memahami proyek"),
+    CAPABILITY_AND_PROMPT_BUDGET("Menyiapkan kontrak API"),
+    CODE_GENERATION("Menyusun visual & kode"),
+    SYNTAX_AND_SECURITY_CHECK("Memeriksa keamanan skrip"),
+    CONTRACT_AND_PREFLIGHT_CHECK("Memvalidasi kontrak runtime"),
+    DIAGNOSTIC_TARGETED_REPAIR("Memperbaiki otomatis"),
+    FINAL_VALIDATION("Validasi akhir")
 }
 
 /**
- * BYOK-only AI Director configuration (v11.5 Q4).
- * Keys are stored exclusively in the Android Keystore-backed [SecureKeyVault].
+ * Result of an AI revision / auto-fix / visual-audit repair with concise Indonesian summary.
+ */
+data class AiRevisionResult(
+    val project: StudioProject,
+    val summaryId: String,
+    val modelUsed: String,
+    val sourceMode: AiSourceMode,
+    val usedVisualContext: Boolean = false
+)
+
+/**
+ * Single visual audit finding returned from 9-Frame Contact Sheet multimodal analysis.
+ */
+data class VisualAuditFinding(
+    val severity: String, // "TINGGI" | "SEDANG" | "RINGAN"
+    val category: String, // "Pencahayaan" | "Safe-Zone" | "Komposisi" | "Objek Melayang" | "Kontras Teks"
+    val descriptionId: String
+)
+
+/**
+ * Structured report from 9-Frame Contact Sheet AI Visual Audit.
+ */
+data class VisualAuditReport(
+    val overallScore: Int,
+    val summaryId: String,
+    val findings: List<VisualAuditFinding>,
+    val fixDirective: String,
+    val modelUsed: String
+)
+
+/**
+ * Dual-Engine AI Director configuration:
+ * - Default: [AiSourceMode.FIREBASE_BUILTIN] (zero-config Firebase AI Logic + App Check).
+ * - Optional Fallback: [AiSourceMode.BYOK] with keys stored exclusively in Android Keystore-backed [SecureKeyVault].
  */
 data class AiConfig(
+    val sourceMode: AiSourceMode = AiSourceMode.FIREBASE_BUILTIN,
+    val modelTier: AiModelTier = AiModelTier.SMART,
+    val includePreviewImageOnVisualRevise: Boolean = true,
     val provider: ByokProvider = ByokProvider.GEMINI,
     val geminiKey: String = "",
     val geminiModel: String = "gemini-2.5-flash",
     val openRouterKey: String = "",
     val openRouterModel: String = "google/gemini-2.5-flash"
-)
+) {
+    fun isReady(context: Context): Boolean = when (sourceMode) {
+        AiSourceMode.FIREBASE_BUILTIN -> isFirebaseAiAvailable(context)
+        AiSourceMode.BYOK -> when (provider) {
+            ByokProvider.GEMINI -> geminiKey.isNotBlank()
+            ByokProvider.OPENROUTER -> openRouterKey.isNotBlank()
+        }
+    }
+
+    fun shortStatusBadge(): String = when (sourceMode) {
+        AiSourceMode.FIREBASE_BUILTIN -> "✦ Gemini Aktif"
+        AiSourceMode.BYOK -> "✦ BYOK"
+    }
+}
 
 object AiConfigStore {
     private const val PREFS = "ctv_ai_director_prefs_v1"
 
+    private val _configVersion = MutableStateFlow(0)
+    val configVersion: StateFlow<Int> = _configVersion.asStateFlow()
+
     fun load(context: Context): AiConfig {
         val vault = SecureKeyVault.getInstance(context)
         val p = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
-        val prov = runCatching { ByokProvider.valueOf(p.getString("provider", ByokProvider.GEMINI.name) ?: ByokProvider.GEMINI.name) }
-            .getOrDefault(ByokProvider.GEMINI)
+        val sourceMode = runCatching {
+            AiSourceMode.valueOf(p.getString("sourceMode", AiSourceMode.FIREBASE_BUILTIN.name) ?: AiSourceMode.FIREBASE_BUILTIN.name)
+        }.getOrDefault(AiSourceMode.FIREBASE_BUILTIN)
+        val modelTier = runCatching {
+            AiModelTier.valueOf(p.getString("modelTier", AiModelTier.SMART.name) ?: AiModelTier.SMART.name)
+        }.getOrDefault(AiModelTier.SMART)
+        val includeVisual = p.getBoolean("includePreviewImageOnVisualRevise", true)
+        val prov = runCatching {
+            ByokProvider.valueOf(p.getString("provider", ByokProvider.GEMINI.name) ?: ByokProvider.GEMINI.name)
+        }.getOrDefault(ByokProvider.GEMINI)
         return AiConfig(
+            sourceMode = sourceMode,
+            modelTier = modelTier,
+            includePreviewImageOnVisualRevise = includeVisual,
             provider = prov,
             geminiKey = vault.getKey(ApiKeyProvider.GEMINI).orEmpty(),
             geminiModel = p.getString("geminiModel", "gemini-2.5-flash")?.ifBlank { "gemini-2.5-flash" } ?: "gemini-2.5-flash",
@@ -75,18 +141,28 @@ object AiConfigStore {
 
         context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
             .remove("mode")
-            .remove("proxyUrl")
+            .putString("sourceMode", cfg.sourceMode.name)
+            .putString("modelTier", cfg.modelTier.name)
+            .putBoolean("includePreviewImageOnVisualRevise", cfg.includePreviewImageOnVisualRevise)
             .putString("provider", cfg.provider.name)
             .remove("geminiKey")
             .putString("geminiModel", cfg.geminiModel.trim().ifBlank { "gemini-2.5-flash" })
             .remove("openRouterKey")
             .putString("openRouterModel", cfg.openRouterModel.trim().ifBlank { "google/gemini-2.5-flash" })
             .apply()
+
+        _configVersion.value = _configVersion.value + 1
     }
 }
 
 object AiVideoDirector {
 
+    private const val MAX_AUTO_REPAIR_ATTEMPTS = 2
+
+    /**
+     * Workflow 1: Mode Kreator — Generate complete ready-to-render video script from Indonesian idea,
+     * automatically aware of Vault assets, VO wordTimestamps, BGM, and runtime API contracts.
+     */
     suspend fun generateNew(
         context: Context,
         baseProject: StudioProject,
@@ -99,9 +175,21 @@ object AiVideoDirector {
         val clean = storyPrompt.trim()
         require(clean.isNotEmpty()) { "Tulis dulu cerita, ide, atau tempel naskah videomu." }
 
+        withContext(Dispatchers.Main) { onStatus("Memahami proyek & aset lokal...") }
         val cfg = AiConfigStore.load(context)
         val manifest = CapabilityManifestLoader.fromAssets(context)
         val track = inferPromptTrack(stylePreset, clean, null)
+
+        val targetProject = baseProject.copy(
+            renderSettings = baseProject.renderSettings.copy(
+                aspect = aspect,
+                durationSeconds = durationSeconds
+            )
+        )
+        val env = StudioContextAssembler.collectEnvironment(
+            context = context,
+            project = targetProject
+        )
 
         val briefText = buildString {
             appendLine("BUAT VIDEO ANIMASI BARU BERDASARKAN PERMINTAAN PENGGUNA:")
@@ -111,71 +199,350 @@ object AiVideoDirector {
             appendLine("- Cerita / Naskah / Ide Pengguna:")
             appendLine(clean)
             appendLine()
-            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 115,")
+            if (env.vaultAssets.isNotEmpty()) {
+                appendLine("- Manfaatkan aset Local Asset Vault aktif di proyek ini jika relevan (pakai alias nyata dari LIVE STUDIO ENVIRONMENT).")
+            }
+            if (!env.wordTimestampsSummary.isNullOrBlank()) {
+                appendLine("- Sinkronkan animasi/teks kunci dengan kata VO aktif menggunakan audio.atWord(...).")
+            }
+            appendLine("WAJIB awali kode dengan blok /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 115 atau 120,")
             appendLine("set defaultDurationSeconds = $durationSeconds, sertakan daftar scenes jika durasi >= 15 detik, gunakan ui.safeRect(W, H), dan konfigurasi audio (bgmPreset / ambience + cues SFX yang sinkron dengan adegan).")
             appendLine("Kembalikan HANYA SATU blok kode siap render tanpa teks penjelasan tambahan.")
         }
 
-        val composed = composeGenerationPrompt(manifest = manifest, track = track, briefText = briefText)
-        composed.budgetReport.warning?.let { warn ->
-            withContext(Dispatchers.Main) { onStatus(warn) }
-        }
+        val composed = StudioContextAssembler.assemblePrompt(
+            manifest = manifest,
+            track = track,
+            environment = env,
+            userBrief = briefText
+        )
 
-        withContext(Dispatchers.Main) { onStatus("${AiDirectorStage.CODE_GENERATION.label}: Merancang adegan & animasi video...") }
-        val verifiedCode = generateAndTargetedHeal(
+        withContext(Dispatchers.Main) { onStatus("Menyusun visual & kode...") }
+        val (verifiedCode, _) = generateAndTargetedHeal(
+            context = context,
             cfg = cfg,
             manifest = manifest,
             track = track,
             initialComposed = composed,
+            images = emptyList(),
             onStatus = onStatus
         )
+        withContext(Dispatchers.Main) { onStatus("Memeriksa keamanan skrip...") }
         applyCodeToProject(baseProject, verifiedCode, aspect, durationSeconds)
     }
 
+    /**
+     * Legacy entry point retained for callers expecting [StudioProject] directly.
+     */
     suspend fun reviseExisting(
         context: Context,
         currentProject: StudioProject,
         revisionPrompt: String,
         onStatus: (String) -> Unit
-    ): StudioProject = withContext(Dispatchers.IO) {
+    ): StudioProject = reviseExistingWithSummary(
+        context = context,
+        currentProject = currentProject,
+        revisionPrompt = revisionPrompt,
+        previewBitmap = null,
+        runtimeError = null,
+        blankFrameWarning = null,
+        onStatus = onStatus
+    ).project
+
+    /**
+     * Workflow 2: Revisi Cerdas dengan AI (Surgical Edit + Optional Multimodal Visual Context).
+     * Returns a concise Indonesian change summary + verified updated [StudioProject].
+     */
+    suspend fun reviseExistingWithSummary(
+        context: Context,
+        currentProject: StudioProject,
+        revisionPrompt: String,
+        previewBitmap: Bitmap? = null,
+        runtimeError: RuntimeErrorInfo? = null,
+        blankFrameWarning: String? = null,
+        onStatus: (String) -> Unit
+    ): AiRevisionResult = withContext(Dispatchers.IO) {
         val clean = revisionPrompt.trim()
         require(clean.isNotEmpty()) { "Tulis bagian mana yang ingin diubah atau diperbaiki." }
 
+        withContext(Dispatchers.Main) { onStatus("Memahami proyek & konteks visual...") }
         val cfg = AiConfigStore.load(context)
         val manifest = CapabilityManifestLoader.fromAssets(context)
         val track = inferPromptTrack("", clean, currentProject.sourceBody)
 
+        val images = listOfNotNull(previewBitmap)
+        val env = StudioContextAssembler.collectEnvironment(
+            context = context,
+            project = currentProject,
+            runtimeError = runtimeError,
+            blankFrameWarning = blankFrameWarning,
+            attachedImages = images
+        )
+
         val briefText = buildString {
-            appendLine("PERMINTAAN REVISI PENGGUNA:")
+            appendLine("PERMINTAAN REVISI SURGICAL PENGGUNA:")
             appendLine(clean)
             appendLine()
-            appendLine("Pertahankan elemen yang sudah bagus, terapkan revisi secara rapi & halus, tetap gunakan /*<studio-meta> ... </studio-meta>*/ valid schemaVersion 115 + audio cues.")
-            appendLine("Kembalikan HANYA SATU blok kode lengkap siap render.")
+            if (images.isNotEmpty()) {
+                appendLine("GAMBAR PREVIEW / 9-FRAME TERLAMPIR: Periksa secara langsung posisi objek, skala, pencahayaan, safe-zone TikTok/Reels, dan keterbacaan teks sebelum mengubah kode.")
+            }
+            appendLine("ATURAN REVISI:")
+            appendLine("1. Lakukan perubahan TERARAH (surgical) hanya pada bagian yang diminta; PERTAHANKAN struktur adegan, aset, dan animasi lain yang sudah bagus.")
+            appendLine("2. Pastikan blok /*<studio-meta> ... </studio-meta>*/ tetap valid JSON + audio cues tetap utuh.")
+            appendLine("3. Awali respons dengan 1 baris ringkasan singkat Bahasa Indonesia berformat:")
+            appendLine("   RINGKASAN: <maksimal 12 kata penjelasan perubahan>")
+            appendLine("4. Tepat setelah baris RINGKASAN, berikan SATU blok kode JavaScript lengkap siap render (```javascript ... ```).")
         }
 
-        val composed = composeGenerationPrompt(
+        val composed = StudioContextAssembler.assemblePrompt(
             manifest = manifest,
             track = track,
-            briefText = briefText,
+            environment = env,
+            userBrief = briefText,
             focusedCodeSlice = "```javascript\n${currentProject.sourceBody}\n```"
         )
-        composed.budgetReport.warning?.let { warn ->
-            withContext(Dispatchers.Main) { onStatus(warn) }
-        }
 
-        withContext(Dispatchers.Main) { onStatus("${AiDirectorStage.CODE_GENERATION.label}: Menerapkan revisi ke video...") }
-        val verifiedCode = generateAndTargetedHeal(
+        withContext(Dispatchers.Main) {
+            onStatus(if (images.isNotEmpty()) "Menganalisis preview & menyusun revisi..." else "Menyusun visual & kode revisi...")
+        }
+        val (verifiedCode, routerResp, summaryFromRaw) = generateAndTargetedHealWithSummary(
+            context = context,
             cfg = cfg,
             manifest = manifest,
             track = track,
             initialComposed = composed,
+            images = images,
             onStatus = onStatus
         )
-        applyCodeToProject(
+        withContext(Dispatchers.Main) { onStatus("Memeriksa keamanan skrip...") }
+        val updated = applyCodeToProject(
             base = currentProject,
             code = verifiedCode,
             aspect = currentProject.renderSettings.aspect,
             durationSeconds = currentProject.renderSettings.durationSeconds
+        )
+        AiRevisionResult(
+            project = updated,
+            summaryId = summaryFromRaw.ifBlank { "Revisi visual & kode berhasil diterapkan." },
+            modelUsed = routerResp.modelUsed,
+            sourceMode = routerResp.sourceMode,
+            usedVisualContext = images.isNotEmpty()
+        )
+    }
+
+    /**
+     * Workflow 3: 1-Tap Zero-Friction Auto-Fix Error.
+     * Combines deterministic offline instant fixes with targeted AI repair (max 2 retries, never loops).
+     */
+    suspend fun autoFixRuntimeError(
+        context: Context,
+        currentProject: StudioProject,
+        runtimeError: RuntimeErrorInfo?,
+        blankFrameWarning: String?,
+        previewBitmap: Bitmap? = null,
+        onStatus: (String) -> Unit
+    ): AiRevisionResult = withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Main) { onStatus("Memeriksa penyebab error...") }
+
+        // Fast offline deterministic auto-fix first when no live JS runtime exception blocks it
+        if (runtimeError == null) {
+            val offlineFix = ScriptAutoSanitizer.instantOfflineAutoFix(currentProject.sourceBody)
+            if (offlineFix.changed) {
+                val updated = applyCodeToProject(
+                    base = currentProject,
+                    code = offlineFix.code,
+                    aspect = currentProject.renderSettings.aspect,
+                    durationSeconds = currentProject.renderSettings.durationSeconds
+                )
+                return@withContext AiRevisionResult(
+                    project = updated,
+                    summaryId = "Auto-Fix Offline: ${offlineFix.fixesApplied.joinToString(", ")}",
+                    modelUsed = "offline-sanitizer",
+                    sourceMode = AiSourceMode.FIREBASE_BUILTIN,
+                    usedVisualContext = false
+                )
+            }
+        }
+
+        val cfg = AiConfigStore.load(context)
+        val manifest = CapabilityManifestLoader.fromAssets(context)
+        val health = ScriptHealthValidator.validate(currentProject.sourceBody, currentProject.renderSettings.runtimeMode)
+        val firstHealthIssue = health.issues.firstOrNull { it.severity == HealthSeverity.ERROR } ?: health.issues.firstOrNull()
+
+        val diagnostic = when {
+            runtimeError != null -> StructuredDiagnostic(
+                code = "E_RUNTIME_PREVIEW",
+                message = runtimeError.rawMessage,
+                line = runtimeError.lineNumber,
+                column = runtimeError.columnNumber,
+                failingExcerpt = runtimeError.lineNumber?.let { ln ->
+                    currentProject.sourceBody.lines().getOrNull(ln - 1)?.trim()?.take(160)
+                }
+            )
+            !blankFrameWarning.isNullOrBlank() -> StructuredDiagnostic(
+                code = "W_BLANK_FRAME",
+                message = blankFrameWarning,
+                line = 1,
+                contractHint = "Pastikan kanvas tergambar penuh, objek berada di depan kamera, dan pencahayaan/exposure tidak gelap total."
+            )
+            firstHealthIssue != null -> StructuredDiagnostic(
+                code = "E_SCRIPT_LINT",
+                message = "${firstHealthIssue.title}: ${firstHealthIssue.detail}",
+                line = 1
+            )
+            else -> diagnoseCode(currentProject.sourceBody, manifest) ?: StructuredDiagnostic(
+                code = "E_GENERAL_CHECK",
+                message = "Periksa dan perbaiki potensi bug sintaks, API tak dikenal, atau error render.",
+                line = 1
+            )
+        }
+
+        val track = inferPromptTrack("", diagnostic.message, currentProject.sourceBody)
+        val images = listOfNotNull(previewBitmap)
+        val env = StudioContextAssembler.collectEnvironment(
+            context = context,
+            project = currentProject,
+            runtimeError = runtimeError,
+            blankFrameWarning = blankFrameWarning,
+            attachedImages = images
+        )
+
+        val repairComposed = composeTargetedRepairPrompt(
+            manifest = manifest,
+            track = track,
+            sourceCode = currentProject.sourceBody,
+            diagnostic = diagnostic,
+            environment = env
+        )
+
+        withContext(Dispatchers.Main) { onStatus("Memperbaiki otomatis di akar masalah...") }
+        val (verifiedCode, routerResp, summaryRaw) = generateAndTargetedHealWithSummary(
+            context = context,
+            cfg = cfg,
+            manifest = manifest,
+            track = track,
+            initialComposed = repairComposed,
+            images = images,
+            onStatus = onStatus
+        )
+        withContext(Dispatchers.Main) { onStatus("Memeriksa keamanan skrip...") }
+        val updated = applyCodeToProject(
+            base = currentProject,
+            code = verifiedCode,
+            aspect = currentProject.renderSettings.aspect,
+            durationSeconds = currentProject.renderSettings.durationSeconds
+        )
+        AiRevisionResult(
+            project = updated,
+            summaryId = summaryRaw.ifBlank { "Error (${diagnostic.code}) berhasil diperbaiki otomatis." },
+            modelUsed = routerResp.modelUsed,
+            sourceMode = routerResp.sourceMode,
+            usedVisualContext = images.isNotEmpty()
+        )
+    }
+
+    /**
+     * Workflow 4a: Multimodal AI Visual Audit from 9-Frame Contact Sheet PNG.
+     * Detects floating objects, flat lighting, safe-zone clipping (TikTok/Reels), empty composition, and contrast issues.
+     */
+    suspend fun auditContactSheetVisual(
+        context: Context,
+        project: StudioProject,
+        contactSheetBitmap: Bitmap,
+        linterWarnings: List<ContactSheetLinterWarningV12> = emptyList(),
+        onStatus: (String) -> Unit
+    ): VisualAuditReport = withContext(Dispatchers.IO) {
+        withContext(Dispatchers.Main) { onStatus("Memahami proyek & mengirim grid 9-Frame ke Gemini...") }
+        val cfg = AiConfigStore.load(context)
+        val env = StudioContextAssembler.collectEnvironment(
+            context = context,
+            project = project,
+            extraLinterWarnings = linterWarnings,
+            attachedImages = listOf(contactSheetBitmap)
+        )
+
+        val auditSchema = Schema.obj(
+            properties = mapOf(
+                "overallScore" to Schema.integer(description = "Skor kualitas visual keseluruhan 0-100"),
+                "summaryId" to Schema.string(description = "Ringkasan audit visual 1-2 kalimat dalam Bahasa Indonesia ramah kreator"),
+                "findings" to Schema.array(
+                    items = Schema.obj(
+                        properties = mapOf(
+                            "severity" to Schema.enumeration(listOf("TINGGI", "SEDANG", "RINGAN")),
+                            "category" to Schema.string(description = "Kategori seperti Objek Melayang, Pencahayaan, Safe-Zone, Komposisi, Kontras Teks"),
+                            "descriptionId" to Schema.string(description = "Temuan spesifik & ringkas dalam Bahasa Indonesia")
+                        )
+                    ),
+                    description = "Daftar 2 sampai 5 temuan visual paling penting dari grid 3x3"
+                ),
+                "fixDirective" to Schema.string(description = "Instruksi teknis terarah untuk memperbaiki semua temuan visual pada skrip")
+            )
+        )
+
+        val systemPrompt = buildString {
+            appendLine("Anda adalah Principal LookDev & Motion Visual Auditor untuk CodeToVideo Studio.")
+            appendLine("Tugas: Audit gambar 9-Frame Contact Sheet (grid 3x3 dari 0% hingga 100% durasi video).")
+            appendLine("Periksa secara objektif:")
+            appendLine("1. Objek melayang / tidak menapak permukaan (grounding).")
+            appendLine("2. Pencahayaan datar / terlalu gelap / highlight pecah.")
+            appendLine("3. Teks judul/subtitle terpotong atau tertimpa area UI TikTok/Reels (safe-zone).")
+            appendLine("4. Komposisi kosong, frame blank, atau kontras teks rendah.")
+            appendLine("Gunakan Bahasa Indonesia yang jelas, ramah kreator, tanpa jargon teknis berlebihan.")
+            appendLine("Kembalikan JSON valid sesuai schema: overallScore, summaryId, findings[{severity, category, descriptionId}], fixDirective.")
+        }
+
+        val userPrompt = buildString {
+            appendLine(env.renderEnvironmentBlock())
+            appendLine()
+            appendLine("Audit gambar 9-Frame Contact Sheet terlampir dan kembalikan temuan visual terpenting beserta fixDirective terarah.")
+        }
+
+        withContext(Dispatchers.Main) { onStatus("Mengaudit komposisi, pencahayaan & safe-zone...") }
+        val response = AiEngineRouter.generate(
+            context = context,
+            config = cfg,
+            request = AiRouterRequest(
+                systemPrompt = systemPrompt,
+                userPrompt = userPrompt,
+                images = listOf(contactSheetBitmap),
+                temperature = 0.25f,
+                maxOutputTokens = 4096,
+                responseSchema = auditSchema
+            ),
+            onStatus = { msg -> onStatus(msg) }
+        )
+
+        parseVisualAuditReport(response.text, response.modelUsed)
+    }
+
+    /**
+     * Workflow 4b: One-Tap "Perbaiki Semua Otomatis" from a [VisualAuditReport] + 9-Frame Contact Sheet.
+     */
+    suspend fun applyVisualAuditFixes(
+        context: Context,
+        project: StudioProject,
+        contactSheetBitmap: Bitmap,
+        auditReport: VisualAuditReport,
+        onStatus: (String) -> Unit
+    ): AiRevisionResult {
+        val findingsBullets = auditReport.findings.joinToString("\n") { f ->
+            "- [${f.severity} / ${f.category}] ${f.descriptionId}"
+        }
+        val directive = buildString {
+            appendLine("PERBAIKI SEMUA TEMUAN AUDIT VISUAL 9-FRAME BERIKUT:")
+            if (findingsBullets.isNotBlank()) appendLine(findingsBullets)
+            if (auditReport.fixDirective.isNotBlank()) {
+                appendLine()
+                appendLine("Arahan Perbaikan Utama: ${auditReport.fixDirective}")
+            }
+            appendLine("Pertahankan tema cerita utama; perbaiki grounding, pencahayaan, kontras teks, dan safe-zone TikTok/Reels.")
+        }
+        return reviseExistingWithSummary(
+            context = context,
+            currentProject = project,
+            revisionPrompt = directive,
+            previewBitmap = contactSheetBitmap,
+            onStatus = onStatus
         )
     }
 
@@ -192,23 +559,24 @@ object AiVideoDirector {
         val cfg = AiConfigStore.load(context)
         val manifest = CapabilityManifestLoader.fromAssets(context)
         val track = inferPromptTrack("", diagnostic.message, currentProject.sourceBody)
+        val env = StudioContextAssembler.collectEnvironment(context, currentProject)
 
         val repairComposed = composeTargetedRepairPrompt(
             manifest = manifest,
             track = track,
             sourceCode = currentProject.sourceBody,
-            diagnostic = diagnostic
+            diagnostic = diagnostic,
+            environment = env
         )
-        repairComposed.budgetReport.warning?.let { warn ->
-            withContext(Dispatchers.Main) { onStatus(warn) }
-        }
 
-        withContext(Dispatchers.Main) { onStatus("${AiDirectorStage.DIAGNOSTIC_TARGETED_REPAIR.label}: Memperbaiki ${diagnostic.code}...") }
-        val verifiedCode = generateAndTargetedHeal(
+        withContext(Dispatchers.Main) { onStatus("Memperbaiki otomatis (${diagnostic.code})...") }
+        val (verifiedCode, _) = generateAndTargetedHeal(
+            context = context,
             cfg = cfg,
             manifest = manifest,
             track = track,
             initialComposed = repairComposed,
+            images = emptyList(),
             onStatus = onStatus
         )
         applyCodeToProject(
@@ -233,13 +601,15 @@ object AiVideoDirector {
         }
         if (
             combined.contains("3d") ||
+            combined.contains("blender") ||
             combined.contains("hdri") ||
             combined.contains("pbr") ||
             combined.contains("toon") ||
             combined.contains("sundial") ||
             combined.contains("calder") ||
             combined.contains("kintsugi") ||
-            code.contains("studio3D.createScene")
+            code.contains("studio3D.createScene") ||
+            code.contains("sc.lookdev")
         ) {
             return PromptTrack.STUDIO_3D
         }
@@ -300,7 +670,8 @@ object AiVideoDirector {
         track: PromptTrack,
         sourceCode: String,
         diagnostic: StructuredDiagnostic,
-        maxTokens: Int = PromptComposer.DEFAULT_MAX_TOKENS
+        maxTokens: Int = PromptComposer.DEFAULT_MAX_TOKENS,
+        environment: StudioEnvironmentContext? = null
     ): ComposedPromptResult {
         val slice = TargetedRepairSliceExtractor.extract(sourceCode, diagnostic)
         val diagText = buildString {
@@ -344,11 +715,11 @@ object AiVideoDirector {
         val repairBrief = buildString {
             appendLine("PERBAIKI ERROR SPESIFIK DI BAWAH INI TANPA MERUSAK ANIMASI UTAMA:")
             appendLine("1. Perbaiki akar masalah pada lokasi yang dilaporkan oleh Structured Diagnostics.")
-            appendLine("2. Pastikan blok /*<studio-meta> ... </studio-meta>*/ JSON valid (schemaVersion 115), 100% deterministik, dan hanya memanggil API yang terverifikasi di Capability Manifest.")
-            appendLine("3. Kembalikan HANYA SATU blok kode lengkap siap render.")
+            appendLine("2. Pastikan blok /*<studio-meta> ... </studio-meta>*/ JSON valid, 100% deterministik, dan hanya memanggil API yang terverifikasi di Capability Manifest.")
+            appendLine("3. Awali dengan 1 baris `RINGKASAN: <penjelasan singkat Bahasa Indonesia>` diikuti SATU blok kode lengkap siap render.")
         }
 
-        val sections = listOf(
+        val sections = mutableListOf(
             MasterPromptV50.buildCoreInvariantsSection(manifest.contractVersion),
             PromptSection(
                 tier = PromptTier.CAPABILITY_MANIFEST,
@@ -376,23 +747,66 @@ object AiVideoDirector {
                 content = diagText
             )
         )
+        if (environment != null) {
+            sections.add(
+                PromptSection(
+                    tier = PromptTier.USER_BRIEF,
+                    id = "studio_environment_repair",
+                    title = "LIVE STUDIO ENVIRONMENT",
+                    content = environment.renderEnvironmentBlock()
+                )
+            )
+        }
         return PromptComposer(maxTokens = maxTokens).compose(sections)
     }
 
     private suspend fun generateAndTargetedHeal(
+        context: Context,
         cfg: AiConfig,
         manifest: CapabilityManifest,
         track: PromptTrack,
         initialComposed: ComposedPromptResult,
+        images: List<Bitmap>,
         onStatus: (String) -> Unit
-    ): String {
-        var raw = callProvider(cfg, initialComposed.systemPrompt, initialComposed.userPrompt)
-        var code = extractCodeBlock(raw)
+    ): Pair<String, AiRouterResponse> {
+        val (code, resp, _) = generateAndTargetedHealWithSummary(
+            context = context,
+            cfg = cfg,
+            manifest = manifest,
+            track = track,
+            initialComposed = initialComposed,
+            images = images,
+            onStatus = onStatus
+        )
+        return code to resp
+    }
 
-        for (attempt in 1..2) {
-            val diag = diagnoseCode(code, manifest, track) ?: return code
+    private suspend fun generateAndTargetedHealWithSummary(
+        context: Context,
+        cfg: AiConfig,
+        manifest: CapabilityManifest,
+        track: PromptTrack,
+        initialComposed: ComposedPromptResult,
+        images: List<Bitmap>,
+        onStatus: (String) -> Unit
+    ): Triple<String, AiRouterResponse, String> {
+        var lastResponse = AiEngineRouter.generate(
+            context = context,
+            config = cfg,
+            request = AiRouterRequest(
+                systemPrompt = initialComposed.systemPrompt,
+                userPrompt = initialComposed.userPrompt,
+                images = images
+            ),
+            onStatus = { msg -> onStatus(msg) }
+        )
+        var summary = extractSummaryLine(lastResponse.text)
+        var code = extractCodeBlock(lastResponse.text)
+
+        for (attempt in 1..MAX_AUTO_REPAIR_ATTEMPTS) {
+            val diag = diagnoseCode(code, manifest, track) ?: return Triple(code, lastResponse, summary)
             withContext(Dispatchers.Main) {
-                onStatus("${AiDirectorStage.DIAGNOSTIC_TARGETED_REPAIR.label} ($attempt/2): ${diag.code}...")
+                onStatus("Memperbaiki otomatis ($attempt/$MAX_AUTO_REPAIR_ATTEMPTS): ${diag.code}...")
             }
             val repairPrompt = composeTargetedRepairPrompt(
                 manifest = manifest,
@@ -400,21 +814,75 @@ object AiVideoDirector {
                 sourceCode = code,
                 diagnostic = diag
             )
-            raw = callProvider(cfg, repairPrompt.systemPrompt, repairPrompt.userPrompt)
-            code = extractCodeBlock(raw)
+            lastResponse = AiEngineRouter.generate(
+                context = context,
+                config = cfg,
+                request = AiRouterRequest(
+                    systemPrompt = repairPrompt.systemPrompt,
+                    userPrompt = repairPrompt.userPrompt
+                ),
+                onStatus = { msg -> onStatus(msg) }
+            )
+            val nextSummary = extractSummaryLine(lastResponse.text)
+            if (nextSummary.isNotBlank() && summary.isBlank()) summary = nextSummary
+            code = extractCodeBlock(lastResponse.text)
         }
 
         val finalDiag = diagnoseCode(code, manifest, track)
         if (finalDiag != null) {
-            throw IllegalStateException("Kode masih bermasalah setelah Targeted Repair [${finalDiag.code}]: ${finalDiag.message}")
+            throw AiUserFacingException("Kode masih bermasalah setelah $MAX_AUTO_REPAIR_ATTEMPTS× perbaikan otomatis [${finalDiag.code}]: ${finalDiag.message}")
         }
-        return code
+        return Triple(code, lastResponse, summary)
+    }
+
+    internal fun extractSummaryLine(raw: String): String {
+        val hit = Regex("""(?im)^\s*RINGKASAN\s*:\s*(.+)$""").find(raw)
+        return hit?.groupValues?.getOrNull(1)?.trim()?.take(140).orEmpty()
     }
 
     internal fun extractCodeBlock(raw: String): String {
         val trimmed = raw.trim()
         val match = Regex("```(?:javascript|js|tsx|jsx|ts)?\\s*([\\s\\S]*?)```", RegexOption.IGNORE_CASE).find(trimmed)
         return (match?.groupValues?.getOrNull(1) ?: trimmed).trim()
+    }
+
+    internal fun parseVisualAuditReport(rawJson: String, modelUsed: String): VisualAuditReport {
+        val cleanJson = rawJson.trim()
+            .removePrefix("```json")
+            .removePrefix("```")
+            .removeSuffix("```")
+            .trim()
+        val start = cleanJson.indexOf('{')
+        val end = cleanJson.lastIndexOf('}')
+        val slice = if (start >= 0 && end > start) cleanJson.substring(start, end + 1) else cleanJson
+        val root = runCatching { JSONObject(slice) }.getOrNull()
+            ?: throw AiUserFacingException("Hasil audit visual tidak dapat dibaca. Coba ulangi audit.")
+
+        val score = root.optInt("overallScore", 75).coerceIn(0, 100)
+        val summary = root.optString("summaryId", "Audit visual selesai.").trim().ifBlank { "Audit visual selesai." }
+        val fixDirective = root.optString("fixDirective", "").trim()
+        val findings = mutableListOf<VisualAuditFinding>()
+        val arr = root.optJSONArray("findings")
+        if (arr != null) {
+            for (i in 0 until arr.length()) {
+                val item = arr.optJSONObject(i) ?: continue
+                val desc = item.optString("descriptionId", "").trim()
+                if (desc.isNotEmpty()) {
+                    findings += VisualAuditFinding(
+                        severity = item.optString("severity", "SEDANG").uppercase(),
+                        category = item.optString("category", "Visual").trim().ifBlank { "Visual" },
+                        descriptionId = desc
+                    )
+                }
+            }
+        }
+        return VisualAuditReport(
+            overallScore = score,
+            summaryId = summary,
+            findings = findings,
+            fixDirective = fixDirective,
+            modelUsed = modelUsed
+        )
     }
 
     /**
@@ -517,7 +985,7 @@ object AiVideoDirector {
                 code = "E_META_INVALID_JSON",
                 message = "Metadata /*<studio-meta>*/ tidak valid: ${err.message ?: err::class.java.simpleName}",
                 line = 1,
-                contractHint = "Periksa tanda koma, kutip ganda JSON, dan schemaVersion: 115."
+                contractHint = "Periksa tanda koma, kutip ganda JSON, dan schemaVersion: 115 atau 120."
             )
         }
     }
@@ -548,107 +1016,5 @@ object AiVideoDirector {
             ),
             updatedAtEpochMs = System.currentTimeMillis()
         )
-    }
-
-    private fun callProvider(cfg: AiConfig, systemPrompt: String, userPrompt: String): String {
-        val downloader = SecureAssetDownloader.getInstance()
-        return when (cfg.provider) {
-            ByokProvider.GEMINI -> {
-                val keyChars = cfg.geminiKey.trim().toCharArray()
-                if (keyChars.isEmpty()) {
-                    throw IllegalStateException("API Key Gemini belum diisi. Buka Pengaturan AI di kanan atas, lalu tempel API Key Google AI Studio (BYOK).")
-                }
-                val modelEnc = URLEncoder.encode(cfg.geminiModel.trim().ifBlank { "gemini-2.5-flash" }, "UTF-8")
-                // Invariant I5: Send Gemini API key via x-goog-api-key header, NEVER in URL query string
-                val url = "https://generativelanguage.googleapis.com/v1beta/models/$modelEnc:generateContent"
-
-                val payload = JSONObject().apply {
-                    put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", systemPrompt))))
-                    put("contents", JSONArray().put(JSONObject().apply {
-                        put("role", "user")
-                        put("parts", JSONArray().put(JSONObject().put("text", userPrompt)))
-                    }))
-                    put("generationConfig", JSONObject().put("temperature", 0.52))
-                }
-                val body = try {
-                    val headers = linkedMapOf("x-goog-api-key" to String(keyChars))
-                    try {
-                        executeAiPost(downloader, url, payload.toString(), headers)
-                    } finally {
-                        headers.clear()
-                    }
-                } finally {
-                    java.util.Arrays.fill(keyChars, '\u0000')
-                }
-                val json = JSONObject(body)
-                val parts = json.optJSONArray("candidates")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("content")
-                    ?.optJSONArray("parts")
-                val sb = StringBuilder()
-                if (parts != null) {
-                    for (i in 0 until parts.length()) {
-                        sb.append(parts.optJSONObject(i)?.optString("text").orEmpty())
-                    }
-                }
-                sb.toString().ifBlank { throw IllegalStateException("Gemini mengembalikan respons kosong.") }
-            }
-            ByokProvider.OPENROUTER -> {
-                val keyChars = cfg.openRouterKey.trim().toCharArray()
-                if (keyChars.isEmpty()) {
-                    throw IllegalStateException("API Key OpenRouter belum diisi. Buka Pengaturan AI terlebih dahulu.")
-                }
-                val payload = JSONObject().apply {
-                    put("model", cfg.openRouterModel.trim().ifBlank { "google/gemini-2.5-flash" })
-                    put("temperature", 0.52)
-                    put("messages", JSONArray().apply {
-                        put(JSONObject().put("role", "system").put("content", systemPrompt))
-                        put(JSONObject().put("role", "user").put("content", userPrompt))
-                    })
-                }
-                val body = try {
-                    val headers = linkedMapOf(
-                        "Authorization" to ("Bearer " + String(keyChars)),
-                        "HTTP-Referer" to "https://codetovideostudio.app",
-                        "X-Title" to "Code-to-Video Studio"
-                    )
-                    try {
-                        executeAiPost(
-                            downloader = downloader,
-                            url = "https://openrouter.ai/api/v1/chat/completions",
-                            jsonBody = payload.toString(),
-                            headers = headers
-                        )
-                    } finally {
-                        headers.clear()
-                    }
-                } finally {
-                    java.util.Arrays.fill(keyChars, '\u0000')
-                }
-                val json = JSONObject(body)
-                json.optJSONArray("choices")
-                    ?.optJSONObject(0)
-                    ?.optJSONObject("message")
-                    ?.optString("content")
-                    .orEmpty()
-                    .ifBlank { throw IllegalStateException("OpenRouter mengembalikan respons kosong.") }
-            }
-        }
-    }
-
-    private fun executeAiPost(
-        downloader: SecureAssetDownloader,
-        url: String,
-        jsonBody: String,
-        headers: Map<String, String>
-    ): String {
-        return try {
-            downloader.postJson(url = url, jsonBody = jsonBody, headers = headers)
-        } catch (e: HttpStatusException) {
-            throw IllegalStateException(
-                SecureKeyVault.redactSecrets(e.message),
-                e
-            )
-        }
     }
 }

@@ -251,6 +251,10 @@ data class StudioUiState(
     val autosaveStatus: AutosaveStatus = AutosaveStatus.Idle,
     val projectsVersion: Int = 0,
     val aiHistory: List<StudioProject> = emptyList(),
+    val aiHistoryLabels: List<String> = emptyList(),
+    val lastAiChangeSummary: String? = null,
+    val isAiAutoFixing: Boolean = false,
+    val aiAutoFixStatus: String = "",
     val pendingQuarantine: QuarantinedImportPreview? = null,
     val runtimeSnapshot: RuntimeSnapshot = RuntimeSnapshot(),
     val runtimeError: RuntimeErrorInfo? = null,
@@ -466,10 +470,11 @@ class StudioViewModel(
         return restored
     }
 
-    fun pushAiHistory(previousProject: StudioProject) {
+    fun pushAiHistory(previousProject: StudioProject, summaryLabel: String = "Revisi AI") {
         _uiState.update { cur ->
             val next = (cur.aiHistory + previousProject).takeLast(12)
-            cur.copy(aiHistory = next)
+            val nextLabels = (cur.aiHistoryLabels + summaryLabel.take(80)).takeLast(12)
+            cur.copy(aiHistory = next, aiHistoryLabels = nextLabels)
         }
     }
 
@@ -477,9 +482,32 @@ class StudioViewModel(
         val list = _uiState.value.aiHistory
         if (list.isEmpty()) return null
         val prev = list.last()
-        _uiState.update { it.copy(aiHistory = list.dropLast(1)) }
+        _uiState.update {
+            it.copy(
+                aiHistory = list.dropLast(1),
+                aiHistoryLabels = it.aiHistoryLabels.dropLast(1),
+                lastAiChangeSummary = null
+            )
+        }
         updateProject(prev, pushUndo = true, scheduleAutosave = true)
         return prev
+    }
+
+    fun restoreAiHistoryAt(index: Int): StudioProject? {
+        val list = _uiState.value.aiHistory
+        if (index !in list.indices) return null
+        val target = list[index]
+        _uiState.update { it.copy(lastAiChangeSummary = null) }
+        updateProject(target, pushUndo = true, scheduleAutosave = true)
+        return target
+    }
+
+    fun setLastAiChangeSummary(summary: String?) {
+        _uiState.update { it.copy(lastAiChangeSummary = summary?.take(120)) }
+    }
+
+    fun setAiAutoFixState(running: Boolean, status: String = "") {
+        _uiState.update { it.copy(isAiAutoFixing = running, aiAutoFixStatus = status) }
     }
 
     fun setPendingQuarantine(preview: QuarantinedImportPreview?) {

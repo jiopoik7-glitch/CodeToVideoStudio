@@ -92,6 +92,9 @@ fun EditorProWorkspaceV125(
     modularManifest: ModularProjectManifestV12?,
     undoEngine: ProjectRevisionUndoEngine,
     runtimeError: RuntimeErrorInfo?,
+    isAiAutoFixing: Boolean = false,
+    aiAutoFixStatus: String = "",
+    openAiPatchTick: Int = 0,
     canUndoProject: Boolean,
     canRedoProject: Boolean,
     onUndoProject: () -> Unit,
@@ -108,6 +111,7 @@ fun EditorProWorkspaceV125(
     onExportProject: () -> Unit,
     onOpenPropsAndAudio: () -> Unit,
     onOpenSfxStudio: () -> Unit,
+    onOpenAiAssistant: () -> Unit = {},
     onAutoFix: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -143,6 +147,10 @@ fun EditorProWorkspaceV125(
     var showAiPatchModal by remember { mutableStateOf(false) }
     var showResetConfirm by remember { mutableStateOf(false) }
     var showRuntimePicker by remember { mutableStateOf(false) }
+
+    LaunchedEffect(openAiPatchTick) {
+        if (openAiPatchTick > 0) showAiPatchModal = true
+    }
 
     LaunchedEffect(activeFile, fileReloadTick, modularProjectDir) {
         if (activeFile != PRO_SOURCE_TAB) {
@@ -299,7 +307,7 @@ fun EditorProWorkspaceV125(
                     }
                 }
 
-                // Primary CTA row: Apply & Preview + AI Patch
+                // Primary CTA row: Apply & Preview (prominent) + Asisten AI
                 Row(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -310,17 +318,17 @@ fun EditorProWorkspaceV125(
                         active = true,
                         onClick = { validateAndApplyCurrentFile() },
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(1.15f)
                             .testTag("pro_apply_preview_btn")
                     )
                     AetherGlassActionPill(
-                        label = "AI Patch",
+                        label = "Asisten AI",
                         icon = CraftIcon.WAND,
                         active = false,
-                        onClick = { showAiPatchModal = true },
+                        onClick = onOpenAiAssistant,
                         modifier = Modifier
                             .weight(1f)
-                            .testTag("pro_ai_patch_btn")
+                            .testTag("pro_ai_assistant_btn")
                     )
                 }
 
@@ -331,6 +339,7 @@ fun EditorProWorkspaceV125(
                         .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
+                    AetherGlassActionPill("AI Patch", CraftIcon.CODE, onClick = { showAiPatchModal = true }, testTagName = "pro_ai_patch_btn")
                     AetherGlassActionPill("Templates", CraftIcon.LAYERS, onClick = onOpenTemplates, testTagName = "pro_templates_btn")
                     AetherGlassActionPill("Wizard", CraftIcon.WAND, onClick = onOpenWizard, testTagName = "pro_wizard_btn")
                     AetherGlassActionPill("Media / Vault", CraftIcon.IMAGE, onClick = onOpenMediaVault, testTagName = "pro_media_vault_btn")
@@ -404,39 +413,50 @@ fun EditorProWorkspaceV125(
                 }
             }
 
-            // 2. Validation / Runtime Error Banner (only when needed)
-            if (validationError != null || runtimeError != null) {
+            // 2. Slim Red Liquid Glass Error Banner with 1-Tap Auto-Fix AI
+            if (validationError != null || runtimeError != null || isAiAutoFixing) {
                 StudioGlassCard(
                     accentTint = glass.error,
                     elevated = true
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("pro_error_autofix_banner"),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                             Text(
-                                text = "Perlu Perbaikan Skrip",
+                                text = if (isAiAutoFixing) "Memperbaiki Otomatis (AI)..." else "Error Skrip / Runtime",
                                 color = glass.error,
                                 fontFamily = StudioSansFamily,
                                 fontWeight = FontWeight.Bold,
-                                fontSize = 13.sp
+                                fontSize = 12.5.sp
                             )
                             Text(
-                                text = validationError ?: runtimeError?.rawMessage.orEmpty(),
+                                text = if (isAiAutoFixing) {
+                                    aiAutoFixStatus.ifBlank { "Menganalisis baris error & kontrak API..." }
+                                } else {
+                                    val lnPart = runtimeError?.lineNumber?.let { "Baris $it: " }.orEmpty()
+                                    validationError ?: "$lnPart${runtimeError?.rawMessage.orEmpty()}"
+                                },
                                 color = p.textPrimary,
                                 fontFamily = StudioMonoFamily,
-                                fontSize = 11.sp,
-                                lineHeight = 16.sp
+                                fontSize = 10.5.sp,
+                                lineHeight = 15.sp,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis
                             )
                         }
                         AetherGlassActionPill(
-                            label = "Perbaiki",
+                            label = if (isAiAutoFixing) "Memproses..." else "Auto-Fix AI",
                             icon = CraftIcon.WAND,
                             active = true,
+                            enabled = !isAiAutoFixing,
                             accentTint = glass.error,
-                            onClick = onAutoFix
+                            onClick = onAutoFix,
+                            testTagName = "pro_autofix_ai_btn"
                         )
                     }
                 }
@@ -447,7 +467,7 @@ fun EditorProWorkspaceV125(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
+                        Column(modifier = Modifier.weight(1f).padding(end = 8.dp)) {
                             Text(
                                 text = "Catatan Pemeriksaan Kode (${healthReport.issues.size})",
                                 color = glass.warning,
@@ -465,9 +485,10 @@ fun EditorProWorkspaceV125(
                             )
                         }
                         AetherGlassActionPill(
-                            label = "Auto-Fix",
+                            label = "Auto-Fix AI",
                             icon = CraftIcon.WAND,
-                            onClick = onAutoFix
+                            onClick = onAutoFix,
+                            testTagName = "pro_health_autofix_ai_btn"
                         )
                     }
                 }

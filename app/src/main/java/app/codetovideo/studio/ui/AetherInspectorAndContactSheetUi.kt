@@ -390,6 +390,7 @@ fun AetherContactSheetModal(
     activePreviewFrame: Int,
     activePreviewProfile: PreviewProfile,
     linterWarnings: List<ContactSheetLinterWarningV12>,
+    onApplyVisualFixes: ((StudioProject, String) -> Unit)? = null,
     onDismiss: () -> Unit
 ) {
     val p = LocalStudioPalette.current
@@ -400,11 +401,16 @@ fun AetherContactSheetModal(
     var showLinterOverlay by remember { mutableStateOf(true) }
     var isGenerating by remember { mutableStateOf(false) }
     var completedSlots by remember { mutableIntStateOf(0) }
-    var statusText by remember { mutableStateOf("Ready to render 9 canonical audit frames (0% .. 100%).") }
+    var statusText by remember { mutableStateOf("Siap merender 9 frame audit (0% .. 100%).") }
     var lastResult by remember { mutableStateOf<ContactSheetResultV12?>(null) }
     var previewBitmap by remember { mutableStateOf<Bitmap?>(null) }
     var savedGalleryUri by remember { mutableStateOf<Uri?>(null) }
     var activeJob by remember { mutableStateOf<Job?>(null) }
+    var isAuditingAi by remember { mutableStateOf(false) }
+    var isFixingAi by remember { mutableStateOf(false) }
+    var aiAuditStatus by remember { mutableStateOf("") }
+    var aiAuditError by remember { mutableStateOf<String?>(null) }
+    var aiAuditReport by remember { mutableStateOf<app.codetovideo.studio.ai.VisualAuditReport?>(null) }
 
     DisposableEffect(Unit) {
         onDispose {
@@ -626,9 +632,9 @@ fun AetherContactSheetModal(
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         AetherGlassActionPill(
-                            label = if (savedGalleryUri != null) "Saved ✓" else "Save PNG",
+                            label = if (savedGalleryUri != null) "Tersimpan ✓" else "Simpan PNG",
                             icon = CraftIcon.DOWNLOAD,
-                            active = true,
+                            active = false,
                             onClick = {
                                 scope.launch {
                                     val uri = withContext(Dispatchers.IO) {
@@ -639,7 +645,7 @@ fun AetherContactSheetModal(
                                         )
                                     }
                                     savedGalleryUri = uri
-                                    val msg = if (uri != null) "Contact sheet saved to Pictures/CodeToVideoStudio" else "Save to Gallery failed"
+                                    val msg = if (uri != null) "Contact sheet tersimpan di Pictures/CodeToVideoStudio" else "Gagal menyimpan ke Galeri"
                                     Toast.makeText(activity, msg, Toast.LENGTH_SHORT).show()
                                 }
                             },
@@ -648,7 +654,7 @@ fun AetherContactSheetModal(
                                 .testTag("contact_sheet_save_gallery_btn")
                         )
                         AetherGlassActionPill(
-                            label = "Share",
+                            label = "Bagikan PNG",
                             icon = CraftIcon.SHARE,
                             onClick = {
                                 runCatching {
@@ -657,9 +663,9 @@ fun AetherContactSheetModal(
                                         pngFile = resolvedPng,
                                         galleryUri = savedGalleryUri
                                     )
-                                    activity.startActivity(android.content.Intent.createChooser(intent, "Share 9-Frame Audit PNG"))
+                                    activity.startActivity(android.content.Intent.createChooser(intent, "Bagikan 9-Frame Audit PNG"))
                                 }.onFailure { err ->
-                                    Toast.makeText(activity, err.message ?: "Share failed", Toast.LENGTH_SHORT).show()
+                                    Toast.makeText(activity, err.message ?: "Gagal membagikan", Toast.LENGTH_SHORT).show()
                                 }
                             },
                             modifier = Modifier
@@ -667,12 +673,161 @@ fun AetherContactSheetModal(
                                 .testTag("contact_sheet_share_btn")
                         )
                     }
+
+                    // Modul 3 & 4: AI Visual Audit from 9-Frame Contact Sheet
+                    if (bmp != null) {
+                        AetherGlassActionPill(
+                            label = when {
+                                isAuditingAi -> aiAuditStatus.ifBlank { "Mengaudit visual..." }
+                                aiAuditReport != null -> "Audit Ulang Visual (AI)"
+                                else -> "Audit & Perbaiki Visual (AI)"
+                            },
+                            icon = CraftIcon.WAND,
+                            active = true,
+                            enabled = !isAuditingAi && !isFixingAi && !isGenerating,
+                            onClick = {
+                                scope.launch {
+                                    isAuditingAi = true
+                                    aiAuditError = null
+                                    aiAuditStatus = "Mengirim grid 9-Frame ke Gemini..."
+                                    runCatching {
+                                        app.codetovideo.studio.ai.AiVideoDirector.auditContactSheetVisual(
+                                            context = activity,
+                                            project = project,
+                                            contactSheetBitmap = bmp,
+                                            linterWarnings = linterWarnings,
+                                            onStatus = { aiAuditStatus = it }
+                                        )
+                                    }.onSuccess { report ->
+                                        isAuditingAi = false
+                                        aiAuditReport = report
+                                        aiAuditStatus = "Audit visual selesai (Skor ${report.overallScore}/100)"
+                                    }.onFailure { err ->
+                                        isAuditingAi = false
+                                        aiAuditError = err.message ?: "Audit visual gagal."
+                                    }
+                                }
+                            },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("contact_sheet_ai_audit_btn")
+                        )
+                    }
+
+                    if (!aiAuditError.isNullOrBlank()) {
+                        Text(
+                            text = aiAuditError.orEmpty(),
+                            color = glass.error,
+                            fontFamily = StudioSansFamily,
+                            fontSize = 11.sp
+                        )
+                    }
+
+                    val report = aiAuditReport
+                    if (report != null && bmp != null) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(p.surfaceTier2)
+                                .border(1.dp, glass.accent.copy(alpha = 0.45f), RoundedCornerShape(12.dp))
+                                .padding(10.dp)
+                                .testTag("contact_sheet_ai_findings_panel"),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Temuan Visual AI",
+                                    color = p.textPrimary,
+                                    fontFamily = StudioSansFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 12.sp
+                                )
+                                Text(
+                                    text = "Skor ${report.overallScore}/100",
+                                    color = if (report.overallScore >= 80) p.readyGreen else p.warningAmber,
+                                    fontFamily = StudioMonoFamily,
+                                    fontWeight = FontWeight.Bold,
+                                    fontSize = 11.sp
+                                )
+                            }
+                            Text(
+                                text = report.summaryId,
+                                color = p.textSecondary,
+                                fontFamily = StudioSansFamily,
+                                fontSize = 11.sp,
+                                lineHeight = 15.sp
+                            )
+                            report.findings.take(5).forEach { f ->
+                                val sevColor = when (f.severity) {
+                                    "TINGGI" -> glass.error
+                                    "SEDANG" -> p.warningAmber
+                                    else -> glass.accent
+                                }
+                                Text(
+                                    text = "• [${f.category}] ${f.descriptionId}",
+                                    color = p.textPrimary,
+                                    fontFamily = StudioSansFamily,
+                                    fontSize = 11.sp,
+                                    lineHeight = 15.sp
+                                )
+                                if (f.severity == "TINGGI") {
+                                    Text(
+                                        text = "  Prioritas: ${f.severity}",
+                                        color = sevColor,
+                                        fontFamily = StudioMonoFamily,
+                                        fontSize = 9.5.sp
+                                    )
+                                }
+                            }
+
+                            if (onApplyVisualFixes != null) {
+                                AetherGlassActionPill(
+                                    label = if (isFixingAi) aiAuditStatus.ifBlank { "Memperbaiki skrip..." } else "Perbaiki Semua Otomatis",
+                                    icon = CraftIcon.CHECK,
+                                    active = true,
+                                    enabled = !isFixingAi && !isAuditingAi,
+                                    onClick = {
+                                        scope.launch {
+                                            isFixingAi = true
+                                            aiAuditError = null
+                                            aiAuditStatus = "Menerapkan perbaikan visual otomatis..."
+                                            runCatching {
+                                                app.codetovideo.studio.ai.AiVideoDirector.applyVisualAuditFixes(
+                                                    context = activity,
+                                                    project = project,
+                                                    contactSheetBitmap = bmp,
+                                                    auditReport = report,
+                                                    onStatus = { aiAuditStatus = it }
+                                                )
+                                            }.onSuccess { fixRes ->
+                                                isFixingAi = false
+                                                Toast.makeText(activity, fixRes.summaryId, Toast.LENGTH_LONG).show()
+                                                onApplyVisualFixes(fixRes.project, fixRes.summaryId)
+                                                onDismiss()
+                                            }.onFailure { err ->
+                                                isFixingAi = false
+                                                aiAuditError = err.message ?: "Gagal memperbaiki visual."
+                                            }
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("contact_sheet_ai_fix_all_btn")
+                                )
+                            }
+                        }
+                    }
                 }
             }
         },
         confirmButton = {
             AetherGlassActionPill(
-                label = if (isGenerating) "Cancel" else if (lastResult?.ok == true) "Regenerate" else "Generate 3×3 PNG",
+                label = if (isGenerating) "Batal" else if (lastResult?.ok == true) "Buat Ulang 3×3" else "Buat 9-Frame PNG",
                 icon = if (isGenerating) CraftIcon.STOP else CraftIcon.FILM,
                 active = !isGenerating,
                 onClick = {
@@ -680,6 +835,8 @@ fun AetherContactSheetModal(
                         activeJob?.cancel()
                         runtime.cancelPending()
                     } else {
+                        aiAuditReport = null
+                        aiAuditError = null
                         startGeneration()
                     }
                 },
@@ -688,7 +845,7 @@ fun AetherContactSheetModal(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Close", color = p.textSecondary)
+                Text("Tutup", color = p.textSecondary)
             }
         }
     )

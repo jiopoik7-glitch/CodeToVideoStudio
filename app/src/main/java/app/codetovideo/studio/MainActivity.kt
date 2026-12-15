@@ -5,6 +5,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
+import app.codetovideo.studio.ai.configureAppCheck
 import app.codetovideo.studio.core.ProjectRepository
 import app.codetovideo.studio.render.RenderController
 import app.codetovideo.studio.render.SyncedPreviewPlayer
@@ -35,6 +36,8 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // Configure Firebase App Check with launch intent before any UI, ViewModel, or Firebase call
+        configureAppCheck(this, intent)
         NetworkModeManager.initialize(this)
         SecureKeyVault.getInstance(this)
         projects = ProjectRepository(filesDir)

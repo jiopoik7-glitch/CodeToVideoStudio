@@ -25,3 +25,11 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# Firebase AI Logic & App Check (R8 / Minify safety)
+-keep class com.google.firebase.ai.** { *; }
+-keep class com.google.firebase.appcheck.** { *; }
+-dontwarn com.google.firebase.ai.**
+-dontwarn com.google.firebase.appcheck.**
+-dontwarn io.ktor.**
+-dontwarn kotlinx.serialization.**

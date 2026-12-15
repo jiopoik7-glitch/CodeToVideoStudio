@@ -159,6 +159,10 @@ import app.codetovideo.studio.ui.theme.StudioEmptyState
 import app.codetovideo.studio.ui.theme.StudioStatusBadge
 import app.codetovideo.studio.ui.theme.StudioStatusTone
 import app.codetovideo.studio.ui.theme.liquidGlass
+import app.codetovideo.studio.ai.AiConfigStore
+import app.codetovideo.studio.ai.AiVideoDirector
+import app.codetovideo.studio.ai.StudioContextAssembler
+import app.codetovideo.studio.ai.isFirebaseAiAvailable
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -167,6 +171,7 @@ import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
 
 private enum class StudioTab(val label: String, val icon: CraftIcon) {
@@ -697,6 +702,10 @@ fun StudioApp(
     var showRenameDialog by remember { mutableStateOf(false) }
     var showContactSheetModal by remember { mutableStateOf(false) }
     var showSfxStudioModal by remember { mutableStateOf(false) }
+    var proOpenAiPatchTick by remember { mutableIntStateOf(0) }
+    val aiConfigVersion by AiConfigStore.configVersion.collectAsStateWithLifecycle()
+    val activeAiConfig = remember(aiConfigVersion) { AiConfigStore.load(activity) }
+    val aiReady = remember(activeAiConfig) { activeAiConfig.isReady(activity) }
     var pendingSecurityScanScript by remember { mutableStateOf<Triple<String, String?, ScriptScanReport>?>(null) }
     var showOnboarding by remember {
         mutableStateOf(
@@ -813,25 +822,79 @@ fun StudioApp(
         }
     }
 
-    fun runTwoStageAutoFix() {
-        val offlineFix = app.codetovideo.studio.core.ScriptAutoSanitizer.instantOfflineAutoFix(project.sourceBody)
-        if (offlineFix.changed) {
-            applySourceUpdate(offlineFix.code, syncMetaFields = true, pushUndo = true)
-            Toast.makeText(
-                activity,
-                "Auto-Fix Offline: ${offlineFix.fixesApplied.joinToString(", ")}",
-                Toast.LENGTH_SHORT
-            ).show()
-            return
+    suspend fun captureLivePreviewBitmap(): Bitmap? {
+        if (isRendering || !renderReady || !exportSupported) return null
+        return withContext(Dispatchers.IO) {
+            runCatching {
+                val captureProject = project.copy(
+                    renderSettings = project.renderSettings.copy(
+                        longEdge = 480,
+                        quality = "medium",
+                        motionBlurSamples = 1,
+                        temporalSampleCount = 1
+                    )
+                )
+                val (w, h) = captureProject.renderSettings.dimensions()
+                val rgba = activity.canvasRuntime
+                    .requestExportFrame(captureProject, uiState.previewFrame, livePreview = false)
+                    .get(6, TimeUnit.SECONDS)
+                StudioContextAssembler.rgbaBytesToCompressedBitmap(rgba, w, h, maxEdge = 640)
+            }.getOrNull()
         }
-        if (blankFrameWarning != null && project.renderSettings.colorGradePreset != "none") {
-            setProject(project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none")), pushUndo = true)
-            activity.canvasRuntime.clearError()
-            previewTick++
+    }
+
+    fun applyAiProjectUpdate(
+        updated: StudioProject,
+        summaryId: String,
+        navigateToRender: Boolean = false
+    ) {
+        val cleanSummary = summaryId.trim().ifBlank { "Revisi AI diterapkan" }.take(120)
+        viewModel.pushAiHistory(project, cleanSummary)
+        val cleanBody = app.codetovideo.studio.core.ScriptAutoSanitizer.sanitizeSourceCode(updated.sourceBody)
+        val synced = updated.copy(
+            sourceBody = cleanBody,
+            name = ProjectMetadataParser.resolveSyncedTitle(cleanBody, updated.name)
+        )
+        setProject(synced, pushUndo = true)
+        viewModel.setLastAiChangeSummary(cleanSummary)
+        activity.canvasRuntime.clearError()
+        previewTick++
+        if (navigateToRender) {
+            selectStudioTab(StudioTab.RENDER)
+        }
+    }
+
+    fun runTwoStageAutoFix() {
+        if (uiState.isAiAutoFixing) return
+        val currentErr = runtimeError
+        val currentBlank = blankFrameWarning
+        if (currentBlank != null && currentErr == null && project.renderSettings.colorGradePreset != "none") {
+            val fixed = project.copy(renderSettings = project.renderSettings.copy(colorGradePreset = "none"))
+            applyAiProjectUpdate(fixed, "Color Grade diatur ke 'none' untuk pemulihan kanvas")
             Toast.makeText(activity, "Color Grade diatur ke 'none' untuk pemulihan kanvas", Toast.LENGTH_SHORT).show()
             return
         }
-        showQuickRevise = true
+        viewModel.setAiAutoFixState(true, "Memeriksa penyebab error...")
+        coroutineScope.launch {
+            try {
+                val previewBmp = if (!currentBlank.isNullOrBlank()) captureLivePreviewBitmap() else null
+                val result = AiVideoDirector.autoFixRuntimeError(
+                    context = activity,
+                    currentProject = project,
+                    runtimeError = currentErr,
+                    blankFrameWarning = currentBlank,
+                    previewBitmap = previewBmp,
+                    onStatus = { msg -> viewModel.setAiAutoFixState(true, msg) }
+                )
+                applyAiProjectUpdate(result.project, result.summaryId, navigateToRender = false)
+                Toast.makeText(activity, "Auto-Fix AI: ${result.summaryId}", Toast.LENGTH_SHORT).show()
+            } catch (e: Exception) {
+                val msg = e.message ?: "Gagal menjalankan Auto-Fix AI."
+                Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
+            } finally {
+                viewModel.setAiAutoFixState(false, "")
+            }
+        }
     }
 
     fun startMp4Render(target: StudioProject, labelPrefix: String = "Merender", isDraft: Boolean = false) {
@@ -1163,6 +1226,8 @@ fun StudioApp(
                             blankFrameWarning = blankFrameWarning,
                             onDismissRuntimeError = { activity.canvasRuntime.clearError() },
                             onAutoFix = { runTwoStageAutoFix() },
+                            isAiAutoFixing = uiState.isAiAutoFixing,
+                            aiAutoFixStatus = uiState.aiAutoFixStatus,
                             canUndoAutoFix = uiState.canUndo,
                             onUndoAutoFix = { if (viewModel.undo() != null) previewTick++ },
                             isRendering = isRendering,
@@ -1295,7 +1360,10 @@ fun StudioApp(
                                             creatorMode = uiState.editorModeIndex == 0,
                                             showQuickReviseBtn = uiState.editorModeIndex == 1,
                                             canUndo = uiState.aiHistory.isNotEmpty() || uiState.canUndo,
+                                            aiSourceMode = activeAiConfig.sourceMode,
+                                            aiReady = aiReady,
                                             onModeChange = { isCreator -> viewModel.selectEditorMode(if (isCreator) 0 else 1) },
+                                            onOpenAiSettings = { showAiSettings = true },
                                             onQuickRevise = { showQuickRevise = true },
                                             onUndo = {
                                                 if (uiState.aiHistory.isNotEmpty()) {
@@ -1311,23 +1379,17 @@ fun StudioApp(
                                                     activity = activity,
                                                     project = project,
                                                     canUndo = uiState.aiHistory.isNotEmpty(),
+                                                    runtimeError = runtimeError,
+                                                    blankFrameWarning = blankFrameWarning,
                                                     persistedPrompt = uiState.creatorPrompt,
                                                     onPersistedPromptChange = { viewModel.updateCreatorPrompt(it) },
                                                     persistedStyle = uiState.creatorStyleKey,
                                                     onPersistedStyleChange = { viewModel.updateCreatorStyle(it) },
                                                     persistedRevisionPrompt = uiState.creatorRevisionPrompt,
                                                     onPersistedRevisionPromptChange = { viewModel.updateCreatorRevisionPrompt(it) },
-                                                    onApplyGenerated = { updated ->
-                                                        viewModel.pushAiHistory(project)
-                                                        val cleanBody = app.codetovideo.studio.core.ScriptAutoSanitizer.sanitizeSourceCode(updated.sourceBody)
-                                                        val synced = updated.copy(
-                                                            sourceBody = cleanBody,
-                                                            name = ProjectMetadataParser.resolveSyncedTitle(cleanBody, updated.name)
-                                                        )
-                                                        setProject(synced, pushUndo = true)
-                                                        activity.canvasRuntime.clearError()
-                                                        previewTick++
-                                                        selectStudioTab(StudioTab.RENDER)
+                                                    onCapturePreviewBitmap = { captureLivePreviewBitmap() },
+                                                    onApplyGenerated = { updated, summary ->
+                                                        applyAiProjectUpdate(updated, summary, navigateToRender = true)
                                                     },
                                                     onProjectQuickChange = { setProject(it, pushUndo = true) },
                                                     onOpenTemplates = { showTemplatesModal = true },
@@ -1348,6 +1410,9 @@ fun StudioApp(
                                                     modularManifest = modularManifest,
                                                     undoEngine = patchUndoEngine,
                                                     runtimeError = runtimeError,
+                                                    isAiAutoFixing = uiState.isAiAutoFixing,
+                                                    aiAutoFixStatus = uiState.aiAutoFixStatus,
+                                                    openAiPatchTick = proOpenAiPatchTick,
                                                     canUndoProject = uiState.canUndo,
                                                     canRedoProject = uiState.canRedo,
                                                     onUndoProject = { if (viewModel.undo() != null) previewTick++ },
@@ -1384,6 +1449,7 @@ fun StudioApp(
                                                     onExportProject = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") },
                                                     onOpenPropsAndAudio = { showPropsAudioSheet = true },
                                                     onOpenSfxStudio = { showSfxStudioModal = true },
+                                                    onOpenAiAssistant = { showQuickRevise = true },
                                                     onAutoFix = { runTwoStageAutoFix() }
                                                 )
                                             }
@@ -1480,6 +1546,80 @@ fun StudioApp(
                 }
             }
 
+            // Mandatory AI Safety Net: floating Liquid Glass Undo bar ("Revisi AI Diterapkan • [Urungkan]")
+            val lastAiSummary = uiState.lastAiChangeSummary
+            if (!lastAiSummary.isNullOrBlank() && uiState.aiHistory.isNotEmpty()) {
+                val pUndo = LocalStudioPalette.current
+                Row(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(start = 14.dp, end = 14.dp, bottom = 78.dp)
+                        .zIndex(9f)
+                        .liquidGlass(cornerRadius = 18.dp, strong = true, accentTint = pUndo.readyGreen)
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                        .testTag("ai_undo_floating_bar"),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    StudioIcon(CraftIcon.WAND, tint = pUndo.readyGreen, size = 15.dp)
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Revisi AI Diterapkan",
+                            color = pUndo.textPrimary,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioSansFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Text(
+                            text = lastAiSummary,
+                            color = pUndo.textSecondary,
+                            fontSize = 10.sp,
+                            fontFamily = StudioSansFamily,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(pUndo.accent)
+                            .clickable {
+                                if (viewModel.popAiHistory() != null) {
+                                    activity.canvasRuntime.clearError()
+                                    previewTick++
+                                    Toast.makeText(activity, "Revisi AI dibatalkan", Toast.LENGTH_SHORT).show()
+                                }
+                            }
+                            .padding(horizontal = 10.dp, vertical = 6.dp)
+                            .testTag("ai_undo_floating_btn")
+                    ) {
+                        Text(
+                            text = "Urungkan",
+                            color = pUndo.onAccent,
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioSansFamily,
+                            maxLines = 1,
+                            softWrap = false
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .size(28.dp)
+                            .clip(CircleShape)
+                            .background(pUndo.surfaceTier2)
+                            .clickable { viewModel.setLastAiChangeSummary(null) }
+                            .testTag("ai_undo_dismiss_btn"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        StudioIcon(CraftIcon.CLOSE, tint = pUndo.textSecondary, size = 12.dp)
+                    }
+                }
+            }
+
             // Familiar 5-Tab Indonesian Liquid Glass Bottom Navigation (Editor | Render | Galeri | Simpan | Hub)
             CraftBottomNavBar(
                 selectedTab = selectedTab,
@@ -1498,6 +1638,11 @@ fun StudioApp(
                     activePreviewFrame = uiState.previewFrame,
                     activePreviewProfile = activePreviewProfile,
                     linterWarnings = linterWarnings,
+                    onApplyVisualFixes = { updated, summary ->
+                        applyAiProjectUpdate(updated, summary, navigateToRender = false)
+                        showContactSheetModal = false
+                        Toast.makeText(activity, "Perbaikan Visual AI diterapkan", Toast.LENGTH_SHORT).show()
+                    },
                     onDismiss = { showContactSheetModal = false }
                 )
             }
@@ -1635,13 +1780,28 @@ fun StudioApp(
                 AiQuickReviseOverlay(
                     activity = activity,
                     project = project,
+                    runtimeError = runtimeError,
+                    blankFrameWarning = blankFrameWarning,
+                    aiHistoryLabels = uiState.aiHistoryLabels,
+                    onRestoreHistoryAt = { idx ->
+                        if (viewModel.restoreAiHistoryAt(idx) != null) {
+                            activity.canvasRuntime.clearError()
+                            previewTick++
+                            showQuickRevise = false
+                            Toast.makeText(activity, "Versi skrip sebelumnya dipulihkan", Toast.LENGTH_SHORT).show()
+                        }
+                    },
+                    onOpenAiPatchModal = {
+                        showQuickRevise = false
+                        selectStudioTab(StudioTab.EDITOR)
+                        viewModel.selectEditorMode(1)
+                        proOpenAiPatchTick++
+                    },
+                    onCapturePreviewBitmap = { captureLivePreviewBitmap() },
                     onDismiss = { showQuickRevise = false },
                     onOpenSettings = { showQuickRevise = false; showAiSettings = true },
-                    onRevised = { updated ->
-                        viewModel.pushAiHistory(project)
-                        setProject(updated.copy(name = ProjectMetadataParser.resolveSyncedTitle(updated.sourceBody, updated.name)), pushUndo = true)
-                        activity.canvasRuntime.clearError()
-                        previewTick++
+                    onRevised = { updated, summary ->
+                        applyAiProjectUpdate(updated, summary, navigateToRender = false)
                         showQuickRevise = false
                     }
                 )
@@ -3087,6 +3247,8 @@ private fun RenderScreen(
     blankFrameWarning: String?,
     onDismissRuntimeError: () -> Unit,
     onAutoFix: () -> Unit,
+    isAiAutoFixing: Boolean = false,
+    aiAutoFixStatus: String = "",
     canUndoAutoFix: Boolean = false,
     onUndoAutoFix: () -> Unit = {},
     isRendering: Boolean,
@@ -3513,20 +3675,60 @@ private fun RenderScreen(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(10.dp)
-                            .liquidGlass(cornerRadius = 12.dp, strong = true, accentTint = p.errorRed)
+                            .liquidGlass(cornerRadius = 14.dp, strong = true, accentTint = p.errorRed)
                             .padding(horizontal = 10.dp, vertical = 6.dp),
                         verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StudioIcon(CraftIcon.WARNING, tint = p.errorRed, size = 14.dp)
                         Text(
-                            text = if (runtimeError.lineNumber != null) "Error Baris ${runtimeError.lineNumber}" else "Error Runtime Preview",
+                            text = if (isAiAutoFixing) {
+                                aiAutoFixStatus.ifBlank { "Memperbaiki dengan AI..." }
+                            } else if (runtimeError.lineNumber != null) {
+                                "Error Baris ${runtimeError.lineNumber}"
+                            } else {
+                                "Error Runtime Preview"
+                            },
                             color = p.textPrimary,
                             fontSize = 10.5.sp,
                             fontWeight = FontWeight.Bold,
                             fontFamily = StudioSansFamily,
-                            maxLines = 1
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f, fill = false)
                         )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(9.dp))
+                                .background(if (isAiAutoFixing) p.accent.copy(alpha = 0.55f) else p.accent)
+                                .clickable(enabled = !isAiAutoFixing) { onAutoFix() }
+                                .padding(horizontal = 9.dp, vertical = 5.dp)
+                                .testTag("render_preview_autofix_ai_btn")
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                if (isAiAutoFixing) {
+                                    CircularProgressIndicator(
+                                        modifier = Modifier.size(10.dp),
+                                        strokeWidth = 1.5.dp,
+                                        color = p.onAccent
+                                    )
+                                } else {
+                                    StudioIcon(CraftIcon.WAND, tint = p.onAccent, size = 11.dp)
+                                }
+                                Text(
+                                    text = if (isAiAutoFixing) "Memperbaiki..." else "Perbaiki dengan AI",
+                                    color = p.onAccent,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    fontFamily = StudioSansFamily,
+                                    maxLines = 1,
+                                    softWrap = false
+                                )
+                            }
+                        }
                     }
                 }
                 if (isRendering) {

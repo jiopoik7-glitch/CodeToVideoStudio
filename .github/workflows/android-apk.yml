@@ -69,6 +69,19 @@ jobs:
       - name: 9b. Verify contract, docs, prompt & engine parity (Phase 6)
         run: python3 scripts/verify_contract_and_docs.py
 
+      - name: 9c. Optional Firebase google-services.json from CI secret
+        env:
+          GOOGLE_SERVICES_JSON: ${{ secrets.GOOGLE_SERVICES_JSON }}
+        run: |
+          if [ -n "$GOOGLE_SERVICES_JSON" ] && [ ! -f app/google-services.json ]; then
+            printf '%s' "$GOOGLE_SERVICES_JSON" > app/google-services.json
+            echo "Provisioned app/google-services.json from CI secret."
+          elif [ -f app/google-services.json ]; then
+            echo "Using repository app/google-services.json."
+          else
+            echo "GOOGLE_SERVICES_JSON secret not set — building cleanly in offline/BYOK-compatible mode."
+          fi
+
       - name: 10. Run Android unit tests via Gradle Wrapper
         run: |
           chmod +x gradlew

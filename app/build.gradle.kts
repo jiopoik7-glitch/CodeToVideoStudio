@@ -70,7 +70,22 @@ dependencies {
     implementation(libs.compose.ui.tooling.preview)
     implementation(libs.material3)
     implementation(libs.okhttp)
+    implementation(platform(libs.firebase.bom))
+    implementation(libs.firebase.ai)
+    implementation(libs.firebase.appcheck.recaptcha)
+    implementation(libs.firebase.appcheck.debug)
     debugImplementation(libs.compose.ui.tooling)
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
+}
+
+// Apply Google Services cleanly when app/google-services.json is present.
+// In external CI builds without google-services.json, build succeeds cleanly in offline/BYOK mode.
+if (file("google-services.json").exists()) {
+    apply(plugin = "com.google.gms.google-services")
+} else {
+    logger.lifecycle(
+        "CodeToVideo Studio: app/google-services.json not found — skipping com.google.gms.google-services plugin. " +
+            "Offline render & BYOK AI remain active; provide GOOGLE_SERVICES_JSON secret in CI to enable built-in Firebase AI Logic."
+    )
 }
