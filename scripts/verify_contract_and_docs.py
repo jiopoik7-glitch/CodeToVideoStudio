@@ -76,10 +76,10 @@ def main() -> int:
         errors.append(f"Expected runtimeCompatibility.threeRevision=172, got {contract.get('runtimeCompatibility', {}).get('threeRevision')}")
 
     gradle_text = app_gradle.read_text(encoding="utf-8")
-    if 'versionName = "12.0.0"' not in gradle_text:
-        errors.append('app/build.gradle.kts missing versionName = "12.0.0"')
-    if "versionCode = 120" not in gradle_text:
-        errors.append("app/build.gradle.kts missing versionCode = 120")
+    if 'versionName = "12.5.0"' not in gradle_text:
+        errors.append('app/build.gradle.kts missing versionName = "12.5.0"')
+    if "versionCode = 125" not in gradle_text:
+        errors.append("app/build.gradle.kts missing versionCode = 125")
     if "minSdk = 29" not in gradle_text:
         errors.append("app/build.gradle.kts missing minSdk = 29")
 

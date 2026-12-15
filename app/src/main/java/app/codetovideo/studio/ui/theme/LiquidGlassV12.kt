@@ -529,3 +529,258 @@ fun AetherFloatingWorkspacePill(
         }
     }
 }
+
+// =============================================================================
+// v12.5.0 REFINED DEEP SLATE LIQUID GLASS PRIMITIVES
+// =============================================================================
+
+enum class StudioStatusTone {
+    NEUTRAL, ACCENT, READY, WARNING, ERROR
+}
+
+@Composable
+fun StudioStatusBadge(
+    label: String,
+    tone: StudioStatusTone = StudioStatusTone.NEUTRAL,
+    icon: CraftIcon? = null,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalLiquidGlassTokens.current
+    val fg = when (tone) {
+        StudioStatusTone.READY -> tokens.success
+        StudioStatusTone.ACCENT -> tokens.accent
+        StudioStatusTone.WARNING -> tokens.warning
+        StudioStatusTone.ERROR -> tokens.error
+        StudioStatusTone.NEUTRAL -> tokens.secondaryText
+    }
+    val bg = when (tone) {
+        StudioStatusTone.NEUTRAL -> tokens.glassSurface
+        else -> fg.copy(alpha = if (tokens.isDark) 0.16f else 0.12f)
+    }
+    val borderColor = when (tone) {
+        StudioStatusTone.NEUTRAL -> tokens.borderSubtle
+        else -> fg.copy(alpha = 0.42f)
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(tokens.radiusPill))
+            .background(bg)
+            .border(1.dp, borderColor, RoundedCornerShape(tokens.radiusPill))
+            .padding(horizontal = 9.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(5.dp)
+    ) {
+        if (icon != null) {
+            StudioIcon(icon = icon, tint = fg, size = 12.dp)
+        }
+        Text(
+            text = label,
+            color = fg,
+            fontFamily = StudioSansFamily,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 10.5.sp,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+    }
+}
+
+@Composable
+fun StudioSectionHeader(
+    title: String,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalLiquidGlassTokens.current
+    Row(
+        modifier = modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.SpaceBetween,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(
+                text = title,
+                color = tokens.primaryText,
+                fontFamily = StudioSansFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 14.sp,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    text = subtitle,
+                    color = tokens.secondaryText,
+                    fontFamily = StudioSansFamily,
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp
+                )
+            }
+        }
+        if (trailing != null) {
+            Box(modifier = Modifier.padding(start = 8.dp)) {
+                trailing()
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioGlassCard(
+    modifier: Modifier = Modifier,
+    title: String? = null,
+    subtitle: String? = null,
+    trailing: (@Composable () -> Unit)? = null,
+    cornerRadius: Dp = 20.dp,
+    elevated: Boolean = false,
+    accentTint: Color? = null,
+    contentPadding: PaddingValues = PaddingValues(14.dp),
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit
+) {
+    AetherGlassCard(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = cornerRadius,
+        elevated = elevated,
+        accentTint = accentTint,
+        enableBackdropBlur = elevated,
+        contentPadding = contentPadding
+    ) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth(),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            if (title != null) {
+                StudioSectionHeader(title = title, subtitle = subtitle, trailing = trailing)
+            }
+            content()
+        }
+    }
+}
+
+@Composable
+fun StudioEmptyState(
+    icon: CraftIcon,
+    title: String,
+    subtitle: String,
+    ctaLabel: String? = null,
+    onCtaClick: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val tokens = LocalLiquidGlassTokens.current
+    AetherGlassCard(
+        modifier = modifier.fillMaxWidth(),
+        cornerRadius = 22.dp,
+        elevated = false,
+        enableBackdropBlur = false,
+        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 24.dp)
+    ) {
+        androidx.compose.foundation.layout.Column(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(tokens.activeSelection)
+                    .border(1.dp, tokens.accent.copy(alpha = 0.4f), RoundedCornerShape(16.dp))
+                    .padding(12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                StudioIcon(icon = icon, tint = tokens.accent, size = 22.dp)
+            }
+            Text(
+                text = title,
+                color = tokens.primaryText,
+                fontFamily = StudioSansFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 15.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            Text(
+                text = subtitle,
+                color = tokens.secondaryText,
+                fontFamily = StudioSansFamily,
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                textAlign = androidx.compose.ui.text.style.TextAlign.Center
+            )
+            if (ctaLabel != null && onCtaClick != null) {
+                AetherGlassActionPill(
+                    label = ctaLabel,
+                    icon = CraftIcon.WAND,
+                    active = true,
+                    onClick = onCtaClick,
+                    modifier = Modifier.padding(top = 4.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+fun StudioConfirmDialog(
+    title: String,
+    message: String,
+    confirmLabel: String = "Hapus",
+    dismissLabel: String = "Batal",
+    isDestructive: Boolean = true,
+    onConfirm: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    val tokens = LocalLiquidGlassTokens.current
+    androidx.compose.material3.AlertDialog(
+        onDismissRequest = onDismiss,
+        containerColor = if (tokens.isDark) Color(0xFF0E1525) else Color(0xFFF8FAFC),
+        titleContentColor = tokens.primaryText,
+        textContentColor = tokens.secondaryText,
+        title = {
+            Text(
+                text = title,
+                fontFamily = StudioSansFamily,
+                fontWeight = FontWeight.Bold,
+                fontSize = 16.sp
+            )
+        },
+        text = {
+            Text(
+                text = message,
+                fontFamily = StudioSansFamily,
+                fontSize = 13.sp,
+                lineHeight = 19.sp
+            )
+        },
+        confirmButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onConfirm,
+                modifier = Modifier.testTag("confirm_dialog_ok")
+            ) {
+                Text(
+                    text = confirmLabel,
+                    color = if (isDestructive) tokens.error else tokens.accent,
+                    fontFamily = StudioSansFamily,
+                    fontWeight = FontWeight.Bold
+                )
+            }
+        },
+        dismissButton = {
+            androidx.compose.material3.TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.testTag("confirm_dialog_cancel")
+            ) {
+                Text(
+                    text = dismissLabel,
+                    color = tokens.secondaryText,
+                    fontFamily = StudioSansFamily,
+                    fontWeight = FontWeight.Medium
+                )
+            }
+        }
+    )
+}
+

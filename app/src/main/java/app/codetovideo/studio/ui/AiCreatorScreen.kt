@@ -48,6 +48,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -266,6 +267,12 @@ fun AiCreatorScreen(
     project: StudioProject,
     isLight: Boolean = false,
     canUndo: Boolean,
+    persistedPrompt: String? = null,
+    onPersistedPromptChange: ((String) -> Unit)? = null,
+    persistedStyle: String? = null,
+    onPersistedStyleChange: ((String) -> Unit)? = null,
+    persistedRevisionPrompt: String? = null,
+    onPersistedRevisionPromptChange: ((String) -> Unit)? = null,
     onApplyGenerated: (StudioProject) -> Unit,
     onProjectQuickChange: (StudioProject) -> Unit = onApplyGenerated,
     onOpenTemplates: () -> Unit = {},
@@ -280,19 +287,62 @@ fun AiCreatorScreen(
     val scope = rememberCoroutineScope()
     val scroll = rememberScrollState()
 
-    var storyPrompt by remember { mutableStateOf("") }
-    var revisionPrompt by remember { mutableStateOf("") }
-    var selectedAspect by remember { mutableStateOf(project.renderSettings.aspect) }
-    var selectedDuration by remember { mutableIntStateOf(project.renderSettings.durationSeconds.coerceIn(1, 180)) }
+    var localStoryPrompt by remember { mutableStateOf("") }
+    var localRevisionPrompt by remember { mutableStateOf("") }
+    var localSelectedStyle by remember { mutableStateOf(MasterPromptV50.WIZARD_STYLES.first().first) }
+
+    val storyPrompt = persistedPrompt ?: localStoryPrompt
+    val setStoryPrompt: (String) -> Unit = { next ->
+        if (onPersistedPromptChange != null) onPersistedPromptChange(next) else localStoryPrompt = next
+    }
+    val revisionPrompt = persistedRevisionPrompt ?: localRevisionPrompt
+    val setRevisionPrompt: (String) -> Unit = { next ->
+        if (onPersistedRevisionPromptChange != null) onPersistedRevisionPromptChange(next) else localRevisionPrompt = next
+    }
+    val selectedStyle = persistedStyle?.takeIf { it.isNotBlank() } ?: localSelectedStyle
+    val setSelectedStyle: (String) -> Unit = { next ->
+        if (onPersistedStyleChange != null) onPersistedStyleChange(next) else localSelectedStyle = next
+    }
+
+    // Single source of truth synced directly with project.renderSettings
+    val selectedAspect = project.renderSettings.aspect
+    val selectedDuration = project.renderSettings.durationSeconds.coerceIn(1, 180)
     var manualDurationInput by remember(selectedDuration) { mutableStateOf(selectedDuration.toString()) }
-    var selectedStyle by remember { mutableStateOf(MasterPromptV50.WIZARD_STYLES.first().first) }
+    var activeStyleCategory by remember { mutableIntStateOf(0) }
     var isBusy by remember { mutableStateOf(false) }
     var statusMsg by remember { mutableStateOf("") }
     var isError by remember { mutableStateOf(false) }
 
     val parsedMeta = remember(project.sourceBody) { runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull() }
     val cfg = AiConfigStore.load(activity)
-    val modeLabel = if (cfg.provider == ByokProvider.GEMINI) "Gemini (BYOK)" else "OpenRouter (BYOK)"
+    val isByokConnected = when (cfg.provider) {
+        ByokProvider.GEMINI -> cfg.geminiKey.isNotBlank()
+        ByokProvider.OPENROUTER -> cfg.openRouterKey.isNotBlank()
+    }
+    val providerShort = if (cfg.provider == ByokProvider.GEMINI) "Gemini" else "OpenRouter"
+
+    // Categorized Visual Styles combining v11.5 + v12.0 Aether presets
+    val styleCategories = remember {
+        val baseStyles = MasterPromptV50.WIZARD_STYLES.map { it.first }
+        listOf(
+            "Cinematic & Editorial" to (baseStyles.filter {
+                it.contains("Swiss", true) || it.contains("Apple", true) || it.contains("Cinema", true) ||
+                    it.contains("Editorial", true) || it.contains("Liquid", true) || it.contains("Noir", true)
+            }.ifEmpty { baseStyles.take(4) } + listOf("AgX Studio Cinema")).distinct(),
+            "3D & PBR" to (listOf(
+                "Botanical Macro 3D PBR",
+                "Diorama 3D Studio",
+                "3D Product Showcase PBR",
+                "3D Toon Story"
+            ) + baseStyles.filter { it.contains("3D", true) || it.contains("PBR", true) || it.contains("Toon", true) }).distinct(),
+            "2.5D & Illustration" to (listOf(
+                "2.5D Sejarah Bervolume",
+                "Paper Cutout Stage25D",
+                "Botanical Cutaway 2.5D",
+                "Parallax Storybook Rig2D"
+            ) + baseStyles.filter { it.contains("2.5D", true) || it.contains("Botanical", true) || it.contains("Cartoon", true) || it.contains("Kinetic", true) }).distinct()
+        )
+    }
 
     val importScript = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -300,8 +350,9 @@ fun AiCreatorScreen(
                 activity.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
                     ?: throw IllegalStateException("File naskah tidak dapat dibaca.")
             }.onSuccess { text ->
-                storyPrompt = text.take(10_000)
-                statusMsg = "Naskah dimuat (${storyPrompt.length} karakter). Ketuk Buat Video untuk memulai."
+                val cleaned = text.take(10_000)
+                setStoryPrompt(cleaned)
+                statusMsg = "Naskah dimuat (${cleaned.length} karakter). Ketuk Buat Video untuk memulai."
                 isError = false
             }.onFailure { err ->
                 statusMsg = err.message ?: "Gagal membaca file naskah."
@@ -316,26 +367,46 @@ fun AiCreatorScreen(
             .navigationBarsPadding()
             .imePadding()
             .verticalScroll(scroll)
-            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 128.dp),
+            .padding(start = 16.dp, end = 16.dp, top = 6.dp, bottom = 132.dp)
+            .testTag("editor_kreator_screen"),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // Card 1: AI Story Director v7.0
+        // Card 1: AI Video Director (Kreator)
         CraftCard(p = p) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text("AI Video Director ${AppVersion.DISPLAY}", fontSize = 16.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
-                    Text("Tulis cerita (1s - 180s) tanpa menulis kode.", fontSize = 11.5.sp, color = p.textSecondary, fontFamily = StudioSansFamily)
+                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        "AI Video Director ${AppVersion.DISPLAY}",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioSansFamily,
+                        color = p.textPrimary
+                    )
+                    Text(
+                        "Buat video 3D, 2.5D, atau motion grafis dari cerita tanpa kode.",
+                        fontSize = 11.5.sp,
+                        color = p.textSecondary,
+                        fontFamily = StudioSansFamily
+                    )
                 }
-                CraftActionChip(
-                    label = modeLabel,
-                    icon = CraftIcon.SETTINGS,
-                    filled = false,
-                    onClick = onOpenSettings
-                )
+                Column(horizontalAlignment = Alignment.End, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    app.codetovideo.studio.ui.theme.StudioStatusBadge(
+                        label = if (isByokConnected) "$providerShort Siap" else "Belum Terhubung",
+                        tone = if (isByokConnected) {
+                            app.codetovideo.studio.ui.theme.StudioStatusTone.READY
+                        } else {
+                            app.codetovideo.studio.ui.theme.StudioStatusTone.WARNING
+                        },
+                        icon = if (isByokConnected) CraftIcon.SHIELD_OK else CraftIcon.WARNING,
+                        modifier = Modifier
+                            .clickable(onClick = onOpenSettings)
+                            .testTag("kreator_byok_status_badge")
+                    )
+                }
             }
 
             Box(
@@ -349,7 +420,7 @@ fun AiCreatorScreen(
             ) {
                 if (storyPrompt.isEmpty()) {
                     Text(
-                        "Contoh: Buat video explainer 30 detik gaya Swiss Editorial tentang cara kerja panel surya dengan transisi rm.fx dan narasi singkat...",
+                        "Tulis cerita / ide video...",
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
                         color = p.textMuted,
@@ -358,10 +429,12 @@ fun AiCreatorScreen(
                 }
                 BasicTextField(
                     value = storyPrompt,
-                    onValueChange = { storyPrompt = it },
+                    onValueChange = { setStoryPrompt(it) },
                     textStyle = TextStyle(color = p.textPrimary, fontSize = 13.sp, lineHeight = 19.sp, fontFamily = StudioSansFamily),
                     cursorBrush = SolidColor(p.accent),
-                    modifier = Modifier.fillMaxWidth()
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("kreator_story_prompt_input")
                 )
             }
 
@@ -372,21 +445,25 @@ fun AiCreatorScreen(
                 CraftChip("Impor .txt/.md", false, p, icon = CraftIcon.UPLOAD) {
                     importScript.launch(arrayOf("text/plain", "text/markdown", "text/*"))
                 }
+                CraftChip("Atur AI", !isByokConnected, p, icon = CraftIcon.SETTINGS, onClick = onOpenSettings)
+                CraftChip("Botanical 3D", false, p) {
+                    setStoryPrompt("Buat video Botanical Macro 3D 15 detik dengan pencahayaan studio lembut, bunga mekar perlahan, dan teks edukasi bersih.")
+                    setSelectedStyle("Botanical Macro 3D PBR")
+                }
+                CraftChip("2.5D Sejarah", false, p) {
+                    setStoryPrompt("Buat video 2.5D Sejarah Bervolume 20 detik bergaya diorama berlapis dengan kamera dolly perlahan dan narasi singkat.")
+                    setSelectedStyle("2.5D Sejarah Bervolume")
+                }
                 CraftChip("Swiss Editorial", false, p) {
-                    storyPrompt = "Buat video Swiss Editorial 20 detik menjelaskan 3 prinsip desain antarmuka presisi dengan tipografi bersih, safe-zone otomatis, dan transisi kineticSplit."
-                }
-                CraftChip("3D Toon Story", false, p) {
-                    storyPrompt = "Buat video 3D Toon 30 detik tentang karakter kucing dan chibi yang menjelaskan cara hemat energi dengan proyeksi HUD komik dan efek foley ceria."
-                }
-                CraftChip("Botanical Cutaway", false, p) {
-                    storyPrompt = "Buat video edukasi cutaway 30 detik tentang pertumbuhan benih di bawah tanah hingga mekar dengan foley alam dan diagram persentase."
+                    setStoryPrompt("Buat video Swiss Editorial 20 detik menjelaskan 3 prinsip desain antarmuka presisi dengan tipografi bersih dan safe-zone otomatis.")
+                    setSelectedStyle("Apple Keynote Editorial")
                 }
                 if (storyPrompt.isNotEmpty()) {
-                    CraftChip("Bersihkan", false, p, icon = CraftIcon.CLOSE) { storyPrompt = "" }
+                    CraftChip("Bersihkan", false, p, icon = CraftIcon.CLOSE) { setStoryPrompt("") }
                 }
             }
 
-            // Aspect + Duration
+            // Aspect Ratio (synced to project.renderSettings)
             Text("RASIO ASPEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
@@ -394,10 +471,13 @@ fun AiCreatorScreen(
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 listOf("9:16", "16:9", "1:1", "4:5").forEach { a ->
-                    CraftChip(a, selectedAspect == a, p) { selectedAspect = a }
+                    CraftChip(a, selectedAspect == a, p) {
+                        onProjectQuickChange(project.copy(renderSettings = project.renderSettings.copy(aspect = a)))
+                    }
                 }
             }
 
+            // Duration (synced to project.renderSettings)
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.SpaceBetween, modifier = Modifier.fillMaxWidth()) {
                 Text("DURASI VIDEO", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
                 Text(
@@ -412,10 +492,10 @@ fun AiCreatorScreen(
                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                listOf(5, 10, 15, 30, 45, 60, 90, 120, 180).forEach { d ->
+                listOf(5, 10, 15, 30, 45, 60, 90).forEach { d ->
                     CraftChip("${d}s", selectedDuration == d, p) {
-                        selectedDuration = d
                         manualDurationInput = d.toString()
+                        onProjectQuickChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = d)))
                     }
                 }
             }
@@ -428,14 +508,14 @@ fun AiCreatorScreen(
                     .padding(horizontal = 12.dp, vertical = 9.dp)
             ) {
                 if (manualDurationInput.isEmpty()) {
-                    Text("Ketik detik (1-180) atau mm:ss (mis. 01:30)", fontSize = 11.5.sp, color = p.textMuted, fontFamily = StudioSansFamily)
+                    Text("Ketik durasi kustom (1-180 detik) atau mm:ss", fontSize = 11.5.sp, color = p.textMuted, fontFamily = StudioSansFamily)
                 }
                 BasicTextField(
                     value = manualDurationInput,
                     onValueChange = { raw ->
                         manualDurationInput = raw.take(8)
                         ProjectMetadataParser.parseFlexibleDurationSeconds(raw)?.let { parsed ->
-                            selectedDuration = parsed
+                            onProjectQuickChange(project.copy(renderSettings = project.renderSettings.copy(durationSeconds = parsed)))
                         }
                     },
                     singleLine = true,
@@ -445,14 +525,24 @@ fun AiCreatorScreen(
                 )
             }
 
-            Text("GAYA VISUAL ${AppVersion.DISPLAY}", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
+            // Categorized Visual Styles (v11.5 + v12.0)
+            Text("GAYA VISUAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
+            Row(
+                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                styleCategories.forEachIndexed { idx, (catName, _) ->
+                    CraftChip(catName, activeStyleCategory == idx, p) { activeStyleCategory = idx }
+                }
+            }
+            val currentCategoryStyles = styleCategories.getOrElse(activeStyleCategory) { styleCategories.first() }.second
             FlowRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
                 verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                MasterPromptV50.WIZARD_STYLES.forEach { (styleName, _) ->
-                    CraftChip(styleName, selectedStyle == styleName, p) { selectedStyle = styleName }
+                currentCategoryStyles.forEach { styleName ->
+                    CraftChip(styleName, selectedStyle == styleName, p) { setSelectedStyle(styleName) }
                 }
             }
 
@@ -463,6 +553,17 @@ fun AiCreatorScreen(
                 p = p,
                 icon = CraftIcon.WAND,
                 onClick = {
+                    if (storyPrompt.isBlank()) {
+                        isError = true
+                        statusMsg = "Tulis cerita atau ide video terlebih dahulu."
+                        return@CraftPrimaryButton
+                    }
+                    if (!isByokConnected) {
+                        isError = true
+                        statusMsg = "API Key $providerShort belum diatur. Ketuk 'Atur AI' untuk menghubungkan."
+                        onOpenSettings()
+                        return@CraftPrimaryButton
+                    }
                     scope.launch {
                         isBusy = true
                         isError = false
@@ -510,11 +611,11 @@ fun AiCreatorScreen(
             }
         }
 
-        // Card 2: Quick Non-Coder Controls (Template, Audio VO/BGM, Active Props, Render shortcut)
+        // Card 2: Quick Creative Actions & Quick Edit Card 1 ("Ubah Teks Proyek")
         CraftCard(p = p) {
             Text("Kontrol Cepat Proyek Aktif", fontSize = 14.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textPrimary)
             Text(
-                "${project.name} - ${project.renderSettings.aspect} - ${project.renderSettings.durationSeconds}s",
+                "${project.name} • ${project.renderSettings.aspect} • ${project.renderSettings.durationSeconds}s",
                 fontSize = 11.5.sp,
                 color = p.textSecondary,
                 maxLines = 1,
@@ -544,10 +645,9 @@ fun AiCreatorScreen(
                 CraftChip("Lihat Kode Pro", false, p, icon = CraftIcon.CODE, onClick = onSwitchToPro)
             }
 
-            // Quick inline text Props editor for non-coders
-            val textProps = parsedMeta?.props?.filter { it.type == app.codetovideo.studio.core.PropType.TEXT }.orEmpty().take(3)
+            Text("UBAH TEKS PROYEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
+            val textProps = parsedMeta?.props?.filter { it.type == app.codetovideo.studio.core.PropType.TEXT }.orEmpty().take(4)
             if (textProps.isNotEmpty()) {
-                Text("UBAH TEKS PROYEK", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioMonoFamily, color = p.textMuted)
                 textProps.forEach { prop ->
                     val currentVal = project.propsValues[prop.key] ?: prop.defaultValue
                     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -558,7 +658,7 @@ fun AiCreatorScreen(
                                 .clip(RoundedCornerShape(9.dp))
                                 .background(p.surfaceTier2)
                                 .border(1.dp, p.hairlineBorder, RoundedCornerShape(9.dp))
-                                .padding(horizontal = 10.dp, vertical = 8.dp)
+                                .padding(horizontal = 10.dp, vertical = 9.dp)
                         ) {
                             BasicTextField(
                                 value = currentVal,
@@ -573,10 +673,18 @@ fun AiCreatorScreen(
                         }
                     }
                 }
+            } else {
+                Text(
+                    "Proyek ini belum memiliki teks cepat yang dapat diedit langsung. Gunakan tombol 'Lihat Kode Pro' atau kartu 'Revisi Video dengan AI' di bawah.",
+                    fontSize = 11.5.sp,
+                    lineHeight = 16.sp,
+                    color = p.textMuted,
+                    fontFamily = StudioSansFamily
+                )
             }
         }
 
-        // Card 3: Revisi Langsung Video Aktif
+        // Card 3: Quick Edit Card 2 ("Revisi Video dengan AI")
         CraftCard(p = p) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -606,15 +714,17 @@ fun AiCreatorScreen(
                         .padding(horizontal = 11.dp, vertical = 10.dp)
                 ) {
                     if (revisionPrompt.isEmpty()) {
-                        Text("Misal: perbesar judul, ubah latar lebih terang...", fontSize = 12.sp, color = p.textMuted, maxLines = 1)
+                        Text("Misal: perbesar judul, ubah warna lebih hangat...", fontSize = 12.sp, color = p.textMuted, maxLines = 1)
                     }
                     BasicTextField(
                         value = revisionPrompt,
-                        onValueChange = { revisionPrompt = it },
+                        onValueChange = { setRevisionPrompt(it) },
                         singleLine = true,
                         textStyle = TextStyle(color = p.textPrimary, fontSize = 12.5.sp),
                         cursorBrush = SolidColor(p.accent),
-                        modifier = Modifier.fillMaxWidth()
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("kreator_revision_input")
                     )
                 }
                 Box(
@@ -622,6 +732,17 @@ fun AiCreatorScreen(
                         .clip(RoundedCornerShape(10.dp))
                         .background(p.accent)
                         .clickable(enabled = !isBusy) {
+                            if (revisionPrompt.isBlank()) {
+                                isError = true
+                                statusMsg = "Tuliskan instruksi revisi terlebih dahulu."
+                                return@clickable
+                            }
+                            if (!isByokConnected) {
+                                isError = true
+                                statusMsg = "API Key $providerShort belum diatur. Ketuk 'Atur AI' untuk menghubungkan."
+                                onOpenSettings()
+                                return@clickable
+                            }
                             scope.launch {
                                 isBusy = true
                                 isError = false
@@ -635,7 +756,7 @@ fun AiCreatorScreen(
                                     )
                                 }.onSuccess { updated ->
                                     isBusy = false
-                                    revisionPrompt = ""
+                                    setRevisionPrompt("")
                                     statusMsg = "Revisi diterapkan. Preview diperbarui."
                                     Toast.makeText(activity, "Revisi diterapkan", Toast.LENGTH_SHORT).show()
                                     onApplyGenerated(updated)

@@ -199,6 +199,10 @@ class RenderController(private val context: Context, private val runtime: WebCan
         }
     }.getOrNull()
 
+    @Volatile
+    var lastMasteredLufs: Double? = null
+        private set
+
     private fun executeSingleProjectRender(
         project: StudioProject,
         onProgress: (Int, Int) -> Unit,
@@ -210,6 +214,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
         var fileDescriptor: android.os.ParcelFileDescriptor? = null
         val jobId = "export_${System.currentTimeMillis()}"
         val exportStartedAtMs = System.currentTimeMillis()
+        lastMasteredLufs = null
         try {
             check(runtime.exportSupported) { "Export frame belum tersedia pada Android System WebView ini." }
             val settings = project.renderSettings
@@ -232,24 +237,54 @@ class RenderController(private val context: Context, private val runtime: WebCan
             )
             val encodedAudio = if (wantsAudio) {
                 try {
-                    ProceduralAudioEngine.synthesizeAndEncode(
-                        context = context,
-                        durationSeconds = settings.durationSeconds,
-                        seed = project.seed,
-                        config = effectiveAudio,
-                        sfxMasterGain = settings.sfxVolume,
-                        ambienceMasterGain = settings.ambienceVolume,
-                        voiceoverUri = settings.voiceoverUri,
-                        voiceoverGain = settings.voiceoverVolume,
-                        voiceoverOffsetSec = settings.voiceoverOffsetSec,
-                        bgmPreset = effBgmPreset,
-                        bgmUri = settings.bgmUri,
-                        bgmGain = settings.bgmVolume,
-                        bgmLoop = settings.bgmLoop,
-                        autoDucking = settings.autoDucking,
-                        isCancelled = { cancelled.get() }
-                    )
+                    if (settings.autoMasterLufs) {
+                        val duckDb = (settings.duckingStrength.coerceIn(0f, 1f) * 16.0).coerceIn(0.0, 24.0)
+                        val mastered = ProceduralAudioEngine.synthesizeMasteredAndEncode(
+                            context = context,
+                            durationSeconds = settings.durationSeconds,
+                            seed = project.seed,
+                            config = effectiveAudio,
+                            projectId = project.projectId,
+                            sfxMasterGain = settings.sfxVolume,
+                            ambienceMasterGain = settings.ambienceVolume,
+                            voiceoverUri = settings.voiceoverUri,
+                            voiceoverGain = settings.voiceoverVolume,
+                            voiceoverOffsetSec = settings.voiceoverOffsetSec,
+                            bgmPreset = effBgmPreset,
+                            bgmUri = settings.bgmUri,
+                            bgmGain = settings.bgmVolume,
+                            bgmLoop = settings.bgmLoop,
+                            duckingSettings = DuckingSettings(
+                                enabled = settings.autoDucking,
+                                duckAmountDb = duckDb
+                            ),
+                            isCancelled = { cancelled.get() }
+                        )
+                        lastMasteredLufs = mastered.masteringResult.measuredIntegratedLufs
+                        mastered.encodedTrack
+                    } else {
+                        ProceduralAudioEngine.synthesizeAndEncode(
+                            context = context,
+                            durationSeconds = settings.durationSeconds,
+                            seed = project.seed,
+                            config = effectiveAudio,
+                            sfxMasterGain = settings.sfxVolume,
+                            ambienceMasterGain = settings.ambienceVolume,
+                            voiceoverUri = settings.voiceoverUri,
+                            voiceoverGain = settings.voiceoverVolume,
+                            voiceoverOffsetSec = settings.voiceoverOffsetSec,
+                            bgmPreset = effBgmPreset,
+                            bgmUri = settings.bgmUri,
+                            bgmGain = settings.bgmVolume,
+                            bgmLoop = settings.bgmLoop,
+                            autoDucking = settings.autoDucking,
+                            duckingStrength = settings.duckingStrength,
+                            isCancelled = { cancelled.get() }
+                        )
+                    }
                 } catch (cancel: AudioRenderCancelledException) {
+                    throw IllegalStateException("Render dibatalkan saat merender audio.", cancel)
+                } catch (cancel: AudioVideoSyncEngine.AudioExportException.Interrupted) {
                     throw IllegalStateException("Render dibatalkan saat merender audio.", cancel)
                 } catch (audioError: Throwable) {
                     val detail = audioError.message?.takeIf { it.isNotBlank() } ?: audioError.javaClass.simpleName

@@ -45,14 +45,14 @@ import app.codetovideo.studio.R
  * Script Health Validator, Visual Prompt Wizard, Studio Hub, Onboarding, and SKILL.md.
  */
 object AppVersion {
-    const val DISPLAY = "v12.0"
-    const val FULL = "v12.0.0"
+    const val DISPLAY = "v12.5"
+    const val FULL = "v12.5.0"
     const val EDITION = "Aether Cinema Edition"
 }
 
 /**
- * CodeToVideoStudio v7.0.0 — True iOS Liquid Glass Pro Design System
- * Ambient Aurora Mesh Backdrop + Translucent Layered Liquid Glass + 1dp Specular Rim Light
+ * CodeToVideoStudio v12.5.0 — Refined Deep Slate Liquid Glass Design System
+ * Calm Obsidian-Slate Backdrop + Translucent Layered Liquid Glass + 1dp Specular Rim Light
  * + Custom Typography (StudioSans, StudioSerif, StudioMono) + Smooth Spring Physics.
  */
 data class StudioPalette(
@@ -90,34 +90,34 @@ data class StudioPalette(
 
 val DarkStudioPalette = StudioPalette(
     isDark = true,
-    bgBase = Color(0xFF070A12),               // Deep Obsidian
-    bgGradientTop = Color(0xFF070A12),
-    bgGradientMid = Color(0xFF0A101E),
-    bgGradientBottom = Color(0xFF070A12),
-    auroraTopLeft = Color(0x381E3A8A),        // Deep Sapphire radial glow (22% opacity)
-    auroraBottomRight = Color(0x240F766E),    // Cool Indigo/Teal radial glow (14% opacity)
-    auroraCenter = Color(0x1A312E81),         // Subtle Indigo core mesh (10% opacity)
-    surfaceTier1 = Color(0x14FFFFFF),         // Translucent Liquid Glass Tier-1 (8% white)
-    surfaceTier2 = Color(0x1FFFFFFF),         // Translucent Liquid Glass Tier-2 (12% white)
-    glassFillTop = Color(0x1AFFFFFF),         // Top frosted sheen (10% white)
-    glassFillBottom = Color(0x0DFFFFFF),      // Bottom frosted sheen (5% white)
-    glassStrongFill = Color(0x24FFFFFF),      // Elevated glass surface (14% white)
-    glassBorderTop = Color(0x42FFFFFF),       // Specular Rim Light top-left (26% white)
-    glassBorderBottom = Color(0x0AFFFFFF),    // Specular Rim Light bottom-right (4% white)
-    glassInnerHighlight = Color(0x2EFFFFFF),  // Top inner lens gloss highlight
-    hairlineBorder = Color(0x22FFFFFF),
+    bgBase = Color(0xFF070B14),               // Deep Obsidian Slate
+    bgGradientTop = Color(0xFF070B14),
+    bgGradientMid = Color(0xFF0B1220),
+    bgGradientBottom = Color(0xFF070B14),
+    auroraTopLeft = Color(0x281E3A8A),        // Restrained Deep Sapphire glow
+    auroraBottomRight = Color(0x1E0F766E),    // Restrained Slate-Teal glow
+    auroraCenter = Color(0x1426325C),         // Subtle Slate-Indigo core
+    surfaceTier1 = Color(0x14FFFFFF),         // Translucent Liquid Glass Tier-1
+    surfaceTier2 = Color(0x21FFFFFF),         // Translucent Liquid Glass Tier-2
+    glassFillTop = Color(0x1CFFFFFF),         // Top frosted sheen
+    glassFillBottom = Color(0x0DFFFFFF),      // Bottom frosted sheen
+    glassStrongFill = Color(0x26FFFFFF),      // Elevated glass surface
+    glassBorderTop = Color(0x3DFFFFFF),       // Crisp 1dp Specular Rim Light
+    glassBorderBottom = Color(0x0DFFFFFF),    // Soft lower rim
+    glassInnerHighlight = Color(0x2BFFFFFF),  // Top inner lens gloss
+    hairlineBorder = Color(0x24FFFFFF),
     textPrimary = Color(0xFFF8FAFC),
-    textSecondary = Color(0xFFA3B1C6),
-    textMuted = Color(0xFF6E7D94),
-    accent = Color(0xFF38BDF8),               // Luminous iOS Liquid Glass Blue
+    textSecondary = Color(0xFFA7B5C9),
+    textMuted = Color(0xFF75859C),
+    accent = Color(0xFF38BDF8),               // Luminous Sky-Cyan Studio Accent
     accentSoft = Color(0x2438BDF8),
     onAccent = Color(0xFF04101C),
     readyGreen = Color(0xFF34D399),
     warningAmber = Color(0xFFFBBF24),
     errorRed = Color(0xFFFB7185),
-    codeBg = Color(0xCC070B14),
+    codeBg = Color(0xE0070B14),
     codeInk = Color(0xFFEFF6FF),
-    dockFill = Color(0xD90D1322),
+    dockFill = Color(0xE60C1322),
     dockSelectedFill = Color(0x2E38BDF8)
 )
 

@@ -42,18 +42,18 @@ class DocsDriftAndRegressionTest {
 
     @Test
     fun centralizedVersionLock_appVersionGradleAndSkillMdAreStrictlyV1200() {
-        assertEquals("v12.0", AppVersion.DISPLAY)
-        assertEquals("v12.0.0", AppVersion.FULL)
+        assertEquals("v12.5", AppVersion.DISPLAY)
+        assertEquals("v12.5.0", AppVersion.FULL)
 
         val gradleFile = resolveRepoFile("build.gradle.kts")
         val gradleText = gradleFile.readText()
         assertTrue(
-            "app/build.gradle.kts must declare versionName = \"12.0.0\"",
-            gradleText.contains("versionName = \"12.0.0\"")
+            "app/build.gradle.kts must declare versionName = \"12.5.0\"",
+            gradleText.contains("versionName = \"12.5.0\"")
         )
         assertTrue(
-            "app/build.gradle.kts must declare versionCode = 120",
-            Regex("""versionCode\s*=\s*120\b""").containsMatchIn(gradleText)
+            "app/build.gradle.kts must declare versionCode = 125",
+            Regex("""versionCode\s*=\s*125\b""").containsMatchIn(gradleText)
         )
         assertTrue(
             "app/build.gradle.kts must declare minSdk = 29",
@@ -68,12 +68,12 @@ class DocsDriftAndRegressionTest {
         )
         val skillText = skillFile.readText()
         assertTrue(
-            "skill.md header must match AppVersion.FULL (${AppVersion.FULL})",
-            skillText.contains(AppVersion.FULL)
+            "skill.md header must match frozen engine contract v12.0.0",
+            skillText.contains("v12.0.0")
         )
         assertTrue(
-            "skill.md must match AppVersion.DISPLAY (${AppVersion.DISPLAY})",
-            skillText.contains(AppVersion.DISPLAY)
+            "skill.md must match frozen engine contract v12.0",
+            skillText.contains("v12.0")
         )
         assertTrue(
             "skill.md must contain section 'HYBRID ONLINE ASSET SYSTEM v12.0'",

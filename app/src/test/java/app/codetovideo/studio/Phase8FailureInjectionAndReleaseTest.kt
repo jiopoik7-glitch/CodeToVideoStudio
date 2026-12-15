@@ -230,12 +230,12 @@ class Phase8FailureInjectionAndReleaseTest {
     fun releaseGate_versionLockGoldenGalleryAndZeroEmojiPolicy() {
         val root = findRepoRoot()
 
-        // Version Lock: 12.0.0 / 120 / minSdk=29
-        assertEquals("v12.0.0", AppVersion.FULL)
+        // Version Lock: 12.5.0 / 125 / minSdk=29
+        assertEquals("v12.5.0", AppVersion.FULL)
         assertEquals("Aether Cinema Edition", AppVersion.EDITION)
         val gradle = File(root, "app/build.gradle.kts").readText()
-        assertTrue(gradle.contains("versionName = \"12.0.0\""))
-        assertTrue(gradle.contains("versionCode = 120"))
+        assertTrue(gradle.contains("versionName = \"12.5.0\""))
+        assertTrue(gradle.contains("versionCode = 125"))
         assertTrue(gradle.contains("minSdk = 29"))
 
         // 5 Golden Masterpiece templates present with schemaVersion 115

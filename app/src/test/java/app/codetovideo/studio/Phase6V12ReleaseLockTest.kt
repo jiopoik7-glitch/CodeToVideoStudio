@@ -24,14 +24,14 @@ class Phase6V12ReleaseLockTest {
 
     @Test
     fun releaseMetadataIsLockedToV1200AndVersionCode120() {
-        assertEquals("v12.0", AppVersion.DISPLAY)
-        assertEquals("v12.0.0", AppVersion.FULL)
+        assertEquals("v12.5", AppVersion.DISPLAY)
+        assertEquals("v12.5.0", AppVersion.FULL)
         assertTrue(AppVersion.EDITION.contains("Aether Cinema"))
 
         val root = repoRoot()
         val gradle = File(root, "app/build.gradle.kts").readText()
-        assertTrue("Missing versionName 12.0.0", gradle.contains("""versionName = "12.0.0""""))
-        assertTrue("Missing versionCode 120", gradle.contains("versionCode = 120"))
+        assertTrue("Missing versionName 12.5.0", gradle.contains("""versionName = "12.5.0""""))
+        assertTrue("Missing versionCode 125", gradle.contains("versionCode = 125"))
         assertTrue("Missing minSdk 29", gradle.contains("minSdk = 29"))
     }
 

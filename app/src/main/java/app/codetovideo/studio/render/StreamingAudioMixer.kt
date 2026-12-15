@@ -143,7 +143,8 @@ class StreamingAudioMixer(
     val sampleRate: Int = ProceduralAudioEngine.SAMPLE_RATE,
     val chunkFrames: Int = DEFAULT_CHUNK_FRAMES,
     val edgeFade: Boolean = true,
-    val autoDucking: Boolean = true
+    val autoDucking: Boolean = true,
+    val duckingStrength: Float = 0.65f
 ) {
     init {
         require(sampleRate in 8000..192000) { "Unsupported sampleRate: $sampleRate" }
@@ -326,7 +327,8 @@ class StreamingAudioMixer(
                         if (voiceover != null || impTrig > 0.001f || duckEnv > 0.001f) {
                             val coeff = if (trig > duckEnv) 0.008f else 0.00022f
                             duckEnv += coeff * (trig - duckEnv)
-                            val duckMult = 1f - (duckEnv * 4.2f).coerceIn(0f, 0.74f)
+                            val maxDepth = (0.18f + duckingStrength.coerceIn(0f, 1f) * 0.72f).coerceIn(0.10f, 0.90f)
+                            val duckMult = 1f - (duckEnv * 4.2f).coerceIn(0f, maxDepth)
                             chunkDry[base] *= duckMult
                             chunkDry[base + 1] *= duckMult
                             chunkRev[base] *= duckMult

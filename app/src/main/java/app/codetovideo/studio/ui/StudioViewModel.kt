@@ -209,9 +209,41 @@ data class StudioTelemetrySnapshot(
         } else 0f
 }
 
+enum class ExportUiPhase(val labelId: String) {
+    IDLE("Siap"),
+    WAITING("Menunggu"),
+    PREPARING("Mempersiapkan"),
+    RENDERING("Merender"),
+    SAVING("Menyimpan"),
+    SUCCESS("Berhasil"),
+    FAILED("Gagal"),
+    CANCELLED("Dibatalkan")
+}
+
+data class ExportUiState(
+    val phase: ExportUiPhase = ExportUiPhase.IDLE,
+    val doneFrames: Int = 0,
+    val totalFrames: Int = 0,
+    val message: String = "",
+    val lastMasteredLufs: Double? = null,
+    val isBatch: Boolean = false,
+    val isDraft: Boolean = false
+) {
+    val isActive: Boolean
+        get() = phase == ExportUiPhase.WAITING ||
+            phase == ExportUiPhase.PREPARING ||
+            phase == ExportUiPhase.RENDERING ||
+            phase == ExportUiPhase.SAVING
+}
+
 data class StudioUiState(
     val project: StudioProject = StudioProject(),
     val selectedTabIndex: Int = 0,
+    val editorModeIndex: Int = 0, // 0 = Kreator, 1 = Pro
+    val renderSubTabIndex: Int = 0, // 0 = Timeline, 1 = Audio, 2 = Tampilan, 3 = Export
+    val creatorPrompt: String = "",
+    val creatorStyleKey: String = "apple_keynote",
+    val creatorRevisionPrompt: String = "",
     val previewFrame: Int = 0,
     val previewProfileOverride: PreviewProfile? = null,
     val canUndo: Boolean = false,
@@ -224,6 +256,7 @@ data class StudioUiState(
     val runtimeError: RuntimeErrorInfo? = null,
     val blankFrameWarning: String? = null,
     val telemetry: StudioTelemetrySnapshot = StudioTelemetrySnapshot(),
+    val exportState: ExportUiState = ExportUiState(),
     val audioFailureMessage: String? = null
 )
 
@@ -250,7 +283,12 @@ class StudioViewModel(
     private val _uiState = MutableStateFlow(
         StudioUiState(
             project = initialProject,
-            selectedTabIndex = savedStateHandle.get<Int>(KEY_SELECTED_TAB) ?: 0,
+            selectedTabIndex = (savedStateHandle.get<Int>(KEY_SELECTED_TAB) ?: 0).coerceIn(0, 4),
+            editorModeIndex = (savedStateHandle.get<Int>(KEY_EDITOR_MODE) ?: 0).coerceIn(0, 1),
+            renderSubTabIndex = (savedStateHandle.get<Int>(KEY_RENDER_SUBTAB) ?: 0).coerceIn(0, 3),
+            creatorPrompt = savedStateHandle.get<String>(KEY_CREATOR_PROMPT) ?: "",
+            creatorStyleKey = savedStateHandle.get<String>(KEY_CREATOR_STYLE) ?: "apple_keynote",
+            creatorRevisionPrompt = savedStateHandle.get<String>(KEY_CREATOR_REVISION) ?: "",
             previewFrame = savedStateHandle.get<Int>(KEY_PREVIEW_FRAME) ?: 0,
             telemetry = initialTelemetryFor(initialProject)
         )
@@ -276,8 +314,40 @@ class StudioViewModel(
     }
 
     fun selectTab(index: Int) {
-        savedStateHandle[KEY_SELECTED_TAB] = index
-        _uiState.update { it.copy(selectedTabIndex = index) }
+        val clamped = index.coerceIn(0, 4)
+        savedStateHandle[KEY_SELECTED_TAB] = clamped
+        _uiState.update { it.copy(selectedTabIndex = clamped) }
+    }
+
+    fun selectEditorMode(index: Int) {
+        val clamped = index.coerceIn(0, 1)
+        savedStateHandle[KEY_EDITOR_MODE] = clamped
+        _uiState.update { it.copy(editorModeIndex = clamped) }
+    }
+
+    fun selectRenderSubTab(index: Int) {
+        val clamped = index.coerceIn(0, 3)
+        savedStateHandle[KEY_RENDER_SUBTAB] = clamped
+        _uiState.update { it.copy(renderSubTabIndex = clamped) }
+    }
+
+    fun updateCreatorPrompt(text: String) {
+        savedStateHandle[KEY_CREATOR_PROMPT] = text
+        _uiState.update { it.copy(creatorPrompt = text) }
+    }
+
+    fun updateCreatorStyle(styleKey: String) {
+        savedStateHandle[KEY_CREATOR_STYLE] = styleKey
+        _uiState.update { it.copy(creatorStyleKey = styleKey) }
+    }
+
+    fun updateCreatorRevisionPrompt(text: String) {
+        savedStateHandle[KEY_CREATOR_REVISION] = text
+        _uiState.update { it.copy(creatorRevisionPrompt = text) }
+    }
+
+    fun updateExportState(transform: (ExportUiState) -> ExportUiState) {
+        _uiState.update { cur -> cur.copy(exportState = transform(cur.exportState)) }
     }
 
     fun setPreviewFrame(frame: Int) {
@@ -540,6 +610,11 @@ class StudioViewModel(
     companion object {
         private const val KEY_ACTIVE_PROJECT_ID = "active_project_id"
         private const val KEY_SELECTED_TAB = "selected_tab"
+        private const val KEY_EDITOR_MODE = "editor_mode"
+        private const val KEY_RENDER_SUBTAB = "render_subtab"
+        private const val KEY_CREATOR_PROMPT = "creator_prompt"
+        private const val KEY_CREATOR_STYLE = "creator_style"
+        private const val KEY_CREATOR_REVISION = "creator_revision"
         private const val KEY_PREVIEW_FRAME = "preview_frame"
     }
 }

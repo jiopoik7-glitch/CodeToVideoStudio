@@ -160,8 +160,8 @@ class StabilizationV10Test {
 
     @Test
     fun masterPromptV50_isSyncedToV100WithNonTruncatedModesAndZeroGhostApis() {
-        assertEquals("v12.0", AppVersion.DISPLAY)
-        assertEquals("v12.0.0", AppVersion.FULL)
+        assertEquals("v12.5", AppVersion.DISPLAY)
+        assertEquals("v12.5.0", AppVersion.FULL)
 
         // Compact labels that never truncate in mobile segmented toggles
         MasterPromptV50.HYBRID_ASSET_MODES.forEach { (_, label) ->

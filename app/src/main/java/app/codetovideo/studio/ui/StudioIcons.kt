@@ -24,7 +24,7 @@ enum class CraftIcon {
     SUN, MOON, SETTINGS, HELP, COPY, PASTE, UNDO, REDO, CHECK, CLOSE, TRASH,
     EDIT, SHARE, SEARCH, WARNING, SAFE_ZONE, EXPAND, COLLAPSE, PLUS, DOWNLOAD,
     UPLOAD, AUDIO_WAVE, SLIDERS, TIMELINE, EXPORT, SUBTITLES, CAMERA, LAYERS,
-    ARROW_LEFT, CHEVRON_RIGHT, SHIELD_OK, LOCK, GLOBE, KEY, EYE, EYE_OFF, DATABASE
+    ARROW_LEFT, CHEVRON_RIGHT, SHIELD_OK, LOCK, GLOBE, KEY, EYE, EYE_OFF, DATABASE, GRID
 }
 
 @Composable
@@ -462,6 +462,22 @@ fun StudioIcon(
                 drawRoundRect(tint, Offset(w * 0.20f, h * 0.18f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
                 drawRoundRect(tint, Offset(w * 0.20f, h * 0.42f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
                 drawRoundRect(tint, Offset(w * 0.20f, h * 0.66f), Size(w * 0.60f, h * 0.18f), CornerRadius(w * 0.08f), style = stroke)
+            }
+            CraftIcon.GRID -> {
+                val cell = w * 0.19f
+                val gap = w * 0.09f
+                val start = w * 0.14f
+                for (r in 0..2) {
+                    for (c in 0..2) {
+                        drawRoundRect(
+                            tint,
+                            Offset(start + c * (cell + gap), start + r * (cell + gap)),
+                            Size(cell, cell),
+                            CornerRadius(w * 0.04f),
+                            style = stroke
+                        )
+                    }
+                }
             }
         }
     }

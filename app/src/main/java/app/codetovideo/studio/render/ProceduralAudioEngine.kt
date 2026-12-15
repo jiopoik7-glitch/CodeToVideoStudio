@@ -242,6 +242,7 @@ object ProceduralAudioEngine {
         bgmGain: Float = 0.75f,
         bgmLoop: Boolean = true,
         autoDucking: Boolean = true,
+        duckingStrength: Float = 0.65f,
         isCancelled: () -> Boolean = { false }
     ): EncodedAudioTrack {
         val dur = durationSeconds.coerceIn(1, 180)
@@ -313,7 +314,8 @@ object ProceduralAudioEngine {
             sampleRate = SAMPLE_RATE,
             chunkFrames = StreamingAudioMixer.DEFAULT_CHUNK_FRAMES,
             edgeFade = true,
-            autoDucking = autoDucking
+            autoDucking = autoDucking,
+            duckingStrength = duckingStrength
         )
         return mixer.encodeStreamingToAac(
             totalFrames = totalFrames,

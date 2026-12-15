@@ -7,6 +7,7 @@ import java.util.UUID
 
 val COLOR_GRADE_PRESETS = listOf(
     "none",
+    "agx_cinema",
     "cinema_teal_orange",
     "kodak_2383",
     "fuji_warm_film",
@@ -53,12 +54,15 @@ data class RenderSettings(
     val bgmVolume: Float = 0.75f,
     val bgmLoop: Boolean = true,
     val autoDucking: Boolean = true,
+    val duckingStrength: Float = 0.65f, // 0.0..1.0 -> mapped to 0..18 dB in AudioDuckingEngine & StreamingAudioMixer
+    val autoMasterLufs: Boolean = true, // v12.5 -14 LUFS / -1.0 dBTP LoudnessMasterProcessor toggle
+    val ambiencePreset: String = "none", // Optional UI override for Track 4 Ambience ("none" = follow script meta)
     val motionBlurSamples: Int = 1, // 1 = Off, 2 = 2x, 4 = 4x
     val showSafeZone: Boolean = false,
     val colorGradePreset: String = "none",
     val overlayExportMode: String = "normal", // normal | pure_black | chroma_green
     val runtimeMode: String = "auto", // auto | remotion-native | html-sandbox | web-creative | p5-native | glsl-shader | studio-v6
-    val temporalSampleCount: Int = 1, // v12.0 Cinema Export temporal accumulation: 1, 4, or 8
+    val temporalSampleCount: Int = 1, // v12.0 Cinema Export temporal accumulation: 1, 2, 4, or 8
     val shutterAngle: Float = 180f, // v12.0 shutter angle in degrees (0..360)
     val fpsNumerator: Long = 0L, // Optional rational FPS numerator (e.g. 30000 for 29.97); 0 = use integer fps
     val fpsDenominator: Long = 1L // Optional rational FPS denominator (e.g. 1001 for 29.97)
@@ -129,7 +133,8 @@ data class StudioProject(
         val base = meta?.audio ?: StudioAudioConfig()
         val cues = audioCueOverrides ?: base.cues
         val effBgm = if (renderSettings.bgmPreset != "none") renderSettings.bgmPreset else base.bgmPreset
-        return base.copy(cues = cues, bgmPreset = effBgm)
+        val effAmb = if (renderSettings.ambiencePreset != "none") renderSettings.ambiencePreset else base.ambience
+        return base.copy(cues = cues, bgmPreset = effBgm, ambience = effAmb)
     }
 
     fun effectiveSubtitles(meta: StudioMetadata?): StudioSubtitleConfig {
@@ -174,7 +179,12 @@ data class StudioProject(
             put("bgmVolume", renderSettings.bgmVolume.toDouble())
             put("bgmLoop", renderSettings.bgmLoop)
             put("autoDucking", renderSettings.autoDucking)
+            put("duckingStrength", renderSettings.duckingStrength.toDouble())
+            put("autoMasterLufs", renderSettings.autoMasterLufs)
+            put("ambiencePreset", renderSettings.ambiencePreset)
             put("motionBlurSamples", renderSettings.motionBlurSamples)
+            put("temporalSampleCount", renderSettings.temporalSampleCount)
+            put("shutterAngle", renderSettings.shutterAngle.toDouble())
             put("showSafeZone", renderSettings.showSafeZone)
             put("colorGradePreset", renderSettings.colorGradePreset)
             put("overlayExportMode", renderSettings.overlayExportMode)
@@ -267,7 +277,12 @@ data class StudioProject(
                     bgmVolume = settings.optDouble("bgmVolume", 0.75).toFloat().coerceIn(0f, 1.5f),
                     bgmLoop = settings.optBoolean("bgmLoop", true),
                     autoDucking = settings.optBoolean("autoDucking", true),
+                    duckingStrength = settings.optDouble("duckingStrength", 0.65).toFloat().coerceIn(0f, 1f),
+                    autoMasterLufs = settings.optBoolean("autoMasterLufs", true),
+                    ambiencePreset = settings.optString("ambiencePreset", "none").trim().lowercase().ifBlank { "none" },
                     motionBlurSamples = mb,
+                    temporalSampleCount = settings.optInt("temporalSampleCount", mb).let { if (it in setOf(1, 2, 4, 8)) it else mb },
+                    shutterAngle = settings.optDouble("shutterAngle", 180.0).toFloat().coerceIn(0f, 360f),
                     showSafeZone = settings.optBoolean("showSafeZone", false),
                     colorGradePreset = grade,
                     overlayExportMode = overlay,

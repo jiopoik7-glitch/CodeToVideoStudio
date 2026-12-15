@@ -1916,7 +1916,83 @@ fun StudioHubScreen(
 
         when (activeSubTab) {
             0 -> {
-                // Interactive Feature Explorer
+                // v12.0 Aether Engine Executable Showcase Demos (PBR 3D, 2.5D Parallax, AgX LookDev, 9-Frame Storyboard)
+                val aetherDemos = remember { buildAetherV125HubDemos() }
+                aetherDemos.forEach { demo ->
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .liquidGlass(cornerRadius = 22.dp, strong = true, accentTint = p.accent)
+                            .padding(15.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(50))
+                                    .background(p.accent.copy(alpha = 0.20f))
+                                    .padding(horizontal = 9.dp, vertical = 3.dp)
+                            ) {
+                                Text(demo.category, color = p.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                            }
+                            Text(
+                                demo.apiTag,
+                                color = p.textMuted,
+                                fontSize = 10.sp,
+                                fontFamily = StudioMonoFamily,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+                        Text(demo.title, color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                        Text(demo.purpose, color = p.textSecondary, fontSize = 12.sp, lineHeight = 17.sp, fontFamily = StudioSansFamily)
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(14.dp))
+                                .background(p.codeBg)
+                                .border(1.dp, p.hairlineBorder, RoundedCornerShape(14.dp))
+                                .padding(10.dp)
+                        ) {
+                            Text(demo.snippet, color = p.codeInk, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, lineHeight = 15.sp)
+                        }
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(50))
+                                    .background(p.accent)
+                                    .clickable { onLoadDemo(demo.title, demo.demoScript) }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StudioIcon(CraftIcon.PLAY, tint = p.onAccent, size = 13.dp)
+                                    Text("Buka Demo", color = p.onAccent, fontSize = 11.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
+                                }
+                            }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .liquidGlass(cornerRadius = 50.dp, strong = true)
+                                    .clickable {
+                                        clipboard.setText(AnnotatedString(demo.snippet))
+                                        Toast.makeText(activity, "Snippet '${demo.title}' disalin", Toast.LENGTH_SHORT).show()
+                                    }
+                                    .padding(vertical = 9.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                    StudioIcon(CraftIcon.COPY, tint = p.textPrimary, size = 13.dp)
+                                    Text("Salin Snippet", color = p.textPrimary, fontSize = 11.5.sp, fontWeight = FontWeight.SemiBold, fontFamily = StudioSansFamily)
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // Interactive Feature Explorer (Studio Craft Classic & Multi-Engine Demos)
                 MasterPromptV50.FEATURE_DEMOS.forEach { demo ->
                     Column(
                         modifier = Modifier
@@ -1993,7 +2069,7 @@ fun StudioHubScreen(
             }
 
             1 -> {
-                // Embedded Prompt Wizard + 1-Tap Remotion TSX v8.0 & Master Prompt Full v8.0
+                // Embedded Prompt Wizard + 1-Tap Copy for Claude / Gemini / ChatGPT
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2003,25 +2079,25 @@ fun StudioHubScreen(
                 ) {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text("1-Tap AI Master Prompts (${AppVersion.DISPLAY})", color = p.textPrimary, fontSize = 14.5.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-                        Text("Salin instruksi ringkas khusus Remotion React/TSX Single-File atau Master Prompt penuh untuk Claude / ChatGPT / Gemini.", color = p.textSecondary, fontSize = 11.5.sp, fontFamily = StudioSansFamily)
+                        Text("Salin SKILL ${AppVersion.DISPLAY} atau Master Prompt lengkap untuk ditempel langsung ke Claude, Gemini, atau ChatGPT.", color = p.textSecondary, fontSize = 11.5.sp, fontFamily = StudioSansFamily)
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                             CraftActionChip(
-                                label = "Salin Skill Remotion TSX ${AppVersion.DISPLAY}",
+                                label = "Salin Skill ${AppVersion.DISPLAY}",
                                 icon = CraftIcon.CODE,
                                 filled = true,
                                 onClick = {
                                     clipboard.setText(AnnotatedString(MasterPromptV50.buildRemotionTsxSkillPrompt()))
-                                    Toast.makeText(activity, "Skill Remotion TSX ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(activity, "Skill ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
                                 },
                                 modifier = Modifier.weight(1f).testTag("docs_copy_remotion_skill_button")
                             )
                             CraftActionChip(
-                                label = "Salin Master Prompt Full ${AppVersion.DISPLAY}",
+                                label = "Salin Master Prompt",
                                 icon = CraftIcon.COPY,
                                 filled = false,
                                 onClick = {
                                     clipboard.setText(AnnotatedString(MasterPromptV50.buildCopyablePrompt()))
-                                    Toast.makeText(activity, "Master Prompt Full ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
+                                    Toast.makeText(activity, "Master Prompt ${AppVersion.DISPLAY} disalin!", Toast.LENGTH_LONG).show()
                                 },
                                 modifier = Modifier.weight(1f).testTag("docs_copy_master_prompt_button")
                             )
@@ -2037,7 +2113,7 @@ fun StudioHubScreen(
             }
 
             else -> {
-                // Native Compose Markdown Viewer for SKILL.md v7.0
+                // Native Compose Markdown Viewer for SKILL.md v12.5
                 Column(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -2045,6 +2121,34 @@ fun StudioHubScreen(
                         .padding(15.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = "Referensi SKILL.md",
+                            color = p.textPrimary,
+                            fontSize = 14.sp,
+                            fontWeight = FontWeight.Bold,
+                            fontFamily = StudioSansFamily
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(999.dp))
+                                .background(p.accentSoft)
+                                .border(1.dp, p.accent.copy(alpha = 0.4f), RoundedCornerShape(999.dp))
+                                .padding(horizontal = 9.dp, vertical = 3.dp)
+                        ) {
+                            Text(
+                                text = "${AppVersion.DISPLAY} • Engine 12.0.0",
+                                color = p.accent,
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                fontFamily = StudioMonoFamily
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
                         CraftActionChip(
                             label = "Salin SKILL.md",
@@ -2092,6 +2196,233 @@ fun StudioHubScreen(
         }
     }
 }
+
+private data class AetherHubDemoV125(
+    val category: String,
+    val apiTag: String,
+    val title: String,
+    val purpose: String,
+    val snippet: String,
+    val demoScript: String
+)
+
+private fun buildAetherV125HubDemos(): List<AetherHubDemoV125> = listOf(
+    AetherHubDemoV125(
+        category = "AETHER 3D PBR",
+        apiTag = "studio3D.createScene • sc.lookdev • AgX",
+        title = "Botanical Macro 3D PBR & AgX",
+        purpose = "Contoh persistent WebGL2 3D dengan material PBR, pencahayaan studio softbox, dan tone mapping AgX.",
+        snippet = """
+const rig = studio3D.createScene({ bg: '#0B1310', fov: 36 });
+if (sc.lookdev) sc.lookdev.apply({ preset: 'botanical_studio', toneMapping: 'agx' });
+const orb = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(1.15, 3),
+  new THREE.MeshPhysicalMaterial({ color: 0x38bdf8, roughness: 0.16, clearcoat: 1.0 })
+);
+rig.scene.add(orb);
+        """.trimIndent(),
+        demoScript = """
+/*<studio-meta>
+{
+  "title": "Botanical Macro 3D PBR",
+  "durationSeconds": 8,
+  "aspect": "9:16",
+  "fps": 30,
+  "audio": { "bgmPreset": "editorial_minimal", "ambience": "soft_rain" },
+  "scenes": [
+    { "label": "Macro Reveal", "startSeconds": 0, "endSeconds": 4 },
+    { "label": "Orbit Detail", "startSeconds": 4, "endSeconds": 8 }
+  ]
+}
+</studio-meta>*/
+let rig3d, heroMesh, ringMesh;
+function setup(api) {
+  const { THREE, studio3D, sc } = api;
+  rig3d = studio3D.createScene({ bg: '#07111A', fov: 36 });
+  if (sc && sc.lookdev && sc.lookdev.apply) {
+    sc.lookdev.apply({ preset: 'clean_cyclorama', toneMapping: 'agx', exposure: 1.1 });
+  }
+  const key = new THREE.DirectionalLight(0xFFF6E8, 2.4);
+  key.position.set(3, 4, 4);
+  rig3d.scene.add(key);
+  const rim = new THREE.DirectionalLight(0x38BDF8, 1.8);
+  rim.position.set(-4, 2, -3);
+  rig3d.scene.add(rim);
+  rig3d.scene.add(new THREE.AmbientLight(0x94A3B8, 0.55));
+  heroMesh = new THREE.Mesh(
+    new THREE.TorusKnotGeometry(0.92, 0.30, 140, 28),
+    new THREE.MeshPhysicalMaterial({ color: 0x38BDF8, metalness: 0.35, roughness: 0.14, clearcoat: 1.0 })
+  );
+  heroMesh.name = 'hero_crystal';
+  rig3d.scene.add(heroMesh);
+  ringMesh = new THREE.Mesh(
+    new THREE.TorusGeometry(1.68, 0.03, 24, 96),
+    new THREE.MeshStandardMaterial({ color: 0xF59E0B, metalness: 0.9, roughness: 0.2 })
+  );
+  ringMesh.name = 'gold_orbit_ring';
+  rig3d.scene.add(ringMesh);
+}
+function onFrame(api) {
+  const { ctx, width, height, progress, time, fx } = api;
+  if (heroMesh) {
+    heroMesh.rotation.y = progress * Math.PI * 2;
+    heroMesh.rotation.x = Math.sin(time * 0.9) * 0.35;
+  }
+  if (ringMesh) {
+    ringMesh.rotation.x = Math.PI * 0.38;
+    ringMesh.rotation.z = -progress * Math.PI * 2;
+  }
+  rig3d.camera.position.set(Math.sin(progress * Math.PI * 2) * 0.5, 0.2, 4.6);
+  rig3d.camera.lookAt(0, 0, 0);
+  rig3d.renderTo(ctx);
+  ctx.fillStyle = '#F8FAFC';
+  ctx.font = '700 ' + Math.round(width * 0.056) + 'px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillText('AETHER 3D PBR', width * 0.5, height * 0.14);
+  ctx.fillStyle = 'rgba(148,163,184,0.9)';
+  ctx.font = '500 ' + Math.round(width * 0.028) + 'px sans-serif';
+  ctx.fillText('Persistent Scene • AgX Tone Mapping', width * 0.5, height * 0.185);
+  if (fx && fx.grade) fx.grade('agx_cinema');
+}
+        """.trimIndent()
+    ),
+    AetherHubDemoV125(
+        category = "2.5D PARALLAX",
+        apiTag = "stage25d • Multi-Plane Depth",
+        title = "2.5D Sejarah & Parallax Bervolume",
+        purpose = "Komposisi berlapis kedalaman Z (sky, pegunungan, karakter, teks editorial) dengan gerakan kamera halus.",
+        snippet = """
+const camX = (progress - 0.5) * width * 0.12;
+// Layer 0 (Sky) -> Layer 1 (Midground 0.5x) -> Layer 2 (Hero 1.0x)
+ctx.translate(-camX * depthFactor, 0);
+        """.trimIndent(),
+        demoScript = """
+/*<studio-meta>
+{
+  "title": "2.5D Sejarah Parallax",
+  "durationSeconds": 8,
+  "aspect": "9:16",
+  "fps": 30,
+  "audio": { "bgmPreset": "cinematic_strings", "ambience": "wind_desert" },
+  "scenes": [
+    { "label": "Cakrawala", "startSeconds": 0, "endSeconds": 4 },
+    { "label": "Monumen", "startSeconds": 4, "endSeconds": 8 }
+  ]
+}
+</studio-meta>*/
+function renderFrame(api) {
+  const { ctx, width, height, progress, fx } = api;
+  const grad = ctx.createLinearGradient(0, 0, 0, height);
+  grad.addColorStop(0, '#0F172A');
+  grad.addColorStop(0.55, '#1E293B');
+  grad.addColorStop(1, '#090D14');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, width, height);
+  const pan = (progress - 0.5) * width * 0.16;
+  // Far moon & glow
+  ctx.save();
+  ctx.translate(-pan * 0.15, 0);
+  const gMoon = ctx.createRadialGradient(width * 0.62, height * 0.28, 10, width * 0.62, height * 0.28, width * 0.38);
+  gMoon.addColorStop(0, 'rgba(251,191,36,0.92)');
+  gMoon.addColorStop(0.35, 'rgba(245,158,11,0.28)');
+  gMoon.addColorStop(1, 'rgba(15,23,42,0)');
+  ctx.fillStyle = gMoon;
+  ctx.fillRect(0, 0, width, height);
+  ctx.restore();
+  // Midground ridges
+  ctx.save();
+  ctx.translate(-pan * 0.5, 0);
+  ctx.fillStyle = '#162033';
+  ctx.beginPath();
+  ctx.moveTo(-width * 0.3, height);
+  ctx.lineTo(width * 0.2, height * 0.54);
+  ctx.lineTo(width * 0.58, height * 0.66);
+  ctx.lineTo(width * 0.95, height * 0.48);
+  ctx.lineTo(width * 1.3, height);
+  ctx.closePath();
+  ctx.fill();
+  ctx.restore();
+  // Foreground editorial glass card
+  ctx.save();
+  ctx.translate(-pan * 1.0, 0);
+  ctx.fillStyle = 'rgba(15,23,42,0.72)';
+  ctx.strokeStyle = 'rgba(56,189,248,0.45)';
+  ctx.lineWidth = 2;
+  const cw = width * 0.78, ch = height * 0.18;
+  const cx = (width - cw) * 0.5, cy = height * 0.66;
+  ctx.beginPath();
+  ctx.roundRect(cx, cy, cw, ch, 24);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textAlign = 'center';
+  ctx.font = '700 ' + Math.round(width * 0.052) + 'px serif';
+  ctx.fillText('KRONIK NUSANTARA', width * 0.5, cy + ch * 0.44);
+  ctx.fillStyle = '#94A3B8';
+  ctx.font = '500 ' + Math.round(width * 0.028) + 'px sans-serif';
+  ctx.fillText('Multi-Plane 2.5D Parallax Camera', width * 0.5, cy + ch * 0.72);
+  ctx.restore();
+  if (fx && fx.grade) fx.grade('kodak_2383');
+}
+        """.trimIndent()
+    ),
+    AetherHubDemoV125(
+        category = "LOOKDEV & AUDIT",
+        apiTag = "fx.grade • 9-Frame Contact Sheet",
+        title = "AgX LookDev & 9-Frame Storyboard",
+        purpose = "Template editorial 3-babak siap uji menggunakan tombol 'Cek 9-Frame' dan panel 'Atur Visual'.",
+        snippet = """
+// Uji komposisi 3 babak langsung lewat tombol "Cek 9-Frame" di tab Render
+const act = progress < 0.33 ? 1 : (progress < 0.66 ? 2 : 3);
+fx.grade('agx_cinema');
+        """.trimIndent(),
+        demoScript = """
+/*<studio-meta>
+{
+  "title": "AgX Editorial 3-Act",
+  "durationSeconds": 9,
+  "aspect": "9:16",
+  "fps": 30,
+  "audio": { "bgmPreset": "lofi_warm_piano" },
+  "scenes": [
+    { "label": "Act 1: Hook", "startSeconds": 0, "endSeconds": 3 },
+    { "label": "Act 2: Detail", "startSeconds": 3, "endSeconds": 6 },
+    { "label": "Act 3: Penutup", "startSeconds": 6, "endSeconds": 9 }
+  ]
+}
+</studio-meta>*/
+function renderFrame(api) {
+  const { ctx, width, height, progress, fx } = api;
+  const act = progress < 0.333 ? 0 : (progress < 0.666 ? 1 : 2);
+  const palettes = [
+    ['#0A0F1A', '#1E3A8A', '#38BDF8', 'ACT 01 • PEMBUKA', 'Komposisi Bersih & Tegas'],
+    ['#130D1C', '#4C1D95', '#F472B6', 'ACT 02 • SOROTAN', 'Detail Visual & Tipografi'],
+    ['#081512', '#065F46', '#34D399', 'ACT 03 • PENUTUP', 'Siap Export MP4 1080p']
+  ];
+  const [c0, c1, acc, title, sub] = palettes[act];
+  const bg = ctx.createLinearGradient(0, 0, width, height);
+  bg.addColorStop(0, c0);
+  bg.addColorStop(1, c1);
+  ctx.fillStyle = bg;
+  ctx.fillRect(0, 0, width, height);
+  const pulse = 0.85 + 0.15 * Math.sin(progress * Math.PI * 6);
+  ctx.strokeStyle = acc;
+  ctx.lineWidth = 4;
+  ctx.beginPath();
+  ctx.arc(width * 0.5, height * 0.44, width * 0.24 * pulse, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.fillStyle = '#F8FAFC';
+  ctx.textAlign = 'center';
+  ctx.font = '700 ' + Math.round(width * 0.056) + 'px sans-serif';
+  ctx.fillText(title, width * 0.5, height * 0.45);
+  ctx.fillStyle = 'rgba(226,232,240,0.85)';
+  ctx.font = '500 ' + Math.round(width * 0.032) + 'px sans-serif';
+  ctx.fillText(sub, width * 0.5, height * 0.51);
+  if (fx && fx.grade) fx.grade('agx_cinema');
+}
+        """.trimIndent()
+    )
+)
 
 private sealed class MdBlock {
     data class Heading(val level: Int, val text: String) : MdBlock()
