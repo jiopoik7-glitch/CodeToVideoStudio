@@ -87,11 +87,12 @@ dependencies {
 
 // Apply Google Services cleanly when app/google-services.json is present.
 // In external CI builds without google-services.json, build succeeds cleanly in offline/BYOK mode.
-if (file("google-services.json").exists()) {
+val skipGoogleServices = project.hasProperty("skipGoogleServices")
+if (!skipGoogleServices && file("google-services.json").exists()) {
     apply(plugin = "com.google.gms.google-services")
 } else {
     logger.lifecycle(
-        "CodeToVideo Studio: app/google-services.json not found — skipping com.google.gms.google-services plugin. " +
+        "CodeToVideo Studio: app/google-services.json not found (or skipped) — skipping com.google.gms.google-services plugin. " +
             "Offline render & BYOK AI remain active; provide GOOGLE_SERVICES_JSON secret in CI to enable built-in Firebase AI Logic."
     )
 }

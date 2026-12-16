@@ -35,7 +35,6 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import app.codetovideo.studio.R
 import app.codetovideo.studio.cloud.CloudProjectsUiState
 import app.codetovideo.studio.cloud.CloudStudioProject
 import app.codetovideo.studio.cloud.CloudSyncRepository
@@ -44,6 +43,7 @@ import app.codetovideo.studio.cloud.attemptAutoSignIn
 import app.codetovideo.studio.cloud.authStateFlow
 import app.codetovideo.studio.cloud.isFirebaseAuthConfigured
 import app.codetovideo.studio.cloud.onGoogleSignInClicked
+import app.codetovideo.studio.cloud.resolveFirestoreDatabaseId
 import app.codetovideo.studio.cloud.signOutGoogleAccount
 import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
@@ -240,7 +240,7 @@ private fun AuthenticatedCloudProjectsPanel(
                 val app = checkNotNull(this[ViewModelProvider.AndroidViewModelFactory.APPLICATION_KEY]) {
                     "APPLICATION_KEY missing from CreationExtras"
                 }
-                val databaseId = app.getString(R.string.firestore_database_id)
+                val databaseId = resolveFirestoreDatabaseId(app)
                 val db = FirebaseFirestore.getInstance(databaseId)
                 CloudSyncViewModel(CloudSyncRepository(db), uid)
             }

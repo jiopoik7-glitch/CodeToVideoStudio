@@ -144,4 +144,32 @@ class Phase9BugHuntRegressionTest {
             studioAppSrc.contains("FlowRow(\n                modifier = Modifier.fillMaxWidth()")
         )
     }
+
+    @Test
+    fun `CI build safety avoids compile-time Firebase R string references and uses JDK 21 in android-apk workflow`() {
+        val srcRoot = File(projectRoot(), "app/src/main/java")
+        val ktFiles = srcRoot.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue("Expected Kotlin main source files", ktFiles.isNotEmpty())
+        val forbiddenRefs = listOf(
+            "R.string.default_web_client_id",
+            "R.string.google_app_id",
+            "R.string.gcm_defaultSenderId",
+            "R.string.recaptcha_site_key",
+            "R.string.firestore_database_id"
+        )
+        for (file in ktFiles) {
+            val codeOnly = file.readText(Charsets.UTF_8)
+                .replace(Regex("/\\*[\\s\\S]*?\\*/"), "")
+                .replace(Regex("//.*"), "")
+            for (ref in forbiddenRefs) {
+                assertFalse(
+                    "${file.name} must resolve $ref via resources.getIdentifier() instead of direct compile-time R reference",
+                    codeOnly.contains(ref)
+                )
+            }
+        }
+        val workflow = File(projectRoot(), ".github/workflows/android-apk.yml").readText(Charsets.UTF_8)
+        assertTrue("GitHub Actions workflow must run JDK 21 for Gradle 9 / AGP 9", workflow.contains("java-version: \"21\""))
+        assertTrue("JUnit report upload should not emit warning if test results are absent", workflow.contains("if-no-files-found: ignore"))
+    }
 }

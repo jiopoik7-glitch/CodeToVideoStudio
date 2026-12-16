@@ -1,7 +1,6 @@
 package app.codetovideo.studio.cloud
 
 import android.content.Context
-import app.codetovideo.studio.R
 import app.codetovideo.studio.core.StudioProject
 import com.google.firebase.Firebase
 import com.google.firebase.Timestamp
@@ -37,7 +36,7 @@ class CloudSyncRepository(
 ) {
     constructor(context: Context) : this(
         FirebaseFirestore.getInstance(
-            context.applicationContext.getString(R.string.firestore_database_id)
+            resolveFirestoreDatabaseId(context.applicationContext)
         )
     )
 
@@ -228,3 +227,17 @@ class CloudSyncRepository(
         }
     }
 }
+
+/**
+ * Resolves `firestore_database_id` dynamically at runtime so external CI builds
+ * remain compilable even if `firebase_applet_config.xml` is omitted.
+ */
+fun resolveFirestoreDatabaseId(context: Context): String = runCatching {
+    val resId = context.resources.getIdentifier(
+        "firestore_database_id",
+        "string",
+        context.packageName
+    )
+    if (resId != 0) context.getString(resId).trim().takeIf { it.isNotBlank() } else null
+}.getOrNull() ?: "(default)"
+
