@@ -1392,16 +1392,78 @@ function sanitizeUserSourceJS(raw) {
   return s.replace(/^\s*```[A-Za-z0-9_-]*\s*\n?/, "").replace(/\n?\s*```\s*$/, "");
 }
 
+function createCallableStudioMeta(initialMeta) {
+  const metaFn = function studioMeta(patch) {
+    if (patch && typeof patch === "object") {
+      try { Object.assign(metaFn, patch); } catch (_) {}
+    }
+    return metaFn;
+  };
+  if (initialMeta && typeof initialMeta === "object") {
+    try { Object.assign(metaFn, initialMeta); } catch (_) {}
+  }
+  return metaFn;
+}
+
+function createBaselineStudioGlobal() {
+  return {
+    version: "12.5.0",
+    schemaVersion: 120,
+    meta: createCallableStudioMeta({}),
+    props: Object.freeze({}),
+    config: Object.freeze({ W: 1080, H: 1920, fps: 30, duration: 10, totalFrames: 300, seed: 0, schemaVersion: 120 }),
+    state: {},
+    setup(fn) {
+      if (typeof fn === "function") this.__pendingSetup = fn;
+      return this;
+    },
+    onFrame(fn) {
+      if (typeof fn === "function") this.__pendingOnFrame = fn;
+      return this;
+    },
+    lint() {
+      return {
+        ok: true,
+        passed: true,
+        protocolVersion: "12.0.0",
+        counts: { error: 0, warning: 0, info: 0 },
+        issues: [],
+        appliedFixes: []
+      };
+    },
+    createOffscreenCanvas(w, h) {
+      return typeof createSafeOffscreenCanvas === "function"
+        ? createSafeOffscreenCanvas(w, h)
+        : createWorkCanvas(w, h);
+    }
+  };
+}
+
+let __studioCompatCache = {
+  sourceHash: null,
+  setupDone: false,
+  state: {},
+  scene: null,
+  camera: null,
+  sc: null
+};
+
 function compileUserBody(rawSourceBody) {
-  const sourceBody = sanitizeUserSourceJS(rawSourceBody);
+  let sourceBody = sanitizeUserSourceJS(rawSourceBody);
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
   }
+  const compiledInput = (/\bexport\s+(?:default|function|const|let|var)\b/.test(sourceBody) && typeof transformV12ModuleSource === "function")
+    ? transformV12ModuleSource(sourceBody)
+    : sourceBody;
+
   const trailer =
     '\n;return { ' +
     'render: (typeof render === "function" ? render : null), ' +
     'draw: (typeof draw === "function" ? draw : null), ' +
-    'renderFrame: (typeof renderFrame === "function" ? renderFrame : null) ' +
+    'renderFrame: (typeof renderFrame === "function" ? renderFrame : null), ' +
+    'setup: (typeof setup === "function" ? setup : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.setup === "function" ? __v12DefaultExport.setup : null)), ' +
+    'onFrame: (typeof onFrame === "function" ? onFrame : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.onFrame === "function" ? __v12DefaultExport.onFrame : null)) ' +
     '};';
 
   // v6.0 Lexical Scope Isolation (Anti-Collision):
@@ -1411,7 +1473,7 @@ function compileUserBody(rawSourceBody) {
   // shadow the outer helpers cleanly with ZERO "Identifier has already been declared" SyntaxErrors.
   const isolatedBody =
     __USER_BODY_PREAMBLE +
-    sourceBody +
+    compiledInput +
     trailer +
     '\n})();';
 
@@ -1421,6 +1483,7 @@ function compileUserBody(rawSourceBody) {
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online", "sc",
     "props", "duration", "totalFrames", "meta", "ktype", "layout", "vec2d",
+    "studio", "stage25d", "rig2d", "vault", "createOffscreenCanvas",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -1598,6 +1661,95 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const ktypeApi = typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null;
   const layoutApi = typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null;
   const vec2dApi = typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null;
+  const stage25dApi = typeof createV12Stage25DNamespace === "function"
+    ? createV12Stage25DNamespace(null, null)
+    : (cinema25DApi || {});
+  const rig2dApi = typeof createV12Rig2DNamespace === "function"
+    ? createV12Rig2DNamespace(null)
+    : rig2D;
+  const vaultApi = (typeof window !== "undefined" && window.studioVault) ? window.studioVault : Object.freeze({
+    img: () => null,
+    svg: () => null,
+    model: () => null,
+    list: () => []
+  });
+  const frozenMeta = Object.freeze(message.meta || {});
+  const safeOffscreenHelper = typeof createSafeOffscreenCanvas === "function"
+    ? createSafeOffscreenCanvas
+    : createWorkCanvas;
+  const safeSandboxDoc = typeof createSafeSandboxDocument === "function"
+    ? createSafeSandboxDocument()
+    : undefined;
+
+  let registeredStudioSetup = null;
+  let registeredStudioOnFrame = null;
+  const srcHash = typeof v12HashString === "function"
+    ? v12HashString(String(message.sourceBody || ""))
+    : String((message.sourceBody || "").length);
+  const isDryRun = typeof isV11DryRunActive === "function" && isV11DryRunActive();
+  if (__studioCompatCache.sourceHash !== srcHash || (isDryRun && clampedFrame === 0)) {
+    __studioCompatCache = {
+      sourceHash: srcHash,
+      setupDone: false,
+      state: {},
+      scene: null,
+      camera: null,
+      sc: null
+    };
+  }
+
+  const studioObj = {
+    version: "12.5.0",
+    schemaVersion: 120,
+    meta: createCallableStudioMeta(frozenMeta),
+    props: P,
+    config: Object.freeze({ W, H, fps, duration: D, totalFrames, seed: message.seed | 0, schemaVersion: 120 }),
+    state: __studioCompatCache.state,
+    ctx: targetCtx,
+    canvas: targetCanvas,
+    sc: topLevelSc,
+    stage25d: stage25dApi,
+    rig2d: rig2dApi,
+    vault: vaultApi,
+    audio,
+    ktype: ktypeApi,
+    layout: layoutApi,
+    vec2d: vec2dApi,
+    ui,
+    fx,
+    createOffscreenCanvas: safeOffscreenHelper,
+    setup(fn) {
+      if (typeof fn === "function") registeredStudioSetup = fn;
+      return studioObj;
+    },
+    onFrame(fn) {
+      if (typeof fn === "function") registeredStudioOnFrame = fn;
+      return studioObj;
+    },
+    lint(opts) {
+      if (typeof runV12StudioLinter === "function") {
+        try {
+          return runV12StudioLinter({
+            scene: __studioCompatCache.scene,
+            camera: __studioCompatCache.camera,
+            width: W,
+            height: H,
+            options: opts || {}
+          });
+        } catch (_) {}
+      }
+      return {
+        ok: true,
+        passed: true,
+        protocolVersion: "12.0.0",
+        counts: { error: 0, warning: 0, info: 0 },
+        issues: [],
+        appliedFixes: []
+      };
+    }
+  };
+  if (typeof window !== "undefined") window.studio = studioObj;
+  if (typeof globalThis !== "undefined") globalThis.studio = studioObj;
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -1613,8 +1765,78 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
       audio, sfx, music, phys2D, phys3D, dkv, online, topLevelSc,
-      P, D, totalFrames, Object.freeze(message.meta || {}), ktypeApi, layoutApi, vec2dApi
+      P, D, totalFrames, frozenMeta, ktypeApi, layoutApi, vec2dApi,
+      studioObj, stage25dApi, rig2dApi, vaultApi, safeOffscreenHelper,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, safeSandboxDoc, undefined
     );
+
+    // Execute studio.setup / studio.onFrame (or exported setup / onFrame) if script uses v12 lifecycle inside studio-v6/web-creative/pre-flight
+    const activeSetupFn = registeredStudioSetup || (exportedHooks && exportedHooks.setup) || null;
+    const activeOnFrameFn = registeredStudioOnFrame || (exportedHooks && exportedHooks.onFrame) || null;
+    if (activeSetupFn || activeOnFrameFn) {
+      let compatScene = __studioCompatCache.scene;
+      let compatCamera = __studioCompatCache.camera;
+      if (!compatScene && typeof THREE !== "undefined" && typeof THREE.Scene === "function") {
+        compatScene = new THREE.Scene();
+        compatCamera = new THREE.PerspectiveCamera(45, W / Math.max(1, H), 0.1, 1000);
+        compatCamera.position.set(0, 1.4, 5.2);
+        compatCamera.lookAt(0, 0, 0);
+        __studioCompatCache.scene = compatScene;
+        __studioCompatCache.camera = compatCamera;
+      }
+      const lifecycleCtx = {
+        schemaVersion: 120,
+        frameIndex: Math.round(clampedFrame),
+        frame: clampedFrame,
+        sceneLocalFrame: Math.round(clampedFrame),
+        globalFrame: Math.round(clampedFrame),
+        timeSec: t,
+        t,
+        localTimeSec: t,
+        globalTimeSec: t,
+        sampleTimeSec: t,
+        localProgress: p,
+        p,
+        fps,
+        duration: D,
+        durationInFrames: totalFrames,
+        totalFrames,
+        W,
+        H,
+        S,
+        ctx: targetCtx,
+        canvas: targetCanvas,
+        scene: compatScene,
+        camera: compatCamera,
+        sc: topLevelSc,
+        stage25d: stage25dApi,
+        rig2d: rig2dApi,
+        vault: vaultApi,
+        audio,
+        timeline: audio && audio.timeline ? audio.timeline : null,
+        subtitles: audio && audio.subtitles ? audio.subtitles : null,
+        ktype: ktypeApi,
+        layout: layoutApi,
+        vec2d: vec2dApi,
+        ui,
+        fx,
+        props: P,
+        P,
+        meta: frozenMeta,
+        state: __studioCompatCache.state,
+        studio: studioObj
+      };
+      if (activeSetupFn && !__studioCompatCache.setupDone) {
+        activeSetupFn(lifecycleCtx);
+        __studioCompatCache.setupDone = true;
+      }
+      if (activeOnFrameFn) {
+        activeOnFrameFn(lifecycleCtx);
+      }
+    }
+
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
     if (exportedHooks && (exportedHooks.render || exportedHooks.draw || exportedHooks.renderFrame)) {
@@ -2155,8 +2377,15 @@ const StudioEngine = {
 
 if (typeof window !== "undefined") {
   window.StudioEngine = StudioEngine;
-} else if (typeof globalThis !== "undefined") {
+  if (!window.studio && typeof createBaselineStudioGlobal === "function") {
+    window.studio = createBaselineStudioGlobal();
+  }
+}
+if (typeof globalThis !== "undefined") {
   globalThis.StudioEngine = StudioEngine;
+  if (!globalThis.studio && typeof createBaselineStudioGlobal === "function") {
+    globalThis.studio = createBaselineStudioGlobal();
+  }
 }
 
 

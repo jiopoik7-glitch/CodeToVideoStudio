@@ -396,9 +396,11 @@ function createV12MultiPassCompositor(renderer, capabilities, tracker, opts) {
 
   function makeRenderTarget(w, h, useDepth, useFloatFormat) {
     if (typeof THREE === "undefined" || typeof THREE.WebGLRenderTarget !== "function") return null;
-    const rtType = useFloatFormat === "RGBA16F"
+    const canHalfFloat = !!(caps && (caps.rgba16fComplete || caps.extColorBufferHalfFloat) && THREE.HalfFloatType !== undefined);
+    const canFloat = !!(caps && caps.rgba32fComplete && THREE.FloatType !== undefined);
+    const rtType = (useFloatFormat === "RGBA16F" && canHalfFloat)
       ? THREE.HalfFloatType
-      : (useFloatFormat === "RGBA32F" ? THREE.FloatType : THREE.UnsignedByteType);
+      : ((useFloatFormat === "RGBA32F" && canFloat) ? THREE.FloatType : THREE.UnsignedByteType);
     const rtOpts = {
       type: rtType,
       format: THREE.RGBAFormat,
@@ -408,7 +410,7 @@ function createV12MultiPassCompositor(renderer, capabilities, tracker, opts) {
       stencilBuffer: false
     };
     const rt = new THREE.WebGLRenderTarget(Math.max(2, w | 0), Math.max(2, h | 0), rtOpts);
-    if (useDepth && typeof THREE.DepthTexture === "function" && caps.depthTextureAvailable) {
+    if (useDepth && typeof THREE.DepthTexture === "function" && caps && caps.depthTextureAvailable) {
       rt.depthTexture = new THREE.DepthTexture(Math.max(2, w | 0), Math.max(2, h | 0));
       if (tracker) tracker.track(rt.depthTexture, "depthTexture");
     }

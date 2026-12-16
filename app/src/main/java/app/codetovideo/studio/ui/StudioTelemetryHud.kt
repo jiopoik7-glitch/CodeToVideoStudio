@@ -131,7 +131,7 @@ fun StudioTelemetryDetailSheet(
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         sheetState = sheetState,
-        containerColor = p.surfaceTier1,
+        containerColor = p.modalSurface,
         modifier = Modifier.testTag("telemetry_detail_sheet")
     ) {
         Column(

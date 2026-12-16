@@ -12,3 +12,4 @@ keystore*
 .playwright-cli/
 .env
 docs/verification/.tmp/
+*-debug.log

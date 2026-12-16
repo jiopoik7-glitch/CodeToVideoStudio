@@ -78,6 +78,7 @@ import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
 import app.codetovideo.studio.ui.theme.StudioPalette
 import app.codetovideo.studio.ui.theme.StudioSansFamily
+import app.codetovideo.studio.ui.theme.liquidGlassModal
 import app.codetovideo.studio.ui.theme.StudioStatusBadge
 import app.codetovideo.studio.ui.theme.StudioStatusTone
 import app.codetovideo.studio.ui.theme.liquidGlass
@@ -185,7 +186,19 @@ private fun CraftPrimaryButton(
 }
 
 /**
- * Slim single-row Mode Switcher (Kreator | Pro) + Liquid Glass AI Status Pill (`✦ Gemini Aktif` / `✦ BYOK`)
+ * Pure helper resolving the dynamic top-right AI status pill label.
+ * Never falsely reports "✦ Gemini Aktif" when Firebase/BYOK is not configured or ready.
+ */
+fun resolveAiStatusPillLabel(sourceMode: AiSourceMode, aiReady: Boolean): String {
+    if (!aiReady) return "✦ AI Belum Siap"
+    return when (sourceMode) {
+        AiSourceMode.FIREBASE_BUILTIN -> "✦ Gemini Aktif"
+        AiSourceMode.BYOK -> "✦ BYOK Aktif"
+    }
+}
+
+/**
+ * Slim single-row Mode Switcher (Kreator | Pro) + Liquid Glass AI Status Pill (`✦ Gemini Aktif` / `✦ BYOK Aktif` / `✦ AI Belum Siap`)
  * in the Editor header. Tapping the AI Status Pill opens Pengaturan AI Bottom Sheet.
  */
 @Composable
@@ -207,10 +220,7 @@ fun CraftModeSwitcherBar(
         aiSourceMode == AiSourceMode.BYOK && aiReady -> p.accent
         else -> p.warningAmber
     }
-    val pillLabel = when (aiSourceMode) {
-        AiSourceMode.FIREBASE_BUILTIN -> "✦ Gemini Aktif"
-        AiSourceMode.BYOK -> "✦ BYOK"
-    }
+    val pillLabel = resolveAiStatusPillLabel(aiSourceMode, aiReady)
 
     Row(
         modifier = Modifier
@@ -549,10 +559,11 @@ fun AiCreatorScreen(
                 )
             }
 
-            // Quick suggestion chips requested in Modul 4
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            // Quick suggestion chips requested in Modul 4 — FlowRow prevents edge clipping on 360dp portrait
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CraftChip("Gaya Blender 3D", false, p, testTagName = "chip_blender_3d") {
                     setStoryPrompt("Buat showcase produk 3D bergaya studio Blender PBR dengan pencahayaan softbox hangat, kamera orbit halus, dan teks fitur yang bersih.")
@@ -644,11 +655,12 @@ fun AiCreatorScreen(
                 )
             }
 
-            // Categorized Visual Styles
+            // Categorized Visual Styles — FlowRow prevents category pill clipping on portrait phones
             Text("GAYA VISUAL", fontSize = 10.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily, color = p.textMuted)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 styleCategories.forEachIndexed { idx, (catName, _) ->
                     CraftChip(catName, activeStyleCategory == idx, p) { activeStyleCategory = idx }
@@ -985,7 +997,7 @@ fun AiQuickReviseOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0x9906090F))
+            .background(p.modalScrim)
             .clickable(enabled = !busy, onClick = onDismiss)
             .testTag("ai_assistant_sheet"),
         contentAlignment = Alignment.BottomCenter
@@ -996,7 +1008,7 @@ fun AiQuickReviseOverlay(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 14.dp, vertical = 14.dp)
-                .liquidGlass(cornerRadius = 22.dp, strong = true)
+                .liquidGlassModal(cornerRadius = 22.dp)
                 .clickable(enabled = false) {}
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
@@ -1239,7 +1251,7 @@ fun AiSettingsOverlay(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xA606090F))
+            .background(p.modalScrim)
             .clickable(onClick = onDismiss)
             .testTag("ai_settings_sheet"),
         contentAlignment = Alignment.BottomCenter
@@ -1250,7 +1262,7 @@ fun AiSettingsOverlay(
                 .navigationBarsPadding()
                 .imePadding()
                 .padding(horizontal = 14.dp, vertical = 14.dp)
-                .liquidGlass(cornerRadius = 22.dp, strong = true)
+                .liquidGlassModal(cornerRadius = 22.dp)
                 .clickable(enabled = false) {}
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),

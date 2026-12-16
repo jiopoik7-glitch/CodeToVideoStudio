@@ -63,6 +63,7 @@ import app.codetovideo.studio.ui.theme.AetherGlassCard
 import app.codetovideo.studio.ui.theme.LocalLiquidGlassTokens
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
 import app.codetovideo.studio.ui.theme.StudioGlassCard
+import app.codetovideo.studio.ui.theme.liquidGlassModal
 import app.codetovideo.studio.ui.theme.StudioMonoFamily
 import app.codetovideo.studio.ui.theme.StudioSansFamily
 import app.codetovideo.studio.ui.theme.StudioStatusBadge
@@ -637,19 +638,20 @@ fun AiPatchModalV125(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8050810))
+            .background(p.modalScrim)
             .clickable(onClick = onDismiss)
+            .navigationBarsPadding()
+            .imePadding()
             .padding(horizontal = 14.dp, vertical = 22.dp)
             .testTag("ai_patch_modal"),
         contentAlignment = Alignment.Center
     ) {
-        AetherGlassCard(
+        Box(
             modifier = Modifier
                 .fillMaxWidth()
-                .clickable(enabled = false) {},
-            cornerRadius = 22.dp,
-            elevated = true,
-            contentPadding = PaddingValues(16.dp)
+                .liquidGlassModal(cornerRadius = 22.dp)
+                .clickable(enabled = false) {}
+                .padding(16.dp)
         ) {
             Column(
                 modifier = Modifier

@@ -424,7 +424,7 @@ fun AetherContactSheetModal(
         isGenerating = true
         completedSlots = 0
         savedGalleryUri = null
-        statusText = "Capturing 9 canonical frames sequentially…"
+        statusText = "Menangkap 9 frame kanonik secara hemat memori…"
 
         activeJob = scope.launch {
             try {
@@ -437,25 +437,6 @@ fun AetherContactSheetModal(
                     fpsDenominator = 1L
                 )
 
-                val cells = ArrayList<ContactSheetCellInput>(9)
-                for (sample in samples) {
-                    statusText = "Rendering frame ${sample.slotIndex + 1}/9 (#${sample.frameIndex} • ${sample.percentageLabel})…"
-                    val rgba = withContext(Dispatchers.Default) {
-                        runtime.requestExportFrame(project, sample.frameIndex, livePreview = false)
-                            .get(20L, TimeUnit.SECONDS)
-                    }
-                    cells += ContactSheetCellInput(
-                        sample = sample,
-                        width = outW,
-                        height = outH,
-                        rgbaBytes = rgba,
-                        sceneName = project.name.take(28),
-                        verticalFlipped = false
-                    )
-                    completedSlots = sample.slotIndex + 1
-                }
-
-                statusText = "Compositing 3×3 PNG contact sheet…"
                 val projectAuditRoot = File(activity.filesDir, "projects/${project.projectId}").apply { mkdirs() }
                 val config = ContactSheetConfigV12(
                     projectId = project.projectId,
@@ -464,48 +445,69 @@ fun AetherContactSheetModal(
                     outputHeight = outH,
                     fpsNumerator = fps,
                     fpsDenominator = 1L,
-                    qualityLabel = "CINEMA_EXPORT",
+                    qualityLabel = "AUDIT_3X3",
                     showSafeZoneOverlay = showSafeZone,
                     showLinterOverlay = showLinterOverlay
                 )
-                val (res, bmp) = withContext(Dispatchers.Default) {
-                    val composed = ContactSheetGeneratorV12.composeContactSheetRgba(
-                        config = config,
-                        cells = cells,
-                        warnings = linterWarnings
-                    )
-                    val writeRes = ContactSheetGeneratorV12.writeContactSheetAtomic(
-                        projectDir = projectAuditRoot,
-                        config = config,
-                        composed = composed,
-                        frames = samples,
-                        warnings = linterWarnings
-                    )
-                    val decoded = writeRes.image?.path?.let { relOrAbs ->
-                        val f = File(relOrAbs).let { if (it.isAbsolute) it else File(projectAuditRoot, relOrAbs) }
-                        val opts = BitmapFactory.Options().apply { inSampleSize = 2 }
-                        if (f.isFile) BitmapFactory.decodeFile(f.absolutePath, opts) else null
-                    }
-                    writeRes to decoded
-                }
 
+                val (res, bmp) = ContactSheetGeneratorV12.composeAndWriteContactSheetStreaming(
+                    projectDir = projectAuditRoot,
+                    config = config,
+                    frames = samples,
+                    warnings = linterWarnings,
+                    sceneName = project.name.take(28),
+                    captureFrameRgba = { sample, _, _, budget ->
+                        statusText = "Merender frame ${sample.slotIndex + 1}/9 (#${sample.frameIndex} • ${sample.percentageLabel})…"
+                        val thumbProject = project.copy(
+                            renderSettings = project.renderSettings.copy(
+                                longEdge = budget.cellLongEdge.coerceIn(160, 480),
+                                quality = "medium",
+                                motionBlurSamples = 1,
+                                temporalSampleCount = 1
+                            )
+                        )
+                        val (tw, th) = thumbProject.renderSettings.dimensions()
+                        val rgba = withContext(Dispatchers.Default) {
+                            runtime.requestExportFrame(thumbProject, sample.frameIndex, livePreview = false)
+                                .get(20L, TimeUnit.SECONDS)
+                        }
+                        Triple(rgba, tw, th)
+                    },
+                    onCellCompleted = { done ->
+                        completedSlots = done
+                    }
+                )
+
+                val oldBmp = previewBitmap
                 lastResult = res
                 previewBitmap = bmp
+                if (oldBmp != null && oldBmp !== bmp && !oldBmp.isRecycled) {
+                    runCatching { oldBmp.recycle() }
+                }
                 statusText = if (res.ok && res.image != null) {
-                    "Verified PNG (${res.image.width}×${res.image.height}) • 9/9 frames captured."
+                    "PNG terverifikasi (${res.image.width}×${res.image.height}) • 9/9 frame selesai."
                 } else {
-                    res.error ?: "Contact sheet generation failed."
+                    res.error ?: "Gagal membuat Contact Sheet."
                 }
             } catch (ce: CancellationException) {
                 runtime.cancelPending()
-                statusText = "Audit cancelled cleanly."
+                statusText = "Audit dibatalkan dengan aman."
                 throw ce
-            } catch (e: Exception) {
-                statusText = "Audit failed: ${e.message ?: "runtime unavailable"}"
+            } catch (oom: OutOfMemoryError) {
+                runtime.cancelPending()
+                System.gc()
+                statusText = "Memori perangkat sedang penuh. Tutup aplikasi lain lalu coba lagi."
                 lastResult = ContactSheetResultV12(
                     ok = false,
                     projectId = project.projectId,
-                    error = e.message ?: "Contact sheet failed"
+                    error = "Out of memory saat membuat Contact Sheet."
+                )
+            } catch (e: Exception) {
+                statusText = "Audit gagal: ${e.message ?: "runtime tidak tersedia"}"
+                lastResult = ContactSheetResultV12(
+                    ok = false,
+                    projectId = project.projectId,
+                    error = e.message ?: "Contact sheet gagal"
                 )
             } finally {
                 isGenerating = false
@@ -522,7 +524,7 @@ fun AetherContactSheetModal(
             }
             onDismiss()
         },
-        containerColor = p.surfaceTier1,
+        containerColor = p.modalSurface,
         titleContentColor = p.textPrimary,
         textContentColor = p.textSecondary,
         title = {

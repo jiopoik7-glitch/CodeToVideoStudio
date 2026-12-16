@@ -85,6 +85,7 @@ import app.codetovideo.studio.ui.theme.StudioPalette
 import app.codetovideo.studio.ui.theme.StudioSansFamily
 import app.codetovideo.studio.ui.theme.StudioSerifFamily
 import app.codetovideo.studio.ui.theme.liquidGlass
+import app.codetovideo.studio.ui.theme.liquidGlassModal
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -319,7 +320,7 @@ fun SecurityCenterModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB3050811))
+            .background(p.modalScrim)
             .clickable(onClick = onDismiss)
             .testTag("security_center_modal"),
         contentAlignment = Alignment.BottomCenter
@@ -329,7 +330,7 @@ fun SecurityCenterModal(
                 .fillMaxWidth()
                 .heightIn(max = 640.dp)
                 .padding(horizontal = 12.dp, vertical = 14.dp)
-                .liquidGlass(cornerRadius = 26.dp, strong = true)
+                .liquidGlassModal(cornerRadius = 24.dp)
                 .clickable(enabled = false) {}
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1097,7 +1098,7 @@ fun ScriptSecurityScanModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8050811))
+            .background(p.modalScrim)
             .clickable(onClick = onCancel)
             .testTag("script_security_scan_modal"),
         contentAlignment = Alignment.Center
@@ -1107,7 +1108,7 @@ fun ScriptSecurityScanModal(
                 .fillMaxWidth()
                 .heightIn(max = 600.dp)
                 .padding(horizontal = 16.dp)
-                .liquidGlass(cornerRadius = 24.dp, strong = true, accentTint = p.warningAmber)
+                .liquidGlassModal(cornerRadius = 24.dp)
                 .clickable(enabled = false) {}
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)
@@ -1349,7 +1350,7 @@ fun PreFlightApprovalModal(
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xB8050811))
+            .background(p.modalScrim)
             .clickable(enabled = !isDownloading, onClick = onDismiss)
             .testTag("preflight_approval_modal"),
         contentAlignment = Alignment.BottomCenter
@@ -1359,7 +1360,7 @@ fun PreFlightApprovalModal(
                 .fillMaxWidth()
                 .heightIn(max = 650.dp)
                 .padding(horizontal = 12.dp, vertical = 14.dp)
-                .liquidGlass(cornerRadius = 26.dp, strong = true)
+                .liquidGlassModal(cornerRadius = 24.dp)
                 .clickable(enabled = false) {}
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(11.dp)

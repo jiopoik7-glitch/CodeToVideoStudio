@@ -3,6 +3,11 @@ package app.codetovideo.studio.render
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import android.net.Uri
 import android.provider.MediaStore
 import androidx.core.content.FileProvider
@@ -23,16 +28,31 @@ import java.util.zip.Deflater
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
+import kotlin.math.sqrt
 
 /**
  * CodeToVideo Studio v12.0 (Phase 5) — One-Tap 9-Frame Contact Sheet Pre-Render Audit (Section 6).
  *
  * - Canonical 9 timestamps: index(i) = round(i * (N - 1) / 8) for i in 0..8, plus validated criticalFrames override.
- * - Composites a genuine 3x3 high-resolution PNG from real rendered RGBA frames without altering editor state.
+ * - Composites a genuine 3x3 PNG from real rendered RGBA frames without altering editor state.
+ * - Bounded memory budget (< 6 MB total bitmap) with sequential 1-by-1 frame compositing & OutOfMemoryError 0.75x fallback.
  * - Draws dedicated header & per-cell label strips OUTSIDE primary frame pixels.
  * - Supports non-destructive Safe-Zone Overlay (aspect-aware) and scene/frame-scoped Phase 3 Linter Overlay.
  * - Saves atomically via zero-permission MediaStore + FileProvider Share integration.
  */
+data class ContactSheetLayoutBudget(
+    val cellWidth: Int,
+    val cellHeight: Int,
+    val pad: Int,
+    val headerHeight: Int,
+    val footerHeight: Int,
+    val sheetWidth: Int,
+    val sheetHeight: Int
+) {
+    val sheetByteSize: Long get() = sheetWidth.toLong() * sheetHeight.toLong() * 4L
+    val cellLongEdge: Int get() = max(cellWidth, cellHeight)
+}
+
 data class ContactSheetFrameSampleSpec(
     val slotIndex: Int,
     val percentageLabel: String,
@@ -154,7 +174,52 @@ data class DecodedPngInfo(
 
 object ContactSheetGeneratorV12 {
     const val REQUIRED_FRAME_COUNT = 9
+    const val MAX_CELL_LONG_EDGE = 440
+    const val MAX_SHEET_RGBA_BYTES = 5_800_000L // Strictly < 6 MB (safe on 256MB Android heap)
     private val CANONICAL_PERCENTS = listOf("0%", "12.5%", "25%", "37.5%", "50%", "62.5%", "75%", "87.5%", "100%")
+
+    /**
+     * Computes memory-safe thumbnail cell and 3x3 sheet dimensions for any aspect ratio (16:9, 9:16, 1:1, 4:5, 4K).
+     * Guarantees total 3x3 RGBA pixel buffer strictly stays under 6 MB (~4-5 MB max), never > 16 MB.
+     * Supports `scaleFactor` (e.g. 0.75f) for automatic OutOfMemoryError fallback.
+     */
+    fun computeContactSheetBudget(
+        outputWidth: Int,
+        outputHeight: Int,
+        scaleFactor: Float = 1.0f
+    ): ContactSheetLayoutBudget {
+        val safeW = outputWidth.coerceAtLeast(16)
+        val safeH = outputHeight.coerceAtLeast(16)
+        val safeScale = scaleFactor.coerceIn(0.35f, 1.0f)
+
+        val longest = max(safeW, safeH)
+        val baseMaxLong = (MAX_CELL_LONG_EDGE * safeScale).roundToInt().coerceAtLeast(96)
+        val initialScale = if (longest > baseMaxLong) baseMaxLong.toFloat() / longest.toFloat() else safeScale
+
+        var cw = ((safeW * initialScale).roundToInt().coerceAtLeast(16) / 2) * 2
+        var ch = ((safeH * initialScale).roundToInt().coerceAtLeast(16) / 2) * 2
+        if (cw < 16) cw = 16
+        if (ch < 16) ch = 16
+
+        fun buildBudget(w: Int, h: Int): ContactSheetLayoutBudget {
+            val pad = max(8, min(14, w / 28))
+            val headerH = max(40, min(56, h / 8))
+            val footerH = max(28, min(42, h / 10))
+            val sw = pad * 4 + w * 3
+            val sh = headerH + pad * 4 + (h + footerH) * 3
+            return ContactSheetLayoutBudget(w, h, pad, headerH, footerH, sw, sh)
+        }
+
+        var budget = buildBudget(cw, ch)
+        val maxBytes = (MAX_SHEET_RGBA_BYTES * safeScale.toDouble() * safeScale.toDouble()).toLong().coerceAtLeast(1_200_000L)
+        while (budget.sheetByteSize > maxBytes && cw > 64 && ch > 64) {
+            val shrink = sqrt(maxBytes.toDouble() / budget.sheetByteSize.toDouble()) * 0.96
+            cw = (((cw * shrink).toInt().coerceAtLeast(64)) / 2) * 2
+            ch = (((ch * shrink).toInt().coerceAtLeast(64)) / 2) * 2
+            budget = buildBudget(cw, ch)
+        }
+        return budget
+    }
 
     /**
      * Exact Section 6 formula: index(i) = round(i * (N - 1) / 8) for i in 0..8.
@@ -209,30 +274,34 @@ object ContactSheetGeneratorV12 {
 
     /**
      * Pure JVM-testable 3x3 RGBA Contact Sheet compositor.
-     * Never modifies the input `cells[i].rgbaBytes` arrays; labels are drawn in dedicated header/footer bands
-     * OUTSIDE the rendered frame pixels.
+     * Automatically bounds cell dimensions via `computeContactSheetBudget` so large 1080p/4K inputs
+     * are downsampled on-the-fly into a < 6 MB output sheet (never allocating > 16 MB).
      */
     fun composeContactSheetRgba(
         config: ContactSheetConfigV12,
         cells: List<ContactSheetCellInput>,
-        warnings: List<ContactSheetLinterWarningV12> = emptyList()
+        warnings: List<ContactSheetLinterWarningV12> = emptyList(),
+        scaleFactor: Float = 1.0f
     ): ComposedContactSheetRgba {
         require(cells.size == REQUIRED_FRAME_COUNT) {
             "Contact sheet requires exactly $REQUIRED_FRAME_COUNT cells (got ${cells.size})."
         }
-        val cellW = cells.first().width
-        val cellH = cells.first().height
-        require(cellW >= 16 && cellH >= 16) { "Cell dimensions too small: ${cellW}x${cellH}." }
+        val srcW = cells.first().width
+        val srcH = cells.first().height
+        require(srcW >= 16 && srcH >= 16) { "Cell dimensions too small: ${srcW}x${srcH}." }
         cells.forEach { c ->
-            require(c.width == cellW && c.height == cellH) {
-                "All 9 cells must have uniform dimensions (${cellW}x${cellH})."
+            require(c.width == srcW && c.height == srcH) {
+                "All 9 cells must have uniform dimensions (${srcW}x${srcH})."
             }
             FramePixelBufferValidator.validateRgbaFrame(c.width, c.height, c.rgbaBytes.size)
         }
 
-        val pad = max(8, min(20, cellW / 24))
-        val headerH = max(44, min(72, cellH / 8))
-        val footerH = max(32, min(52, cellH / 10))
+        val budget = computeContactSheetBudget(srcW, srcH, scaleFactor = scaleFactor)
+        val cellW = min(srcW, budget.cellWidth)
+        val cellH = min(srcH, budget.cellHeight)
+        val pad = max(8, min(14, cellW / 28))
+        val headerH = max(44, min(56, cellH / 8))
+        val footerH = max(32, min(42, cellH / 10))
         val sheetW = pad * 4 + cellW * 3
         val sheetH = headerH + pad * 4 + (cellH + footerH) * 3
         val out = ByteArray(sheetW * sheetH * 4)
@@ -255,12 +324,30 @@ object ContactSheetGeneratorV12 {
             val x0 = pad + col * (cellW + pad)
             val y0 = headerH + pad + row * (cellH + footerH + pad)
 
-            // Copy cell pixels cleanly (respecting optional verticalFlipped flag)
-            for (sy in 0 until cellH) {
-                val srcRow = if (cell.verticalFlipped) (cellH - 1 - sy) else sy
-                val srcOff = srcRow * cellW * 4
-                val dstOff = ((y0 + sy) * sheetW + x0) * 4
-                System.arraycopy(cell.rgbaBytes, srcOff, out, dstOff, cellW * 4)
+            // Copy or nearest-downsample cell pixels cleanly without allocating intermediate buffers
+            if (srcW == cellW && srcH == cellH) {
+                for (sy in 0 until cellH) {
+                    val srcRow = if (cell.verticalFlipped) (cellH - 1 - sy) else sy
+                    val srcOff = srcRow * cellW * 4
+                    val dstOff = ((y0 + sy) * sheetW + x0) * 4
+                    System.arraycopy(cell.rgbaBytes, srcOff, out, dstOff, cellW * 4)
+                }
+            } else {
+                for (dy in 0 until cellH) {
+                    val mappedY = ((dy.toLong() * srcH) / cellH).toInt().coerceIn(0, srcH - 1)
+                    val srcRow = if (cell.verticalFlipped) (srcH - 1 - mappedY) else mappedY
+                    val srcRowOff = srcRow * srcW
+                    val dstRowOff = (y0 + dy) * sheetW + x0
+                    for (dx in 0 until cellW) {
+                        val sx = ((dx.toLong() * srcW) / cellW).toInt().coerceIn(0, srcW - 1)
+                        val sBase = (srcRowOff + sx) * 4
+                        val dBase = (dstRowOff + dx) * 4
+                        out[dBase] = cell.rgbaBytes[sBase]
+                        out[dBase + 1] = cell.rgbaBytes[sBase + 1]
+                        out[dBase + 2] = cell.rgbaBytes[sBase + 2]
+                        out[dBase + 3] = cell.rgbaBytes[sBase + 3]
+                    }
+                }
             }
 
             // Optional Safe-Zone Overlay drawn onto the contact sheet copy only (source cell pixels untouched)
@@ -482,6 +569,213 @@ object ContactSheetGeneratorV12 {
                 error = err.message ?: "Contact sheet export failed."
             )
         }
+    }
+
+    /**
+     * Memory-safe Android sequential 1-by-1 9-Frame Contact Sheet generator.
+     *
+     * Architecture (OOM-proof on 256MB Android heap):
+     * - Allocates strictly ONE output Bitmap (< 6 MB total) wrapped with OutOfMemoryError guard + 0.75x / 0.55x fallback.
+     * - Captures each frame sequentially at thumbnail resolution, draws it directly onto the output Canvas,
+     *   and immediately calls `cellBitmap.recycle()` before requesting the next frame (never holds 9 full frames in RAM).
+     * - Compresses directly to disk via `Bitmap.CompressFormat.PNG` atomically without allocating duplicate scanline copies.
+     */
+    suspend fun composeAndWriteContactSheetStreaming(
+        projectDir: File,
+        config: ContactSheetConfigV12,
+        frames: List<ContactSheetFrameSampleSpec>,
+        warnings: List<ContactSheetLinterWarningV12> = emptyList(),
+        sceneName: String = "Main Scene",
+        captureFrameRgba: suspend (sample: ContactSheetFrameSampleSpec, targetW: Int, targetH: Int, budget: ContactSheetLayoutBudget) -> Triple<ByteArray, Int, Int>,
+        onCellCompleted: (slotIndex: Int) -> Unit = {}
+    ): Pair<ContactSheetResultV12, Bitmap?> {
+        require(frames.size == REQUIRED_FRAME_COUNT) {
+            "Contact sheet requires exactly $REQUIRED_FRAME_COUNT frames (got ${frames.size})."
+        }
+        val scaleAttempts = floatArrayOf(1.0f, 0.75f, 0.55f)
+        var lastOom: OutOfMemoryError? = null
+
+        for (scale in scaleAttempts) {
+            val budget = computeContactSheetBudget(config.outputWidth, config.outputHeight, scaleFactor = scale)
+            val assetId = "contact_sheet_${UUID.randomUUID().toString().replace("-", "").take(10)}"
+            val relPath = "exports/contact_sheets/$assetId.png"
+            val outFile = File(projectDir, relPath)
+            outFile.parentFile?.mkdirs()
+            val tmpFile = File(outFile.parentFile, "$assetId.png.tmp")
+
+            var sheetBitmap: Bitmap? = null
+            try {
+                sheetBitmap = Bitmap.createBitmap(budget.sheetWidth, budget.sheetHeight, Bitmap.Config.ARGB_8888)
+                val canvas = Canvas(sheetBitmap)
+                val fillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
+                val strokePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.STROKE; strokeWidth = 2f }
+                val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+                    style = Paint.Style.FILL
+                    isFakeBoldText = true
+                }
+
+                // Background matte + header bar
+                fillPaint.color = android.graphics.Color.rgb(8, 11, 19)
+                canvas.drawRect(0f, 0f, budget.sheetWidth.toFloat(), budget.sheetHeight.toFloat(), fillPaint)
+                fillPaint.color = android.graphics.Color.rgb(14, 21, 37)
+                canvas.drawRect(0f, 0f, budget.sheetWidth.toFloat(), budget.headerHeight.toFloat(), fillPaint)
+                fillPaint.color = android.graphics.Color.argb(180, 56, 189, 248)
+                canvas.drawRect(0f, (budget.headerHeight - 2).toFloat(), budget.sheetWidth.toFloat(), budget.headerHeight.toFloat(), fillPaint)
+
+                val fpsVal = config.fpsNumerator.toDouble() / config.fpsDenominator.toDouble()
+                val fpsLabel = if (config.fpsDenominator == 1L) "${config.fpsNumerator}FPS" else String.format(Locale.US, "%.2fFPS", fpsVal)
+                val headerLine = "${config.projectName.uppercase(Locale.US).take(26)} | ${config.outputWidth}x${config.outputHeight} | $fpsLabel | ${config.qualityLabel}"
+                textPaint.color = android.graphics.Color.rgb(242, 246, 252)
+                textPaint.textSize = (budget.headerHeight * 0.34f).coerceIn(12f, 20f)
+                canvas.drawText(headerLine, budget.pad.toFloat(), budget.headerHeight * 0.65f, textPaint)
+
+                val bitmapPaint = Paint(Paint.FILTER_BITMAP_FLAG)
+
+                // Draw each cell sequentially 1-by-1 and recycle immediately
+                for (i in 0 until REQUIRED_FRAME_COUNT) {
+                    val sample = frames[i]
+                    val col = i % 3
+                    val row = i / 3
+                    val x0 = budget.pad + col * (budget.cellWidth + budget.pad)
+                    val y0 = budget.headerHeight + budget.pad + row * (budget.cellHeight + budget.footerHeight + budget.pad)
+
+                    val (rgba, capW, capH) = captureFrameRgba(sample, budget.cellWidth, budget.cellHeight, budget)
+                    var cellBitmap: Bitmap? = null
+                    try {
+                        cellBitmap = rgbaToBitmapSafe(rgba, capW, capH)
+                        val dstRect = Rect(x0, y0, x0 + budget.cellWidth, y0 + budget.cellHeight)
+                        canvas.drawBitmap(cellBitmap, null, dstRect, bitmapPaint)
+                    } finally {
+                        runCatching { cellBitmap?.recycle() }
+                    }
+
+                    // Optional Safe-Zone Overlay
+                    if (config.showSafeZoneOverlay) {
+                        val isVertical = config.outputHeight > config.outputWidth
+                        val left = if (isVertical) (budget.cellWidth * 0.06f) else (budget.cellWidth * 0.08f)
+                        val right = if (isVertical) (budget.cellWidth * 0.18f) else (budget.cellWidth * 0.08f)
+                        val top = if (isVertical) (budget.cellHeight * 0.12f) else (budget.cellHeight * 0.10f)
+                        val bottom = if (isVertical) (budget.cellHeight * 0.22f) else (budget.cellHeight * 0.10f)
+                        strokePaint.color = android.graphics.Color.argb(210, 56, 189, 248)
+                        strokePaint.strokeWidth = 2f
+                        canvas.drawRect(
+                            RectF(
+                                x0 + left,
+                                y0 + top,
+                                (x0 + budget.cellWidth - right).coerceAtLeast(x0 + left + 4f),
+                                (y0 + budget.cellHeight - bottom).coerceAtLeast(y0 + top + 4f)
+                            ),
+                            strokePaint
+                        )
+                    }
+
+                    val cellWarnings = if (config.showLinterOverlay) {
+                        warnings.filter { it.appliesTo(sceneName, sample.frameIndex) }
+                    } else {
+                        emptyList()
+                    }
+                    val hasError = cellWarnings.any { it.severity.equals("error", ignoreCase = true) }
+                    val hasWarn = cellWarnings.isNotEmpty()
+                    strokePaint.color = when {
+                        hasError -> android.graphics.Color.rgb(251, 113, 133)
+                        hasWarn -> android.graphics.Color.rgb(251, 191, 36)
+                        else -> android.graphics.Color.rgb(64, 84, 112)
+                    }
+                    strokePaint.strokeWidth = 2f
+                    canvas.drawRect(
+                        RectF(
+                            (x0 - 1).toFloat(),
+                            (y0 - 1).toFloat(),
+                            (x0 + budget.cellWidth + 1).toFloat(),
+                            (y0 + budget.cellHeight + budget.footerHeight + 1).toFloat()
+                        ),
+                        strokePaint
+                    )
+
+                    // Dedicated footer bar outside frame pixels
+                    val footerY = y0 + budget.cellHeight
+                    fillPaint.color = android.graphics.Color.rgb(13, 19, 32)
+                    canvas.drawRect(
+                        x0.toFloat(),
+                        footerY.toFloat(),
+                        (x0 + budget.cellWidth).toFloat(),
+                        (footerY + budget.footerHeight).toFloat(),
+                        fillPaint
+                    )
+
+                    val dupTag = if (sample.isDuplicateTimestamp) " [DUP]" else ""
+                    val warnTag = if (cellWarnings.isNotEmpty()) " W:${cellWarnings.size}" else ""
+                    val line1 = "F${sample.frameIndex} ${String.format(Locale.US, "%.2fs", sample.timestampSec)} ${sample.percentageLabel}$dupTag"
+                    val line2 = "${sceneName.take(18)}$warnTag"
+                    val textSize = (budget.footerHeight * 0.30f).coerceIn(9f, 13f)
+                    textPaint.textSize = textSize
+                    textPaint.color = android.graphics.Color.rgb(240, 246, 255)
+                    canvas.drawText(line1, (x0 + 6).toFloat(), footerY + textSize + 3f, textPaint)
+                    textPaint.color = when {
+                        hasError -> android.graphics.Color.rgb(251, 113, 133)
+                        hasWarn -> android.graphics.Color.rgb(251, 191, 36)
+                        else -> android.graphics.Color.rgb(152, 172, 200)
+                    }
+                    canvas.drawText(line2, (x0 + 6).toFloat(), footerY + textSize * 2.15f + 4f, textPaint)
+                    onCellCompleted(i + 1)
+                }
+
+                // Stream PNG directly to disk atomically (zero duplicate RGBA scanline ByteArray)
+                FileOutputStream(tmpFile).use { fos ->
+                    val ok = sheetBitmap.compress(Bitmap.CompressFormat.PNG, 100, fos)
+                    require(ok) { "Bitmap PNG compression failed." }
+                    fos.fd.sync()
+                }
+                try {
+                    Files.move(tmpFile.toPath(), outFile.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
+                } catch (_: Throwable) {
+                    Files.move(tmpFile.toPath(), outFile.toPath(), StandardCopyOption.REPLACE_EXISTING)
+                }
+
+                val res = ContactSheetResultV12(
+                    ok = true,
+                    projectId = config.projectId,
+                    image = ContactSheetImageMetadataV12(
+                        assetId = assetId,
+                        mimeType = "image/png",
+                        width = budget.sheetWidth,
+                        height = budget.sheetHeight,
+                        frameCount = REQUIRED_FRAME_COUNT,
+                        path = relPath
+                    ),
+                    frames = frames,
+                    warnings = warnings
+                )
+                return res to sheetBitmap
+            } catch (oom: OutOfMemoryError) {
+                lastOom = oom
+                runCatching { sheetBitmap?.recycle() }
+                runCatching { if (tmpFile.exists()) tmpFile.delete() }
+                System.gc()
+            } catch (err: Throwable) {
+                runCatching { sheetBitmap?.recycle() }
+                runCatching { if (tmpFile.exists()) tmpFile.delete() }
+                throw err
+            }
+        }
+
+        return ContactSheetResultV12(
+            ok = false,
+            projectId = config.projectId,
+            frames = frames,
+            warnings = warnings,
+            error = "Memori perangkat terlalu penuh untuk membuat Contact Sheet (${lastOom?.message ?: "OOM"})."
+        ) to null
+    }
+
+    private fun rgbaToBitmapSafe(rgba: ByteArray, width: Int, height: Int): Bitmap {
+        val safeW = width.coerceAtLeast(2)
+        val safeH = height.coerceAtLeast(2)
+        val bmp = Bitmap.createBitmap(safeW, safeH, Bitmap.Config.ARGB_8888)
+        if (rgba.size >= safeW * safeH * 4) {
+            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgba, 0, safeW * safeH * 4))
+        }
+        return bmp
     }
 
     /**

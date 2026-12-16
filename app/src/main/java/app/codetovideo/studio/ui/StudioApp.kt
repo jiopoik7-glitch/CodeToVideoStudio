@@ -213,7 +213,7 @@ private fun parseComposeHexColor(hex: String, fallback: Color = Color(0xFF3B82F6
 }
 
 @Composable
-private fun CraftPanel(
+internal fun CraftPanel(
     modifier: Modifier = Modifier,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -228,7 +228,7 @@ private fun CraftPanel(
 }
 
 @Composable
-private fun CraftPrimaryCta(
+internal fun CraftPrimaryCta(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -265,7 +265,7 @@ private fun CraftPrimaryCta(
 }
 
 @Composable
-private fun CraftSecondaryCta(
+internal fun CraftSecondaryCta(
     text: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier,
@@ -470,9 +470,9 @@ private fun CraftTopBar(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(horizontal = 16.dp, vertical = 7.dp),
+            .padding(horizontal = 12.dp, vertical = 7.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
+        horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         // Minimalist Pro Studio App Badge
         Box(
@@ -485,46 +485,50 @@ private fun CraftTopBar(
             StudioIcon(CraftIcon.FILM, tint = p.onAccent, size = 17.dp)
         }
 
-        // Single-row tappable project title + live status dot + v10.0 micro-pill
-        Row(
+        // Two-line tappable project title + live status dot & v12.5 micro-pill (prevents ".." clipping on compact portrait)
+        Column(
             modifier = Modifier
                 .weight(1f)
                 .clip(RoundedCornerShape(10.dp))
                 .clickable(onClick = onRenameProject)
-                .padding(vertical = 3.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                .padding(vertical = 2.dp),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
         ) {
-            Box(
-                modifier = Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(if (webReady) p.readyGreen else p.warningAmber)
-            )
             Text(
                 text = projectName.ifBlank { "Studio Craft Project" },
                 color = p.textPrimary,
                 fontWeight = FontWeight.Bold,
                 fontFamily = StudioSansFamily,
-                fontSize = 13.5.sp,
+                fontSize = 13.sp,
+                lineHeight = 15.sp,
                 maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.weight(1f, fill = false)
+                overflow = TextOverflow.Ellipsis
             )
-            Box(
-                modifier = Modifier
-                    .liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
-                    .padding(horizontal = 6.dp, vertical = 2.dp)
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(5.dp)
             ) {
-                Text(
-                    text = AppVersion.DISPLAY,
-                    color = p.accent,
-                    fontSize = 9.sp,
-                    fontWeight = FontWeight.Bold,
-                    fontFamily = StudioMonoFamily,
-                    maxLines = 1,
-                    softWrap = false
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (webReady) p.readyGreen else p.warningAmber)
                 )
+                Box(
+                    modifier = Modifier
+                        .liquidGlass(cornerRadius = 50.dp, strong = true, accentTint = p.accent)
+                        .padding(horizontal = 6.dp, vertical = 1.dp)
+                ) {
+                    Text(
+                        text = AppVersion.DISPLAY,
+                        color = p.accent,
+                        fontSize = 9.sp,
+                        fontWeight = FontWeight.Bold,
+                        fontFamily = StudioMonoFamily,
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         }
 
@@ -898,7 +902,7 @@ fun StudioApp(
     }
 
     fun startMp4Render(target: StudioProject, labelPrefix: String = "Merender", isDraft: Boolean = false) {
-        if (isRendering) return
+        if (isRendering || activity.renderController.isRunning()) return
         isPlaying = false
         AudioAuditionPlayer.stop()
         activity.syncedPreviewPlayer.stop()
@@ -976,7 +980,7 @@ fun StudioApp(
     }
 
     fun startBatchRender(target: StudioProject) {
-        if (isRendering) return
+        if (isRendering || activity.renderController.isRunning()) return
         isPlaying = false
         AudioAuditionPlayer.stop()
         activity.syncedPreviewPlayer.stop()
@@ -997,6 +1001,7 @@ fun StudioApp(
                 isDraft = false
             )
         }
+        viewModel.onExportProgressUpdated(true, 0, renderTotal, 0.0, null)
         activity.renderController.renderBatch(
             baseProject = target,
             aspects = batchAspects,
@@ -1004,6 +1009,9 @@ fun StudioApp(
                 renderDone = done
                 renderTotal = total
                 renderMessage = "Batch [$idx/$totalB - $aspect]: frame $done / $total"
+                val elapsed = ((System.currentTimeMillis() - renderStartMs).coerceAtLeast(100L) / 1000.0)
+                val fpsMeasured = if (done > 1 && elapsed > 0.2) done / elapsed else 0.0
+                val eta = if (fpsMeasured > 0.1 && total > done) ((total - done) / fpsMeasured).roundToInt() else null
                 viewModel.updateExportState { cur ->
                     cur.copy(
                         phase = if (idx == totalB && total > 0 && done >= total) ExportUiPhase.SAVING else ExportUiPhase.RENDERING,
@@ -1012,11 +1020,13 @@ fun StudioApp(
                         message = renderMessage
                     )
                 }
+                viewModel.onExportProgressUpdated(true, done, total, fpsMeasured, eta)
             },
             onLiveFrame = { bmp -> liveRenderBitmap = bmp },
             onComplete = { result ->
                 isRendering = false
                 liveRenderBitmap = null
+                viewModel.onExportProgressUpdated(false, 0, renderTotal, 0.0, null)
                 result.onSuccess { uris ->
                     renderMessage = "Batch Export (${uris.size} video: 9:16 & 16:9) tersimpan ke Galeri"
                     refreshGallery++
@@ -1492,9 +1502,19 @@ fun StudioApp(
                                 StudioTab.PROJECTS -> ProjectsScreen(
                                     activity = activity,
                                     keyRefresh = refreshProjects,
+                                    currentProject = project,
                                     currentProjectId = project.projectId,
                                     onOpen = { opened ->
                                         setProject(opened.copy(name = ProjectMetadataParser.resolveSyncedTitle(opened.sourceBody, opened.name)))
+                                        previewTick++
+                                        selectStudioTab(StudioTab.RENDER)
+                                    },
+                                    onOpenFromCloud = { cloudProj ->
+                                        val synced = cloudProj.copy(name = ProjectMetadataParser.resolveSyncedTitle(cloudProj.sourceBody, cloudProj.name))
+                                        val saved = repository.save(synced)
+                                        setProject(saved, pushUndo = true)
+                                        viewModel.flushAutosaveAsync()
+                                        activity.canvasRuntime.clearError()
                                         previewTick++
                                         selectStudioTab(StudioTab.RENDER)
                                     },
@@ -1656,7 +1676,7 @@ fun StudioApp(
                 }
                 AlertDialog(
                     onDismissRequest = { showPropsAudioSheet = false },
-                    containerColor = pProps.dockFill,
+                    containerColor = pProps.modalSurface,
                     title = {
                         Text(
                             text = "Audio & Properti Skrip",
@@ -1931,7 +1951,7 @@ fun StudioApp(
                 val pSheet = LocalStudioPalette.current
                 AlertDialog(
                     onDismissRequest = { showNetworkSheet = false },
-                    containerColor = pSheet.dockFill,
+                    containerColor = pSheet.modalSurface,
                     title = {
                         Text(
                             text = "Mode Jaringan & Pre-Flight",
@@ -1977,7 +1997,7 @@ fun StudioApp(
                         viewModel.setAudioFailureMessage(null)
                         audioFailureRetryAction = null
                     },
-                    containerColor = pAudioErr.dockFill,
+                    containerColor = pAudioErr.modalSurface,
                     title = {
                         Text(
                             text = "Gagal Merender Audio",
@@ -2047,7 +2067,7 @@ fun StudioApp(
                 var draftName by remember(project.name) { mutableStateOf(project.name) }
                 AlertDialog(
                     onDismissRequest = { showRenameDialog = false },
-                    containerColor = pRename.dockFill,
+                    containerColor = pRename.modalSurface,
                     title = {
                         Text(
                             text = "Ubah Nama Proyek",
@@ -2591,7 +2611,7 @@ private fun EditorScreen(
     if (showEnginePickerDialog) {
         AlertDialog(
             onDismissRequest = { showEnginePickerDialog = false },
-            containerColor = p.dockFill,
+            containerColor = p.modalSurface,
             title = {
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     Text(
@@ -2687,7 +2707,7 @@ private fun EditorScreen(
     if (showHealthDialog) {
         AlertDialog(
             onDismissRequest = { showHealthDialog = false },
-            containerColor = p.dockFill,
+            containerColor = p.modalSurface,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIcon(
@@ -2993,7 +3013,7 @@ private fun TemplatesPickerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.dockFill,
+        containerColor = p.modalSurface,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
@@ -3526,14 +3546,14 @@ private fun RenderScreen(
 
                 val statusTone = when {
                     !ready || engineInitializing -> StudioStatusTone.ACCENT
-                    runtimeError != null -> StudioStatusTone.ERROR
-                    !blankFrameWarning.isNullOrBlank() -> StudioStatusTone.WARNING
+                    runtimeError != null || !blankFrameWarning.isNullOrBlank() -> StudioStatusTone.ERROR
                     else -> StudioStatusTone.READY
                 }
                 val statusLabel = when {
                     !ready -> "Memuat..."
                     engineInitializing -> "Menyiapkan..."
-                    runtimeError != null -> "Error"
+                    runtimeError != null -> "ERROR"
+                    !blankFrameWarning.isNullOrBlank() -> "ERROR • Layar Hitam"
                     else -> buildString {
                         append("READY • ${project.renderSettings.fps}fps")
                         if (lastRenderMs > 0.1) append(" • ${lastRenderMs.roundToInt()}ms")
@@ -3547,11 +3567,11 @@ private fun RenderScreen(
                 )
             }
 
-            // Header Row 2: v12.5 Studio Preview Toolbar (SafeZone, Cek 9-Frame, Atur Visual, Cover HD, Perbesar, Refresh)
-            Row(
-                modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+            // Header Row 2: v12.5 Studio Preview Toolbar (wraps cleanly via FlowRow — zero edge clipping on 360dp portrait)
+            FlowRow(
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(6.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(6.dp)
             ) {
                 CraftActionChip(
                     label = "SafeZone",
@@ -3670,24 +3690,25 @@ private fun RenderScreen(
                 if (!isRendering && (!ready || engineInitializing)) {
                     PreviewInitLoadingPill(stageMessage = if (!ready) "Memuat Canvas..." else initStageMessage)
                 }
-                if (!isRendering && runtimeError != null) {
+                if (!isRendering && (runtimeError != null || !blankFrameWarning.isNullOrBlank())) {
                     Row(
                         modifier = Modifier
                             .align(Alignment.BottomCenter)
                             .padding(10.dp)
-                            .liquidGlass(cornerRadius = 14.dp, strong = true, accentTint = p.errorRed)
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(p.modalSurface)
+                            .border(1.dp, p.errorRed.copy(alpha = 0.72f), RoundedCornerShape(14.dp))
+                            .padding(horizontal = 10.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         StudioIcon(CraftIcon.WARNING, tint = p.errorRed, size = 14.dp)
                         Text(
-                            text = if (isAiAutoFixing) {
-                                aiAutoFixStatus.ifBlank { "Memperbaiki dengan AI..." }
-                            } else if (runtimeError.lineNumber != null) {
-                                "Error Baris ${runtimeError.lineNumber}"
-                            } else {
-                                "Error Runtime Preview"
+                            text = when {
+                                isAiAutoFixing -> aiAutoFixStatus.ifBlank { "Memperbaiki dengan AI..." }
+                                runtimeError?.lineNumber != null -> "Error Baris ${runtimeError.lineNumber}"
+                                runtimeError != null -> "Error Runtime Preview"
+                                else -> "Layar Preview Hitam"
                             },
                             color = p.textPrimary,
                             fontSize = 10.5.sp,
@@ -3818,45 +3839,60 @@ private fun RenderScreen(
                 }
             }
 
-            // Transport buttons — zero truncation across compact phone widths
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                CraftPrimaryCta(
-                    text = if (isPlayingPreview) "Jeda" else "Putar",
-                    icon = if (isPlayingPreview) CraftIcon.PAUSE else CraftIcon.PLAY,
-                    onClick = { isPlayingPreview = !isPlayingPreview },
-                    enabled = ready && !isRendering,
-                    modifier = Modifier.weight(1.2f).testTag("render_play_pause_btn")
-                )
-                CraftSecondaryCta(
-                    text = "-1F",
-                    onClick = {
-                        isPlayingPreview = false
-                        previewFrame = (previewFrame - 1).coerceAtLeast(0)
-                    },
-                    enabled = ready && !isRendering,
-                    modifier = Modifier.weight(0.55f).testTag("render_prev_frame_btn")
-                )
-                CraftSecondaryCta(
-                    text = "+1F",
-                    onClick = {
-                        isPlayingPreview = false
-                        previewFrame = (previewFrame + 1).coerceAtMost((totalF - 1).coerceAtLeast(0))
-                    },
-                    enabled = ready && !isRendering,
-                    modifier = Modifier.weight(0.55f).testTag("render_next_frame_btn")
-                )
-                CraftSecondaryCta(
-                    text = if (previewHalfSpeed) "0.5x" else "1.0x",
-                    onClick = { previewHalfSpeed = !previewHalfSpeed },
-                    enabled = ready && !isRendering,
-                    modifier = Modifier.weight(0.62f).testTag("render_speed_toggle_btn")
-                )
-                CraftSecondaryCta(
-                    text = "Export",
-                    onClick = { onSelectSubTab(RenderSubTab.EXPORT.ordinal) },
-                    enabled = !isRendering,
-                    modifier = Modifier.weight(0.88f).testTag("render_jump_export_btn")
-                )
+            // Transport controls — 2-row responsive layout (zero "..." / "1...." / "Exp..." ellipsis on 360dp portrait)
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CraftPrimaryCta(
+                        text = if (isPlayingPreview) "Jeda" else "Putar",
+                        icon = if (isPlayingPreview) CraftIcon.PAUSE else CraftIcon.PLAY,
+                        onClick = { isPlayingPreview = !isPlayingPreview },
+                        enabled = ready && !isRendering,
+                        modifier = Modifier.weight(1.25f).testTag("render_play_pause_btn")
+                    )
+                    CraftSecondaryCta(
+                        text = "Export",
+                        onClick = { onSelectSubTab(RenderSubTab.EXPORT.ordinal) },
+                        enabled = !isRendering,
+                        modifier = Modifier.weight(0.95f).testTag("render_jump_export_btn")
+                    )
+                }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    CraftSecondaryCta(
+                        text = "-1F",
+                        onClick = {
+                            isPlayingPreview = false
+                            previewFrame = (previewFrame - 1).coerceAtLeast(0)
+                        },
+                        enabled = ready && !isRendering,
+                        modifier = Modifier.weight(1f).testTag("render_prev_frame_btn")
+                    )
+                    CraftSecondaryCta(
+                        text = "+1F",
+                        onClick = {
+                            isPlayingPreview = false
+                            previewFrame = (previewFrame + 1).coerceAtMost((totalF - 1).coerceAtLeast(0))
+                        },
+                        enabled = ready && !isRendering,
+                        modifier = Modifier.weight(1f).testTag("render_next_frame_btn")
+                    )
+                    CraftSecondaryCta(
+                        text = if (previewHalfSpeed) "0.5x" else "1.0x",
+                        onClick = { previewHalfSpeed = !previewHalfSpeed },
+                        enabled = ready && !isRendering,
+                        modifier = Modifier.weight(1f).testTag("render_speed_toggle_btn")
+                    )
+                }
             }
         }
 
@@ -4808,7 +4844,7 @@ private fun GalleryScreen(
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = { Text("Ubah Nama Video MP4", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(
@@ -4834,7 +4870,7 @@ private fun GalleryScreen(
     selectedVideo?.let { video ->
         AlertDialog(
             onDismissRequest = { selectedVideo = null },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = { Text(video.name, color = p.textPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 14.sp) },
             text = {
                 AndroidView(
@@ -4857,8 +4893,10 @@ private fun GalleryScreen(
 private fun ProjectsScreen(
     activity: MainActivity,
     keyRefresh: Int,
+    currentProject: StudioProject,
     currentProjectId: String,
     onOpen: (StudioProject) -> Unit,
+    onOpenFromCloud: (StudioProject) -> Unit,
     onNew: () -> Unit,
     onDuplicate: (StudioProject) -> Unit,
     onRename: (StudioProject, String) -> Unit,
@@ -4877,8 +4915,13 @@ private fun ProjectsScreen(
     PageColumn {
         Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
             Text("Simpan Proyek", color = p.textPrimary, fontSize = 20.sp, fontWeight = FontWeight.Bold, fontFamily = StudioSansFamily)
-            Text("Proyek tersimpan lokal di perangkat & ekspor JSON.", color = p.textSecondary, fontSize = 12.sp)
+            Text("Proyek lokal, ekspor JSON, dan sinkronisasi Cloud Firestore.", color = p.textSecondary, fontSize = 12.sp)
         }
+        CloudSyncSection(
+            currentProject = currentProject,
+            localProjects = projects,
+            onOpenCloudProject = onOpenFromCloud
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             CraftPrimaryCta("Proyek Baru", icon = CraftIcon.PLUS, onClick = onNew, modifier = Modifier.weight(1f).testTag("projects_new_btn"))
             CraftSecondaryCta("Import JSON", icon = CraftIcon.UPLOAD, onClick = onImport, modifier = Modifier.weight(1f).testTag("projects_import_btn"))
@@ -4960,7 +5003,7 @@ private fun ProjectsScreen(
     renameTarget?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = { Text("Ubah Nama Proyek", color = p.textPrimary, fontSize = 15.sp, fontWeight = FontWeight.Bold) },
             text = {
                 OutlinedTextField(

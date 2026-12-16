@@ -1338,6 +1338,11 @@ async function runV11PreFlight(message) {
     const overlayMode = msg.overlayExportMode ? String(msg.overlayExportMode).toLowerCase() : "normal";
 
     setV11DryRunActive(true);
+    if (typeof createBaselineStudioGlobal === "function") {
+      const baselineStudio = createBaselineStudioGlobal();
+      if (typeof window !== "undefined" && !window.studio) window.studio = baselineStudio;
+      if (typeof globalThis !== "undefined" && !globalThis.studio) globalThis.studio = baselineStudio;
+    }
     try {
       const pfMsg = Object.assign({}, msg, {
         W,

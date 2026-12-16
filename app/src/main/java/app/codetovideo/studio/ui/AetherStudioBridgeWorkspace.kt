@@ -679,7 +679,7 @@ fun AetherStudioBridgeWorkspace(
     if (pendingTarget != null) {
         AlertDialog(
             onDismissRequest = { pendingTabSwitch = null },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = { Text("Unsaved changes in $activeTab", color = p.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Text(

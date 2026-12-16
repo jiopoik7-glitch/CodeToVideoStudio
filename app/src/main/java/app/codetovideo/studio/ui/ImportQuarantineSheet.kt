@@ -74,7 +74,7 @@ fun ImportQuarantineBottomSheet(
     ModalBottomSheet(
         onDismissRequest = onCancel,
         sheetState = sheetState,
-        containerColor = p.surfaceTier1,
+        containerColor = p.modalSurface,
         modifier = Modifier.testTag("import_quarantine_sheet")
     ) {
         Column(

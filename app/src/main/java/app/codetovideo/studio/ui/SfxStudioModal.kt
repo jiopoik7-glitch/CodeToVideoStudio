@@ -123,7 +123,7 @@ fun SfxStudioManagerDialog(
 
     AlertDialog(
         onDismissRequest = { AudioAuditionPlayer.stop(); onDismiss() },
-        containerColor = p.surfaceTier1,
+        containerColor = p.modalSurface,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(

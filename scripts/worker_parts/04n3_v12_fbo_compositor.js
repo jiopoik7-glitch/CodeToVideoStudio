@@ -221,8 +221,10 @@ function createV12AccumulationBuffer(tracker) {
     if (gpuRenderTarget && typeof gpuRenderTarget.dispose === "function") {
       try { gpuRenderTarget.dispose(); } catch (_) {}
     }
-    const texType = accumFormat === "RGBA32F" ? THREE.FloatType : THREE.HalfFloatType;
-    gpuRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+    const texType = (accumFormat === "RGBA32F" && THREE.FloatType !== undefined)
+      ? THREE.FloatType
+      : ((accumFormat === "RGBA16F" && THREE.HalfFloatType !== undefined) ? THREE.HalfFloatType : THREE.UnsignedByteType);
+    gpuRenderTarget = new THREE.WebGLRenderTarget(Math.max(2, width | 0), Math.max(2, height | 0), {
       type: texType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,

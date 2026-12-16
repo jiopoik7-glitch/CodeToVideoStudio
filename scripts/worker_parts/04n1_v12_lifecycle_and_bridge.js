@@ -559,6 +559,7 @@ function compileV12PersistentScript(rawSourceBody) {
       }
     );
 
+    const safeDoc = typeof createSafeSandboxDocument === "function" ? createSafeSandboxDocument() : undefined;
     const exported = moduleFactory(
       studioObj,
       helpers.THREE,
@@ -581,7 +582,7 @@ function compileV12PersistentScript(rawSourceBody) {
       helpers.audio,
       undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined
+      undefined, undefined, undefined, safeDoc, undefined
     ) || {};
 
     // Canonical deduplication: never invoke both export and studio.setup/onFrame twice.

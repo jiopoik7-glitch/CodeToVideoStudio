@@ -895,7 +895,7 @@ fun AetherTimelineWorkspace(
     if (trScene != null && modularManifest != null) {
         AlertDialog(
             onDismissRequest = { transitionDialogScene = null },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = { Text("Transition after ${trScene.id}", color = p.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -941,7 +941,7 @@ fun AetherTimelineWorkspace(
         var endInput by remember(wordToEdit) { mutableStateOf(String.format(Locale.US, "%.3f", wordToEdit.endSec)) }
         AlertDialog(
             onDismissRequest = { editingWord = null },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = { Text("Adjust Word Timing: \"${wordToEdit.word}\"", color = p.textPrimary, fontWeight = FontWeight.Bold) },
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {

@@ -86,7 +86,15 @@ data class StudioPalette(
     val codeInk: Color,
     val dockFill: Color,
     val dockSelectedFill: Color
-)
+) {
+    /** High-opacity modal surface (96-98% alpha) so dialog/sheet cards never bleed through underlying UI. */
+    val modalSurface: Color
+        get() = if (isDark) Color(0xF60B1220) else Color(0xFAF8FAFC)
+
+    /** Standard dark backdrop scrim behind all dialogs and bottom sheets. */
+    val modalScrim: Color
+        get() = Color.Black.copy(alpha = 0.72f)
+}
 
 val DarkStudioPalette = StudioPalette(
     isDark = true,
@@ -464,4 +472,23 @@ fun LiquidGlassPanel(
             .padding(padding),
         content = content
     )
+}
+
+/**
+ * Opaque-backed Liquid Glass surface strictly for modals, dialogs, and bottom sheets (96-98% alpha)
+ * so underlying preview/editor controls NEVER bleed through or overlap.
+ */
+@Composable
+fun Modifier.liquidGlassModal(
+    cornerRadius: Dp = 22.dp
+): Modifier {
+    val p = LocalStudioPalette.current
+    val shape: Shape = RoundedCornerShape(cornerRadius)
+    val rimBrush = Brush.linearGradient(
+        colors = listOf(p.glassBorderTop, p.glassBorderBottom)
+    )
+    return this
+        .clip(shape)
+        .background(p.modalSurface, shape)
+        .border(BorderStroke(1.dp, rimBrush), shape)
 }

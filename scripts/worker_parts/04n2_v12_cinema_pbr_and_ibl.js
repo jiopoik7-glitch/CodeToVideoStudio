@@ -1468,33 +1468,83 @@ function createV12GeoFactory(tracker, cacheMaxEntries) {
         bevelSize: bevel !== undefined ? bevel : 0.06
       });
     },
-    latheProfile(points2D, segments) {
-      const pts = Array.isArray(points2D) && points2D.length >= 2
-        ? points2D.map((p) => new THREE.Vector2(v12OptFinite(p[0], 0.01, "pt.x"), v12OptFinite(p[1], 0, "pt.y")))
+    latheProfile(points2D, segmentsOrOpts) {
+      const safeNum = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const rawSegs = (segmentsOrOpts && typeof segmentsOrOpts === "object")
+        ? (segmentsOrOpts.segments !== undefined ? segmentsOrOpts.segments : 32)
+        : (segmentsOrOpts !== undefined ? segmentsOrOpts : 32);
+      const phiStart = (segmentsOrOpts && typeof segmentsOrOpts === "object")
+        ? safeNum(segmentsOrOpts.phiStart, 0)
+        : 0;
+      const phiLength = (segmentsOrOpts && typeof segmentsOrOpts === "object")
+        ? clampNum(safeNum(segmentsOrOpts.phiLength, Math.PI * 2), 0.05, Math.PI * 2)
+        : Math.PI * 2;
+      const parsedPts = [];
+      if (Array.isArray(points2D)) {
+        for (let i = 0; i < points2D.length; i++) {
+          const item = points2D[i];
+          if (!item) continue;
+          const rx = Array.isArray(item) ? item[0] : item.x;
+          const ry = Array.isArray(item) ? item[1] : item.y;
+          const x = Math.max(0.001, Math.abs(safeNum(rx, NaN)));
+          const y = safeNum(ry, NaN);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          const prev = parsedPts[parsedPts.length - 1];
+          if (prev && Math.hypot(x - prev.x, y - prev.y) < 1e-4) continue;
+          parsedPts.push(new THREE.Vector2(clampNum(x, 0.001, 500), clampNum(y, -500, 500)));
+        }
+      }
+      const pts = parsedPts.length >= 2
+        ? parsedPts
         : [new THREE.Vector2(0.01, -0.5), new THREE.Vector2(0.45, -0.2), new THREE.Vector2(0.35, 0.5)];
-      const segs = clampNum(Math.round(v12OptFinite(segments, 32, "segments")), 8, 96);
-      const geo = new THREE.LatheGeometry(pts, segs);
+      const segs = clampNum(Math.round(safeNum(rawSegs, 32)), 8, 96);
+      const geo = new THREE.LatheGeometry(pts, segs, phiStart, phiLength);
       geo.computeVertexNormals();
       if (tracker) tracker.track(geo, "geometry");
       return validateAndTagGeometry(geo, "latheProfile", { segments: segs });
     },
     extrudedShape(points2D, opts) {
-      const o = opts || {};
-      const shape = new THREE.Shape();
-      const pts = Array.isArray(points2D) && points2D.length >= 3
-        ? points2D
+      const safeNum = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const o = (opts && typeof opts === "object") ? opts : {};
+      const parsedPts = [];
+      if (Array.isArray(points2D)) {
+        for (let i = 0; i < points2D.length; i++) {
+          const item = points2D[i];
+          if (!item) continue;
+          const rx = Array.isArray(item) ? item[0] : item.x;
+          const ry = Array.isArray(item) ? item[1] : item.y;
+          const x = safeNum(rx, NaN);
+          const y = safeNum(ry, NaN);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          const cx = clampNum(x, -500, 500);
+          const cy = clampNum(y, -500, 500);
+          const prev = parsedPts[parsedPts.length - 1];
+          if (prev && Math.hypot(cx - prev[0], cy - prev[1]) < 1e-4) continue;
+          parsedPts.push([cx, cy]);
+        }
+      }
+      const pts = parsedPts.length >= 3
+        ? parsedPts
         : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-      shape.moveTo(v12OptFinite(pts[0][0], 0, "pt0.x"), v12OptFinite(pts[0][1], 0, "pt0.y"));
+      const shape = new THREE.Shape();
+      shape.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) {
-        shape.lineTo(v12OptFinite(pts[i][0], 0, "pt.x"), v12OptFinite(pts[i][1], 0, "pt.y"));
+        shape.lineTo(pts[i][0], pts[i][1]);
       }
       shape.closePath();
       const geo = new THREE.ExtrudeGeometry(shape, {
-        depth: Math.max(0.01, v12OptFinite(o.depth, 0.25, "depth")),
+        depth: clampNum(safeNum(o.depth, 0.25), 0.01, 200),
         bevelEnabled: o.bevelEnabled !== false,
-        bevelThickness: clampNum(v12OptFinite(o.bevelThickness, 0.04, "bevelThickness"), 0.001, 0.5),
-        bevelSize: clampNum(v12OptFinite(o.bevelSize, 0.03, "bevelSize"), 0.001, 0.5),
-        bevelSegments: clampNum(Math.round(v12OptFinite(o.bevelSegments, 3, "bevelSegments")), 1, 8),
+        bevelThickness: clampNum(safeNum(o.bevelThickness, 0.04), 0.001, 0.5),
+        bevelSize: clampNum(safeNum(o.bevelSize, 0.03), 0.001, 0.5),
+        bevelSegments: clampNum(Math.round(safeNum(o.bevelSegments, 3)), 1, 8),
+        curveSegments: clampNum(Math.round(safeNum(o.curveSegments, 12)), 4, 64),
         steps: 1
       });
       if (o.center !== false) geo.center();
@@ -1503,16 +1553,38 @@ function createV12GeoFactory(tracker, cacheMaxEntries) {
       return validateAndTagGeometry(geo, "extrudedShape", {});
     },
     tubeSpline(points3D, opts) {
-      const o = opts || {};
-      const pts = Array.isArray(points3D) && points3D.length >= 2
-        ? points3D.map((p) => new THREE.Vector3(v12OptFinite(p[0], 0, "p.x"), v12OptFinite(p[1], 0, "p.y"), v12OptFinite(p[2], 0, "p.z")))
+      const safeNum = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const o = (opts && typeof opts === "object") ? opts : {};
+      const parsedPts = [];
+      if (Array.isArray(points3D)) {
+        for (let i = 0; i < points3D.length; i++) {
+          const item = points3D[i];
+          if (!item) continue;
+          const rx = Array.isArray(item) ? item[0] : item.x;
+          const ry = Array.isArray(item) ? item[1] : item.y;
+          const rz = Array.isArray(item) ? item[2] : item.z;
+          const x = safeNum(rx, NaN);
+          const y = safeNum(ry, NaN);
+          const z = safeNum(rz, NaN);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+          const vec = new THREE.Vector3(clampNum(x, -500, 500), clampNum(y, -500, 500), clampNum(z, -500, 500));
+          const prev = parsedPts[parsedPts.length - 1];
+          if (prev && prev.distanceTo(vec) < 1e-4) continue;
+          parsedPts.push(vec);
+        }
+      }
+      const pts = parsedPts.length >= 2
+        ? parsedPts
         : [new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(1, 0, 0)];
       const curve = new THREE.CatmullRomCurve3(pts, !!o.closed);
       const geo = new THREE.TubeGeometry(
         curve,
-        clampNum(Math.round(v12OptFinite(o.tubularSegments, 48, "tubularSegments")), 8, 200),
-        Math.max(0.005, v12OptFinite(o.radius, 0.08, "radius")),
-        clampNum(Math.round(v12OptFinite(o.radialSegments, 12, "radialSegments")), 4, 32),
+        clampNum(Math.round(safeNum(o.tubularSegments, 48)), 8, 200),
+        clampNum(safeNum(o.radius, 0.08), 0.005, 50),
+        clampNum(Math.round(safeNum(o.radialSegments, 12)), 4, 32),
         !!o.closed
       );
       geo.computeVertexNormals();

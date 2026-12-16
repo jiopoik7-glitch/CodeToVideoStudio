@@ -78,17 +78,17 @@ class RenderController(private val context: Context, private val runtime: WebCan
         setKeepScreenOn(true)
         executor.execute {
             val wakeLock = acquireRenderWakeLock()
-            try {
-                val outputUri = executeSingleProjectRender(project, onProgress, onLiveFrame, onExportEvent)
-                main.post { onComplete(Result.success(outputUri)) }
+            val outcome: Result<Uri> = try {
+                Result.success(executeSingleProjectRender(project, onProgress, onLiveFrame, onExportEvent))
             } catch (error: Throwable) {
                 runtime.cancelPending()
-                main.post { onComplete(Result.failure(error)) }
+                Result.failure(error)
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 setKeepScreenOn(false)
                 running = false
             }
+            main.post { onComplete(outcome) }
         }
     }
 
@@ -109,7 +109,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
         executor.execute {
             val wakeLock = acquireRenderWakeLock()
             val uris = mutableListOf<Uri>()
-            try {
+            val outcome: Result<List<Uri>> = try {
                 val totalJobs = aspects.size
                 aspects.forEachIndexed { idx, aspect ->
                     check(!cancelled.get()) { "Batch render dibatalkan." }
@@ -125,15 +125,16 @@ class RenderController(private val context: Context, private val runtime: WebCan
                     )
                     uris.add(uri)
                 }
-                main.post { onComplete(Result.success(uris)) }
+                Result.success(uris)
             } catch (error: Throwable) {
                 runtime.cancelPending()
-                main.post { onComplete(Result.failure(error)) }
+                Result.failure(error)
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 setKeepScreenOn(false)
                 running = false
             }
+            main.post { onComplete(outcome) }
         }
     }
 
@@ -295,6 +296,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 }
             } else null
 
+            check(!cancelled.get()) { "Render dibatalkan." }
             val total = settings.totalFrames()
             runtime.invalidatePayloadCache()
 
@@ -303,9 +305,11 @@ class RenderController(private val context: Context, private val runtime: WebCan
             val pfReport = try {
                 runtime.runPreFlight(project).get(25, TimeUnit.SECONDS)
             } catch (pfError: Throwable) {
+                if (cancelled.get()) throw IllegalStateException("Render dibatalkan.", pfError)
                 val detail = pfError.message?.takeIf { it.isNotBlank() } ?: pfError.javaClass.simpleName
                 throw IllegalStateException("Pre-Flight BLOCKED: pemeriksaan runtime gagal atau timeout ($detail).", pfError)
             }
+            check(!cancelled.get()) { "Render dibatalkan." }
             if (!pfReport.allowExport) {
                 val firstErr = pfReport.errors.firstOrNull()
                     ?: "Ditemukan kesalahan kritis saat pemeriksaan Pre-Flight."
@@ -400,6 +404,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
                     onExportEvent(ExportEventV12.Progress(jobId, completed, total, pct))
                 }
             }
+            check(!cancelled.get()) { "Render dibatalkan." }
             activeEncoder.finish()
             encoder = null
             outputDescriptor.close()

@@ -1,0 +1,142 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "User Profile",
+      "description": "Private creator profile for a Google-authenticated CodeToVideo Studio user.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID matching the owning user document path."
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Display name shown in the Cloud Sync card."
+        },
+        "email": {
+          "type": "string",
+          "description": "Optional Google account email address, strictly private to the owner."
+        },
+        "photoUrl": {
+          "type": "string",
+          "description": "Optional Google account avatar URL."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on profile creation."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every update."
+        }
+      },
+      "required": [
+        "userId",
+        "displayName",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "CloudStudioProject": {
+      "title": "Cloud Studio Project",
+      "description": "A CodeToVideo Studio project backed up and synced in Cloud Firestore for its authenticated owner.",
+      "type": "object",
+      "properties": {
+        "userId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the project owner."
+        },
+        "name": {
+          "type": "string",
+          "description": "Human-readable project title (1..120 chars)."
+        },
+        "sourceBody": {
+          "type": "string",
+          "description": "Studio JavaScript or TSX animation source code (1..400000 chars)."
+        },
+        "aspect": {
+          "type": "string",
+          "description": "Video aspect ratio (e.g. 9:16, 16:9, 1:1, 4:5)."
+        },
+        "fps": {
+          "type": "integer",
+          "description": "Frame rate in frames per second (15..120)."
+        },
+        "durationSeconds": {
+          "type": "integer",
+          "description": "Video duration in seconds (1..600)."
+        },
+        "longEdge": {
+          "type": "integer",
+          "description": "Output long-edge resolution in pixels (240..3840)."
+        },
+        "runtimeMode": {
+          "type": "string",
+          "description": "Studio runtime mode (auto, studio, html, remotion, p5)."
+        },
+        "colorGradePreset": {
+          "type": "string",
+          "description": "Selected color grading preset identifier."
+        },
+        "bgmPreset": {
+          "type": "string",
+          "description": "Selected procedural BGM preset identifier."
+        },
+        "ambiencePreset": {
+          "type": "string",
+          "description": "Selected ambient audio preset identifier."
+        },
+        "propsValues": {
+          "type": "object",
+          "description": "Optional native map of user-customized script prop values."
+        },
+        "schemaVersion": {
+          "type": "integer",
+          "description": "Studio project schema version."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() when first synced."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp set via FieldValue.serverTimestamp() on every sync."
+        }
+      },
+      "required": [
+        "userId",
+        "name",
+        "sourceBody",
+        "aspect",
+        "fps",
+        "durationSeconds",
+        "longEdge",
+        "runtimeMode",
+        "colorGradePreset",
+        "bgmPreset",
+        "ambiencePreset",
+        "schemaVersion",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": {
+        "$ref": "#/entities/UserProfile"
+      },
+      "description": "Private profile document for each authenticated CodeToVideo Studio creator."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": {
+        "$ref": "#/entities/CloudStudioProject"
+      },
+      "description": "Cloud-synced CodeToVideo Studio projects owned exclusively by {userId}."
+    }
+  }
+}

@@ -26,9 +26,12 @@
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
 
-# Firebase AI Logic & App Check (R8 / Minify safety)
+# Firebase AI Logic, App Check, Firestore & Auth (R8 / Minify safety)
+-keep class app.codetovideo.studio.cloud.** { *; }
 -keep class com.google.firebase.ai.** { *; }
 -keep class com.google.firebase.appcheck.** { *; }
+-keep class com.google.firebase.firestore.** { *; }
+-keep class com.google.firebase.auth.** { *; }
 -dontwarn com.google.firebase.ai.**
 -dontwarn com.google.firebase.appcheck.**
 -dontwarn io.ktor.**

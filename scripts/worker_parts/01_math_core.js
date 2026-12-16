@@ -4,9 +4,9 @@ let currentWidth = 0;
 let currentHeight = 0;
 
 function createWorkCanvas(w, h) {
-  const cw = Math.max(1, w | 0);
-  const ch = Math.max(1, h | 0);
-  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+  const cw = Math.max(1, Number.isFinite(Number(w)) ? (Number(w) | 0) : 300);
+  const ch = Math.max(1, Number.isFinite(Number(h)) ? (Number(h) | 0) : 150);
+  if (typeof document !== "undefined" && document && typeof document.createElement === "function") {
     const el = document.createElement("canvas");
     el.width = cw;
     el.height = ch;
@@ -21,6 +21,25 @@ function createWorkCanvas(w, h) {
 // Canonical Worker/WebView-safe canvas factory (Iron Rule #4)
 function makeCanvas(w, h) {
   return createWorkCanvas(w, h);
+}
+
+// Safe offscreen canvas helper (never throws Cannot read properties of undefined reading 'createElement')
+function createSafeOffscreenCanvas(w, h) {
+  return createWorkCanvas(w !== undefined ? w : 300, h !== undefined ? h : 150);
+}
+
+// Strictly canvas-only frozen sandbox document shim for user scripts (zero DOM/cookie/script access)
+function createSafeSandboxDocument() {
+  return Object.freeze({
+    cookie: "",
+    createElement(tag) {
+      const t = String(tag || "").trim().toLowerCase();
+      if (t === "canvas") {
+        return createSafeOffscreenCanvas(300, 150);
+      }
+      return null;
+    }
+  });
 }
 
 // Deterministic Mulberry32 PRNG factory (Iron Rule #3)

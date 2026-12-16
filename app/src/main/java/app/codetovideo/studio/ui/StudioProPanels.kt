@@ -341,7 +341,7 @@ fun ErrorDiagnosticBanner(
     if (showDetail && error != null) {
         AlertDialog(
             onDismissRequest = { showDetail = false },
-            containerColor = p.surfaceTier1,
+            containerColor = p.modalSurface,
             title = {
                 Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     StudioIcon(CraftIcon.WARNING, tint = p.errorRed, size = 18.dp)
@@ -579,7 +579,7 @@ fun MediaAssetManagerDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.surfaceTier1,
+        containerColor = p.modalSurface,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text("Media Aset & Smart Product Studio", color = p.textPrimary, fontWeight = FontWeight.Bold, fontSize = 16.sp, fontFamily = StudioSansFamily)
@@ -1780,7 +1780,7 @@ fun VisualPromptWizardDialog(
     val p = LocalStudioPalette.current
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.surfaceTier1,
+        containerColor = p.modalSurface,
         title = {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 StudioIcon(CraftIcon.WAND, tint = p.accent, size = 18.dp)
@@ -2738,7 +2738,7 @@ fun OnboardingGuideDialog(onDismiss: () -> Unit) {
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        containerColor = p.dockFill,
+        containerColor = p.modalSurface,
         title = {
             Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
                 Text(

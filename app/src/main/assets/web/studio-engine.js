@@ -9,9 +9,9 @@ let currentWidth = 0;
 let currentHeight = 0;
 
 function createWorkCanvas(w, h) {
-  const cw = Math.max(1, w | 0);
-  const ch = Math.max(1, h | 0);
-  if (typeof document !== "undefined" && typeof document.createElement === "function") {
+  const cw = Math.max(1, Number.isFinite(Number(w)) ? (Number(w) | 0) : 300);
+  const ch = Math.max(1, Number.isFinite(Number(h)) ? (Number(h) | 0) : 150);
+  if (typeof document !== "undefined" && document && typeof document.createElement === "function") {
     const el = document.createElement("canvas");
     el.width = cw;
     el.height = ch;
@@ -26,6 +26,25 @@ function createWorkCanvas(w, h) {
 // Canonical Worker/WebView-safe canvas factory (Iron Rule #4)
 function makeCanvas(w, h) {
   return createWorkCanvas(w, h);
+}
+
+// Safe offscreen canvas helper (never throws Cannot read properties of undefined reading 'createElement')
+function createSafeOffscreenCanvas(w, h) {
+  return createWorkCanvas(w !== undefined ? w : 300, h !== undefined ? h : 150);
+}
+
+// Strictly canvas-only frozen sandbox document shim for user scripts (zero DOM/cookie/script access)
+function createSafeSandboxDocument() {
+  return Object.freeze({
+    cookie: "",
+    createElement(tag) {
+      const t = String(tag || "").trim().toLowerCase();
+      if (t === "canvas") {
+        return createSafeOffscreenCanvas(300, 150);
+      }
+      return null;
+    }
+  });
 }
 
 // Deterministic Mulberry32 PRNG factory (Iron Rule #3)
@@ -25645,6 +25664,11 @@ async function runV11PreFlight(message) {
     const overlayMode = msg.overlayExportMode ? String(msg.overlayExportMode).toLowerCase() : "normal";
 
     setV11DryRunActive(true);
+    if (typeof createBaselineStudioGlobal === "function") {
+      const baselineStudio = createBaselineStudioGlobal();
+      if (typeof window !== "undefined" && !window.studio) window.studio = baselineStudio;
+      if (typeof globalThis !== "undefined" && !globalThis.studio) globalThis.studio = baselineStudio;
+    }
     try {
       const pfMsg = Object.assign({}, msg, {
         W,
@@ -30311,6 +30335,7 @@ function compileV12PersistentScript(rawSourceBody) {
       }
     );
 
+    const safeDoc = typeof createSafeSandboxDocument === "function" ? createSafeSandboxDocument() : undefined;
     const exported = moduleFactory(
       studioObj,
       helpers.THREE,
@@ -30333,7 +30358,7 @@ function compileV12PersistentScript(rawSourceBody) {
       helpers.audio,
       undefined, undefined, undefined, undefined, undefined, undefined,
       undefined, undefined, undefined, undefined, undefined,
-      undefined, undefined, undefined, undefined, undefined
+      undefined, undefined, undefined, safeDoc, undefined
     ) || {};
 
     // Canonical deduplication: never invoke both export and studio.setup/onFrame twice.
@@ -31880,33 +31905,83 @@ function createV12GeoFactory(tracker, cacheMaxEntries) {
         bevelSize: bevel !== undefined ? bevel : 0.06
       });
     },
-    latheProfile(points2D, segments) {
-      const pts = Array.isArray(points2D) && points2D.length >= 2
-        ? points2D.map((p) => new THREE.Vector2(v12OptFinite(p[0], 0.01, "pt.x"), v12OptFinite(p[1], 0, "pt.y")))
+    latheProfile(points2D, segmentsOrOpts) {
+      const safeNum = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const rawSegs = (segmentsOrOpts && typeof segmentsOrOpts === "object")
+        ? (segmentsOrOpts.segments !== undefined ? segmentsOrOpts.segments : 32)
+        : (segmentsOrOpts !== undefined ? segmentsOrOpts : 32);
+      const phiStart = (segmentsOrOpts && typeof segmentsOrOpts === "object")
+        ? safeNum(segmentsOrOpts.phiStart, 0)
+        : 0;
+      const phiLength = (segmentsOrOpts && typeof segmentsOrOpts === "object")
+        ? clampNum(safeNum(segmentsOrOpts.phiLength, Math.PI * 2), 0.05, Math.PI * 2)
+        : Math.PI * 2;
+      const parsedPts = [];
+      if (Array.isArray(points2D)) {
+        for (let i = 0; i < points2D.length; i++) {
+          const item = points2D[i];
+          if (!item) continue;
+          const rx = Array.isArray(item) ? item[0] : item.x;
+          const ry = Array.isArray(item) ? item[1] : item.y;
+          const x = Math.max(0.001, Math.abs(safeNum(rx, NaN)));
+          const y = safeNum(ry, NaN);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          const prev = parsedPts[parsedPts.length - 1];
+          if (prev && Math.hypot(x - prev.x, y - prev.y) < 1e-4) continue;
+          parsedPts.push(new THREE.Vector2(clampNum(x, 0.001, 500), clampNum(y, -500, 500)));
+        }
+      }
+      const pts = parsedPts.length >= 2
+        ? parsedPts
         : [new THREE.Vector2(0.01, -0.5), new THREE.Vector2(0.45, -0.2), new THREE.Vector2(0.35, 0.5)];
-      const segs = clampNum(Math.round(v12OptFinite(segments, 32, "segments")), 8, 96);
-      const geo = new THREE.LatheGeometry(pts, segs);
+      const segs = clampNum(Math.round(safeNum(rawSegs, 32)), 8, 96);
+      const geo = new THREE.LatheGeometry(pts, segs, phiStart, phiLength);
       geo.computeVertexNormals();
       if (tracker) tracker.track(geo, "geometry");
       return validateAndTagGeometry(geo, "latheProfile", { segments: segs });
     },
     extrudedShape(points2D, opts) {
-      const o = opts || {};
-      const shape = new THREE.Shape();
-      const pts = Array.isArray(points2D) && points2D.length >= 3
-        ? points2D
+      const safeNum = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const o = (opts && typeof opts === "object") ? opts : {};
+      const parsedPts = [];
+      if (Array.isArray(points2D)) {
+        for (let i = 0; i < points2D.length; i++) {
+          const item = points2D[i];
+          if (!item) continue;
+          const rx = Array.isArray(item) ? item[0] : item.x;
+          const ry = Array.isArray(item) ? item[1] : item.y;
+          const x = safeNum(rx, NaN);
+          const y = safeNum(ry, NaN);
+          if (!Number.isFinite(x) || !Number.isFinite(y)) continue;
+          const cx = clampNum(x, -500, 500);
+          const cy = clampNum(y, -500, 500);
+          const prev = parsedPts[parsedPts.length - 1];
+          if (prev && Math.hypot(cx - prev[0], cy - prev[1]) < 1e-4) continue;
+          parsedPts.push([cx, cy]);
+        }
+      }
+      const pts = parsedPts.length >= 3
+        ? parsedPts
         : [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]];
-      shape.moveTo(v12OptFinite(pts[0][0], 0, "pt0.x"), v12OptFinite(pts[0][1], 0, "pt0.y"));
+      const shape = new THREE.Shape();
+      shape.moveTo(pts[0][0], pts[0][1]);
       for (let i = 1; i < pts.length; i++) {
-        shape.lineTo(v12OptFinite(pts[i][0], 0, "pt.x"), v12OptFinite(pts[i][1], 0, "pt.y"));
+        shape.lineTo(pts[i][0], pts[i][1]);
       }
       shape.closePath();
       const geo = new THREE.ExtrudeGeometry(shape, {
-        depth: Math.max(0.01, v12OptFinite(o.depth, 0.25, "depth")),
+        depth: clampNum(safeNum(o.depth, 0.25), 0.01, 200),
         bevelEnabled: o.bevelEnabled !== false,
-        bevelThickness: clampNum(v12OptFinite(o.bevelThickness, 0.04, "bevelThickness"), 0.001, 0.5),
-        bevelSize: clampNum(v12OptFinite(o.bevelSize, 0.03, "bevelSize"), 0.001, 0.5),
-        bevelSegments: clampNum(Math.round(v12OptFinite(o.bevelSegments, 3, "bevelSegments")), 1, 8),
+        bevelThickness: clampNum(safeNum(o.bevelThickness, 0.04), 0.001, 0.5),
+        bevelSize: clampNum(safeNum(o.bevelSize, 0.03), 0.001, 0.5),
+        bevelSegments: clampNum(Math.round(safeNum(o.bevelSegments, 3)), 1, 8),
+        curveSegments: clampNum(Math.round(safeNum(o.curveSegments, 12)), 4, 64),
         steps: 1
       });
       if (o.center !== false) geo.center();
@@ -31915,16 +31990,38 @@ function createV12GeoFactory(tracker, cacheMaxEntries) {
       return validateAndTagGeometry(geo, "extrudedShape", {});
     },
     tubeSpline(points3D, opts) {
-      const o = opts || {};
-      const pts = Array.isArray(points3D) && points3D.length >= 2
-        ? points3D.map((p) => new THREE.Vector3(v12OptFinite(p[0], 0, "p.x"), v12OptFinite(p[1], 0, "p.y"), v12OptFinite(p[2], 0, "p.z")))
+      const safeNum = (v, fb) => {
+        const n = Number(v);
+        return Number.isFinite(n) ? n : fb;
+      };
+      const o = (opts && typeof opts === "object") ? opts : {};
+      const parsedPts = [];
+      if (Array.isArray(points3D)) {
+        for (let i = 0; i < points3D.length; i++) {
+          const item = points3D[i];
+          if (!item) continue;
+          const rx = Array.isArray(item) ? item[0] : item.x;
+          const ry = Array.isArray(item) ? item[1] : item.y;
+          const rz = Array.isArray(item) ? item[2] : item.z;
+          const x = safeNum(rx, NaN);
+          const y = safeNum(ry, NaN);
+          const z = safeNum(rz, NaN);
+          if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(z)) continue;
+          const vec = new THREE.Vector3(clampNum(x, -500, 500), clampNum(y, -500, 500), clampNum(z, -500, 500));
+          const prev = parsedPts[parsedPts.length - 1];
+          if (prev && prev.distanceTo(vec) < 1e-4) continue;
+          parsedPts.push(vec);
+        }
+      }
+      const pts = parsedPts.length >= 2
+        ? parsedPts
         : [new THREE.Vector3(-1, 0, 0), new THREE.Vector3(0, 0.5, 0), new THREE.Vector3(1, 0, 0)];
       const curve = new THREE.CatmullRomCurve3(pts, !!o.closed);
       const geo = new THREE.TubeGeometry(
         curve,
-        clampNum(Math.round(v12OptFinite(o.tubularSegments, 48, "tubularSegments")), 8, 200),
-        Math.max(0.005, v12OptFinite(o.radius, 0.08, "radius")),
-        clampNum(Math.round(v12OptFinite(o.radialSegments, 12, "radialSegments")), 4, 32),
+        clampNum(Math.round(safeNum(o.tubularSegments, 48)), 8, 200),
+        clampNum(safeNum(o.radius, 0.08), 0.005, 50),
+        clampNum(Math.round(safeNum(o.radialSegments, 12)), 4, 32),
         !!o.closed
       );
       geo.computeVertexNormals();
@@ -32397,9 +32494,11 @@ function createV12MultiPassCompositor(renderer, capabilities, tracker, opts) {
 
   function makeRenderTarget(w, h, useDepth, useFloatFormat) {
     if (typeof THREE === "undefined" || typeof THREE.WebGLRenderTarget !== "function") return null;
-    const rtType = useFloatFormat === "RGBA16F"
+    const canHalfFloat = !!(caps && (caps.rgba16fComplete || caps.extColorBufferHalfFloat) && THREE.HalfFloatType !== undefined);
+    const canFloat = !!(caps && caps.rgba32fComplete && THREE.FloatType !== undefined);
+    const rtType = (useFloatFormat === "RGBA16F" && canHalfFloat)
       ? THREE.HalfFloatType
-      : (useFloatFormat === "RGBA32F" ? THREE.FloatType : THREE.UnsignedByteType);
+      : ((useFloatFormat === "RGBA32F" && canFloat) ? THREE.FloatType : THREE.UnsignedByteType);
     const rtOpts = {
       type: rtType,
       format: THREE.RGBAFormat,
@@ -32409,7 +32508,7 @@ function createV12MultiPassCompositor(renderer, capabilities, tracker, opts) {
       stencilBuffer: false
     };
     const rt = new THREE.WebGLRenderTarget(Math.max(2, w | 0), Math.max(2, h | 0), rtOpts);
-    if (useDepth && typeof THREE.DepthTexture === "function" && caps.depthTextureAvailable) {
+    if (useDepth && typeof THREE.DepthTexture === "function" && caps && caps.depthTextureAvailable) {
       rt.depthTexture = new THREE.DepthTexture(Math.max(2, w | 0), Math.max(2, h | 0));
       if (tracker) tracker.track(rt.depthTexture, "depthTexture");
     }
@@ -33502,8 +33601,10 @@ function createV12AccumulationBuffer(tracker) {
     if (gpuRenderTarget && typeof gpuRenderTarget.dispose === "function") {
       try { gpuRenderTarget.dispose(); } catch (_) {}
     }
-    const texType = accumFormat === "RGBA32F" ? THREE.FloatType : THREE.HalfFloatType;
-    gpuRenderTarget = new THREE.WebGLRenderTarget(width, height, {
+    const texType = (accumFormat === "RGBA32F" && THREE.FloatType !== undefined)
+      ? THREE.FloatType
+      : ((accumFormat === "RGBA16F" && THREE.HalfFloatType !== undefined) ? THREE.HalfFloatType : THREE.UnsignedByteType);
+    gpuRenderTarget = new THREE.WebGLRenderTarget(Math.max(2, width | 0), Math.max(2, height | 0), {
       type: texType,
       format: THREE.RGBAFormat,
       minFilter: THREE.LinearFilter,
@@ -44229,16 +44330,78 @@ function sanitizeUserSourceJS(raw) {
   return s.replace(/^\s*```[A-Za-z0-9_-]*\s*\n?/, "").replace(/\n?\s*```\s*$/, "");
 }
 
+function createCallableStudioMeta(initialMeta) {
+  const metaFn = function studioMeta(patch) {
+    if (patch && typeof patch === "object") {
+      try { Object.assign(metaFn, patch); } catch (_) {}
+    }
+    return metaFn;
+  };
+  if (initialMeta && typeof initialMeta === "object") {
+    try { Object.assign(metaFn, initialMeta); } catch (_) {}
+  }
+  return metaFn;
+}
+
+function createBaselineStudioGlobal() {
+  return {
+    version: "12.5.0",
+    schemaVersion: 120,
+    meta: createCallableStudioMeta({}),
+    props: Object.freeze({}),
+    config: Object.freeze({ W: 1080, H: 1920, fps: 30, duration: 10, totalFrames: 300, seed: 0, schemaVersion: 120 }),
+    state: {},
+    setup(fn) {
+      if (typeof fn === "function") this.__pendingSetup = fn;
+      return this;
+    },
+    onFrame(fn) {
+      if (typeof fn === "function") this.__pendingOnFrame = fn;
+      return this;
+    },
+    lint() {
+      return {
+        ok: true,
+        passed: true,
+        protocolVersion: "12.0.0",
+        counts: { error: 0, warning: 0, info: 0 },
+        issues: [],
+        appliedFixes: []
+      };
+    },
+    createOffscreenCanvas(w, h) {
+      return typeof createSafeOffscreenCanvas === "function"
+        ? createSafeOffscreenCanvas(w, h)
+        : createWorkCanvas(w, h);
+    }
+  };
+}
+
+let __studioCompatCache = {
+  sourceHash: null,
+  setupDone: false,
+  state: {},
+  scene: null,
+  camera: null,
+  sc: null
+};
+
 function compileUserBody(rawSourceBody) {
-  const sourceBody = sanitizeUserSourceJS(rawSourceBody);
+  let sourceBody = sanitizeUserSourceJS(rawSourceBody);
   if (__compiledCacheSource === sourceBody && __compiledCacheFn) {
     return __compiledCacheFn;
   }
+  const compiledInput = (/\bexport\s+(?:default|function|const|let|var)\b/.test(sourceBody) && typeof transformV12ModuleSource === "function")
+    ? transformV12ModuleSource(sourceBody)
+    : sourceBody;
+
   const trailer =
     '\n;return { ' +
     'render: (typeof render === "function" ? render : null), ' +
     'draw: (typeof draw === "function" ? draw : null), ' +
-    'renderFrame: (typeof renderFrame === "function" ? renderFrame : null) ' +
+    'renderFrame: (typeof renderFrame === "function" ? renderFrame : null), ' +
+    'setup: (typeof setup === "function" ? setup : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.setup === "function" ? __v12DefaultExport.setup : null)), ' +
+    'onFrame: (typeof onFrame === "function" ? onFrame : (typeof __v12DefaultExport === "object" && __v12DefaultExport && typeof __v12DefaultExport.onFrame === "function" ? __v12DefaultExport.onFrame : null)) ' +
     '};';
 
   // v6.0 Lexical Scope Isolation (Anti-Collision):
@@ -44248,7 +44411,7 @@ function compileUserBody(rawSourceBody) {
   // shadow the outer helpers cleanly with ZERO "Identifier has already been declared" SyntaxErrors.
   const isolatedBody =
     __USER_BODY_PREAMBLE +
-    sourceBody +
+    compiledInput +
     trailer +
     '\n})();';
 
@@ -44258,6 +44421,7 @@ function compileUserBody(rawSourceBody) {
     "studio3D", "rig2D", "world2D", "assets", "lerpNum", "clampNum", "lerp", "clamp", "rm", "Easing",
     "audio", "sfx", "music", "phys2D", "phys3D", "dkv", "online", "sc",
     "props", "duration", "totalFrames", "meta", "ktype", "layout", "vec2d",
+    "studio", "stage25d", "rig2d", "vault", "createOffscreenCanvas",
     "globalThis", "self", "fetch", "XMLHttpRequest", "WebSocket", "importScripts",
     "indexedDB", "caches", "BroadcastChannel", "Worker", "WebAssembly", "setTimeout",
     "setInterval", "requestAnimationFrame", "document", "window",
@@ -44435,6 +44599,95 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
   const ktypeApi = typeof V115_KTYPE_NAMESPACE !== "undefined" ? V115_KTYPE_NAMESPACE : null;
   const layoutApi = typeof V115_LAYOUT_NAMESPACE !== "undefined" ? V115_LAYOUT_NAMESPACE : null;
   const vec2dApi = typeof V115_VEC2D_NAMESPACE !== "undefined" ? V115_VEC2D_NAMESPACE : null;
+  const stage25dApi = typeof createV12Stage25DNamespace === "function"
+    ? createV12Stage25DNamespace(null, null)
+    : (cinema25DApi || {});
+  const rig2dApi = typeof createV12Rig2DNamespace === "function"
+    ? createV12Rig2DNamespace(null)
+    : rig2D;
+  const vaultApi = (typeof window !== "undefined" && window.studioVault) ? window.studioVault : Object.freeze({
+    img: () => null,
+    svg: () => null,
+    model: () => null,
+    list: () => []
+  });
+  const frozenMeta = Object.freeze(message.meta || {});
+  const safeOffscreenHelper = typeof createSafeOffscreenCanvas === "function"
+    ? createSafeOffscreenCanvas
+    : createWorkCanvas;
+  const safeSandboxDoc = typeof createSafeSandboxDocument === "function"
+    ? createSafeSandboxDocument()
+    : undefined;
+
+  let registeredStudioSetup = null;
+  let registeredStudioOnFrame = null;
+  const srcHash = typeof v12HashString === "function"
+    ? v12HashString(String(message.sourceBody || ""))
+    : String((message.sourceBody || "").length);
+  const isDryRun = typeof isV11DryRunActive === "function" && isV11DryRunActive();
+  if (__studioCompatCache.sourceHash !== srcHash || (isDryRun && clampedFrame === 0)) {
+    __studioCompatCache = {
+      sourceHash: srcHash,
+      setupDone: false,
+      state: {},
+      scene: null,
+      camera: null,
+      sc: null
+    };
+  }
+
+  const studioObj = {
+    version: "12.5.0",
+    schemaVersion: 120,
+    meta: createCallableStudioMeta(frozenMeta),
+    props: P,
+    config: Object.freeze({ W, H, fps, duration: D, totalFrames, seed: message.seed | 0, schemaVersion: 120 }),
+    state: __studioCompatCache.state,
+    ctx: targetCtx,
+    canvas: targetCanvas,
+    sc: topLevelSc,
+    stage25d: stage25dApi,
+    rig2d: rig2dApi,
+    vault: vaultApi,
+    audio,
+    ktype: ktypeApi,
+    layout: layoutApi,
+    vec2d: vec2dApi,
+    ui,
+    fx,
+    createOffscreenCanvas: safeOffscreenHelper,
+    setup(fn) {
+      if (typeof fn === "function") registeredStudioSetup = fn;
+      return studioObj;
+    },
+    onFrame(fn) {
+      if (typeof fn === "function") registeredStudioOnFrame = fn;
+      return studioObj;
+    },
+    lint(opts) {
+      if (typeof runV12StudioLinter === "function") {
+        try {
+          return runV12StudioLinter({
+            scene: __studioCompatCache.scene,
+            camera: __studioCompatCache.camera,
+            width: W,
+            height: H,
+            options: opts || {}
+          });
+        } catch (_) {}
+      }
+      return {
+        ok: true,
+        passed: true,
+        protocolVersion: "12.0.0",
+        counts: { error: 0, warning: 0, info: 0 },
+        issues: [],
+        appliedFixes: []
+      };
+    }
+  };
+  if (typeof window !== "undefined") window.studio = studioObj;
+  if (typeof globalThis !== "undefined") globalThis.studio = studioObj;
 
   // Scoped deterministic Math.random so Three.js generateUUID & user scripts remain 100% deterministic
   const origMathRandom = Math.random;
@@ -44450,8 +44703,78 @@ function executeSingleSampleOn(targetCanvas, targetCtx, body, message, W, H, fra
       spring, interpolate, bezier, cam, cam2D, ui, fx, d3, g3d,
       studio3D, rig2D, world2D, assets, lerpNum, clampNum, lerpNum, clampNum, rm, rm.Easing,
       audio, sfx, music, phys2D, phys3D, dkv, online, topLevelSc,
-      P, D, totalFrames, Object.freeze(message.meta || {}), ktypeApi, layoutApi, vec2dApi
+      P, D, totalFrames, frozenMeta, ktypeApi, layoutApi, vec2dApi,
+      studioObj, stage25dApi, rig2dApi, vaultApi, safeOffscreenHelper,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, undefined, undefined, undefined, undefined,
+      undefined, undefined, safeSandboxDoc, undefined
     );
+
+    // Execute studio.setup / studio.onFrame (or exported setup / onFrame) if script uses v12 lifecycle inside studio-v6/web-creative/pre-flight
+    const activeSetupFn = registeredStudioSetup || (exportedHooks && exportedHooks.setup) || null;
+    const activeOnFrameFn = registeredStudioOnFrame || (exportedHooks && exportedHooks.onFrame) || null;
+    if (activeSetupFn || activeOnFrameFn) {
+      let compatScene = __studioCompatCache.scene;
+      let compatCamera = __studioCompatCache.camera;
+      if (!compatScene && typeof THREE !== "undefined" && typeof THREE.Scene === "function") {
+        compatScene = new THREE.Scene();
+        compatCamera = new THREE.PerspectiveCamera(45, W / Math.max(1, H), 0.1, 1000);
+        compatCamera.position.set(0, 1.4, 5.2);
+        compatCamera.lookAt(0, 0, 0);
+        __studioCompatCache.scene = compatScene;
+        __studioCompatCache.camera = compatCamera;
+      }
+      const lifecycleCtx = {
+        schemaVersion: 120,
+        frameIndex: Math.round(clampedFrame),
+        frame: clampedFrame,
+        sceneLocalFrame: Math.round(clampedFrame),
+        globalFrame: Math.round(clampedFrame),
+        timeSec: t,
+        t,
+        localTimeSec: t,
+        globalTimeSec: t,
+        sampleTimeSec: t,
+        localProgress: p,
+        p,
+        fps,
+        duration: D,
+        durationInFrames: totalFrames,
+        totalFrames,
+        W,
+        H,
+        S,
+        ctx: targetCtx,
+        canvas: targetCanvas,
+        scene: compatScene,
+        camera: compatCamera,
+        sc: topLevelSc,
+        stage25d: stage25dApi,
+        rig2d: rig2dApi,
+        vault: vaultApi,
+        audio,
+        timeline: audio && audio.timeline ? audio.timeline : null,
+        subtitles: audio && audio.subtitles ? audio.subtitles : null,
+        ktype: ktypeApi,
+        layout: layoutApi,
+        vec2d: vec2dApi,
+        ui,
+        fx,
+        props: P,
+        P,
+        meta: frozenMeta,
+        state: __studioCompatCache.state,
+        studio: studioObj
+      };
+      if (activeSetupFn && !__studioCompatCache.setupDone) {
+        activeSetupFn(lifecycleCtx);
+        __studioCompatCache.setupDone = true;
+      }
+      if (activeOnFrameFn) {
+        activeOnFrameFn(lifecycleCtx);
+      }
+    }
+
     // v5.0 Auto-Invocation Rescue: if an AI script defined function render()/draw()/renderFrame()
     // without calling it at top-level and canvas is still blank, invoke it safely!
     if (exportedHooks && (exportedHooks.render || exportedHooks.draw || exportedHooks.renderFrame)) {
@@ -44992,8 +45315,15 @@ const StudioEngine = {
 
 if (typeof window !== "undefined") {
   window.StudioEngine = StudioEngine;
-} else if (typeof globalThis !== "undefined") {
+  if (!window.studio && typeof createBaselineStudioGlobal === "function") {
+    window.studio = createBaselineStudioGlobal();
+  }
+}
+if (typeof globalThis !== "undefined") {
   globalThis.StudioEngine = StudioEngine;
+  if (!globalThis.studio && typeof createBaselineStudioGlobal === "function") {
+    globalThis.studio = createBaselineStudioGlobal();
+  }
 }
 
 

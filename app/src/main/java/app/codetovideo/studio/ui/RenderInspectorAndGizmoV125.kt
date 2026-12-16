@@ -185,7 +185,10 @@ fun AturVisualSheetV125(
     }
 
     StudioGlassCard(
-        modifier = modifier.testTag("atur_visual_sheet"),
+        modifier = modifier
+            .clip(RoundedCornerShape(22.dp))
+            .background(p.modalSurface)
+            .testTag("atur_visual_sheet"),
         title = "Atur Visual",
         subtitle = "Sesuaikan tampilan warna, bokeh, kecerahan, dan kilau secara real-time.",
         elevated = true,
