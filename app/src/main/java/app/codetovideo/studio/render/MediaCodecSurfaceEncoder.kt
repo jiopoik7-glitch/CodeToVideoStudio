@@ -153,7 +153,8 @@ class EncoderLifecycleCoordinator(
     private val onFinishWork: () -> Unit,
     private val onStopMuxer: () -> Unit,
     private val onReleaseResources: () -> Unit,
-    private val onLogCleanupWarning: (String, Throwable) -> Unit = { _, _ -> }
+    private val onLogCleanupWarning: (String, Throwable) -> Unit = { _, _ -> },
+    private val canStopMuxer: () -> Boolean = { true }
 ) {
     var muxerStarted: Boolean = false
     var muxerStopped: Boolean = false
@@ -166,7 +167,7 @@ class EncoderLifecycleCoordinator(
         var primaryError: Throwable? = null
         try {
             onFinishWork()
-            if (muxerStarted && !muxerStopped) {
+            if (muxerStarted && !muxerStopped && canStopMuxer()) {
                 onStopMuxer()
                 muxerStopped = true
             }
@@ -192,7 +193,7 @@ class EncoderLifecycleCoordinator(
     private fun releaseInternal(suppressMuxerStop: Boolean) {
         if (released) return
         released = true
-        if (muxerStarted && !suppressMuxerStop && !muxerStopped) {
+        if (muxerStarted && !suppressMuxerStop && !muxerStopped && canStopMuxer()) {
             try {
                 onStopMuxer()
                 muxerStopped = true
@@ -234,16 +235,30 @@ class MediaCodecSurfaceEncoder(
     private val gl: EncoderEglRenderer
     private val videoSequencer = MuxerTrackSequencer("video")
     private val audioSequencer = MuxerTrackSequencer("audio")
+    private val activeAudioPackets: List<EncodedAudioPacket> =
+        audioTrack?.packets?.filter { it.data.isNotEmpty() }.orEmpty()
+    private var pendingVideoFormat: MediaFormat? = null
     private var videoTrackIndex = -1
     private var audioTrackIndex = -1
     private var nextAudioPacket = 0
+    private var videoSamplesWritten = 0
+    private var audioSamplesWritten = 0
     private var muxerStarted = false
+
+    private fun hasSamplesForAllTracks(): Boolean {
+        if (!muxerStarted || videoSamplesWritten <= 0) return false
+        if (audioTrackIndex >= 0 && audioSamplesWritten <= 0) return false
+        return true
+    }
 
     private val coordinator = EncoderLifecycleCoordinator(
         onFinishWork = {
             codec.signalEndOfInputStream()
             drainEncoder(waitForEnd = true)
             writeAudioUpTo(Long.MAX_VALUE)
+            check(muxerStarted && videoSamplesWritten > 0) {
+                "Encoder tidak menghasilkan frame video apa pun untuk MP4."
+            }
         },
         onStopMuxer = {
             muxer.stop()
@@ -257,7 +272,8 @@ class MediaCodecSurfaceEncoder(
         },
         onLogCleanupWarning = { msg, err ->
             Log.w(TAG, msg, err)
-        }
+        },
+        canStopMuxer = { hasSamplesForAllTracks() }
     )
 
     init {
@@ -265,19 +281,44 @@ class MediaCodecSurfaceEncoder(
         codecInfo = selectedInfo
         resolvedConfig = resolved
 
-        val formatWithColor = createAvcFormat(width, height, fps, resolved.bitRate, includeBt709 = true)
-        codec = MediaCodec.createByCodecName(codecInfo.name)
+        var createdCodec: MediaCodec? = null
+        var createdSurface: Surface? = null
+        var createdMuxer: MediaMuxer? = null
+        var createdGl: EncoderEglRenderer? = null
         try {
-            codec.configure(formatWithColor, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        } catch (colorConfigErr: Throwable) {
-            Log.w(TAG, "Encoder rejected BT.709 color metadata keys; retrying standard AVC format", colorConfigErr)
-            val fallbackFormat = createAvcFormat(width, height, fps, resolved.bitRate, includeBt709 = false)
-            codec.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            val encWidth = resolved.width
+            val encHeight = resolved.height
+            val formatWithColor = createAvcFormat(encWidth, encHeight, fps, resolved.bitRate, includeBt709 = true)
+            createdCodec = MediaCodec.createByCodecName(codecInfo.name)
+            try {
+                createdCodec.configure(formatWithColor, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            } catch (colorConfigErr: Throwable) {
+                Log.w(TAG, "Encoder rejected BT.709 color metadata keys; retrying standard AVC format", colorConfigErr)
+                val fallbackFormat = createAvcFormat(encWidth, encHeight, fps, resolved.bitRate, includeBt709 = false)
+                createdCodec.configure(fallbackFormat, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            }
+            createdSurface = createdCodec.createInputSurface()
+            createdMuxer = MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
+            createdCodec.start()
+            createdGl = EncoderEglRenderer(
+                inputSurface = createdSurface,
+                inputWidth = width,
+                inputHeight = height,
+                outputWidth = encWidth,
+                outputHeight = encHeight
+            )
+            codec = createdCodec
+            inputSurface = createdSurface
+            muxer = createdMuxer
+            gl = createdGl
+        } catch (initErr: Throwable) {
+            safeCleanup("init.gl.release") { createdGl?.release() }
+            safeCleanup("init.codec.stop") { createdCodec?.stop() }
+            safeCleanup("init.codec.release") { createdCodec?.release() }
+            safeCleanup("init.surface.release") { createdSurface?.release() }
+            safeCleanup("init.muxer.release") { createdMuxer?.release() }
+            throw initErr
         }
-        inputSurface = codec.createInputSurface()
-        muxer = MediaMuxer(outputFd, MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4)
-        codec.start()
-        gl = EncoderEglRenderer(inputSurface, width, height)
     }
 
     fun writeFrame(frameIndex: Int, rgba: ByteArray, verticalFlip: Boolean = false): Long {
@@ -319,20 +360,37 @@ class MediaCodecSurfaceEncoder(
         }
     }
 
+    private fun startMuxerIfNeeded() {
+        if (muxerStarted) return
+        val videoFormat = pendingVideoFormat ?: codec.outputFormat
+        videoTrackIndex = muxer.addTrack(videoFormat)
+        if (audioTrack != null && activeAudioPackets.isNotEmpty()) {
+            audioTrackIndex = muxer.addTrack(audioTrack.format)
+        }
+        muxer.start()
+        muxerStarted = true
+        coordinator.muxerStarted = true
+    }
+
+    private fun writeAudioPacketAt(index: Int, reusableInfo: MediaCodec.BufferInfo = MediaCodec.BufferInfo()) {
+        val pkt = activeAudioPackets[index]
+        val buf = ByteBuffer.wrap(pkt.data)
+        reusableInfo.offset = 0
+        reusableInfo.size = pkt.data.size
+        reusableInfo.presentationTimeUs = audioSequencer.nextMonotonicPtsUs(pkt.presentationTimeUs.coerceAtLeast(0L))
+        reusableInfo.flags = audioSequencer.preserveSampleFlags(pkt.flags)
+        muxer.writeSampleData(audioTrackIndex, buf, reusableInfo)
+        audioSamplesWritten++
+        nextAudioPacket = index + 1
+    }
+
     private fun writeAudioUpTo(limitPtsUs: Long) {
-        val track = audioTrack ?: return
         if (!muxerStarted || audioTrackIndex < 0) return
         val info = MediaCodec.BufferInfo()
-        while (nextAudioPacket < track.packets.size) {
-            val pkt = track.packets[nextAudioPacket]
+        while (nextAudioPacket < activeAudioPackets.size) {
+            val pkt = activeAudioPackets[nextAudioPacket]
             if (pkt.presentationTimeUs > limitPtsUs) break
-            val buf = ByteBuffer.wrap(pkt.data)
-            info.offset = 0
-            info.size = pkt.data.size
-            info.presentationTimeUs = audioSequencer.nextMonotonicPtsUs(pkt.presentationTimeUs)
-            info.flags = audioSequencer.preserveSampleFlags(pkt.flags)
-            muxer.writeSampleData(audioTrackIndex, buf, info)
-            nextAudioPacket++
+            writeAudioPacketAt(nextAudioPacket, info)
         }
     }
 
@@ -350,26 +408,29 @@ class MediaCodecSurfaceEncoder(
                     }
                 }
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                    check(!muxerStarted) { "Format encoder berubah lebih dari sekali." }
-                    videoTrackIndex = muxer.addTrack(codec.outputFormat)
-                    if (audioTrack != null) {
-                        audioTrackIndex = muxer.addTrack(audioTrack.format)
-                    }
-                    muxer.start()
-                    muxerStarted = true
-                    coordinator.muxerStarted = true
+                    check(pendingVideoFormat == null && !muxerStarted) { "Format encoder berubah lebih dari sekali." }
+                    // Defer muxer.addTrack() and muxer.start() until the first non-empty video sample arrives,
+                    // preventing MPEG4Writer "Stop() called but track is not started or stopped" on early cancel/error.
+                    pendingVideoFormat = codec.outputFormat
                 }
                 outputIndex >= 0 -> {
                     val output = codec.getOutputBuffer(outputIndex)
                         ?: throw IllegalStateException("Output buffer encoder tidak tersedia.")
                     if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) info.size = 0
                     if (info.size > 0) {
+                        startMuxerIfNeeded()
                         check(muxerStarted && videoTrackIndex >= 0) { "Muxer belum siap menerima sample." }
                         info.presentationTimeUs = videoSequencer.nextMonotonicPtsUs(info.presentationTimeUs.coerceAtLeast(0L))
                         info.flags = videoSequencer.preserveSampleFlags(info.flags)
                         output.position(info.offset)
                         output.limit(info.offset + info.size)
                         muxer.writeSampleData(videoTrackIndex, output, info)
+                        videoSamplesWritten++
+                        // Immediately prime the attached audio track with packet 0 so even an early cancel
+                        // never leaves MPEG4Writer with a started audio track that received zero samples.
+                        if (audioTrackIndex >= 0 && audioSamplesWritten == 0 && nextAudioPacket < activeAudioPackets.size) {
+                            writeAudioPacketAt(nextAudioPacket)
+                        }
                     }
                     sawEos = info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0
                     codec.releaseOutputBuffer(outputIndex, false)
@@ -440,7 +501,13 @@ class MediaCodecSurfaceEncoder(
     }
 }
 
-private class EncoderEglRenderer(private val inputSurface: Surface, private val width: Int, private val height: Int) {
+private class EncoderEglRenderer(
+    private val inputSurface: Surface,
+    private val inputWidth: Int,
+    private val inputHeight: Int,
+    private val outputWidth: Int = inputWidth,
+    private val outputHeight: Int = inputHeight
+) {
     private val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val config: android.opengl.EGLConfig
     private val context: android.opengl.EGLContext
@@ -452,7 +519,7 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
     private val samplerLocation: Int
     private val flipYLocation: Int
     private val positions: FloatBuffer = floatBuffer(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f))
-    private val pixelBuffer: ByteBuffer = ByteBuffer.allocateDirect(width * height * 4).order(ByteOrder.nativeOrder())
+    private val pixelBuffer: ByteBuffer = ByteBuffer.allocateDirect(inputWidth * inputHeight * 4).order(ByteOrder.nativeOrder())
     private val texCoords: FloatBuffer = floatBuffer(floatArrayOf(0f, 1f, 1f, 1f, 0f, 0f, 1f, 0f))
 
     init {
@@ -518,8 +585,8 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, width, height, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
-        GLES20.glViewport(0, 0, width, height)
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, inputWidth, inputHeight, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null)
+        GLES20.glViewport(0, 0, outputWidth, outputHeight)
     }
 
     fun draw(rgba: ByteArray, presentationTimeNs: Long, verticalFlip: Boolean = false) {
@@ -529,7 +596,7 @@ private class EncoderEglRenderer(private val inputSurface: Surface, private val 
         pixelBuffer.position(0)
         GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, textureId)
         GLES20.glPixelStorei(GLES20.GL_UNPACK_ALIGNMENT, 1)
-        GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, width, height, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuffer)
+        GLES20.glTexSubImage2D(GLES20.GL_TEXTURE_2D, 0, 0, 0, inputWidth, inputHeight, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixelBuffer)
         GLES20.glUseProgram(program)
         positions.position(0)
         GLES20.glEnableVertexAttribArray(positionLocation)

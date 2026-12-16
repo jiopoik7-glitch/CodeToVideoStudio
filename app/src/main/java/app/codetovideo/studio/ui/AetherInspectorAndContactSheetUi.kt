@@ -415,6 +415,11 @@ fun AetherContactSheetModal(
     DisposableEffect(Unit) {
         onDispose {
             activeJob?.cancel()
+            val bmp = previewBitmap
+            previewBitmap = null
+            if (bmp != null && !bmp.isRecycled) {
+                runCatching { bmp.recycle() }
+            }
         }
     }
 
@@ -468,8 +473,13 @@ fun AetherContactSheetModal(
                         )
                         val (tw, th) = thumbProject.renderSettings.dimensions()
                         val rgba = withContext(Dispatchers.Default) {
-                            runtime.requestExportFrame(thumbProject, sample.frameIndex, livePreview = false)
+                            val raw = runtime.requestExportFrame(thumbProject, sample.frameIndex, livePreview = false)
                                 .get(20L, TimeUnit.SECONDS)
+                            if (runtime.lastExportFrameVerticalFlipped) {
+                                ContactSheetGeneratorV12.flipRgbaRowsVertically(raw, tw, th)
+                            } else {
+                                raw
+                            }
                         }
                         Triple(rgba, tw, th)
                     },

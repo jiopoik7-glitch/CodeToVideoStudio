@@ -962,10 +962,11 @@ fun AiPatchModalV125(
                         active = true,
                         enabled = canApply,
                         onClick = {
-                            if (selectedTarget == PRO_SOURCE_TAB && sourcePreviewCandidate != null) {
-                                onApplySourcePatch(sourcePreviewCandidate!!)
-                            } else if (previewResult?.ok == true) {
-                                val pr = previewResult!!
+                            val cand = sourcePreviewCandidate
+                            val pr = previewResult
+                            if (selectedTarget == PRO_SOURCE_TAB && cand != null) {
+                                onApplySourcePatch(cand)
+                            } else if (pr != null && pr.ok) {
                                 scope.launch {
                                     val res = withContext(Dispatchers.IO) {
                                         PatchApplierV12.applyPreview(

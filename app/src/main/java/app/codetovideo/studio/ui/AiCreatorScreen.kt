@@ -72,6 +72,9 @@ import app.codetovideo.studio.ai.MasterPromptV50
 import app.codetovideo.studio.core.ProjectMetadataParser
 import app.codetovideo.studio.core.StudioProject
 import app.codetovideo.studio.render.RuntimeErrorInfo
+import app.codetovideo.studio.security.ApiKeyProvider
+import app.codetovideo.studio.security.KeyValidationResult
+import app.codetovideo.studio.security.SecureKeyVault
 import app.codetovideo.studio.ui.theme.AppVersion
 import app.codetovideo.studio.ui.theme.LocalLiquidGlassTokens
 import app.codetovideo.studio.ui.theme.LocalStudioPalette
@@ -82,7 +85,9 @@ import app.codetovideo.studio.ui.theme.liquidGlassModal
 import app.codetovideo.studio.ui.theme.StudioStatusBadge
 import app.codetovideo.studio.ui.theme.StudioStatusTone
 import app.codetovideo.studio.ui.theme.liquidGlass
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 @Composable
 private fun CraftCard(
@@ -473,17 +478,33 @@ fun AiCreatorScreen(
 
     val importScript = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
         if (uri != null) {
-            runCatching {
-                activity.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
-                    ?: throw IllegalStateException("File naskah tidak dapat dibaca.")
-            }.onSuccess { text ->
-                val cleaned = text.take(10_000)
-                setStoryPrompt(cleaned)
-                statusMsg = "Naskah dimuat (${cleaned.length} karakter). Ketuk Buat Video untuk memulai."
-                isError = false
-            }.onFailure { err ->
-                statusMsg = err.message ?: "Gagal membaca file naskah."
-                isError = true
+            scope.launch {
+                val maxScriptBytes = 64 * 1024
+                runCatching {
+                    withContext(Dispatchers.IO) {
+                        activity.contentResolver.openInputStream(uri)?.use { input ->
+                            val out = java.io.ByteArrayOutputStream()
+                            val buf = ByteArray(4096)
+                            var total = 0
+                            while (total < maxScriptBytes) {
+                                val toRead = minOf(buf.size, maxScriptBytes - total)
+                                val read = input.read(buf, 0, toRead)
+                                if (read < 0) break
+                                out.write(buf, 0, read)
+                                total += read
+                            }
+                            out.toByteArray().toString(Charsets.UTF_8)
+                        } ?: throw IllegalStateException("File naskah tidak dapat dibaca.")
+                    }
+                }.onSuccess { text ->
+                    val cleaned = text.take(10_000)
+                    setStoryPrompt(cleaned)
+                    statusMsg = "Naskah dimuat (${cleaned.length} karakter). Ketuk Buat Video untuk memulai."
+                    isError = false
+                }.onFailure { err ->
+                    statusMsg = err.message ?: "Gagal membaca file naskah."
+                    isError = true
+                }
             }
         }
     }
@@ -856,15 +877,19 @@ fun AiCreatorScreen(
                                     val bmp = if (includeVisualPreview && onCapturePreviewBitmap != null) {
                                         runCatching { onCapturePreviewBitmap.invoke() }.getOrNull()
                                     } else null
-                                    AiVideoDirector.reviseExistingWithSummary(
-                                        context = activity,
-                                        currentProject = project,
-                                        revisionPrompt = revisionPrompt,
-                                        previewBitmap = bmp,
-                                        runtimeError = runtimeError,
-                                        blankFrameWarning = blankFrameWarning,
-                                        onStatus = { statusMsg = it }
-                                    )
+                                    try {
+                                        AiVideoDirector.reviseExistingWithSummary(
+                                            context = activity,
+                                            currentProject = project,
+                                            revisionPrompt = revisionPrompt,
+                                            previewBitmap = bmp,
+                                            runtimeError = runtimeError,
+                                            blankFrameWarning = blankFrameWarning,
+                                            onStatus = { statusMsg = it }
+                                        )
+                                    } finally {
+                                        if (bmp != null && !bmp.isRecycled) runCatching { bmp.recycle() }
+                                    }
                                 }.onSuccess { res ->
                                     isBusy = false
                                     setRevisionPrompt("")
@@ -985,7 +1010,8 @@ fun AiQuickReviseOverlay(
 ) {
     val p = LocalStudioPalette.current
     val scope = rememberCoroutineScope()
-    val cfg = remember { AiConfigStore.load(activity) }
+    val configVersion by AiConfigStore.configVersion.collectAsStateWithLifecycle()
+    val cfg = remember(configVersion) { AiConfigStore.load(activity) }
 
     var activeSection by remember { mutableIntStateOf(0) } // 0 = Revisi Cepat, 1 = Riwayat
     var revText by remember { mutableStateOf("") }
@@ -1137,15 +1163,19 @@ fun AiQuickReviseOverlay(
                                 val bmp = if (includeVisual && onCapturePreviewBitmap != null) {
                                     runCatching { onCapturePreviewBitmap.invoke() }.getOrNull()
                                 } else null
-                                AiVideoDirector.reviseExistingWithSummary(
-                                    context = activity,
-                                    currentProject = project,
-                                    revisionPrompt = revText,
-                                    previewBitmap = bmp,
-                                    runtimeError = runtimeError,
-                                    blankFrameWarning = blankFrameWarning,
-                                    onStatus = { status = it }
-                                )
+                                try {
+                                    AiVideoDirector.reviseExistingWithSummary(
+                                        context = activity,
+                                        currentProject = project,
+                                        revisionPrompt = revText,
+                                        previewBitmap = bmp,
+                                        runtimeError = runtimeError,
+                                        blankFrameWarning = blankFrameWarning,
+                                        onStatus = { status = it }
+                                    )
+                                } finally {
+                                    if (bmp != null && !bmp.isRecycled) runCatching { bmp.recycle() }
+                                }
                             }.onSuccess { res ->
                                 busy = false
                                 Toast.makeText(activity, res.summaryId, Toast.LENGTH_SHORT).show()
@@ -1247,6 +1277,7 @@ fun AiSettingsOverlay(
     var orKey by remember { mutableStateOf(initial.openRouterKey) }
     var orModel by remember { mutableStateOf(initial.openRouterModel) }
     var showSecret by remember { mutableStateOf(false) }
+    var validationError by remember { mutableStateOf<String?>(null) }
 
     Box(
         modifier = Modifier
@@ -1463,6 +1494,15 @@ fun AiSettingsOverlay(
                 }
             }
 
+            if (!validationError.isNullOrBlank()) {
+                Text(
+                    text = validationError.orEmpty(),
+                    fontSize = 11.5.sp,
+                    color = p.errorRed,
+                    fontFamily = StudioSansFamily
+                )
+            }
+
             CraftPrimaryButton(
                 text = "Simpan Pengaturan AI",
                 loading = false,
@@ -1471,6 +1511,24 @@ fun AiSettingsOverlay(
                 icon = CraftIcon.CHECK,
                 testTagName = "ai_settings_save_btn",
                 onClick = {
+                    val vault = SecureKeyVault.getInstance(activity)
+                    val trimmedGemini = geminiKey.trim()
+                    val trimmedOr = orKey.trim()
+                    if (trimmedGemini.isNotEmpty()) {
+                        val check = vault.validateKeyFormat(ApiKeyProvider.GEMINI, trimmedGemini)
+                        if (check is KeyValidationResult.Invalid) {
+                            validationError = check.reasonIndonesian
+                            return@CraftPrimaryButton
+                        }
+                    }
+                    if (trimmedOr.isNotEmpty()) {
+                        val check = vault.validateKeyFormat(ApiKeyProvider.OPENROUTER, trimmedOr)
+                        if (check is KeyValidationResult.Invalid) {
+                            validationError = check.reasonIndonesian
+                            return@CraftPrimaryButton
+                        }
+                    }
+                    validationError = null
                     val safeGeminiModel = geminiModel.trim().ifBlank { "gemini-2.5-flash" }
                     val safeOrModel = orModel.trim().ifBlank { "google/gemini-2.5-flash" }
                     AiConfigStore.save(
@@ -1480,9 +1538,9 @@ fun AiSettingsOverlay(
                             modelTier = modelTier,
                             includePreviewImageOnVisualRevise = includeVisualOnRevise,
                             provider = provider,
-                            geminiKey = geminiKey.trim(),
+                            geminiKey = trimmedGemini,
                             geminiModel = safeGeminiModel,
-                            openRouterKey = orKey.trim(),
+                            openRouterKey = trimmedOr,
                             openRouterModel = safeOrModel
                         )
                     )

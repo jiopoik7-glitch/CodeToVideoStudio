@@ -169,7 +169,7 @@ class CloudSyncRepository(
                     put("colorGradePreset", cleanColorGrade)
                     put("bgmPreset", cleanBgm)
                     put("ambiencePreset", cleanAmbience)
-                    if (cleanProps.isNotEmpty()) put("propsValues", cleanProps)
+                    put("propsValues", cleanProps)
                     put("schemaVersion", 125)
                     put("updatedAt", FieldValue.serverTimestamp())
                 }

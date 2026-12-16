@@ -311,15 +311,31 @@ object StudioContextAssembler {
         rgbaBytes: ByteArray,
         width: Int,
         height: Int,
-        maxEdge: Int = 768
+        maxEdge: Int = 768,
+        verticalFlipped: Boolean = false
     ): Bitmap? {
         if (width <= 0 || height <= 0 || rgbaBytes.size < width * height * 4) return null
         return runCatching {
+            val oriented = if (verticalFlipped) {
+                val rowBytes = width * 4
+                ByteArray(rowBytes * height).also { dst ->
+                    for (y in 0 until height) {
+                        System.arraycopy(rgbaBytes, (height - 1 - y) * rowBytes, dst, y * rowBytes, rowBytes)
+                    }
+                }
+            } else {
+                rgbaBytes
+            }
             val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-            bmp.copyPixelsFromBuffer(ByteBuffer.wrap(rgbaBytes, 0, width * height * 4))
-            val scaled = AiEngineRouter.scaleBitmapForAi(bmp, maxEdge)
-            if (scaled !== bmp) bmp.recycle()
-            scaled
+            try {
+                bmp.copyPixelsFromBuffer(ByteBuffer.wrap(oriented, 0, width * height * 4))
+                val scaled = AiEngineRouter.scaleBitmapForAi(bmp, maxEdge)
+                if (scaled !== bmp) bmp.recycle()
+                scaled
+            } catch (t: Throwable) {
+                if (!bmp.isRecycled) runCatching { bmp.recycle() }
+                throw t
+            }
         }.getOrNull()
     }
 

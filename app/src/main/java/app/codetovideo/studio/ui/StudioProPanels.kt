@@ -46,6 +46,7 @@ import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -525,6 +526,14 @@ fun MediaAssetManagerDialog(
     var extractedPalette by remember { mutableStateOf<DkvColorPalette?>(null) }
     var isProcessingCutout by remember { mutableStateOf(false) }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            val bmp = cutoutPreviewBitmap
+            cutoutPreviewBitmap = null
+            if (bmp != null && !bmp.isRecycled) runCatching { bmp.recycle() }
+        }
+    }
+
     var pendingMediaQuarantine by remember { mutableStateOf<app.codetovideo.studio.storage.QuarantinedImportPreview?>(null) }
 
     fun importUri(uri: Uri?) {
@@ -681,14 +690,19 @@ fun MediaAssetManagerDialog(
                                 val result = withContext(Dispatchers.IO) {
                                     val file = MediaAssetRepository.resolveFile(activity, asset.fileName) ?: return@withContext null
                                     val src = decodeThumbnailSafe(file.absolutePath, 420) ?: return@withContext null
-                                    val cut = SmartProductMediaTools.removeBackgroundBorderFloodFill(
-                                        source = src,
-                                        tolerance = cutoutTolerance,
-                                        featherPx = cutoutFeatherPx,
-                                        spillCleanup = cutoutSpillCleanup
-                                    )
-                                    val pal = SmartProductMediaTools.extractHarmonizedPalette60_30_10(cut)
-                                    cut to pal
+                                    var cut: Bitmap? = null
+                                    try {
+                                        cut = SmartProductMediaTools.removeBackgroundBorderFloodFill(
+                                            source = src,
+                                            tolerance = cutoutTolerance,
+                                            featherPx = cutoutFeatherPx,
+                                            spillCleanup = cutoutSpillCleanup
+                                        )
+                                        val pal = SmartProductMediaTools.extractHarmonizedPalette60_30_10(cut)
+                                        cut to pal
+                                    } finally {
+                                        if (cut !== src && !src.isRecycled) runCatching { src.recycle() }
+                                    }
                                 }
                                 cutoutPreviewBitmap = result?.first
                                 extractedPalette = result?.second

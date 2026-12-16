@@ -2180,30 +2180,37 @@ object ProceduralAudioEngine {
                 val info = MediaCodec.BufferInfo()
                 var inputDone = false; var outputDone = false
                 var srcIdx = 0L; var dstIdx = 0; var readPos = 0.0; var prevL = 0f; var prevR = 0f
+                var stalledPolls = 0
 
-                while (!outputDone && dstIdx < totalFrames) {
+                while (!outputDone && dstIdx < totalFrames && stalledPolls < 500) {
+                    var madeProgress = false
                     if (!inputDone) {
                         val inIdx = dec.dequeueInputBuffer(10_000L)
                         if (inIdx >= 0) {
-                            val inBuf = dec.getInputBuffer(inIdx)!!
-                            val sampleSize = extractor.readSampleData(inBuf, 0)
-                            if (sampleSize < 0) {
-                                dec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                                inputDone = true
-                            } else {
-                                dec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
-                                extractor.advance()
+                            val inBuf = dec.getInputBuffer(inIdx)
+                            if (inBuf != null) {
+                                val sampleSize = extractor.readSampleData(inBuf, 0)
+                                if (sampleSize < 0) {
+                                    dec.queueInputBuffer(inIdx, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                    inputDone = true
+                                } else {
+                                    dec.queueInputBuffer(inIdx, 0, sampleSize, extractor.sampleTime, 0)
+                                    extractor.advance()
+                                }
+                                madeProgress = true
                             }
                         }
                     }
                     val outIdx = dec.dequeueOutputBuffer(info, 10_000L)
                     when {
                         outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                            madeProgress = true
                             val of = dec.outputFormat
                             if (of.containsKey(MediaFormat.KEY_SAMPLE_RATE)) srcRate = of.getInteger(MediaFormat.KEY_SAMPLE_RATE)
                             if (of.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) srcCh = of.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
                         }
                         outIdx >= 0 -> {
+                            madeProgress = true
                             val outBuf = dec.getOutputBuffer(outIdx)
                             if (outBuf != null && info.size > 0) {
                                 outBuf.position(info.offset); outBuf.limit(info.offset + info.size)
@@ -2233,6 +2240,7 @@ object ProceduralAudioEngine {
                             dec.releaseOutputBuffer(outIdx, false)
                         }
                     }
+                    stalledPolls = if (madeProgress) 0 else stalledPolls + 1
                 }
                 return if (dstIdx > 0) outMix else null
             } finally {
@@ -2331,38 +2339,47 @@ object ProceduralAudioEngine {
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, 16_384)
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
-
         val packets = mutableListOf<EncodedAudioPacket>()
         var outputFormat: MediaFormat? = null
         val info = MediaCodec.BufferInfo()
         var offset = 0; var inputDone = false; var outputDone = false; var lastPtsUs = -1L
+        var stalledPolls = 0
 
         try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+
             while (!outputDone) {
+                var madeProgress = false
                 if (!inputDone) {
                     val inIdx = codec.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        inBuf.clear()
-                        if (offset >= pcm.size) {
-                            val eosPts = (offset.toLong() / (CHANNELS * 2)) * 1_000_000L / SAMPLE_RATE
-                            codec.queueInputBuffer(inIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            inputDone = true
-                        } else {
-                            val chunk = min(inBuf.remaining(), pcm.size - offset)
-                            inBuf.put(pcm, offset, chunk)
-                            val ptsUs = (offset.toLong() / (CHANNELS * 2)) * 1_000_000L / SAMPLE_RATE
-                            offset += chunk
-                            codec.queueInputBuffer(inIdx, 0, chunk, ptsUs, 0)
+                        val inBuf = codec.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            inBuf.clear()
+                            if (offset >= pcm.size) {
+                                val eosPts = (offset.toLong() / (CHANNELS * 2)) * 1_000_000L / SAMPLE_RATE
+                                codec.queueInputBuffer(inIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                inputDone = true
+                            } else {
+                                val chunk = min(inBuf.remaining(), pcm.size - offset)
+                                inBuf.put(pcm, offset, chunk)
+                                val ptsUs = (offset.toLong() / (CHANNELS * 2)) * 1_000_000L / SAMPLE_RATE
+                                offset += chunk
+                                codec.queueInputBuffer(inIdx, 0, chunk, ptsUs, 0)
+                            }
+                            madeProgress = true
                         }
                     }
                 }
                 val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
                 when {
-                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> outputFormat = codec.outputFormat
+                    outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        madeProgress = true
+                        outputFormat = codec.outputFormat
+                    }
                     outIdx >= 0 -> {
+                        madeProgress = true
                         val outBuf = codec.getOutputBuffer(outIdx)
                         val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                         if (!isConfig && info.size > 0 && outBuf != null) {
@@ -2375,6 +2392,11 @@ object ProceduralAudioEngine {
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) outputDone = true
                         codec.releaseOutputBuffer(outIdx, false)
                     }
+                }
+                if (madeProgress) {
+                    stalledPolls = 0
+                } else if (++stalledPolls >= 500) {
+                    throw IllegalStateException("Timeout saat menunggu encoder AAC menyelesaikan encoding PCM.")
                 }
             }
         } finally {

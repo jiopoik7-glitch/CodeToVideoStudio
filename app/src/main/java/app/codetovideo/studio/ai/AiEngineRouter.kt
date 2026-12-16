@@ -18,20 +18,25 @@ import com.google.firebase.ai.type.RequestTimeoutException
 import com.google.firebase.ai.type.Schema
 import com.google.firebase.ai.type.ServerException
 import com.google.firebase.ai.type.ThinkingLevel
+import com.google.firebase.ai.type.UnknownException
 import com.google.firebase.ai.type.content
 import com.google.firebase.ai.type.generationConfig
 import com.google.firebase.ai.type.thinkingConfig
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.TimeoutCancellationException
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeout
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.IOException
 import java.net.ConnectException
 import java.net.NoRouteToHostException
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.net.URLEncoder
 import java.net.UnknownHostException
@@ -154,23 +159,45 @@ object AiEngineRouter {
             throw AiUserFacingException(OFFLINE_OR_QUOTA_MESSAGE_ID, isOfflineOrQuota = true)
         }
 
+        val tempScaledBitmaps = mutableListOf<Bitmap>()
         val preparedImages = request.images.mapNotNull { bmp ->
-            runCatching { scaleBitmapForAi(bmp, MAX_INLINE_IMAGE_EDGE) }.getOrNull()
+            runCatching {
+                val scaled = scaleBitmapForAi(bmp, MAX_INLINE_IMAGE_EDGE)
+                if (scaled !== bmp) tempScaledBitmaps.add(scaled)
+                scaled
+            }.getOrNull()
         }
         val preparedRequest = request.copy(images = preparedImages)
 
-        return when (config.sourceMode) {
-            AiSourceMode.FIREBASE_BUILTIN -> {
-                if (!isFirebaseAiAvailable(context)) {
-                    // Graceful CI/build fallback: if BYOK key exists, explain clearly instead of crashing
-                    throw AiUserFacingException(
-                        "Gemini bawaan belum aktif di build ini (google-services.json belum terpasang). Render offline tetap normal, atau aktifkan mode BYOK di Pengaturan AI.",
-                        isOfflineOrQuota = false
-                    )
+        return try {
+            when (config.sourceMode) {
+                AiSourceMode.FIREBASE_BUILTIN -> {
+                    if (!isFirebaseAiAvailable(context)) {
+                        // Graceful CI/build fallback: if BYOK key exists, explain clearly instead of crashing
+                        throw AiUserFacingException(
+                            "Gemini bawaan belum aktif di build ini (google-services.json belum terpasang). Render offline tetap normal, atau aktifkan mode BYOK di Pengaturan AI.",
+                            isOfflineOrQuota = false
+                        )
+                    }
+                    executeFirebaseBuiltin(config.modelTier, preparedRequest, onStatus)
                 }
-                executeFirebaseBuiltin(config.modelTier, preparedRequest, onStatus)
+                AiSourceMode.BYOK -> withContext(Dispatchers.IO) {
+                    executeByok(config, preparedRequest)
+                }
             }
-            AiSourceMode.BYOK -> executeByok(config, preparedRequest)
+        } finally {
+            tempScaledBitmaps.forEach { tmp ->
+                if (!tmp.isRecycled) runCatching { tmp.recycle() }
+            }
+        }
+    }
+
+    private suspend fun emitStatus(onStatus: ((String) -> Unit)?, message: String) {
+        if (onStatus == null) return
+        try {
+            withContext(Dispatchers.Main.immediate) { onStatus(message) }
+        } catch (_: Throwable) {
+            onStatus(message)
         }
     }
 
@@ -197,12 +224,57 @@ object AiEngineRouter {
             TRANSIENT_SERVER_ERROR_PHRASES.any { phrase -> phrase in message }
     }
 
+    internal fun isNonTransientAuthOrClientError(e: Throwable): Boolean {
+        var cur: Throwable? = e
+        while (cur != null) {
+            val msg = cur.message.orEmpty().lowercase()
+            if (
+                "app check" in msg ||
+                NON_TRANSIENT_HTTP_STATUS_REGEX.containsMatchIn(msg) ||
+                "permission denied" in msg ||
+                "permission_denied" in msg ||
+                "api key not valid" in msg ||
+                "invalid argument" in msg
+            ) {
+                return true
+            }
+            cur = cur.cause
+        }
+        return false
+    }
+
     internal fun isTransientAiFailure(e: Throwable): Boolean {
+        if (isNonTransientAuthOrClientError(e)) {
+            return false
+        }
         if (e is RequestTimeoutException || e is QuotaExceededException || e is TimeoutCancellationException) {
             return true
         }
         if (e is ServerException) {
             return isTransientServerMessage(e.message.orEmpty())
+        }
+        // Firebase AI SDK wraps Ktor streaming timeouts, HTTP/2 stream resets, EOFs,
+        // and transient transport/chunk failures inside UnknownException("Something unexpected happened.").
+        if (e is UnknownException) {
+            return true
+        }
+        var cur: Throwable? = e
+        while (cur != null) {
+            if (
+                cur is RequestTimeoutException ||
+                cur is QuotaExceededException ||
+                cur is TimeoutCancellationException ||
+                cur is SocketTimeoutException ||
+                cur is EOFException ||
+                cur is SocketException
+            ) {
+                return true
+            }
+            val simpleName = cur::class.java.simpleName.lowercase()
+            if ("timeout" in simpleName || "streamreset" in simpleName || "closedreceivechannel" in simpleName) {
+                return true
+            }
+            cur = cur.cause
         }
         return false
     }
@@ -213,8 +285,7 @@ object AiEngineRouter {
             if (
                 cur is UnknownHostException ||
                 cur is ConnectException ||
-                cur is NoRouteToHostException ||
-                cur is SocketTimeoutException
+                cur is NoRouteToHostException
             ) {
                 return true
             }
@@ -230,6 +301,21 @@ object AiEngineRouter {
             cur = cur.cause
         }
         return false
+    }
+
+    private fun rootCauseSummary(e: Throwable): String {
+        var leaf: Throwable = e
+        var depth = 0
+        while (leaf.cause != null && leaf.cause !== leaf && depth < 6) {
+            leaf = leaf.cause!!
+            depth++
+        }
+        val leafMsg = leaf.message.orEmpty().trim()
+        return if (leaf !== e) {
+            "${leaf::class.java.simpleName}${if (leafMsg.isNotBlank()) ": $leafMsg" else ""}"
+        } else {
+            leafMsg.ifBlank { e::class.java.simpleName }
+        }
     }
 
     private fun hasActiveInternetConnection(context: Context): Boolean {
@@ -277,13 +363,30 @@ object AiEngineRouter {
 
     private suspend fun collectStreamedText(model: GenerativeModel, promptContent: Content): String {
         val buffer = StringBuilder()
-        model.generateContentStream(promptContent).collect { chunk ->
-            val delta = chunk.text
-            if (!delta.isNullOrEmpty()) {
-                buffer.append(delta)
+        try {
+            model.generateContentStream(promptContent).collect { chunk ->
+                val delta = chunk.text
+                if (!delta.isNullOrEmpty()) {
+                    buffer.append(delta)
+                }
             }
+            return buffer.toString()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: UnknownException) {
+            // If SSE streaming was interrupted by a transport/chunk glitch before receiving text
+            // (and is NOT an App Check / 400 / 403 error), retry once via unary generateContent.
+            if (buffer.isEmpty() && !isNonTransientAuthOrClientError(e) && !isNetworkConnectivityError(e)) {
+                currentCoroutineContext().ensureActive()
+                Log.w(
+                    ROUTER_TAG,
+                    "generateContentStream threw UnknownException (${rootCauseSummary(e)}); retrying unary generateContent",
+                    e
+                )
+                return model.generateContent(promptContent).text.orEmpty()
+            }
+            throw e
         }
-        return buffer.toString()
     }
 
     private suspend fun executeFirebaseBuiltin(
@@ -308,7 +411,7 @@ object AiEngineRouter {
         } catch (e: TimeoutCancellationException) {
             currentCoroutineContext().ensureActive()
             Log.w(ROUTER_TAG, "Primary model (${tier.primaryModelName}) timed out after ${PRIMARY_TIMEOUT_MS}ms; failing over to ${tier.fallbackModelName}", e)
-            onStatus?.invoke("Model utama sibuk, beralih cepat ke model cadangan...")
+            emitStatus(onStatus, "Model utama sibuk, beralih cepat ke model cadangan...")
             null
         } catch (e: CancellationException) {
             throw e
@@ -322,7 +425,7 @@ object AiEngineRouter {
                 throw mapFirebaseException(e)
             }
             Log.w(ROUTER_TAG, "Primary model (${tier.primaryModelName}) hit transient error; failing over to ${tier.fallbackModelName}", e)
-            onStatus?.invoke("Kuota/server utama sibuk, beralih ke model cadangan...")
+            emitStatus(onStatus, "Kuota/server utama sibuk, beralih ke model cadangan...")
             null
         }
 
@@ -364,16 +467,16 @@ object AiEngineRouter {
         if (isNetworkConnectivityError(e) || isTransientAiFailure(e)) {
             return AiUserFacingException(OFFLINE_OR_QUOTA_MESSAGE_ID, isOfflineOrQuota = true, cause = e)
         }
-        val msg = e.message.orEmpty()
-        val lower = msg.lowercase()
+        val detail = rootCauseSummary(e)
+        val lower = "${e.message.orEmpty()} $detail".lowercase()
         return when {
             "app check" in lower || "403" in lower -> AiUserFacingException(
-                "Verifikasi App Check Firebase ditolak (${msg.take(140)}). Render offline tetap normal, atau beralih sementara ke mode BYOK di Pengaturan AI.",
+                "Verifikasi App Check Firebase ditolak (${detail.take(140)}). Render offline tetap normal, atau beralih sementara ke mode BYOK di Pengaturan AI.",
                 isOfflineOrQuota = false,
                 cause = e
             )
             else -> AiUserFacingException(
-                "Gemini mengalami kendala: ${msg.ifBlank { e::class.java.simpleName }.take(180)}",
+                "Gemini mengalami kendala: ${detail.take(180)}",
                 isOfflineOrQuota = false,
                 cause = e
             )

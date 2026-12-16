@@ -518,6 +518,10 @@ class StudioViewModel(
         _uiState.update { it.copy(audioFailureMessage = message) }
     }
 
+    fun notifyProjectsChanged() {
+        _uiState.update { it.copy(projectsVersion = it.projectsVersion + 1) }
+    }
+
     fun onRuntimeSnapshotUpdated(
         snapshot: RuntimeSnapshot,
         error: RuntimeErrorInfo?,
@@ -529,11 +533,13 @@ class StudioViewModel(
         isSoftwareGpu: Boolean,
         droppedPreviewFrames: Int = _uiState.value.telemetry.droppedPreviewFrames
     ) {
-        if (lastRenderMs > 0.0) {
-            frameTimeWindowMs.addLast(lastRenderMs)
-            while (frameTimeWindowMs.size > 20) frameTimeWindowMs.removeFirst()
+        val avgMs = synchronized(frameTimeWindowMs) {
+            if (lastRenderMs > 0.0) {
+                frameTimeWindowMs.addLast(lastRenderMs)
+                while (frameTimeWindowMs.size > 20) frameTimeWindowMs.removeFirst()
+            }
+            if (frameTimeWindowMs.isNotEmpty()) frameTimeWindowMs.average() else lastRenderMs
         }
-        val avgMs = if (frameTimeWindowMs.isNotEmpty()) frameTimeWindowMs.average() else lastRenderMs
         val measuredFps = if (avgMs > 0.1) (1000.0 / avgMs).coerceAtMost(120.0) else 0.0
         val warnings = buildList {
             if (!blankWarning.isNullOrBlank()) add(blankWarning)

@@ -172,4 +172,224 @@ class Phase9BugHuntRegressionTest {
         assertTrue("GitHub Actions workflow must run JDK 21 for Gradle 9 / AGP 9", workflow.contains("java-version: \"21\""))
         assertTrue("JUnit report upload should not emit warning if test results are absent", workflow.contains("if-no-files-found: ignore"))
     }
+
+    @Test
+    fun `AiEngineRouter treats stream timeouts and UnknownException as transient failover without masking 400 or 403 App Check errors`() {
+        val timeout = java.net.SocketTimeoutException("read timed out")
+        val wrappedTimeout = IllegalStateException("Something unexpected happened.", timeout)
+        val wrappedEof = IllegalStateException("stream truncated", java.io.EOFException("unexpected EOF"))
+        val appCheckFailure = IllegalStateException("403 App Check token rejected")
+        val invalidArgFailure = IllegalStateException("400 Invalid argument in prompt")
+        val noDns = java.net.UnknownHostException("Unable to resolve host")
+
+        assertTrue(
+            "Direct SocketTimeoutException must trigger model failover",
+            app.codetovideo.studio.ai.AiEngineRouter.isTransientAiFailure(timeout)
+        )
+        assertTrue(
+            "Wrapped SocketTimeoutException must trigger model failover",
+            app.codetovideo.studio.ai.AiEngineRouter.isTransientAiFailure(wrappedTimeout)
+        )
+        assertTrue(
+            "Wrapped EOFException must trigger model failover",
+            app.codetovideo.studio.ai.AiEngineRouter.isTransientAiFailure(wrappedEof)
+        )
+        assertFalse(
+            "SocketTimeoutException should fail over instead of aborting early as offline",
+            app.codetovideo.studio.ai.AiEngineRouter.isNetworkConnectivityError(timeout)
+        )
+        assertTrue(
+            "UnknownHostException must still be classified as offline connectivity error",
+            app.codetovideo.studio.ai.AiEngineRouter.isNetworkConnectivityError(noDns)
+        )
+        assertTrue(
+            "App Check 403 error must be flagged as non-transient auth/client error",
+            app.codetovideo.studio.ai.AiEngineRouter.isNonTransientAuthOrClientError(appCheckFailure)
+        )
+        assertFalse(
+            "App Check 403 error must NEVER be masked as transient failover",
+            app.codetovideo.studio.ai.AiEngineRouter.isTransientAiFailure(appCheckFailure)
+        )
+        assertFalse(
+            "HTTP 400 invalid argument must NEVER be masked as transient failover",
+            app.codetovideo.studio.ai.AiEngineRouter.isTransientAiFailure(invalidArgFailure)
+        )
+
+        val routerSrc = File(
+            projectRoot(),
+            "app/src/main/java/app/codetovideo/studio/ai/AiEngineRouter.kt"
+        ).readText(Charsets.UTF_8)
+        assertTrue(
+            "AiEngineRouter must treat Firebase AI UnknownException as transient when not caused by 400/401/403/App Check",
+            routerSrc.contains("if (e is UnknownException)")
+        )
+        assertTrue(
+            "AiEngineRouter must retry once via unary generateContent when stream fails before emitting chunks",
+            routerSrc.contains("model.generateContent(promptContent)")
+        )
+    }
+
+    @Test
+    fun `WebCanvasRuntime marks WebView renderer important and avoids detached background crash-recreate loops`() {
+        val runtimeSrc = File(
+            projectRoot(),
+            "app/src/main/java/app/codetovideo/studio/render/WebCanvasRuntime.kt"
+        ).readText(Charsets.UTF_8)
+        assertTrue(
+            "WebCanvasRuntime must request RENDERER_PRIORITY_IMPORTANT to reduce Android LMK renderer kills (code -1)",
+            runtimeSrc.contains("setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)")
+        )
+        assertTrue(
+            "WebCanvasRuntime must gate auto-recreate after renderer crash on active RenderScreen attachment",
+            runtimeSrc.contains("onWebViewRecreated != null")
+        )
+    }
+
+    @Test
+    fun `ProjectRepository blocks path traversal on save, loadById, and delete`() {
+        val tempRoot = java.nio.file.Files.createTempDirectory("ctv_proj_repo_test").toFile()
+        try {
+            val repo = app.codetovideo.studio.core.ProjectRepository(tempRoot)
+            val outsideSentinel = File(tempRoot, "outside.json").apply { writeText("sentinel") }
+            val evilIds = listOf("../outside", "..\\outside", "sub/dir", "bad..id", "   ")
+            for (badId in evilIds) {
+                var threw = false
+                try {
+                    repo.save(app.codetovideo.studio.core.StudioProject(projectId = badId, name = "Evil"))
+                } catch (_: IllegalArgumentException) {
+                    threw = true
+                }
+                assertTrue("save() must reject traversal projectId '$badId'", threw)
+                assertEquals("loadById() must reject '$badId'", null, repo.loadById(badId))
+                repo.delete(badId)
+            }
+            assertTrue("Outside sentinel file must remain untouched after traversal delete attempts", outsideSentinel.isFile)
+        } finally {
+            tempRoot.deleteRecursively()
+        }
+    }
+
+    @Test
+    fun `ContactSheetGeneratorV12 flipRgbaRowsVertically reverses rows for WebGL2 frames`() {
+        // 2x2 RGBA image: top row red (255,0,0,255), bottom row blue (0,0,255,255)
+        val topRed = byteArrayOf(255.toByte(), 0, 0, 255.toByte(), 255.toByte(), 0, 0, 255.toByte())
+        val botBlue = byteArrayOf(0, 0, 255.toByte(), 255.toByte(), 0, 0, 255.toByte(), 255.toByte())
+        val src = topRed + botBlue
+        val flipped = ContactSheetGeneratorV12.flipRgbaRowsVertically(src, width = 2, height = 2)
+        assertEquals(src.size, flipped.size)
+        // After vertical flip: row 0 must be blue, row 1 must be red
+        assertEquals(0.toByte(), flipped[0])
+        assertEquals(255.toByte(), flipped[2])
+        assertEquals(255.toByte(), flipped[8])
+        assertEquals(0.toByte(), flipped[10])
+    }
+
+    @Test
+    fun `Full-app audit invariants hold across manifest, encoder, render, cloud, and UI layers`() {
+        val manifest = File(projectRoot(), "app/src/main/AndroidManifest.xml").readText(Charsets.UTF_8)
+        assertTrue(
+            "AndroidManifest must declare ACCESS_NETWORK_STATE for ConnectivityManager offline checks",
+            manifest.contains("android.permission.ACCESS_NETWORK_STATE")
+        )
+
+        val encoderSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/render/MediaCodecSurfaceEncoder.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "MediaCodecSurfaceEncoder must configure AVC format using codec-aligned resolved.width/height",
+            encoderSrc.contains("val encWidth = resolved.width") && encoderSrc.contains("val encHeight = resolved.height")
+        )
+
+        val renderCtrlSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/render/RenderController.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "RenderController must guard active export/snapshot jobs atomically with AtomicBoolean",
+            renderCtrlSrc.contains("running.compareAndSet(false, true)")
+        )
+
+        val cloudPanelSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/ui/CloudSyncPanel.kt").readText(Charsets.UTF_8)
+        assertTrue(
+            "CloudSyncPanel must remember authStateFlow so FirebaseAuth listener is not recreated every recomposition",
+            cloudPanelSrc.contains("remember(auth) { auth.authStateFlow() }")
+        )
+
+        val studioAppSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/ui/StudioApp.kt").readText(Charsets.UTF_8)
+        assertTrue("StudioApp must wire BackHandler for overlays and non-editor tabs", studioAppSrc.contains("BackHandler(enabled ="))
+        assertTrue("GalleryScreen VideoView must stopPlayback onRelease", studioAppSrc.contains("view.stopPlayback()"))
+        assertTrue("GalleryScreen VideoView must setOnErrorListener", studioAppSrc.contains("setOnErrorListener"))
+    }
+
+    @Test
+    fun `SpeechByokHttpsTransport enforces offline kill-switch on both Whisper and Gemini calls`() {
+        val prev = app.codetovideo.studio.security.NetworkModeManager.currentMode
+        try {
+            app.codetovideo.studio.security.NetworkModeManager.setMode(app.codetovideo.studio.security.NetworkMode.OFFLINE)
+            var whisperBlocked = false
+            try {
+                app.codetovideo.studio.net.SpeechByokHttpsTransport.postMultipartWhisper(
+                    endpointUrl = "https://api.openai.com/v1/audio/transcriptions",
+                    authHeaderValue = "sk-test".toCharArray(),
+                    audioBytes = ByteArray(4),
+                    fileName = "evil\r\nheader.wav",
+                    modelId = "whisper-1",
+                    language = "id"
+                )
+            } catch (_: app.codetovideo.studio.security.OfflineBlockedException) {
+                whisperBlocked = true
+            }
+            assertTrue("Whisper BYOK transport must throw OfflineBlockedException when OFFLINE", whisperBlocked)
+
+            var geminiBlocked = false
+            try {
+                app.codetovideo.studio.net.SpeechByokHttpsTransport.postJsonGemini(
+                    endpointUrl = "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent",
+                    apiKeyChars = "AIza-test".toCharArray(),
+                    requestJson = "{}"
+                )
+            } catch (_: app.codetovideo.studio.security.OfflineBlockedException) {
+                geminiBlocked = true
+            }
+            assertTrue("Gemini BYOK speech transport must throw OfflineBlockedException when OFFLINE", geminiBlocked)
+        } finally {
+            app.codetovideo.studio.security.NetworkModeManager.setMode(prev)
+        }
+    }
+
+    @Test
+    fun `Second-pass lifecycle, codec, stream, and UI crash safeguards remain intact`() {
+        val mainActivitySrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/MainActivity.kt").readText(Charsets.UTF_8)
+        assertTrue("MainActivity must stop audition audio on background/destroy", mainActivitySrc.contains("AudioAuditionPlayer.stop()"))
+
+        val timelineSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/ui/AetherTimelineWorkspace.kt").readText(Charsets.UTF_8)
+        assertTrue("AetherTimelineWorkspace must guard ProjectMetadataParser.parse against malformed JSON", timelineSrc.contains("runCatching { ProjectMetadataParser.parse(project.sourceBody) }"))
+
+        val mediaRepoSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/storage/MediaAssetRepository.kt").readText(Charsets.UTF_8)
+        assertTrue("MediaAssetRepository must close ContentResolver InputStream with .use", mediaRepoSrc.contains("resolver.openInputStream(uri)?.use"))
+
+        val audioEngineSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/render/ProceduralAudioEngine.kt").readText(Charsets.UTF_8)
+        assertTrue("ProceduralAudioEngine must guard MediaCodec loops against infinite stalls", audioEngineSrc.contains("stalledPolls < 500"))
+
+        val speechTransportSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/net/SpeechByokHttpsTransport.kt").readText(Charsets.UTF_8)
+        assertTrue("SpeechByokHttpsTransport must read responses via BoundedInputStream", speechTransportSrc.contains("BoundedInputStream.readAllBounded"))
+        assertTrue("SpeechByokHttpsTransport must sanitize multipart filenames", speechTransportSrc.contains("val safeFileName ="))
+    }
+
+    @Test
+    fun `EncoderLifecycleCoordinator skips muxer stop when tracks have no written samples and encoder defers muxer start`() {
+        var stopCalls = 0
+        var releaseCalls = 0
+        val coordinator = app.codetovideo.studio.render.EncoderLifecycleCoordinator(
+            onFinishWork = {},
+            onStopMuxer = { stopCalls++ },
+            onReleaseResources = { releaseCalls++ },
+            canStopMuxer = { false }
+        )
+        coordinator.muxerStarted = true
+        coordinator.release()
+        assertEquals("muxer.stop() must be skipped when canStopMuxer() is false", 0, stopCalls)
+        assertEquals("Resources must still be released exactly once", 1, releaseCalls)
+
+        val encoderSrc = File(projectRoot(), "app/src/main/java/app/codetovideo/studio/render/MediaCodecSurfaceEncoder.kt").readText(Charsets.UTF_8)
+        assertTrue("MediaCodecSurfaceEncoder must defer muxer.start() via startMuxerIfNeeded()", encoderSrc.contains("private fun startMuxerIfNeeded()"))
+        assertTrue("MediaCodecSurfaceEncoder must filter out empty audio packets before adding audio track", encoderSrc.contains("audioTrack?.packets?.filter { it.data.isNotEmpty() }"))
+        assertTrue("MediaCodecSurfaceEncoder must gate muxer.stop() on hasSamplesForAllTracks()", encoderSrc.contains("canStopMuxer = { hasSamplesForAllTracks() }"))
+    }
 }
+

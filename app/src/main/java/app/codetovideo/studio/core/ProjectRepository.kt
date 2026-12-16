@@ -13,12 +13,29 @@ class ProjectRepository(private val root: File) {
 
     init { projectsDir.mkdirs() }
 
+    private fun safeProjectFile(projectId: String, suffix: String = ".json"): File {
+        val clean = projectId.trim()
+        require(
+            clean.isNotEmpty() &&
+                clean.length <= 128 &&
+                !clean.contains('/') &&
+                !clean.contains('\\') &&
+                !clean.contains("..") &&
+                clean.all { it.isLetterOrDigit() || it == '-' || it == '_' || it == '.' }
+        ) { "ID proyek tidak valid." }
+        val baseCanonical = projectsDir.canonicalFile
+        val target = File(baseCanonical, "$clean$suffix").canonicalFile
+        val prefix = baseCanonical.path + File.separator
+        require(target.path.startsWith(prefix)) { "Path proyek di luar direktori proyek." }
+        return target
+    }
+
     @Synchronized
     fun save(project: StudioProject): StudioProject {
         projectsDir.mkdirs()
         val updated = project.copy(updatedAtEpochMs = System.currentTimeMillis())
-        val destination = File(projectsDir, "${updated.projectId}.json")
-        val temp = File(projectsDir, "${updated.projectId}.json.tmp.${System.nanoTime()}")
+        val destination = safeProjectFile(updated.projectId, ".json")
+        val temp = safeProjectFile(updated.projectId, ".json.tmp.${System.nanoTime()}")
         try {
             FileOutputStream(temp).use { stream ->
                 stream.write(updated.toJson().toString(2).toByteArray(Charsets.UTF_8))
@@ -57,10 +74,7 @@ class ProjectRepository(private val root: File) {
         ?: emptyList()
 
     fun loadById(projectId: String): StudioProject? {
-        if (projectId.isBlank() || projectId.contains('/') || projectId.contains('\\') || projectId.contains("..")) {
-            return null
-        }
-        val target = File(projectsDir, "$projectId.json")
+        val target = runCatching { safeProjectFile(projectId, ".json") }.getOrNull() ?: return null
         if (!target.isFile) return null
         return runCatching { StudioProject.fromJson(JSONObject(target.readText())) }.getOrNull()
     }
@@ -69,7 +83,8 @@ class ProjectRepository(private val root: File) {
 
     @Synchronized
     fun delete(projectId: String) {
-        File(projectsDir, "$projectId.json").takeIf { it.exists() }?.delete()
+        val target = runCatching { safeProjectFile(projectId, ".json") }.getOrNull() ?: return
+        target.takeIf { it.exists() }?.delete()
     }
 
     fun duplicate(project: StudioProject): StudioProject = save(
@@ -77,9 +92,21 @@ class ProjectRepository(private val root: File) {
     )
 
     fun importFrom(resolver: ContentResolver, uri: Uri): StudioProject {
-        val json = resolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
-            ?: throw IllegalArgumentException("File proyek tidak bisa dibaca.")
-        require(json.length <= 1_000_000) { "Ukuran file proyek terlalu besar." }
+        val maxBytes = 1_000_000
+        val rawBytes = resolver.openInputStream(uri)?.use { input ->
+            val out = java.io.ByteArrayOutputStream()
+            val buf = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val read = input.read(buf)
+                if (read < 0) break
+                total += read
+                require(total <= maxBytes) { "Ukuran file proyek terlalu besar." }
+                out.write(buf, 0, read)
+            }
+            out.toByteArray()
+        } ?: throw IllegalArgumentException("File proyek tidak bisa dibaca.")
+        val json = rawBytes.toString(Charsets.UTF_8)
         val parsed = StudioProject.fromJson(JSONObject(json))
         val imported = parsed.copy(
             projectId = java.util.UUID.randomUUID().toString(),

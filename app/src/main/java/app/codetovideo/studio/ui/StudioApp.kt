@@ -798,6 +798,44 @@ fun StudioApp(
         }
     }
 
+    val hasActiveOverlay = showAiSettings ||
+        showQuickRevise ||
+        showOnboarding ||
+        showSecurityCenter ||
+        showPreFlightModal ||
+        showContactSheetModal ||
+        showPropsAudioSheet ||
+        showSfxStudioModal ||
+        showTemplatesModal ||
+        showMediaManager ||
+        showPromptWizard ||
+        showNetworkSheet ||
+        showRenameDialog ||
+        pendingSecurityScanScript != null
+
+    BackHandler(enabled = hasActiveOverlay || selectedTab != StudioTab.EDITOR) {
+        when {
+            pendingSecurityScanScript != null -> pendingSecurityScanScript = null
+            showAiSettings -> showAiSettings = false
+            showQuickRevise -> showQuickRevise = false
+            showOnboarding -> {
+                prefs.edit().putBoolean("ctv_v125_onboarding_seen", true).apply()
+                showOnboarding = false
+            }
+            showSecurityCenter -> showSecurityCenter = false
+            showPreFlightModal -> showPreFlightModal = false
+            showContactSheetModal -> showContactSheetModal = false
+            showPropsAudioSheet -> showPropsAudioSheet = false
+            showSfxStudioModal -> showSfxStudioModal = false
+            showTemplatesModal -> showTemplatesModal = false
+            showMediaManager -> showMediaManager = false
+            showPromptWizard -> showPromptWizard = false
+            showNetworkSheet -> showNetworkSheet = false
+            showRenameDialog -> showRenameDialog = false
+            selectedTab != StudioTab.EDITOR -> selectStudioTab(StudioTab.EDITOR)
+        }
+    }
+
     fun applySourceUpdate(
         newSource: String,
         syncMetaFields: Boolean = false,
@@ -842,7 +880,14 @@ fun StudioApp(
                 val rgba = activity.canvasRuntime
                     .requestExportFrame(captureProject, uiState.previewFrame, livePreview = false)
                     .get(6, TimeUnit.SECONDS)
-                StudioContextAssembler.rgbaBytesToCompressedBitmap(rgba, w, h, maxEdge = 640)
+                val flipped = activity.canvasRuntime.lastExportFrameVerticalFlipped
+                StudioContextAssembler.rgbaBytesToCompressedBitmap(
+                    rgbaBytes = rgba,
+                    width = w,
+                    height = h,
+                    maxEdge = 640,
+                    verticalFlipped = flipped
+                )
             }.getOrNull()
         }
     }
@@ -880,8 +925,9 @@ fun StudioApp(
         }
         viewModel.setAiAutoFixState(true, "Memeriksa penyebab error...")
         coroutineScope.launch {
+            var previewBmp: Bitmap? = null
             try {
-                val previewBmp = if (!currentBlank.isNullOrBlank()) captureLivePreviewBitmap() else null
+                previewBmp = if (!currentBlank.isNullOrBlank()) captureLivePreviewBitmap() else null
                 val result = AiVideoDirector.autoFixRuntimeError(
                     context = activity,
                     currentProject = project,
@@ -896,6 +942,10 @@ fun StudioApp(
                 val msg = e.message ?: "Gagal menjalankan Auto-Fix AI."
                 Toast.makeText(activity, msg, Toast.LENGTH_LONG).show()
             } finally {
+                val bmpToFree = previewBmp
+                if (bmpToFree != null && !bmpToFree.isRecycled) {
+                    runCatching { bmpToFree.recycle() }
+                }
                 viewModel.setAiAutoFixState(false, "")
             }
         }
@@ -1124,9 +1174,16 @@ fun StudioApp(
         }
     }
     val exportProject = rememberLauncherForActivityResult(CreateDocument("application/json")) { uri: Uri? ->
-        if (uri != null) runCatching { repository.exportTo(activity.contentResolver, uri, project) }
-            .onSuccess { Toast.makeText(activity, "File proyek diekspor", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(activity, it.message ?: "Export proyek gagal", Toast.LENGTH_LONG).show() }
+        if (uri != null) {
+            val snapshot = project
+            coroutineScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching { repository.exportTo(activity.contentResolver, uri, snapshot) }
+                }
+                res.onSuccess { Toast.makeText(activity, "File proyek diekspor", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(activity, it.message ?: "Export proyek gagal", Toast.LENGTH_LONG).show() }
+            }
+        }
     }
     val pickVoiceover = rememberLauncherForActivityResult(OpenDocument()) { uri: Uri? ->
         if (uri != null) {
@@ -1145,13 +1202,20 @@ fun StudioApp(
         }
     }
     val saveDocs = rememberLauncherForActivityResult(CreateDocument("text/markdown")) { uri: Uri? ->
-        if (uri != null) runCatching {
-            activity.assets.open("docs/skill.md").use { input ->
-                activity.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
-                    ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
+        if (uri != null) {
+            coroutineScope.launch {
+                val res = withContext(Dispatchers.IO) {
+                    runCatching {
+                        activity.assets.open("docs/skill.md").use { input ->
+                            activity.contentResolver.openOutputStream(uri, "wt")?.use { output -> input.copyTo(output) }
+                                ?: throw IllegalStateException("File tujuan tidak bisa dibuka.")
+                        }
+                    }
+                }
+                res.onSuccess { Toast.makeText(activity, "SKILL.md ${AppVersion.DISPLAY} disimpan", Toast.LENGTH_SHORT).show() }
+                    .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan SKILL.md", Toast.LENGTH_LONG).show() }
             }
-        }.onSuccess { Toast.makeText(activity, "SKILL.md ${AppVersion.DISPLAY} disimpan", Toast.LENGTH_SHORT).show() }
-            .onFailure { Toast.makeText(activity, it.message ?: "Gagal menyimpan SKILL.md", Toast.LENGTH_LONG).show() }
+        }
     }
 
     StudioTheme(darkTheme = !isLightTheme) {
@@ -1510,35 +1574,56 @@ fun StudioApp(
                                         selectStudioTab(StudioTab.RENDER)
                                     },
                                     onOpenFromCloud = { cloudProj ->
-                                        val synced = cloudProj.copy(name = ProjectMetadataParser.resolveSyncedTitle(cloudProj.sourceBody, cloudProj.name))
-                                        val saved = repository.save(synced)
-                                        setProject(saved, pushUndo = true)
-                                        viewModel.flushAutosaveAsync()
-                                        activity.canvasRuntime.clearError()
-                                        previewTick++
-                                        selectStudioTab(StudioTab.RENDER)
+                                        runCatching {
+                                            val synced = cloudProj.copy(name = ProjectMetadataParser.resolveSyncedTitle(cloudProj.sourceBody, cloudProj.name))
+                                            val saved = repository.save(synced)
+                                            setProject(saved, pushUndo = true)
+                                            viewModel.notifyProjectsChanged()
+                                            activity.canvasRuntime.clearError()
+                                            previewTick++
+                                            selectStudioTab(StudioTab.RENDER)
+                                        }.onFailure { err ->
+                                            Toast.makeText(activity, err.message ?: "Gagal membuka proyek dari Cloud.", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onNew = {
-                                        val fresh = StudioProject(name = "Proyek Studio ${AppVersion.DISPLAY}")
-                                        setProject(repository.save(fresh))
-                                        previewTick++
-                                        selectStudioTab(StudioTab.EDITOR)
+                                        runCatching {
+                                            val fresh = StudioProject(name = "Proyek Studio ${AppVersion.DISPLAY}")
+                                            setProject(repository.save(fresh))
+                                            viewModel.notifyProjectsChanged()
+                                            previewTick++
+                                            selectStudioTab(StudioTab.EDITOR)
+                                        }.onFailure { err ->
+                                            Toast.makeText(activity, err.message ?: "Gagal membuat proyek baru.", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onDuplicate = { item ->
-                                        repository.duplicate(item)
-                                        viewModel.flushAutosaveAsync()
-                                        Toast.makeText(activity, "Proyek diduplikat", Toast.LENGTH_SHORT).show()
+                                        runCatching {
+                                            repository.duplicate(item)
+                                            viewModel.notifyProjectsChanged()
+                                            Toast.makeText(activity, "Proyek diduplikat", Toast.LENGTH_SHORT).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(activity, err.message ?: "Gagal menduplikat proyek.", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onRename = { item, name ->
-                                        val updated = repository.save(item.copy(name = name.take(80)))
-                                        if (item.projectId == project.projectId) setProject(updated)
-                                        viewModel.flushAutosaveAsync()
+                                        runCatching {
+                                            val updated = repository.save(item.copy(name = name.take(80)))
+                                            if (item.projectId == project.projectId) setProject(updated)
+                                            viewModel.notifyProjectsChanged()
+                                        }.onFailure { err ->
+                                            Toast.makeText(activity, err.message ?: "Gagal mengubah nama proyek.", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onDelete = { item ->
-                                        repository.delete(item.projectId)
-                                        if (item.projectId == project.projectId) setProject(repository.loadOrCreate())
-                                        viewModel.flushAutosaveAsync()
-                                        Toast.makeText(activity, "Proyek dihapus", Toast.LENGTH_SHORT).show()
+                                        runCatching {
+                                            repository.delete(item.projectId)
+                                            if (item.projectId == project.projectId) setProject(repository.loadOrCreate())
+                                            viewModel.notifyProjectsChanged()
+                                            Toast.makeText(activity, "Proyek dihapus", Toast.LENGTH_SHORT).show()
+                                        }.onFailure { err ->
+                                            Toast.makeText(activity, err.message ?: "Gagal menghapus proyek.", Toast.LENGTH_LONG).show()
+                                        }
                                     },
                                     onImport = { importProject.launch(arrayOf("application/json", "text/json")) },
                                     onExportCurrent = { exportProject.launch("${project.name.replace(Regex("[^A-Za-z0-9_-]"), "_")}.json") }
@@ -1760,7 +1845,8 @@ fun StudioApp(
                     onDismiss = { showSfxStudioModal = false },
                     onPickSfxId = { sfxId ->
                         val fpsCur = project.renderSettings.fps.coerceAtLeast(1)
-                        val existing = project.audioCueOverrides ?: ProjectMetadataParser.parse(project.sourceBody).audio.cues
+                        val existing = project.audioCueOverrides
+                            ?: runCatching { ProjectMetadataParser.parse(project.sourceBody).audio.cues }.getOrDefault(emptyList())
                         val nextCue = AudioCue(
                             atSeconds = uiState.previewFrame.toDouble() / fpsCur.toDouble(),
                             sfx = sfxId
@@ -1838,7 +1924,8 @@ fun StudioApp(
                     onAssetsChanged = { previewTick++ },
                     onApplyDkvPalette = { pal ->
                         val nextProps = project.propsValues.toMutableMap()
-                        val metaProps = ProjectMetadataParser.parse(project.sourceBody).props.map { it.key }
+                        val metaProps = runCatching { ProjectMetadataParser.parse(project.sourceBody).props.map { it.key } }
+                            .getOrDefault(emptyList())
                         fun setIfPresentOrDefault(keys: List<String>, value: String, fallbackKey: String) {
                             val matched = keys.filter { k -> metaProps.any { it.equals(k, ignoreCase = true) } }
                             if (matched.isNotEmpty()) {
@@ -4165,8 +4252,8 @@ private fun RenderScreen(
                                     }
                                 }
                             }
-                            if (realVoWaveform != null) {
-                                MiniAudioWaveformStrip(bars = realVoWaveform!!, barColor = p.accent)
+                            realVoWaveform?.let { bars ->
+                                MiniAudioWaveformStrip(bars = bars, barColor = p.accent)
                             }
                             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 Text("Vol ${(project.renderSettings.voiceoverVolume * 100).roundToInt()}%", color = p.textSecondary, fontSize = 10.5.sp, fontFamily = StudioMonoFamily, modifier = Modifier.width(62.dp))
@@ -4252,8 +4339,8 @@ private fun RenderScreen(
                                     }
                                 }
                             }
-                            if (realBgmWaveform != null) {
-                                MiniAudioWaveformStrip(bars = realBgmWaveform!!, barColor = p.readyGreen)
+                            realBgmWaveform?.let { bars ->
+                                MiniAudioWaveformStrip(bars = bars, barColor = p.readyGreen)
                             }
                             Row(
                                 modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
@@ -4877,9 +4964,17 @@ private fun GalleryScreen(
                     factory = { ctx ->
                         VideoView(ctx).apply {
                             setMediaController(MediaController(ctx))
+                            setOnErrorListener { _, _, _ ->
+                                Toast.makeText(ctx, "Video tidak dapat diputar. Coba buka di pemutar video perangkat.", Toast.LENGTH_LONG).show()
+                                selectedVideo = null
+                                true
+                            }
                             setVideoURI(video.uri)
                             setOnPreparedListener { player -> player.isLooping = false; start() }
                         }
+                    },
+                    onRelease = { view ->
+                        runCatching { view.stopPlayback() }
                     },
                     modifier = Modifier.fillMaxWidth().height(230.dp).clip(RoundedCornerShape(10.dp))
                 )

@@ -768,6 +768,17 @@ object ContactSheetGeneratorV12 {
         ) to null
     }
 
+    fun flipRgbaRowsVertically(rgba: ByteArray, width: Int, height: Int): ByteArray {
+        if (width <= 0 || height <= 1) return rgba
+        val rowBytes = width * 4
+        if (rgba.size < rowBytes * height) return rgba
+        val flipped = ByteArray(rowBytes * height)
+        for (y in 0 until height) {
+            System.arraycopy(rgba, (height - 1 - y) * rowBytes, flipped, y * rowBytes, rowBytes)
+        }
+        return flipped
+    }
+
     private fun rgbaToBitmapSafe(rgba: ByteArray, width: Int, height: Int): Bitmap {
         val safeW = width.coerceAtLeast(2)
         val safeH = height.coerceAtLeast(2)

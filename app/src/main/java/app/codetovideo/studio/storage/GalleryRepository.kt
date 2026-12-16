@@ -45,8 +45,8 @@ class GalleryRepository(private val context: Context) {
             MediaStore.Video.Media.WIDTH,
             MediaStore.Video.Media.HEIGHT
         )
-        val selection = "${MediaStore.Video.Media.RELATIVE_PATH} = ?"
-        val args = arrayOf("Movies/CodeToVideoStudio/")
+        val selection = "${MediaStore.Video.Media.IS_PENDING} = 0 AND (${MediaStore.Video.Media.RELATIVE_PATH} = ? OR ${MediaStore.Video.Media.RELATIVE_PATH} = ?)"
+        val args = arrayOf("Movies/CodeToVideoStudio/", "Movies/CodeToVideoStudio")
         val result = mutableListOf<GalleryVideo>()
         context.contentResolver.query(collection, projection, selection, args, "${MediaStore.Video.Media.DATE_ADDED} DESC")?.use { cursor ->
             val idCol = cursor.getColumnIndexOrThrow(MediaStore.Video.Media._ID)

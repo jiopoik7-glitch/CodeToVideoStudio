@@ -356,121 +356,134 @@ class SyncedPreviewPlayer(private val context: Context) {
             .setTransferMode(AudioTrack.MODE_STREAM)
             .build()
 
-        runCatching {
-            if (playbackRate != 1.0f) {
-                track.playbackParams = PlaybackParams().setSpeed(playbackRate)
+        try {
+            if (cancelled.get() || sessionCounter.get() != sessionId) return
+            runCatching {
+                if (playbackRate != 1.0f) {
+                    track.playbackParams = PlaybackParams().setSpeed(playbackRate)
+                }
+                track.setVolume(java.lang.Float.intBitsToFloat(masterVolumeBits.get()))
             }
-            track.setVolume(java.lang.Float.intBitsToFloat(masterVolumeBits.get()))
-        }
-        activeTrack = track
+            activeTrack = track
 
-        val meta = runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull()
-        val effectiveAudio = project.effectiveAudioConfig(meta)
-        val effBgmPreset = if (settings.bgmPreset != "none" && settings.bgmPreset.isNotBlank()) {
-            settings.bgmPreset
-        } else {
-            effectiveAudio.bgmPreset
-        }
+            val meta = runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull()
+            val effectiveAudio = project.effectiveAudioConfig(meta)
+            val effBgmPreset = if (settings.bgmPreset != "none" && settings.bgmPreset.isNotBlank()) {
+                settings.bgmPreset
+            } else {
+                effectiveAudio.bgmPreset
+            }
 
-        // Prepare external VO & BGM PCM sources (bounded & non-blocking on UI thread)
-        val voPcm = settings.voiceoverUri.takeIf { it.isNotBlank() }?.let { uri ->
-            runCatching {
-                ProceduralAudioEngine.decodeAudioUriToNormalizedPcm16(context, uri, durationSec.toDouble())
-            }.getOrNull()
-        }
-        val bgmPcm = settings.bgmUri.takeIf { it.isNotBlank() }?.let { uri ->
-            runCatching {
-                ProceduralAudioEngine.decodeAudioUriToNormalizedPcm16(context, uri, durationSec.toDouble())
-            }.getOrNull()
-        } ?: effBgmPreset.takeIf { it != "none" }?.let { preset ->
-            runCatching { ProceduralAudioEngine.synthesizeBgmPreviewPcm(preset) }.getOrNull()
-        }
-        val ambPcm = effectiveAudio.ambience.takeIf { it != "none" }?.let { amb ->
-            runCatching { ProceduralAudioEngine.synthesizeAmbiencePreviewPcm(amb) }.getOrNull()
-        }
+            // Prepare external VO & BGM PCM sources (bounded & non-blocking on UI thread)
+            val voPcm = settings.voiceoverUri.takeIf { it.isNotBlank() }?.let { uri ->
+                runCatching {
+                    ProceduralAudioEngine.decodeAudioUriToNormalizedPcm16(context, uri, durationSec.toDouble())
+                }.getOrNull()
+            }
+            val bgmPcm = settings.bgmUri.takeIf { it.isNotBlank() }?.let { uri ->
+                runCatching {
+                    ProceduralAudioEngine.decodeAudioUriToNormalizedPcm16(context, uri, durationSec.toDouble())
+                }.getOrNull()
+            } ?: effBgmPreset.takeIf { it != "none" }?.let { preset ->
+                runCatching { ProceduralAudioEngine.synthesizeBgmPreviewPcm(preset) }.getOrNull()
+            }
+            val ambPcm = effectiveAudio.ambience.takeIf { it != "none" }?.let { amb ->
+                runCatching { ProceduralAudioEngine.synthesizeAmbiencePreviewPcm(amb) }.getOrNull()
+            }
 
-        val voSource = voPcm?.let { pcm16ToStreamingSource(it, offsetFrames = (settings.voiceoverOffsetSec * sampleRate).toInt(), loop = false, gain = settings.voiceoverVolume) }
-        val bgmSource = bgmPcm?.let { pcm16ToStreamingSource(it, offsetFrames = 0, loop = settings.bgmLoop || settings.bgmUri.isBlank(), gain = settings.bgmVolume) }
-        val ambSource = ambPcm?.let { pcm16ToStreamingSource(it, offsetFrames = 0, loop = true, gain = settings.ambienceVolume * 0.45f) }
+            val voSource = voPcm?.let { pcm16ToStreamingSource(it, offsetFrames = (settings.voiceoverOffsetSec * sampleRate).toInt(), loop = false, gain = settings.voiceoverVolume) }
+            val bgmSource = bgmPcm?.let { pcm16ToStreamingSource(it, offsetFrames = 0, loop = settings.bgmLoop || settings.bgmUri.isBlank(), gain = settings.bgmVolume) }
+            val ambSource = ambPcm?.let { pcm16ToStreamingSource(it, offsetFrames = 0, loop = true, gain = settings.ambienceVolume * 0.45f) }
 
-        val cueWindows = effectiveAudio.cues.mapNotNull { cue ->
-            val resolved = SfxCatalog.resolveAlias(cue.sfx)
-            val sfxPcm = runCatching {
-                ProceduralAudioEngine.synthesizeSingleSfxPcm(context, resolved, cue.pitch, cue.pan, cue.reverb)
-            }.getOrNull() ?: return@mapNotNull null
-            val cueTimeSec = cue.atProgress?.let { it * durationSec.toDouble() } ?: cue.atSeconds
-            val startAudioFrame = (cueTimeSec * sampleRate).toInt().coerceIn(0, totalAudioFrames - 1)
-            val stereo = pcm16ToStereoFloats(sfxPcm, cue.gain * settings.sfxVolume)
-            StreamingSfxWindow(
-                startFrame = startAudioFrame,
-                frames = stereo.size / 2,
-                dryStereo = stereo,
-                revStereo = FloatArray(stereo.size),
-                isImpact = SfxCatalog.isImpactSfx(resolved),
-                impactGain = cue.gain
+            val cueWindows = effectiveAudio.cues.mapNotNull { cue ->
+                val resolved = SfxCatalog.resolveAlias(cue.sfx)
+                val sfxPcm = runCatching {
+                    ProceduralAudioEngine.synthesizeSingleSfxPcm(context, resolved, cue.pitch, cue.pan, cue.reverb)
+                }.getOrNull() ?: return@mapNotNull null
+                val cueTimeSec = cue.atProgress?.let { it * durationSec.toDouble() } ?: cue.atSeconds
+                val startAudioFrame = (cueTimeSec * sampleRate).toInt().coerceIn(0, totalAudioFrames - 1)
+                val stereo = pcm16ToStereoFloats(sfxPcm, cue.gain * settings.sfxVolume)
+                StreamingSfxWindow(
+                    startFrame = startAudioFrame,
+                    frames = stereo.size / 2,
+                    dryStereo = stereo,
+                    revStereo = FloatArray(stereo.size),
+                    isImpact = SfxCatalog.isImpactSfx(resolved),
+                    impactGain = cue.gain
+                )
+            }
+
+            if (cancelled.get() || sessionCounter.get() != sessionId) return
+
+            val mixer = StreamingAudioMixer(
+                sampleRate = sampleRate,
+                chunkFrames = StreamingAudioMixer.DEFAULT_CHUNK_FRAMES,
+                edgeFade = true,
+                autoDucking = settings.autoDucking
             )
-        }
 
-        val mixer = StreamingAudioMixer(
-            sampleRate = sampleRate,
-            chunkFrames = StreamingAudioMixer.DEFAULT_CHUNK_FRAMES,
-            edgeFade = true,
-            autoDucking = settings.autoDucking
-        )
+            // AudioTrack.getPlaybackHeadPosition() is cumulative and never resets across loop boundaries;
+            // keep the initial startOffsetFrames so modulo-wrapped timeline sync remains seamless on every loop.
+            activeClock = AudioTrackMasterClock(
+                audioTrack = track,
+                sampleRate = sampleRate,
+                startOffsetFrames = startOffsetFrames
+            )
+            track.play()
 
-        activeClock = AudioTrackMasterClock(
-            audioTrack = track,
-            sampleRate = sampleRate,
-            startOffsetFrames = startOffsetFrames
-        )
-        track.play()
+            // Stream chunks continuously (looping cleanly) while session is active
+            var skipFrames = startOffsetFrames.toInt()
+            var writeError = false
+            while (!cancelled.get() && sessionCounter.get() == sessionId && !writeError) {
+                val ambBed = ambSource?.let { src ->
+                    listOf(
+                        StreamingBedGenerator { chunkStart, chunkCount, _, dry, _ ->
+                            val lr = FloatArray(2)
+                            for (i in 0 until chunkCount) {
+                                src.sampleStereoAt(chunkStart + i, lr)
+                                val b = i * 2
+                                dry[b] += lr[0]
+                                dry[b + 1] += lr[1]
+                            }
+                        }
+                    )
+                } ?: emptyList()
 
-        // Stream chunks continuously (looping cleanly) while session is active
-        var skipFrames = startOffsetFrames.toInt()
-        while (!cancelled.get() && sessionCounter.get() == sessionId) {
-            val ambBed = ambSource?.let { src ->
-                listOf(
-                    StreamingBedGenerator { chunkStart, chunkCount, _, dry, _ ->
-                        val lr = FloatArray(2)
-                        for (i in 0 until chunkCount) {
-                            src.sampleStereoAt(chunkStart + i, lr)
-                            val b = i * 2
-                            dry[b] += lr[0]
-                            dry[b + 1] += lr[1]
+                mixer.mixStreaming(
+                    totalFrames = totalAudioFrames,
+                    voiceover = voSource,
+                    bgmSource = bgmSource,
+                    bedGenerators = ambBed,
+                    sfxWindowProvider = { chunkStart, chunkEnd ->
+                        cueWindows.filter { it.startFrame < chunkEnd && it.endFrameExclusive > chunkStart }
+                    },
+                    isCancelled = { cancelled.get() || sessionCounter.get() != sessionId || writeError }
+                ) { pcmChunk, validBytes, chunkStartFrame, framesInChunk ->
+                    val chunkEnd = chunkStartFrame + framesInChunk
+                    if (chunkEnd > skipFrames) {
+                        val dropFrames = (skipFrames - chunkStartFrame).coerceAtLeast(0)
+                        val byteOff = dropFrames * 4
+                        val byteLen = validBytes - byteOff
+                        if (byteLen > 0 && !cancelled.get() && sessionCounter.get() == sessionId && !writeError) {
+                            val written = track.write(pcmChunk, byteOff, byteLen, AudioTrack.WRITE_BLOCKING)
+                            if (written < 0) {
+                                writeError = true
+                            }
                         }
                     }
-                )
-            } ?: emptyList()
-
-            mixer.mixStreaming(
-                totalFrames = totalAudioFrames,
-                voiceover = voSource,
-                bgmSource = bgmSource,
-                bedGenerators = ambBed,
-                sfxWindowProvider = { chunkStart, chunkEnd ->
-                    cueWindows.filter { it.startFrame < chunkEnd && it.endFrameExclusive > chunkStart }
-                },
-                isCancelled = { cancelled.get() || sessionCounter.get() != sessionId }
-            ) { pcmChunk, validBytes, chunkStartFrame, framesInChunk ->
-                val chunkEnd = chunkStartFrame + framesInChunk
-                if (chunkEnd > skipFrames) {
-                    val dropFrames = (skipFrames - chunkStartFrame).coerceAtLeast(0)
-                    val byteOff = dropFrames * 4
-                    val byteLen = validBytes - byteOff
-                    if (byteLen > 0 && !cancelled.get() && sessionCounter.get() == sessionId) {
-                        track.write(pcmChunk, byteOff, byteLen, AudioTrack.WRITE_BLOCKING)
-                    }
                 }
+                // Subsequent loops stream audio from frame 0 while playback head stays continuous
+                skipFrames = 0
             }
-            // Subsequent loops start from frame 0
-            skipFrames = 0
-            if (!cancelled.get() && sessionCounter.get() == sessionId) {
-                activeClock = AudioTrackMasterClock(
-                    audioTrack = track,
-                    sampleRate = sampleRate,
-                    startOffsetFrames = 0L
-                )
+        } finally {
+            if (activeTrack === track) {
+                activeTrack = null
+                activeClock = null
             }
+            runCatching { track.pause() }
+            runCatching { track.flush() }
+            runCatching { track.stop() }
+            runCatching { track.release() }
         }
     }
 

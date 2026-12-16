@@ -105,8 +105,9 @@ fun CloudSyncSection(
     }
 
     val auth = remember { Firebase.auth }
+    val authFlow = remember(auth) { auth.authStateFlow() }
     val credentialManager = remember(context) { CredentialManager.create(context) }
-    val currentUser by auth.authStateFlow().collectAsStateWithLifecycle(initialValue = auth.currentUser)
+    val currentUser by authFlow.collectAsStateWithLifecycle(initialValue = auth.currentUser)
 
     // Silent startup auto sign-in for previously authorized Google accounts
     LaunchedEffect(Unit) {

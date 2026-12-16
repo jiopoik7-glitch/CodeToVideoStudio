@@ -13,11 +13,16 @@ object AudioAuditionPlayer {
 
     fun stop() {
         executor.execute {
-            runCatching {
-                activeTrack?.stop()
-                activeTrack?.release()
-                activeTrack = null
-            }
+            releaseActiveTrack()
+        }
+    }
+
+    private fun releaseActiveTrack() {
+        val current = activeTrack
+        activeTrack = null
+        if (current != null) {
+            runCatching { current.stop() }
+            runCatching { current.release() }
         }
     }
 
@@ -48,14 +53,11 @@ object AudioAuditionPlayer {
     }
 
     private fun playPcmInternal(pcm: ByteArray) {
-        runCatching {
-            activeTrack?.stop()
-            activeTrack?.release()
-            activeTrack = null
-        }
+        releaseActiveTrack()
         if (pcm.isEmpty()) return
-        runCatching {
-            val track = AudioTrack.Builder()
+        var track: AudioTrack? = null
+        try {
+            val created = AudioTrack.Builder()
                 .setAudioAttributes(
                     AudioAttributes.Builder()
                         .setUsage(AudioAttributes.USAGE_MEDIA)
@@ -72,9 +74,13 @@ object AudioAuditionPlayer {
                 .setBufferSizeInBytes(pcm.size.coerceAtLeast(4096))
                 .setTransferMode(AudioTrack.MODE_STATIC)
                 .build()
-            activeTrack = track
-            track.write(pcm, 0, pcm.size)
-            track.play()
+            track = created
+            created.write(pcm, 0, pcm.size)
+            created.play()
+            activeTrack = created
+        } catch (_: Throwable) {
+            runCatching { track?.stop() }
+            runCatching { track?.release() }
         }
     }
 }

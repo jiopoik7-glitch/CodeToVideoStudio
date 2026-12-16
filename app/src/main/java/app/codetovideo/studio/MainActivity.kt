@@ -7,6 +7,7 @@ import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import app.codetovideo.studio.ai.configureAppCheck
 import app.codetovideo.studio.core.ProjectRepository
+import app.codetovideo.studio.render.AudioAuditionPlayer
 import app.codetovideo.studio.render.RenderController
 import app.codetovideo.studio.render.SyncedPreviewPlayer
 import app.codetovideo.studio.render.WebCanvasRuntime
@@ -58,12 +59,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStop() {
+        AudioAuditionPlayer.stop()
         syncedPreviewPlayer.pause()
         studioViewModel.flushAutosaveAsync()
         super.onStop()
     }
 
     override fun onDestroy() {
+        AudioAuditionPlayer.stop()
         SecureWindowGuard.releaseAll(this)
         syncedPreviewPlayer.shutdown()
         renderController.shutdown()

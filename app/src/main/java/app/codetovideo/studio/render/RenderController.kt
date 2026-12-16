@@ -34,9 +34,9 @@ class RenderController(private val context: Context, private val runtime: WebCan
     private val executor: ExecutorService = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
     private val cancelled = AtomicBoolean(false)
-    @Volatile private var running = false
+    private val running = AtomicBoolean(false)
 
-    fun isRunning(): Boolean = running
+    fun isRunning(): Boolean = running.get()
 
     fun cancel() {
         cancelled.set(true)
@@ -72,9 +72,8 @@ class RenderController(private val context: Context, private val runtime: WebCan
         onExportEvent: (ExportEventV12) -> Unit = {},
         onComplete: (Result<Uri>) -> Unit
     ) {
-        if (running) return
+        if (!running.compareAndSet(false, true)) return
         cancelled.set(false)
-        running = true
         setKeepScreenOn(true)
         executor.execute {
             val wakeLock = acquireRenderWakeLock()
@@ -86,7 +85,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 setKeepScreenOn(false)
-                running = false
+                running.set(false)
             }
             main.post { onComplete(outcome) }
         }
@@ -102,9 +101,8 @@ class RenderController(private val context: Context, private val runtime: WebCan
         onLiveFrame: (Bitmap) -> Unit = {},
         onComplete: (Result<List<Uri>>) -> Unit
     ) {
-        if (running || aspects.isEmpty()) return
+        if (aspects.isEmpty() || !running.compareAndSet(false, true)) return
         cancelled.set(false)
-        running = true
         setKeepScreenOn(true)
         executor.execute {
             val wakeLock = acquireRenderWakeLock()
@@ -132,7 +130,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
             } finally {
                 runCatching { if (wakeLock?.isHeld == true) wakeLock.release() }
                 setKeepScreenOn(false)
-                running = false
+                running.set(false)
             }
             main.post { onComplete(outcome) }
         }
@@ -147,12 +145,13 @@ class RenderController(private val context: Context, private val runtime: WebCan
         frame: Int,
         onComplete: (Result<Uri>) -> Unit
     ) {
-        if (running) {
+        if (!running.compareAndSet(false, true)) {
             onComplete(Result.failure(IllegalStateException("Tunggu proses render selesai sebelum mengambil snapshot.")))
             return
         }
         executor.execute {
             var uri: Uri? = null
+            var bitmap: Bitmap? = null
             try {
                 check(runtime.exportSupported) { "Export frame belum tersedia pada perangkat ini." }
                 val hdProject = if (project.renderSettings.longEdge < 1080) {
@@ -161,10 +160,17 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 val (width, height) = hdProject.renderSettings.dimensions()
                 val safeFrame = frame.coerceIn(0, (hdProject.renderSettings.totalFrames() - 1).coerceAtLeast(0))
                 val rgba = runtime.requestExportFrame(hdProject, safeFrame, false).get(25, TimeUnit.SECONDS)
+                val verticalFlipped = runtime.lastExportFrameVerticalFlipped
                 check(rgba.size == width * height * 4) { "Ukuran frame snapshot tidak valid." }
 
-                val bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
-                bitmap.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
+                val orientedRgba = if (verticalFlipped) {
+                    flipRgbaVertically(rgba, width, height)
+                } else {
+                    rgba
+                }
+                val bmp = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888)
+                bitmap = bmp
+                bmp.copyPixelsFromBuffer(ByteBuffer.wrap(orientedRgba))
 
                 val displayName = "CodeToVideo_Cover_${System.currentTimeMillis()}.png"
                 val values = ContentValues().apply {
@@ -177,9 +183,8 @@ class RenderController(private val context: Context, private val runtime: WebCan
                     ?: throw IllegalStateException("Tidak bisa membuat file gambar di Galeri.")
                 uri = outUri
                 context.contentResolver.openOutputStream(outUri)?.use { out ->
-                    bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+                    bmp.compress(Bitmap.CompressFormat.PNG, 100, out)
                 } ?: throw IllegalStateException("Stream gambar Galeri tidak bisa dibuka.")
-                bitmap.recycle()
 
                 val publish = ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }
                 context.contentResolver.update(outUri, publish, null, null)
@@ -188,6 +193,9 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 runtime.cancelPending()
                 uri?.let { runCatching { context.contentResolver.delete(it, null, null) } }
                 main.post { onComplete(Result.failure(error)) }
+            } finally {
+                runCatching { bitmap?.recycle() }
+                running.set(false)
             }
         }
     }
@@ -392,7 +400,7 @@ class RenderController(private val context: Context, private val runtime: WebCan
                 val encodeMs = (System.nanoTime() - tEncodeStartNs) / 1_000_000.0
 
                 if (frame == 0 || frame == total - 1 || frame % previewStep == 0) {
-                    makePreviewBitmap(rgba, width, height)?.let { bmp ->
+                    makePreviewBitmap(rgba, width, height, verticalFlipped)?.let { bmp ->
                         main.post { onLiveFrame(bmp) }
                     }
                 }
@@ -444,7 +452,12 @@ class RenderController(private val context: Context, private val runtime: WebCan
      * Direct nearest-grid downsample from RGBA ByteArray into a compact preview Bitmap (`<= 480px`)
      * without allocating a full-resolution 1080p/4K intermediate Bitmap per live frame.
      */
-    private fun makePreviewBitmap(rgba: ByteArray, width: Int, height: Int): Bitmap? = runCatching {
+    private fun makePreviewBitmap(
+        rgba: ByteArray,
+        width: Int,
+        height: Int,
+        verticalFlipped: Boolean = false
+    ): Bitmap? = runCatching {
         if (width <= 0 || height <= 0 || rgba.size < width * height * 4) return@runCatching null
         val maxEdge = 480
         val longest = maxOf(width, height)
@@ -460,7 +473,8 @@ class RenderController(private val context: Context, private val runtime: WebCan
         }
         val pixels = IntArray(pw * ph)
         for (py in 0 until ph) {
-            val sy = ((py.toLong() * height) / ph).toInt().coerceIn(0, height - 1)
+            val syRaw = ((py.toLong() * height) / ph).toInt().coerceIn(0, height - 1)
+            val sy = if (verticalFlipped) (height - 1 - syRaw) else syRaw
             val rowBase = sy * width
             val dstRow = py * pw
             for (px in 0 until pw) {
@@ -475,6 +489,17 @@ class RenderController(private val context: Context, private val runtime: WebCan
         }
         Bitmap.createBitmap(pixels, pw, ph, Bitmap.Config.ARGB_8888)
     }.getOrNull()
+
+    private fun flipRgbaVertically(rgba: ByteArray, width: Int, height: Int): ByteArray {
+        val rowBytes = width * 4
+        val flipped = ByteArray(rowBytes * height)
+        for (y in 0 until height) {
+            val srcOffset = (height - 1 - y) * rowBytes
+            val dstOffset = y * rowBytes
+            System.arraycopy(rgba, srcOffset, flipped, dstOffset, rowBytes)
+        }
+        return flipped
+    }
 
     private fun validateVideo(uri: Uri) {
         val descriptor = context.contentResolver.openFileDescriptor(uri, "r")

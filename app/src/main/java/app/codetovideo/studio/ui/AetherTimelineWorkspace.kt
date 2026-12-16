@@ -234,8 +234,10 @@ fun AetherTimelineWorkspace(
         }
     }
 
-    val parsedMeta = remember(project.sourceBody) { ProjectMetadataParser.parse(project.sourceBody) }
-    val audioCues = project.audioCueOverrides ?: parsedMeta.audio.cues
+    val parsedMeta = remember(project.sourceBody) {
+        runCatching { ProjectMetadataParser.parse(project.sourceBody) }.getOrNull()
+    }
+    val audioCues = project.audioCueOverrides ?: parsedMeta?.audio?.cues.orEmpty()
 
     Column(
         modifier = modifier
@@ -1078,14 +1080,36 @@ private suspend fun captureRealThumbnailBitmap(
     frameIndex: Int
 ): Bitmap? = withContext(Dispatchers.Default) {
     runCatching {
-        val (w, h) = project.renderSettings.dimensions()
-        val rgba = runtime.requestExportFrame(project, frameIndex, livePreview = false)
+        val thumbProject = project.copy(
+            renderSettings = project.renderSettings.copy(
+                longEdge = 256,
+                quality = "medium",
+                motionBlurSamples = 1,
+                temporalSampleCount = 1
+            )
+        )
+        val (w, h) = thumbProject.renderSettings.dimensions()
+        val rgba = runtime.requestExportFrame(thumbProject, frameIndex, livePreview = false)
             .get(12L, TimeUnit.SECONDS)
+        val verticalFlipped = runtime.lastExportFrameVerticalFlipped
         if (rgba.size < w * h * 4) return@runCatching null
+        val oriented = if (verticalFlipped) {
+            val rowBytes = w * 4
+            ByteArray(rowBytes * h).also { dst ->
+                for (y in 0 until h) {
+                    System.arraycopy(rgba, (h - 1 - y) * rowBytes, dst, y * rowBytes, rowBytes)
+                }
+            }
+        } else {
+            rgba
+        }
         val full = Bitmap.createBitmap(w, h, Bitmap.Config.ARGB_8888)
-        full.copyPixelsFromBuffer(ByteBuffer.wrap(rgba))
-        val scaled = Bitmap.createScaledBitmap(full, 192, ((192f * h) / w.coerceAtLeast(1)).roundToInt().coerceAtLeast(64), true)
-        if (scaled !== full) full.recycle()
-        scaled
+        try {
+            full.copyPixelsFromBuffer(ByteBuffer.wrap(oriented, 0, w * h * 4))
+            val targetH = ((192f * h) / w.coerceAtLeast(1)).roundToInt().coerceAtLeast(64)
+            Bitmap.createScaledBitmap(full, 192, targetH, true)
+        } finally {
+            if (!full.isRecycled) runCatching { full.recycle() }
+        }
     }.getOrNull()
 }

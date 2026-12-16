@@ -442,9 +442,6 @@ class StreamingAudioMixer(
             setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, max(16_384, chunkFrames * 4))
         }
         val codec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_AUDIO_AAC)
-        codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-        codec.start()
-
         val packets = mutableListOf<EncodedAudioPacket>()
         var outputFormat: MediaFormat? = null
         val info = MediaCodec.BufferInfo()
@@ -452,16 +449,24 @@ class StreamingAudioMixer(
         var lastPtsUs = -1L
 
         fun drainOutput(waitForEos: Boolean) {
+            var emptyPolls = 0
             while (true) {
+                if (isCancelled()) throw AudioRenderCancelledException()
                 val outIdx = codec.dequeueOutputBuffer(info, if (waitForEos) 10_000L else 0L)
                 when {
                     outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
                         if (!waitForEos) return
+                        emptyPolls++
+                        if (emptyPolls >= 500) {
+                            throw IllegalStateException("Timeout saat menunggu encoder AAC menyelesaikan stream audio.")
+                        }
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                        emptyPolls = 0
                         outputFormat = codec.outputFormat
                     }
                     outIdx >= 0 -> {
+                        emptyPolls = 0
                         val outBuf = codec.getOutputBuffer(outIdx)
                         val isConfig = (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG) != 0
                         val isEos = (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0
@@ -483,6 +488,9 @@ class StreamingAudioMixer(
         }
 
         try {
+            codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
+            codec.start()
+
             mixStreaming(
                 totalFrames = totalFrames,
                 voiceover = voiceover,
@@ -510,17 +518,23 @@ class StreamingAudioMixer(
                 }
             }
 
-            // Signal EOS cleanly
+            // Signal EOS cleanly with bounded retry + cancellation check
             var eosQueued = false
-            while (!eosQueued) {
+            var eosAttempts = 0
+            while (!eosQueued && eosAttempts < 500) {
+                if (isCancelled()) throw AudioRenderCancelledException()
                 val inIdx = codec.dequeueInputBuffer(10_000L)
                 if (inIdx >= 0) {
                     val eosPts = (totalBytesFed / 4L) * 1_000_000L / sampleRate
                     codec.queueInputBuffer(inIdx, 0, 0, eosPts, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
                     eosQueued = true
                 } else {
+                    eosAttempts++
                     drainOutput(waitForEos = false)
                 }
+            }
+            if (!eosQueued) {
+                throw IllegalStateException("Timeout saat mengirim sinyal EOS ke encoder AAC.")
             }
             drainOutput(waitForEos = true)
         } finally {

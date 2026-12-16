@@ -172,25 +172,37 @@ class SecureKeyVault(private val secretStore: SecretStore) {
      * Migrates non-blank keys into AES-256-GCM [SecretStore] and immediately removes the plaintext entries.
      */
     fun migrateLegacyPlaintextKeys(legacyPrefs: SharedPreferences) {
-        val legacyGemini = runCatching { legacyPrefs.getString(LEGACY_KEY_GEMINI, null) }.getOrNull()?.trim()
-        val legacyOpenRouter = runCatching { legacyPrefs.getString(LEGACY_KEY_OPENROUTER, null) }.getOrNull()?.trim()
+        val geminiKeys = listOf(LEGACY_KEY_GEMINI, LEGACY_KEY_GEMINI_CAMEL)
+        val openRouterKeys = listOf(LEGACY_KEY_OPENROUTER, LEGACY_KEY_OPENROUTER_CAMEL)
 
         val editor = legacyPrefs.edit()
         var modified = false
 
-        if (!legacyGemini.isNullOrEmpty()) {
-            if (!hasKey(ApiKeyProvider.GEMINI)) {
-                saveKey(ApiKeyProvider.GEMINI, legacyGemini)
+        for (keyName in geminiKeys) {
+            val raw = runCatching { legacyPrefs.getString(keyName, null) }.getOrNull()?.trim()
+            if (!raw.isNullOrEmpty()) {
+                if (!hasKey(ApiKeyProvider.GEMINI)) {
+                    saveKey(ApiKeyProvider.GEMINI, raw)
+                }
+                editor.remove(keyName)
+                modified = true
+            } else if (legacyPrefs.contains(keyName)) {
+                editor.remove(keyName)
+                modified = true
             }
-            editor.remove(LEGACY_KEY_GEMINI)
-            modified = true
         }
-        if (!legacyOpenRouter.isNullOrEmpty()) {
-            if (!hasKey(ApiKeyProvider.OPENROUTER)) {
-                saveKey(ApiKeyProvider.OPENROUTER, legacyOpenRouter)
+        for (keyName in openRouterKeys) {
+            val raw = runCatching { legacyPrefs.getString(keyName, null) }.getOrNull()?.trim()
+            if (!raw.isNullOrEmpty()) {
+                if (!hasKey(ApiKeyProvider.OPENROUTER)) {
+                    saveKey(ApiKeyProvider.OPENROUTER, raw)
+                }
+                editor.remove(keyName)
+                modified = true
+            } else if (legacyPrefs.contains(keyName)) {
+                editor.remove(keyName)
+                modified = true
             }
-            editor.remove(LEGACY_KEY_OPENROUTER)
-            modified = true
         }
         if (modified) {
             editor.apply()
@@ -203,6 +215,8 @@ class SecureKeyVault(private val secretStore: SecretStore) {
         private const val LEGACY_PREFS_NAME = "ctv_ai_director_prefs_v1"
         const val LEGACY_KEY_GEMINI = "gemini_key"
         const val LEGACY_KEY_OPENROUTER = "openrouter_key"
+        const val LEGACY_KEY_GEMINI_CAMEL = "geminiKey"
+        const val LEGACY_KEY_OPENROUTER_CAMEL = "openRouterKey"
 
         private val QUERY_KEY_REGEX = Regex("""([?&](?:key|api_key|apikey|client_id|access_token)=)(?!\[REDACTED)([^&\s"']+)""", RegexOption.IGNORE_CASE)
         private val BEARER_REGEX = Regex("""(Bearer\s+|Client-ID\s+)(?!\[REDACTED)([A-Za-z0-9._\-]{12,})""", RegexOption.IGNORE_CASE)

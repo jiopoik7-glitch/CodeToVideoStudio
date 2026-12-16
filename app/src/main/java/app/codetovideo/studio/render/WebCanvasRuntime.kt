@@ -779,6 +779,9 @@ class WebCanvasRuntime(private val context: Context) {
     @Volatile var lastExportFrameVerticalFlipped: Boolean = false
         private set
 
+    @Volatile private var lastRendererCrashMs: Long = 0L
+    @Volatile private var consecutiveRendererCrashes: Int = 0
+
     fun setPreviewProfile(profile: PreviewProfile) {
         activePreviewProfile = profile
         lifecycleManager.updateMetadata(previewProfile = profile)
@@ -875,6 +878,10 @@ class WebCanvasRuntime(private val context: Context) {
         }
 
         return WebView(context).apply {
+            // Prevent Android LMK from downgrading/killing the WebView renderer (code -1) while switching tabs or running AI
+            runCatching {
+                setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+            }
             setBackgroundColor(Color.rgb(7, 10, 18))
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = false
@@ -914,6 +921,7 @@ class WebCanvasRuntime(private val context: Context) {
                 override fun onPageFinished(view: WebView?, url: String?) {
                     super.onPageFinished(view, url)
                     ready = true
+                    consecutiveRendererCrashes = 0
                     syncedSessionKey = null
                     webViewSandboxLocked = settings.blockNetworkLoads && !settings.allowFileAccess && !settings.allowContentAccess
                     val bridgeSupported = WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER) &&
@@ -1018,7 +1026,22 @@ class WebCanvasRuntime(private val context: Context) {
         activeProjectSessionId = BridgeRequestTracker.newSessionId()
         lifecycleManager.updateMetadata(projectSessionId = activeProjectSessionId)
 
-        // Steps 5-7 on main thread: release dead WebView, recreate, reload trusted local runtime
+        // Steps 5-7 on main thread: release dead WebView, recreate ONLY if Render UI is attached (prevents background crash loops)
+        val nowMs = System.currentTimeMillis()
+        if (nowMs - lastRendererCrashMs < 15_000L) {
+            consecutiveRendererCrashes++
+        } else {
+            consecutiveRendererCrashes = 1
+        }
+        lastRendererCrashMs = nowMs
+
+        val recreateDelayMs = when {
+            consecutiveRendererCrashes <= 1 -> 120L
+            consecutiveRendererCrashes == 2 -> 900L
+            else -> 2_000L
+        }
+        val shouldAutoRecreate = onWebViewRecreated != null && consecutiveRendererCrashes <= 3
+
         main.post {
             val target = deadView ?: webView
             if (target != null) {
@@ -1029,17 +1052,33 @@ class WebCanvasRuntime(private val context: Context) {
             if (webView === target) {
                 webView = null
             }
-            val recreated = runCatching { createWebView() }.getOrNull()
-            if (recreated != null) {
-                onWebViewRecreated?.invoke(recreated)
-            } else {
+            if (!shouldAutoRecreate) {
+                // Detached (e.g. user is on Editor/Galeri/Simpan/Hub) or exceeded immediate retry budget:
+                // stay cleanly idle so WebView recreates lazily when Render tab or Export actually needs it.
                 pendingCrashRecoveryRestore = false
+                engineInitializing = false
                 lifecycleManager.transitionTo(
-                    RuntimeLifecycleState.Failed,
-                    stageMessage = "Gagal memulihkan WebView.",
-                    errorMessage = reason
+                    RuntimeLifecycleState.Ready,
+                    stageMessage = "Preview akan dimuat ulang saat tab Render dibuka.",
+                    sessionId = activeProjectSessionId
                 )
+                emitTelemetry()
+                return@post
             }
+            main.postDelayed({
+                if (webView != null) return@postDelayed
+                val recreated = runCatching { createWebView() }.getOrNull()
+                if (recreated != null) {
+                    onWebViewRecreated?.invoke(recreated)
+                } else {
+                    pendingCrashRecoveryRestore = false
+                    lifecycleManager.transitionTo(
+                        RuntimeLifecycleState.Failed,
+                        stageMessage = "Gagal memulihkan WebView.",
+                        errorMessage = reason
+                    )
+                }
+            }, recreateDelayMs)
         }
     }
 
@@ -1153,7 +1192,11 @@ class WebCanvasRuntime(private val context: Context) {
         val settings = project.renderSettings
         val (width, height) = settings.dimensions()
         val token = UUID.randomUUID().toString()
-        val sessionId = ensureProjectSessionSynced(view, project, "export")
+        val sessionId = runCatching { ensureProjectSessionSynced(view, project, "export") }
+            .getOrElse { err ->
+                result.completeExceptionally(err)
+                return result
+            }
         synchronized(this) {
             if (pending != null) {
                 result.completeExceptionally(IllegalStateException("Masih ada frame yang belum selesai."))

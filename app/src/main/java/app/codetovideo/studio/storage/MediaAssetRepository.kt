@@ -126,7 +126,7 @@ object MediaAssetRepository {
         val mime = resolver.getType(uri) ?: guessMime(displayName)
         val isSvg = mime.contains("svg", true) || displayName.endsWith(".svg", true)
 
-        val rawBytes = resolver.openInputStream(uri)?.let { input ->
+        val rawBytes = resolver.openInputStream(uri)?.use { input ->
             val buf = BoundedInputStream.readAllBounded(input, MAX_FILE_BYTES)
             require(buf.isNotEmpty()) { "File gambar kosong." }
             buf
